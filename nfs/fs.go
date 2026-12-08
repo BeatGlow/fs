@@ -50,6 +50,8 @@ type core struct {
 	opts   Options
 	export string // cleaned absolute export path
 
+	rootFSID [2]uint64 // file system ID of the export root
+
 	ctx    context.Context //nolint:containedctx // cancelled by Close to stop in-flight calls
 	cancel context.CancelFunc
 	closed atomic.Bool
@@ -133,7 +135,7 @@ func newFS(b proto.Backend, o Options, export string) (*FS, error) {
 		return nil, fmt.Errorf("nfs: root: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &core{b: b, opts: o, export: export, ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles)}
+	c := &core{b: b, opts: o, rootFSID: root.Attr.FSID, export: export, ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles)}
 	return &FS{c: c, root: root}, nil
 }
 
@@ -323,7 +325,7 @@ func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) 
 			return nil, f.c.pathError("stat", name, err)
 		}
 	}
-	return newFileInfo(baseName(name), attr), nil
+	return f.c.newInfo(baseName(name), attr), nil
 }
 
 // StatTyped is like Stat but also reports the file system type, "nfs".
@@ -375,7 +377,7 @@ func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
 			return nil, f.c.pathError("open", name, err)
 		}
 	}
-	file := &File{c: f.c, name: name, entry: e, info: newFileInfo(baseName(name), e.Attr)}
+	file := &File{c: f.c, name: name, entry: e, info: f.c.newInfo(baseName(name), e.Attr)}
 	switch e.Attr.Type {
 	case proto.TypeDir:
 		file.dir = &dirState{}
@@ -390,6 +392,7 @@ func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
 			return nil, f.c.pathError("open", name, err)
 		}
 		file.of = of
+		file.ra.init(f.c, of, e.Attr.Size)
 		return file, nil
 	default:
 		return nil, &fs.PathError{Op: "open", Path: name, Err: errNotRegul}

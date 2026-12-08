@@ -96,13 +96,13 @@ func TestIdentityInfo(t *testing.T) {
 		t.Error("empty identity")
 	}
 	ii := fi.(pfs.IdentityInfo)
-	if ii.FileID() != "0.0/0" || ii.Version() != "" {
+	if ii.FileID() != "0" || ii.Version() != "" {
 		t.Errorf("FileID = %q, Version = %q", ii.FileID(), ii.Version())
 	}
 	a := *fi.Sys().(*Attr)
 	a.FSID, a.FileID, a.Change = [2]uint64{7, 3}, 9, 9
-	withChange := &fileInfo{name: "x", attr: a}
-	if withChange.FileID() != "7.3/9" || withChange.Version() != "9" {
+	withChange := &fileInfo{name: "x", attr: a, otherFS: true}
+	if withChange.FileID() != "7.3:9" || withChange.Version() != "9" {
 		t.Errorf("FileID = %q, Version = %q", withChange.FileID(), withChange.Version())
 	}
 }
