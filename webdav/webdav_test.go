@@ -87,16 +87,16 @@ func TestOptionsResolved(t *testing.T) {
 		r.MaxReadFile != DefaultMaxReadFile || r.MaxRedirects != DefaultMaxRedirects || r.StallTimeout != DefaultStallTimeout {
 		t.Errorf("defaults not applied: %+v", r)
 	}
-	neg, err := (&Options{RetryTimeout: -1, StallTimeout: -1}).resolved()
-	if err != nil || neg.RetryTimeout != -1 || neg.StallTimeout != -1 {
+	neg, err := (&Options{RetryTimeout: -1, ReadAheadBytes: -1}).resolved()
+	if err != nil || neg.RetryTimeout != -1 || neg.ReadAheadBytes != -1 {
 		t.Errorf("negative retry/stall must stay: %+v, %v", neg, err)
 	}
 	bad := []Options{
 		{DialTimeout: -1}, {MaxInFlight: -1}, {MaxRangeBytes: -1}, {MaxReadFile: -5},
-		{Extensions: []string{"dropbox"}}, {MaxRedirects: -2}, {ResponseHeaderTimeout: -time.Second},
+		{Extensions: []string{"dropbox"}}, {MaxRedirects: -2}, {StallTimeout: -1}, {ReadAheadBytes: 65 << 20}, {ResponseHeaderTimeout: -time.Second},
 	}
 	for i, o := range bad {
-		if _, err := o.resolved(); err == nil {
+		if _, err := o.resolved(); !errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("case %d: want error for %+v", i, o)
 		}
 	}
@@ -854,5 +854,26 @@ func TestFileInfo(t *testing.T) {
 	}
 	if fi.String() == "" || de.String() == "" {
 		t.Error("empty String")
+	}
+}
+
+func TestFileReadNoReadAhead(t *testing.T) {
+	t.Parallel()
+	var gets atomic.Int32
+	srv := httptest.NewServer(davHandler(`"v1"`, &gets))
+	defer srv.Close()
+	f := dial(t, srv, &Options{ReadAheadBytes: -1})
+	file := openTest(t, f, `"v1"`, int64(len(testData)))
+	p := make([]byte, 10)
+	for i := 0; i < 3; i++ {
+		if n, err := file.Read(p); err != nil || n != 10 {
+			t.Fatalf("Read = %d %v", n, err)
+		}
+	}
+	if gets.Load() != 3 {
+		t.Errorf("GETs = %d, want 3 (no buffer)", gets.Load())
+	}
+	if file.PreferredReadSize() != DefaultReadAheadBytes {
+		t.Errorf("PreferredReadSize = %d", file.PreferredReadSize())
 	}
 }

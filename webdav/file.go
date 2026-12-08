@@ -61,7 +61,11 @@ func (f *FS) newFile(name string, info *fileInfo) *File {
 // PreferredReadSize is the read size that suits the server; package
 // personal/fs uses it as the io.Copy buffer size.
 func (f *File) PreferredReadSize() int {
-	return int(min(f.c.opts.ReadAheadBytes, f.c.opts.MaxRangeBytes, math.MaxInt32))
+	ra := f.c.opts.ReadAheadBytes
+	if ra <= 0 {
+		ra = DefaultReadAheadBytes
+	}
+	return int(min(ra, f.c.opts.MaxRangeBytes, math.MaxInt32))
 }
 
 // Stat returns the file info taken at Open.
@@ -99,7 +103,7 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 		f.pos += int64(n)
 		return n, nil
 	}
-	if int64(len(p)) >= f.c.opts.ReadAheadBytes {
+	if f.c.opts.ReadAheadBytes < 0 || int64(len(p)) >= f.c.opts.ReadAheadBytes {
 		n, err := f.readAt(ctx, p, f.pos)
 		f.pos += int64(n)
 		if errors.Is(err, io.EOF) && n > 0 {

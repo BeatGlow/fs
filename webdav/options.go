@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"time"
 
-	"personal/fs"
+	pfs "personal/fs"
 	"personal/fs/internal/httpx"
 )
 
@@ -27,10 +27,10 @@ const (
 	DefaultMaxEntries            = 200000
 	DefaultMaxXMLDepth           = 32
 	DefaultMaxRangeBytes         = 8 << 20
-	DefaultReadAheadBytes        = 1 << 20
+	DefaultReadAheadBytes        = 256 << 10
 	DefaultMaxRedirects          = 5
 	DefaultMaxReadFile           = 256 << 20
-	DefaultUserAgent             = "personal-fs-webdav/1"
+	DefaultUserAgent             = "personal/fs"
 )
 
 // Options configures [Dial]. A nil *Options and the zero value both select
@@ -44,7 +44,7 @@ type Options struct {
 	// is cached for the life of the FS. The client gives up after
 	// fs.ErrNoCredentials or 3 attempts. Default: none. Not available from
 	// a URL; a password in the URL is the static alternative.
-	Credentials fs.CredentialsProvider
+	Credentials pfs.CredentialsProvider
 
 	// BearerToken returns the token for "Authorization: Bearer". It is
 	// called again after a 401 on a request that used a cached token, so
@@ -82,12 +82,12 @@ type Options struct {
 	ResponseHeaderTimeout time.Duration `url:"headertimeout"`
 
 	// StallTimeout fails a body read that receives no bytes for this long.
-	// Default: 30s; a negative value disables it. Query parameter:
-	// stalltimeout.
+	// Default 30s. Query parameter: stalltimeout.
 	StallTimeout time.Duration `url:"stalltimeout"`
 
-	// RetryTimeout is the total budget for retrying one request. Default:
-	// 1m; a negative value disables retries. Query parameter: retrytimeout.
+	// RetryTimeout is how long an idempotent request may keep being retried
+	// after transient failures. Negative disables retries. Default 1m.
+	// Query parameter: retrytimeout.
 	RetryTimeout time.Duration `url:"retrytimeout"`
 
 	// MaxConnsPerHost caps connections to the server. Default: 8. Query
@@ -114,8 +114,9 @@ type Options struct {
 	// larger ReadAt is split. Default: 8 MiB. Query parameter: maxrange.
 	MaxRangeBytes int64 `url:"maxrange"`
 
-	// ReadAheadBytes is the request size for sequential Read calls, in
-	// bytes. Default: 1 MiB. Query parameter: readahead.
+	// ReadAheadBytes is the size of the buffer that serves sequential Read
+	// calls, in bytes, at most 64 MiB. Negative disables read-ahead.
+	// Default 256 KiB. Query parameter: readahead.
 	ReadAheadBytes int64 `url:"readahead"`
 
 	// MaxRedirects caps the redirects followed for one request. Default:
@@ -139,7 +140,7 @@ type Options struct {
 	// false. Query parameter: nosync.
 	DisableSync bool `url:"nosync"`
 
-	// UserAgent is sent on every request. Default: "personal-fs-webdav/1".
+	// UserAgent is the User-Agent header. Default "personal/fs".
 	// Query parameter: useragent.
 	UserAgent string `url:"useragent"`
 
@@ -163,18 +164,16 @@ func (o *Options) resolved() (Options, error) {
 		{"DialTimeout", &r.DialTimeout, DefaultDialTimeout},
 		{"TLSHandshakeTimeout", &r.TLSHandshakeTimeout, DefaultTLSHandshakeTimeout},
 		{"ResponseHeaderTimeout", &r.ResponseHeaderTimeout, DefaultResponseHeaderTimeout},
+		{"StallTimeout", &r.StallTimeout, DefaultStallTimeout},
 	} {
 		if *d.v < 0 {
-			return r, fmt.Errorf("webdav: Options.%s is negative", d.name)
+			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, d.name)
 		}
 		if *d.v == 0 {
 			*d.v = d.def
 		}
 	}
-	// Negative StallTimeout and RetryTimeout mean "disabled".
-	if r.StallTimeout == 0 {
-		r.StallTimeout = DefaultStallTimeout
-	}
+	// A negative RetryTimeout disables retries.
 	if r.RetryTimeout == 0 {
 		r.RetryTimeout = DefaultRetryTimeout
 	}
@@ -190,7 +189,7 @@ func (o *Options) resolved() (Options, error) {
 		{"MaxRedirects", &r.MaxRedirects, DefaultMaxRedirects},
 	} {
 		if *n.v < 0 {
-			return r, fmt.Errorf("webdav: Options.%s is negative", n.name)
+			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, n.name)
 		}
 		if *n.v == 0 {
 			*n.v = n.def
@@ -203,22 +202,27 @@ func (o *Options) resolved() (Options, error) {
 	}{
 		{"MaxResponseBytes", &r.MaxResponseBytes, DefaultMaxResponseBytes},
 		{"MaxRangeBytes", &r.MaxRangeBytes, DefaultMaxRangeBytes},
-		{"ReadAheadBytes", &r.ReadAheadBytes, DefaultReadAheadBytes},
 		{"MaxReadFile", &r.MaxReadFile, DefaultMaxReadFile},
 	} {
 		if *n.v < 0 {
-			return r, fmt.Errorf("webdav: Options.%s is negative", n.name)
+			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, n.name)
 		}
 		if *n.v == 0 {
 			*n.v = n.def
 		}
+	}
+	if r.ReadAheadBytes == 0 {
+		r.ReadAheadBytes = DefaultReadAheadBytes
+	}
+	if r.ReadAheadBytes > maxReadAheadBytes {
+		return r, fmt.Errorf("%w: ReadAheadBytes %d exceeds %d", errInvalidOption, r.ReadAheadBytes, maxReadAheadBytes)
 	}
 	if r.UserAgent == "" {
 		r.UserAgent = DefaultUserAgent
 	}
 	for _, e := range r.Extensions {
 		if e != "oc" {
-			return r, fmt.Errorf("webdav: unknown extension %q (known: oc)", e)
+			return r, fmt.Errorf("%w: unknown extension %q (known: oc)", errInvalidOption, e)
 		}
 	}
 	return r, nil
@@ -249,5 +253,11 @@ func (o *Options) httpConfig() httpx.Config {
 		},
 	}
 }
+
+// maxReadAheadBytes is the largest accepted ReadAheadBytes.
+const maxReadAheadBytes = 64 << 20
+
+// errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
+var errInvalidOption = fmt.Errorf("webdav: invalid option: %w", pfs.ErrInvalid)
 
 var errNoHost = errors.New("webdav: URL has no host")
