@@ -8,16 +8,17 @@ import (
 	"time"
 
 	"personal/fs"
-	_ "personal/fs/http" // registers the http and https kinds
+	"personal/fs/http"
 	"personal/fs/http/internal/idxtest"
 )
 
 // Example_open opens a web server's directory listing through the registry,
 // lists it and reads part of a file. The server is a local fake that asks for
-// a login, so the example runs offline; with a real mirror the URL would be
-// https://mirror.example.org/pub/ and the provider would ask the user.
+// a login, so the example runs offline. With a real mirror the URL would be
+// https://mirror.example.org/pub/, the provider would ask the user, and no TLS
+// option would be needed because the system roots apply.
 func Example_open() {
-	srv := idxtest.New(fstest.MapFS{
+	srv := idxtest.NewTLS(fstest.MapFS{
 		"README":        {Data: []byte("welcome to the mirror\n"), ModTime: time.Unix(1700000000, 0)},
 		"iso/small.iso": {Data: []byte("0123456789abcdef"), ModTime: time.Unix(1700000000, 0)},
 	}, idxtest.Options{Digest: &idxtest.Digest{User: "alice", Password: "s3cret"}})
@@ -29,7 +30,12 @@ func Example_open() {
 		return fs.Credentials{Username: "alice", Password: "s3cret"}, nil
 	})
 	ctx := context.Background()
-	fsys, err := fs.Open(ctx, srv.URL+"/?format=auto", fs.WithCredentials(login))
+	// Options in the URL come first; With* options override them, in order.
+	fsys, err := fs.Open(ctx, srv.URL+"/?format=auto",
+		fs.WithCredentials(login),
+		http.WithTLSConfig(srv.TLSConfig()), // trust the fake server's certificate
+		http.WithTimeouts(5*time.Second, 0, 0, 0),
+	)
 	if err != nil {
 		fmt.Println("open:", err)
 		return

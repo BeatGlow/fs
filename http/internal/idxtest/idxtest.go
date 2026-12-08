@@ -6,6 +6,8 @@
 package idxtest
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"html"
 	"io"
@@ -82,6 +84,22 @@ func New(fsys iofs.FS, opts Options) *Server {
 	s := &Server{fsys: fsys, opts: opts}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
+}
+
+// NewTLS is like New but serves https with a self-signed certificate. Pass
+// TLSConfig to the client under test.
+func NewTLS(fsys iofs.FS, opts Options) *Server {
+	s := &Server{fsys: fsys, opts: opts}
+	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
+	return s
+}
+
+// TLSConfig returns a client configuration that trusts the server's
+// certificate. It is only meaningful for servers made with NewTLS.
+func (s *Server) TLSConfig() *tls.Config {
+	pool := x509.NewCertPool()
+	pool.AddCert(s.Certificate())
+	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 }
 
 // Requests returns the "METHOD path" lines of the requests so far.
