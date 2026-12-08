@@ -109,6 +109,8 @@ type Response struct {
 	Href  string
 	Hrefs []string
 
+	hrefBuf [1]string // backing array of Hrefs: one href is the norm
+
 	// Status is the response-level status code, 0 when the response carries
 	// propstats instead. A removed member in a sync report has 404.
 	Status int
@@ -155,6 +157,7 @@ type Decoder struct {
 	responses int
 	syncToken string
 	err       error
+	scratch   []byte // text collects into it; reused, so a text value costs one allocation
 }
 
 // NewDecoder returns a Decoder reading a multistatus from r. The caller closes
@@ -329,7 +332,7 @@ func (d *Decoder) wrap(err error) error {
 // text collects the character data of the current element, skipping child
 // elements, and consumes its end tag.
 func (d *Decoder) text() (string, error) {
-	var buf []byte
+	buf := d.scratch[:0]
 	for {
 		t, err := d.token()
 		if err != nil {
@@ -346,6 +349,7 @@ func (d *Decoder) text() (string, error) {
 				return "", err
 			}
 		case tokEnd:
+			d.scratch = buf // keep the grown array for the next value
 			return string(buf), nil
 		}
 	}
@@ -364,6 +368,7 @@ func (d *Decoder) skip() error {
 
 func (d *Decoder) response() (*Response, error) {
 	r := &Response{}
+	r.Hrefs = r.hrefBuf[:0]
 	for {
 		t, err := d.token()
 		if err != nil {
