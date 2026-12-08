@@ -413,8 +413,11 @@ func (c *Client) newRequest(st *sendState, ownHeader bool) (*http.Request, error
 // challenges and retries transient failures. A redirect response is
 // returned as is.
 func (c *Client) send(st *sendState) (*http.Response, error) {
-	origin := originKey(st.u)
 	authOn := c.auth != nil && !st.noAuth
+	origin := ""
+	if authOn {
+		origin = originKey(st.u)
+	}
 	var forced *session
 	tries, authRounds := 0, 0
 	for {
