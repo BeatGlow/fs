@@ -38,7 +38,11 @@ func (c *Client) do(ctx context.Context, cp *nfs4.Compound) (*nfs4.Result, error
 	for {
 		var res *nfs4.Result
 		err := c.withTimeout(ctx, func(ctx context.Context) (err error) {
-			res, err = nfs4.Call(ctx, c.rpc, cp)
+			if c.sess != nil {
+				res, err = c.sess.Do(ctx, cp)
+			} else {
+				res, err = nfs4.Call(ctx, c.rpc, cp)
+			}
 			return err
 		})
 		if err != nil {

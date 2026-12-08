@@ -67,7 +67,7 @@ func (c *Client) LookupPath(ctx context.Context, dir proto.Handle, names []strin
 	}
 	var out []proto.Entry
 	for len(names) > 0 {
-		chunk := names[:min(len(names), lookupChunk)]
+		chunk := names[:min(len(names), c.chunk)]
 		ents, err := c.lookupChunk(ctx, dir, chunk)
 		out = append(out, ents...)
 		if err != nil {
@@ -183,6 +183,18 @@ func (c *Client) ReadLink(ctx context.Context, h proto.Handle) (string, error) {
 // most [Client.MaxRead] bytes; the server may return less.
 func (c *Client) Read(ctx context.Context, h proto.Handle, off uint64, n uint32) ([]byte, bool, error) {
 	n = min(n, c.maxRead)
+	// An empty READ_PLUS answer is checked against READ: some servers
+	// answer a stateless READ_PLUS with an empty data segment and EOF for
+	// a file that has content.
+	verify := false
+	if c.minor >= 2 && n > 0 && !c.noReadPlus.Load() {
+		if data, eof, ok, err := c.readPlus(ctx, h, off, n); ok {
+			if err != nil || len(data) > 0 {
+				return data, eof, err
+			}
+			verify = true
+		}
+	}
 	res, err := c.do(ctx, new(nfs4.Compound).PutFH(h).Read(anonymous, off, n))
 	if err != nil {
 		return nil, false, err
@@ -193,6 +205,12 @@ func (c *Client) Read(ctx context.Context, h proto.Handle, off uint64, n uint32)
 	}
 	if uint64(len(data)) > uint64(n) {
 		return nil, false, fmt.Errorf("v4: read returned %d bytes, asked for %d", len(data), n)
+	}
+	if verify && len(data) > 0 {
+		c.noReadPlus.Store(true)
+		if c.cfg.Logger != nil {
+			c.cfg.Logger.Warn("nfs: server answers READ_PLUS without data; using READ")
+		}
 	}
 	return data, eof, nil
 }
