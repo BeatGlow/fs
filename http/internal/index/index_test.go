@@ -417,3 +417,41 @@ func TestParseXML_GiantStartTag(t *testing.T) {
 		t.Errorf("read %d bytes before failing, want about %d", src.sent, maxTok)
 	}
 }
+
+// linkFlood yields an HTML listing head and then the same link forever,
+// counting the bytes it handed out.
+type linkFlood struct {
+	sent int64
+}
+
+func (f *linkFlood) Read(p []byte) (int, error) {
+	const head = "<html><body><pre>"
+	const link = "<a href=\"x\">x</a> 01-Jan-2024 10:00 5\n"
+	n := 0
+	for n < len(p) {
+		off := f.sent + int64(n)
+		if off < int64(len(head)) {
+			n += copy(p[n:], head[off:])
+			continue
+		}
+		n += copy(p[n:], link[(off-int64(len(head)))%int64(len(link)):])
+	}
+	f.sent += int64(n)
+	return n, nil
+}
+
+// TestParseHTML_DuplicateLinkFlood is the M3 regression: a page made of one
+// link repeated must stop at a bounded number of records, not collect every
+// link until the byte limit.
+func TestParseHTML_DuplicateLinkFlood(t *testing.T) {
+	t.Parallel()
+	const maxEntries = 1000
+	src := &linkFlood{}
+	_, _, err := index.ParseHTML(src, "/", time.UTC, index.Limits{MaxEntries: maxEntries, MaxBytes: 1 << 30})
+	if !errors.Is(err, index.ErrTooManyEntries) {
+		t.Fatalf("err = %v, want ErrTooManyEntries", err)
+	}
+	if limit := int64(4 * maxEntries * 64); src.sent > limit {
+		t.Errorf("read %d bytes before failing, want at most %d", src.sent, limit)
+	}
+}
