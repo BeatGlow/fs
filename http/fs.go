@@ -390,11 +390,13 @@ func (f *FS) listDir(ctx context.Context, name string) ([]pfs.DirEntry, error) {
 		return nil, err
 	}
 	out := make([]pfs.DirEntry, 0, len(l.entries))
-	for _, e := range l.entries {
+	infos := make([]fileInfo, len(l.entries)) // one allocation for all entries
+	for i, e := range l.entries {
 		if e.Other {
 			continue
 		}
-		fi := infoFromEntry(e, l.kind)
+		fi := &infos[i]
+		fillInfo(fi, e, l.kind)
 		if f.set.StatMissing && !e.Dir && !e.SizeExact {
 			out = append(out, &lazyEntry{fsys: f, path: path.Join(name, e.Name), listed: fi})
 			continue

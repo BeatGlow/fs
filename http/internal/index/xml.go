@@ -21,7 +21,7 @@ func ParseXML(r io.Reader, lim Limits) ([]Entry, error) {
 	lim = lim.resolved()
 	lr := &limitReader{r: r, n: lim.MaxBytes, maxTok: lim.MaxTokenBytes}
 	dec := xml.NewDecoder(lr)
-	c := newCollector(lim)
+	c := newCollector(lim, 64)
 	depth := 0
 	sawRoot := false
 	var cur *Entry

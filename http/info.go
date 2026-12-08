@@ -85,8 +85,9 @@ func (i *fileInfo) Version() string {
 
 func (i *fileInfo) String() string { return pfs.FormatFileInfo(i) }
 
-func infoFromEntry(e index.Entry, kind index.Kind) *fileInfo {
-	fi := &fileInfo{name: e.Name, mode: modeFile, attr: Attr{Format: formatOf(kind)}}
+// fillInfo sets the zero fileInfo fi from a listing entry.
+func fillInfo(fi *fileInfo, e index.Entry, kind index.Kind) {
+	fi.name, fi.mode, fi.attr = e.Name, modeFile, Attr{Format: formatOf(kind)}
 	if e.Dir {
 		fi.mode = modeDir
 	}
@@ -101,7 +102,6 @@ func infoFromEntry(e index.Entry, kind index.Kind) *fileInfo {
 		fi.mod = e.ModTime
 		fi.attr.LastModified = e.ModTime
 	}
-	return fi
 }
 
 // lazyEntry is a directory entry whose size the listing did not give. Info

@@ -341,7 +341,7 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 			break
 		}
 	}
-	c := newCollector(p.lim)
+	c := newCollector(p.lim, len(p.records))
 	for _, r := range p.records {
 		if pick != 0 && r.region != pick {
 			continue
