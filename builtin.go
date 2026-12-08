@@ -33,7 +33,7 @@ func RegisterMemory(name string, m *Memory) {
 }
 
 // openFile handles file:///abs/path and file://localhost/abs/path.
-func openFile(ctx context.Context, u *url.URL) (FS, error) {
+func openFile(ctx context.Context, u *url.URL, _ *OpenConfig) (FS, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func openFile(ctx context.Context, u *url.URL) (FS, error) {
 
 // openMemory handles memory:// (fresh empty FS) and memory://name (shared
 // named instance, created empty on first use unless set by RegisterMemory).
-func openMemory(ctx context.Context, u *url.URL) (FS, error) {
+func openMemory(ctx context.Context, u *url.URL, _ *OpenConfig) (FS, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

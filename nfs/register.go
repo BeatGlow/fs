@@ -17,7 +17,7 @@ func init() {
 
 // open implements the registry opener; see the package documentation for
 // the URL form.
-func open(ctx context.Context, u *url.URL) (pfs.FS, error) {
+func open(ctx context.Context, u *url.URL, _ *pfs.OpenConfig) (pfs.FS, error) {
 	return openURL(ctx, u, nil)
 }
 
