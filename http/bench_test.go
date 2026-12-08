@@ -5,6 +5,9 @@ import (
 	"io"
 	nethttp "net/http"
 	"net/url"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -24,9 +27,48 @@ func bigTree(n int) fstest.MapFS {
 	return fsys
 }
 
+// cachedListings returns Intercept hooks that answer GETs of directory URLs
+// from memory, so a benchmark measures the client and not the fake server's
+// listing generator. The first request for a URL renders it through gen.
+func cachedListings(b *testing.B, flavor idxtest.Flavor, fsys fstest.MapFS) func(nethttp.ResponseWriter, *nethttp.Request) bool {
+	b.Helper()
+	gen := idxtest.New(fsys, idxtest.Options{Flavor: flavor})
+	b.Cleanup(gen.Close)
+	var mu sync.Mutex
+	type page struct {
+		ct   string
+		body []byte
+	}
+	pages := map[string]page{}
+	return func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if r.Method != nethttp.MethodGet || !strings.HasSuffix(r.URL.Path, "/") {
+			return false
+		}
+		mu.Lock()
+		pg, ok := pages[r.URL.Path]
+		if !ok {
+			resp, err := nethttp.Get(gen.URL + r.URL.Path) //nolint:gosec // URL of the local test server
+			if err != nil {
+				mu.Unlock()
+				return false
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			pg = page{resp.Header.Get("Content-Type"), body}
+			pages[r.URL.Path] = pg
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", pg.ct)
+		w.Header().Set("Content-Length", strconv.Itoa(len(pg.body)))
+		_, _ = w.Write(pg.body)
+		return true
+	}
+}
+
 func benchFS(b *testing.B, flavor idxtest.Flavor, n int, opts ...http.Option) *http.FS {
 	b.Helper()
-	srv := idxtest.New(bigTree(n), idxtest.Options{Flavor: flavor})
+	fsys := bigTree(n)
+	srv := idxtest.New(fsys, idxtest.Options{Flavor: flavor, Intercept: cachedListings(b, flavor, fsys)})
 	b.Cleanup(srv.Close)
 	f, err := http.Dial(b.Context(), srv.URL+"/", append([]http.Option{http.WithProxy(func(*nethttp.Request) (*url.URL, error) { return nil, nil })}, opts...)...)
 	if err != nil {
