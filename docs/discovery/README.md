@@ -6,7 +6,10 @@ Architecture and lives in [`docs/upnp`](../upnp/README.md); it is not copied
 here.
 
 All RFCs are plain text from <https://www.rfc-editor.org/> (IETF Trust
-licence, redistributable). Priority: **P1** = needed, **P2** = feature,
+licence, redistributable). The DNS RFCs (1034, 1035, 2181, 2782, 6335) and the
+IANA registry are shared with other protocols and live at the top of `docs/`
+(see [`../README.md`](../README.md)); the table links to them. HTTP and URI
+RFCs are also at the top level and are linked, not copied. Priority: **P1** = needed, **P2** = feature,
 **P3** = background. Errata: `https://www.rfc-editor.org/errata/rfcNNNN`.
 
 ## `rfc/`
@@ -15,20 +18,20 @@ licence, redistributable). Priority: **P1** = needed, **P2** = feature,
 |---|---|---|---|---|
 | [6762](rfc/rfc6762.txt) | Multicast DNS | PS, 2013 | P1 | Port 5353, 224.0.0.251 / ff02::fb, query and response rules, known-answer suppression (§7.1), duplicate suppression, TTL and cache refresh at 80/85/90/95% (§5.2), goodbye records (TTL 0), unicast-response bit (QU), `.local`. |
 | [6763](rfc/rfc6763.txt) | DNS-Based Service Discovery | PS, 2013 | P1 | `_service._proto.local` PTR to instance, SRV, TXT; TXT key=value rules (§6); `_services._dns-sd._udp` meta-query (§9); subtypes (§7.1). |
-| [1035](rfc/rfc1035.txt) | Domain Names: Implementation and Specification | Std 13, 1987 | P1 | Message format and name compression. Also read RFC 1034 for concepts. |
-| [1034](rfc/rfc1034.txt) | Domain Names: Concepts and Facilities | Std 13, 1987 | P3 | Background. |
-| [2782](rfc/rfc2782.txt) | A DNS RR for specifying the location of services (DNS SRV) | PS, 2000 | P1 | SRV rdata: priority, weight, port, target. |
-| [2181](rfc/rfc2181.txt) | Clarifications to the DNS Specification | PS, 1997 | P2 | RRset and TTL rules that RFC 6762 relies on (TTL is 31 bit, case-insensitive name compare). |
-| [6335](rfc/rfc6335.txt) | IANA Procedures for Service Names and Port Numbers | BCP 165, 2011 | P2 | Service name syntax (15 chars, `[a-z0-9-]`), which names are registered. |
+| [1035](../rfc1035.txt) | Domain Names: Implementation and Specification | Std 13, 1987 | P1 | Message format and name compression. Also read RFC 1034 for concepts. |
+| [1034](../rfc1034.txt) | Domain Names: Concepts and Facilities | Std 13, 1987 | P3 | Background. |
+| [2782](../rfc2782.txt) | A DNS RR for specifying the location of services (DNS SRV) | PS, 2000 | P1 | SRV rdata: priority, weight, port, target. |
+| [2181](../rfc2181.txt) | Clarifications to the DNS Specification | PS, 1997 | P2 | RRset and TTL rules that RFC 6762 relies on (TTL is 31 bit, case-insensitive name compare). |
+| [6335](../rfc6335.txt) | IANA Procedures for Service Names and Port Numbers | BCP 165, 2011 | P2 | Service name syntax (15 chars, `[a-z0-9-]`), which names are registered. |
 | [8766](rfc/rfc8766.txt) | Discovery Proxy for Multicast DNS-Based Service Discovery | PS, 2020 | P3 | Reference. A proxy can answer unicast DNS-SD for a remote link. Out of scope for the first release, but a unicast DNS-SD browse of a configured domain is a possible later feature. |
 
-## `iana/`
+## IANA registry (shared)
 
-[`services-extract.csv`](iana/services-extract.csv) holds the IANA service-names
-and port-numbers registry rows for the service types we browse, taken from
-<https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv>
-(snapshot 2026-12-08, full file sha256 `c4347af15b89…4fb4c`). The registry is
-public data. The rows we need:
+The service-names and port-numbers registry is the shared copy
+[`../iana-service-names-port-numbers.csv`](../iana-service-names-port-numbers.csv)
+(IANA, <https://www.iana.org/assignments/service-names-port-numbers/>). The
+rows we need:
+
 
 | Service type | Port | Registered TXT keys | Meaning for us |
 |---|---|---|---|
@@ -82,8 +85,7 @@ name directly. Revisit if users ask for Windows host browsing.
 
 1. Fetched the RFCs named in the task from the RFC Editor, plus RFC 1034 and
    2181 because RFC 6762 and 1035 cite them for rules we need.
-2. Downloaded the IANA registry CSV and kept only the rows for the service
-   types above.
+2. Used the shared IANA registry copy at the top of `docs/` for service names.
 3. Fetched the OASIS WS-Discovery 1.1 PDF (the HTML twin was dropped to avoid
    storing two copies).
 4. Snapshot date: 2026-12-08. Hashes are in `SHA256SUMS`.
