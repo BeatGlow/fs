@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:oc="http://owncloud.org/ns">
+ <d:response>
+  <d:href>/remote.php/dav/files/alice/</d:href>
+  <d:propstat>
+   <d:prop>
+    <d:resourcetype><d:collection/></d:resourcetype>
+    <d:getlastmodified>Wed, 04 Nov 2026 09:00:00 GMT</d:getlastmodified>
+    <d:getetag>&quot;5f3c2a1b4c0d0&quot;</d:getetag>
+    <oc:fileid>00000042ocabc</oc:fileid>
+    <oc:size>123456</oc:size>
+   </d:prop>
+   <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+  <d:propstat>
+   <d:prop>
+    <d:getcontentlength/>
+    <d:getcontenttype/>
+    <d:displayname/>
+   </d:prop>
+   <d:status>HTTP/1.1 404 Not Found</d:status>
+  </d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/files/alice/track%20%231.ogg</d:href>
+  <d:propstat>
+   <d:prop>
+    <d:getlastmodified>Wed, 04 Nov 2026 08:30:00 GMT</d:getlastmodified>
+    <d:getcontentlength>2048</d:getcontentlength>
+    <d:resourcetype/>
+    <d:getetag>W/&quot;weak-1&quot;</d:getetag>
+    <d:getcontenttype>audio/ogg</d:getcontenttype>
+    <d:displayname>track #1.ogg</d:displayname>
+    <oc:fileid>00000043ocabc</oc:fileid>
+   </d:prop>
+   <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+ </d:response>
+</d:multistatus>

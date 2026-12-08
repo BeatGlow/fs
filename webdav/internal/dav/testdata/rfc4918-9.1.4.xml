@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<multistatus xmlns="DAV:">
+  <response>
+    <href>http://www.example.com/container/</href>
+    <propstat>
+      <prop>
+        <resourcetype><collection/></resourcetype>
+        <getcontentlength/>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+  <response>
+    <href>http://www.example.com/container/front.html</href>
+    <propstat>
+      <prop><getcontentlength>4525</getcontentlength></prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+    <propstat>
+      <prop><getetag/></prop>
+      <status>HTTP/1.1 404 Not Found</status>
+    </propstat>
+  </response>
+</multistatus>
