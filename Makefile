@@ -38,6 +38,7 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzDecoder -fuzztime 30s ./internal/xdr
 	go test -run '^$$' -fuzz FuzzParse -fuzztime 30s ./internal/xdrgen
 	go test -run '^$$' -fuzz FuzzCompoundReply -fuzztime 30s ./nfs/internal/nfs4
+	go test -run '^$$' -fuzz FuzzReplyDecode -fuzztime 30s ./internal/sunrpc
 
 .PHONY: check
 check: fmt-check pure-go vet lint test race
