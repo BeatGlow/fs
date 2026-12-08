@@ -82,7 +82,7 @@ func fixtures(t *testing.T) []fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	mem := NewMemFS
+	mem := NewMemory
 	sub := func(f FS, dir string) FS {
 		s, err := Sub(f, dir)
 		if err != nil {
@@ -314,11 +314,11 @@ func TestFilePlainMethods(t *testing.T) {
 
 func TestCancelledContextDoesNoWork(t *testing.T) {
 	t.Parallel()
-	base := &countFS{FS: NewMemFS(map[string][]byte{"a.txt": []byte("x"), "d/b.txt": []byte("y")})}
+	base := &countFS{FS: NewMemory(map[string][]byte{"a.txt": []byte("x"), "d/b.txt": []byte("y")})}
 	views := map[string]FS{
 		"union":  Union(base),
-		"mount":  Mount(base, "m", NewMemFS(nil)),
-		"mount2": Mount(NewMemFS(nil), "m", base),
+		"mount":  Mount(base, "m", NewMemory(nil)),
+		"mount2": Mount(NewMemory(nil), "m", base),
 		"wrap":   Wrap("w", &plainView{base}),
 	}
 	for name, fsys := range views {
@@ -345,10 +345,10 @@ func (p *plainView) Open(name string) (iofs.File, error) { return p.f.Open(name)
 func TestContextPassesToLayers(t *testing.T) {
 	t.Parallel()
 	ctx := context.WithValue(context.Background(), key{}, "v")
-	probe := &probeFS{FS: NewMemFS(map[string][]byte{"a.txt": []byte("x"), "d/b.txt": []byte("y")})}
+	probe := &probeFS{FS: NewMemory(map[string][]byte{"a.txt": []byte("x"), "d/b.txt": []byte("y")})}
 	views := map[string]FS{
 		"union": Union(probe),
-		"mount": Mount(NewMemFS(nil), "m", probe),
+		"mount": Mount(NewMemory(nil), "m", probe),
 		"sub":   &subFS{parent: probe, dir: "d"},
 	}
 	for name, fsys := range views {
@@ -428,7 +428,7 @@ func TestNilContextIsBackground(t *testing.T) {
 
 func openMem(t *testing.T, data []byte) File {
 	t.Helper()
-	f, err := NewMemFS(map[string][]byte{"f": data}).OpenContext(noCtx, "f")
+	f, err := NewMemory(map[string][]byte{"f": data}).OpenContext(noCtx, "f")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,12 +725,12 @@ func TestWrapFallbacks(t *testing.T) {
 
 func TestWrapKeepsFS(t *testing.T) {
 	t.Parallel()
-	m := NewMemFS(nil)
+	m := NewMemory(nil)
 	if got := Wrap("x", m); got != FS(m) {
 		t.Errorf("Wrap(FS) = %v; want the same FS", got)
 	}
 	// A plain FS that opens our own File types passes them through.
-	w := Wrap("view", &plainView{NewMemFS(fixtureFiles)})
+	w := Wrap("view", &plainView{NewMemory(fixtureFiles)})
 	f, err := w.OpenContext(noCtx, "a.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -754,14 +754,14 @@ func TestWrapKeepsFS(t *testing.T) {
 
 func TestSub(t *testing.T) {
 	t.Parallel()
-	base := noSubFS{NewMemFS(prefixed("x/"))}
+	base := noSubFS{NewMemory(prefixed("x/"))}
 	if _, err := Sub(base, "../x"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("Sub(invalid) error = %v; want ErrInvalid", err)
 	}
 	if got, err := Sub(base, "."); err != nil || got != FS(base) {
 		t.Errorf("Sub(.) = %v, %v; want the FS itself", got, err)
 	}
-	if _, err := Sub(Union(NewMemFS(nil)), "nope"); !errors.Is(err, ErrNotExist) {
+	if _, err := Sub(Union(NewMemory(nil)), "nope"); !errors.Is(err, ErrNotExist) {
 		t.Errorf("Sub(missing) error = %v; want ErrNotExist", err)
 	}
 	sub, err := Sub(base, "x/d")
@@ -862,7 +862,7 @@ func waitDone(ctx context.Context, op, name string) error {
 
 func TestWithTimeout(t *testing.T) {
 	t.Parallel()
-	mem := NewMemFS(fixtureFiles)
+	mem := NewMemory(fixtureFiles)
 	if got := WithTimeout(mem, 0); got != FS(mem) {
 		t.Errorf("WithTimeout(f, 0) = %v; want f unchanged", got)
 	}
@@ -917,7 +917,7 @@ func TestWithTimeout(t *testing.T) {
 
 func TestWithTimeoutSubAndTypes(t *testing.T) {
 	t.Parallel()
-	v := WithTimeout(blockFS{NewMemFS(prefixed("x/"))}, 20*time.Millisecond)
+	v := WithTimeout(blockFS{NewMemory(prefixed("x/"))}, 20*time.Millisecond)
 	sub, err := v.(SubFS).Sub("x")
 	if err != nil {
 		t.Fatal(err)
@@ -929,21 +929,21 @@ func TestWithTimeoutSubAndTypes(t *testing.T) {
 		t.Error("Sub(../x) succeeded; want an error")
 	}
 
-	d, err := WithTimeout(NewMemFS(fixtureFiles), time.Minute).Open("d")
+	d, err := WithTimeout(NewMemory(fixtureFiles), time.Minute).Open("d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := d.(ReadDirFile); !ok {
 		t.Errorf("directory %T lost ReadDirFile", d)
 	}
-	if _, err := WithTimeout(NewMemFS(nil), time.Minute).Open("nope"); !errors.Is(err, ErrNotExist) {
+	if _, err := WithTimeout(NewMemory(nil), time.Minute).Open("nope"); !errors.Is(err, ErrNotExist) {
 		t.Errorf("Open(nope) error = %v; want ErrNotExist", err)
 	}
 }
 
 func TestWithTimeoutKeepsIdentity(t *testing.T) {
 	t.Parallel()
-	u := Union(NewMemFS(fixtureFiles), Wrap("other", fstest.MapFS{"z": {}}))
+	u := Union(NewMemory(fixtureFiles), Wrap("other", fstest.MapFS{"z": {}}))
 	v := WithTimeout(u, time.Minute)
 	fi, err := StatTyped(v, "z")
 	if err != nil || fi.FSType() != "other" {

@@ -12,7 +12,7 @@ import (
 
 var (
 	memMu    sync.Mutex
-	memNamed = map[string]*MemFS{}
+	memNamed = map[string]*Memory{}
 )
 
 func init() {
@@ -20,12 +20,12 @@ func init() {
 	Register("memory", openMemory)
 }
 
-// RegisterMemFS publishes m under name so that Open(ctx, "memory://name")
+// RegisterMemory publishes m under name so that Open(ctx, "memory://name")
 // returns it. An existing instance under the same name is replaced. It panics
 // if name is empty or m is nil.
-func RegisterMemFS(name string, m *MemFS) {
+func RegisterMemory(name string, m *Memory) {
 	if name == "" || m == nil {
-		panic("fs: RegisterMemFS requires a name and non-nil MemFS")
+		panic("fs: RegisterMemory requires a name and non-nil Memory")
 	}
 	memMu.Lock()
 	defer memMu.Unlock()
@@ -55,19 +55,19 @@ func openFile(ctx context.Context, u *url.URL) (FS, error) {
 }
 
 // openMemory handles memory:// (fresh empty FS) and memory://name (shared
-// named instance, created empty on first use unless set by RegisterMemFS).
+// named instance, created empty on first use unless set by RegisterMemory).
 func openMemory(ctx context.Context, u *url.URL) (FS, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if u.Host == "" {
-		return NewMemFS(nil), nil
+		return NewMemory(nil), nil
 	}
 	memMu.Lock()
 	defer memMu.Unlock()
 	m, ok := memNamed[u.Host]
 	if !ok {
-		m = NewMemFS(nil)
+		m = NewMemory(nil)
 		memNamed[u.Host] = m
 	}
 	return m, nil

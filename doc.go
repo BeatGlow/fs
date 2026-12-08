@@ -6,12 +6,12 @@
 //   - Union: combines multiple filesystems with a fixed priority order
 //   - Mount: creates a filesystem tree with different implementations at different paths
 //   - OpenRoot and Root: convenient helpers for opening and querying filesystems
-//   - MemFS: an in-memory filesystem implementation
+//   - Memory: an in-memory filesystem implementation
 //   - Wrappers: idiomatic io/fs function wrappers (Sub, ReadFile, etc.)
 //
 // A global registry allows registering and opening filesystems by kind string:
 //
-//	// Built-in kinds: "file" (os.DirFS) and "memory" (MemFS)
+//	// Built-in kinds: "file" (os.DirFS) and "memory" (Memory)
 //	fs, err := fs.Open(ctx, "file:///srv/data")  // os.DirFS("/srv/data")
 //
 // Third-party filesystems can register new kinds:

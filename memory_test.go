@@ -9,15 +9,15 @@ import (
 	"time"
 )
 
-func testMem() *MemFS {
-	return NewMemFS(map[string][]byte{
+func testMem() *Memory {
+	return NewMemory(map[string][]byte{
 		"a.txt":         []byte("alpha"),
 		"sub/b.txt":     []byte("bravo"),
 		"sub/deep/c.md": []byte("charlie"),
 	})
 }
 
-func TestMemFSConformance(t *testing.T) {
+func TestMemoryConformance(t *testing.T) {
 	t.Parallel()
 	m := testMem()
 	sub, err := m.Sub("sub")
@@ -36,7 +36,7 @@ func TestMemFSConformance(t *testing.T) {
 		{"root", m, []string{"a.txt", "sub/b.txt", "sub/deep/c.md"}},
 		{"sub", sub.(FS), []string{"b.txt", "deep/c.md"}},
 		{"deep", deep, []string{"c.md"}},
-		{"empty", NewMemFS(nil), nil},
+		{"empty", NewMemory(nil), nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -51,7 +51,7 @@ func TestMemFSConformance(t *testing.T) {
 	}
 }
 
-func TestMemFSInvalidNames(t *testing.T) {
+func TestMemoryInvalidNames(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"", ".", "/abs", "a/../b", "a//b", "a/", "../x"} {
 		t.Run(name, func(t *testing.T) {
@@ -61,7 +61,7 @@ func TestMemFSInvalidNames(t *testing.T) {
 					t.Errorf("no panic for %q", name)
 				}
 			}()
-			NewMemFS(map[string][]byte{name: nil})
+			NewMemory(map[string][]byte{name: nil})
 		})
 	}
 	t.Run("file-as-dir", func(t *testing.T) {
@@ -71,14 +71,14 @@ func TestMemFSInvalidNames(t *testing.T) {
 				t.Error("no panic")
 			}
 		}()
-		NewMemFS(map[string][]byte{"a": nil, "a/b": nil})
+		NewMemory(map[string][]byte{"a": nil, "a/b": nil})
 	})
 }
 
-func TestMemFSModes(t *testing.T) {
+func TestMemoryModes(t *testing.T) {
 	t.Parallel()
 	mt := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
-	m := NewMemFSFromFiles(map[string]*MemFile{
+	m := NewMemoryFromFiles(map[string]*MemoryFile{
 		"x/run.sh": {Data: []byte("#!"), Mode: 0o755, ModTime: mt},
 		"x/plain":  {Data: []byte("p")},
 		"emptydir": {Mode: ModeDir | 0o700, ModTime: mt},
@@ -113,10 +113,10 @@ func TestMemFSModes(t *testing.T) {
 	}
 }
 
-func TestMemFSCopiesData(t *testing.T) {
+func TestMemoryCopiesData(t *testing.T) {
 	t.Parallel()
 	in := []byte("hello")
-	m := NewMemFS(map[string][]byte{"f": in})
+	m := NewMemory(map[string][]byte{"f": in})
 	in[0] = 'X'
 	got, _ := m.ReadFile("f")
 	if string(got) != "hello" {
@@ -129,7 +129,7 @@ func TestMemFSCopiesData(t *testing.T) {
 	}
 }
 
-func TestMemFSErrors(t *testing.T) {
+func TestMemoryErrors(t *testing.T) {
 	t.Parallel()
 	m := testMem()
 	if _, err := m.Open("missing"); !errors.Is(err, ErrNotExist) {
@@ -152,7 +152,7 @@ func TestMemFSErrors(t *testing.T) {
 	}
 }
 
-func TestMemFileOps(t *testing.T) {
+func TestMemoryFileOps(t *testing.T) {
 	t.Parallel()
 	m := testMem()
 	f, err := m.Open("a.txt")
@@ -194,7 +194,7 @@ func TestMemFileOps(t *testing.T) {
 
 func TestMemDirPagination(t *testing.T) {
 	t.Parallel()
-	m := NewMemFS(map[string][]byte{"d/a": nil, "d/b": nil, "d/c": nil})
+	m := NewMemory(map[string][]byte{"d/a": nil, "d/b": nil, "d/c": nil})
 	tests := []struct {
 		name string
 		n    int
@@ -252,7 +252,7 @@ func TestMemDirPagination(t *testing.T) {
 	}
 }
 
-func TestMemFSConcurrent(t *testing.T) {
+func TestMemoryConcurrent(t *testing.T) {
 	t.Parallel()
 	m := testMem()
 	var wg sync.WaitGroup

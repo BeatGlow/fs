@@ -82,7 +82,7 @@ func (f slowFile) ReadAtContext(ctx context.Context, p []byte, off int64) (int, 
 
 func TestWithTimeoutSynctest(t *testing.T) {
 	t.Parallel()
-	mem := NewMemFS(fixtureFiles)
+	mem := NewMemory(fixtureFiles)
 	tests := []struct {
 		name     string
 		delay    time.Duration
@@ -121,7 +121,7 @@ func TestWithTimeoutSynctest(t *testing.T) {
 func TestWithTimeoutFilesSynctest(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		sf, err := WithTimeout(slowFS{NewMemFS(fixtureFiles), time.Hour}, time.Second).OpenContext(context.Background(), "a.txt")
+		sf, err := WithTimeout(slowFS{NewMemory(fixtureFiles), time.Hour}, time.Second).OpenContext(context.Background(), "a.txt")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +137,7 @@ func TestWithTimeoutFilesSynctest(t *testing.T) {
 func TestWithTimeoutNested(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		slow := slowFS{NewMemFS(fixtureFiles), 10 * time.Second}
+		slow := slowFS{NewMemory(fixtureFiles), 10 * time.Second}
 		// The outer view hands the inner one a context, so the inner timeout
 		// never applies and the outer one decides.
 		v := WithTimeout(WithTimeout(slow, time.Hour), time.Second)
