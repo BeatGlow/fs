@@ -27,13 +27,18 @@
 //
 // The registered opener accepts
 //
-//	nfs://host[:port]/export/path?vers=4.1,4.0&uid=1000&gid=1000&timeout=10s&maxopen=64&maxinflight=16&rsize=65536
+//	nfs://host[:port]/export/path?vers=4.1,4.0&uid=1000&gid=1000&timeout=10s&rsize=65536
+//
+// Every [Options] field with a url tag has a query parameter of that name:
+// vers, uid, gid, gids, anonymous, dialtimeout, timeout, retrytimeout,
+// maxopen, maxinflight, rsize, maxrecord and readahead. Durations use
+// time.ParseDuration syntax. Unknown and repeated parameters are errors.
 //
 // The default port is 2049. The whole URL path is the export, so
 // nfs://host/srv/data mounts /srv/data. To mount an export and open a
 // directory inside it, name the export with the export parameter: in
 // nfs://host/projects/x?export=/srv/data the path /projects/x is a
-// directory inside /srv/data. Unknown parameters are rejected.
+// directory inside /srv/data.
 //
 // # Contexts
 //
