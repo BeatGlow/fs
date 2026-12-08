@@ -45,6 +45,32 @@ type ChangeSet struct {
 // while the server truncates its answer.
 const maxSyncRounds = 64
 
+// syncByteFactor sets the total body bytes one Changes call may read, as a
+// multiple of Options.MaxResponseBytes, which bounds a single reply.
+const syncByteFactor = 4
+
+// errSyncTooLarge reports a Changes result beyond Options.MaxEntries
+// members or the total byte budget.
+var errSyncTooLarge = errors.New("webdav: sync-collection result too large")
+
+// syncBudget is what is left for one Changes call across all its rounds.
+type syncBudget struct {
+	bytes   int64 // body bytes still allowed
+	entries int   // changed plus removed members still allowed
+}
+
+// countReader subtracts the bytes read from *left.
+type countReader struct {
+	r    io.Reader
+	left *int64
+}
+
+func (c countReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	*c.left -= int64(n)
+	return n, err
+}
+
 var errTokenExpired = errors.New("webdav: sync token expired")
 
 // Changes reports what changed in the collection dir since token, using the
@@ -152,8 +178,10 @@ func (f *FS) syncRounds(ctx context.Context, u *url.URL, token string) (*ChangeS
 	cs := &ChangeSet{Full: token == ""}
 	changed := map[string]dirEntry{}
 	removed := map[string]struct{}{}
+	budget := &syncBudget{bytes: syncByteFactor * f.c.opts.MaxResponseBytes, entries: f.c.opts.MaxEntries}
+	seen := map[string]struct{}{token: {}}
 	for range maxSyncRounds {
-		next, truncated, err := f.syncOnce(ctx, u, token, changed, removed)
+		next, truncated, err := f.syncOnce(ctx, u, token, changed, removed, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -172,9 +200,10 @@ func (f *FS) syncRounds(ctx context.Context, u *url.URL, token string) (*ChangeS
 			slices.Sort(cs.Removed)
 			return cs, nil
 		}
-		if next == "" || next == token {
+		if _, again := seen[next]; next == "" || again {
 			return nil, errors.New("webdav: sync-collection reply is truncated and makes no progress")
 		}
+		seen[next] = struct{}{}
 		token = next
 	}
 	return nil, fmt.Errorf("webdav: sync-collection reply still truncated after %d requests", maxSyncRounds)
@@ -183,7 +212,7 @@ func (f *FS) syncRounds(ctx context.Context, u *url.URL, token string) (*ChangeS
 // syncOnce sends one REPORT and merges its entries into changed and removed.
 // It returns the new token and whether the reply was cut short by a 507
 // marker.
-func (f *FS) syncOnce(ctx context.Context, u *url.URL, token string, changed map[string]dirEntry, removed map[string]struct{}) (string, bool, error) {
+func (f *FS) syncOnce(ctx context.Context, u *url.URL, token string, changed map[string]dirEntry, removed map[string]struct{}, budget *syncBudget) (string, bool, error) {
 	body, err := dav.SyncCollectionBody(token, f.c.extraProps()...)
 	if err != nil {
 		return "", false, err
@@ -215,12 +244,20 @@ func (f *FS) syncOnce(ctx context.Context, u *url.URL, token string, changed map
 	if err != nil {
 		return "", false, err
 	}
-	dec := dav.NewDecoder(resp.Body, f.c.decoderConfig())
+	if budget.bytes <= 0 {
+		return "", false, fmt.Errorf("%w: more than %d bytes in all", errSyncTooLarge, syncByteFactor*f.c.opts.MaxResponseBytes)
+	}
+	cfg := f.c.decoderConfig()
+	cfg.MaxBytes = min(cfg.MaxBytes, budget.bytes)
+	dec := dav.NewDecoder(countReader{r: resp.Body, left: &budget.bytes}, cfg)
 	truncated := false
 	for {
 		r, err := dec.Next()
 		if errors.Is(err, io.EOF) {
 			break
+		}
+		if errors.Is(err, dav.ErrTooLarge) && budget.bytes <= 0 {
+			return "", false, fmt.Errorf("%w: more than %d bytes in all", errSyncTooLarge, syncByteFactor*f.c.opts.MaxResponseBytes)
 		}
 		if err != nil {
 			return "", false, err
@@ -240,11 +277,17 @@ func (f *FS) syncOnce(ctx context.Context, u *url.URL, token string, changed map
 		if r.Removed() {
 			delete(changed, ref.Name)
 			removed[ref.Name] = struct{}{}
+			if len(changed)+len(removed) > budget.entries {
+				return "", false, fmt.Errorf("%w: more than %d members", errSyncTooLarge, budget.entries)
+			}
 			continue
 		}
 		props, perr := r.Props()
 		delete(removed, ref.Name)
 		changed[ref.Name] = dirEntry{info: f.c.infoFor(ref.Name, props, ref.Dir), err: perr}
+		if len(changed)+len(removed) > budget.entries {
+			return "", false, fmt.Errorf("%w: more than %d members", errSyncTooLarge, budget.entries)
+		}
 	}
 	return dec.SyncToken(), truncated, nil
 }

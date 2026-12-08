@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -383,5 +385,91 @@ func TestChangesProbeFailure(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	if _, err := f.Changes(context.Background(), ".", ""); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// rawSyncServer answers the probe like a sync-capable server and passes
+// each REPORT to report, which returns the multistatus body. It returns the
+// collection URL and the REPORT counter.
+func rawSyncServer(t *testing.T, report func(n int) string) (string, *atomic.Int32) {
+	t.Helper()
+	var reports atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		switch r.Method {
+		case "OPTIONS":
+			w.Header().Set("DAV", "1")
+		case "PROPFIND":
+			w.WriteHeader(http.StatusMultiStatus)
+			_, _ = io.WriteString(w, `<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/</D:href><D:propstat><D:prop>`+
+				`<D:supported-report-set><D:supported-report><D:report><D:sync-collection/></D:report></D:supported-report></D:supported-report-set>`+
+				`</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`)
+		case "REPORT":
+			n := int(reports.Add(1))
+			w.WriteHeader(http.StatusMultiStatus)
+			_, _ = io.WriteString(w, report(n))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/dav/", &reports
+}
+
+// truncatedReply is a multistatus cut short by a 507 marker, with token tok
+// and pad bytes of XML comment that the decoder skips.
+func truncatedReply(tok string, pad int) string {
+	return `<D:multistatus xmlns:D="DAV:"><!--` + strings.Repeat("x", pad) + `-->` +
+		`<D:response><D:href>/dav/</D:href><D:status>HTTP/1.1 507 Insufficient Storage</D:status></D:response>` +
+		`<D:sync-token>` + tok + `</D:sync-token></D:multistatus>`
+}
+
+func dialRaw(t *testing.T, url string, opts ...Option) *FS {
+	t.Helper()
+	f, err := Dial(context.Background(), url, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// TestChangesTotalMembersBounded is the M4 regression: MaxEntries limits what
+// Changes collects over all rounds, not only one reply.
+func TestChangesTotalMembersBounded(t *testing.T) {
+	t.Parallel()
+	f, _, _ := syncFS(t, &davtest.Options{SyncLimit: 1}, WithListingLimits(0, 3, 0))
+	_, err := f.Changes(context.Background(), ".", "")
+	if !errors.Is(err, errSyncTooLarge) {
+		t.Fatalf("err = %v, want errSyncTooLarge for 5 members with MaxEntries 3", err)
+	}
+}
+
+// TestChangesTotalBytesBounded: replies that each fit MaxResponseBytes but
+// never end stop at 4x that budget, long before 64 rounds.
+func TestChangesTotalBytesBounded(t *testing.T) {
+	t.Parallel()
+	const maxResp = 64 << 10
+	url, reports := rawSyncServer(t, func(n int) string { return truncatedReply(fmt.Sprintf("t%d", n), maxResp/2) })
+	f := dialRaw(t, url, WithListingLimits(maxResp, 0, 0))
+	_, err := f.Changes(context.Background(), ".", "")
+	if !errors.Is(err, errSyncTooLarge) {
+		t.Fatalf("err = %v, want errSyncTooLarge", err)
+	}
+	if n := reports.Load(); n > 9 {
+		t.Errorf("REPORTs = %d, want at most 9 (budget 4 x %d, replies of %d)", n, maxResp, maxResp/2)
+	}
+}
+
+// TestChangesTokenCycle: a server that moves between two tokens forever is
+// refused at the first repeat.
+func TestChangesTokenCycle(t *testing.T) {
+	t.Parallel()
+	url, reports := rawSyncServer(t, func(n int) string { return truncatedReply([]string{"A", "B"}[n%2], 0) })
+	f := dialRaw(t, url)
+	_, err := f.Changes(context.Background(), ".", "")
+	if err == nil || !strings.Contains(err.Error(), "no progress") {
+		t.Fatalf("err = %v, want a no-progress error", err)
+	}
+	if n := reports.Load(); n > 3 {
+		t.Errorf("REPORTs = %d, want at most 3", n)
 	}
 }
