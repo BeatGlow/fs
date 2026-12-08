@@ -17,12 +17,16 @@ func init() {
 
 // open implements the registry opener; see the package documentation for
 // the URL form.
-func open(ctx context.Context, u *url.URL, _ *pfs.OpenConfig) (pfs.FS, error) {
-	return openURL(ctx, u, nil)
+func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+	return openConfig(ctx, u, cfg, nil)
 }
 
 // openURL is open with an optional backend dialer that tests inject.
 func openURL(ctx context.Context, u *url.URL, dial backendDialer) (pfs.FS, error) {
+	return openConfig(ctx, u, nil, dial)
+}
+
+func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, dial backendDialer) (pfs.FS, error) {
 	host, port := u.Hostname(), u.Port()
 	if host == "" {
 		return nil, fmt.Errorf("nfs: URL %q has no host", u.Redacted())
@@ -31,6 +35,9 @@ func openURL(ctx context.Context, u *url.URL, dial backendDialer) (pfs.FS, error
 		port = DefaultPort
 	}
 	o := Options{dialBackend: dial}
+	if cfg != nil {
+		o.Logger = cfg.Logger
+	}
 	q := u.Query()
 	if len(q["export"]) > 1 {
 		return nil, fmt.Errorf("nfs: URL parameter %q: %w", "export", urlopt.ErrRepeated)
@@ -40,14 +47,24 @@ func openURL(ctx context.Context, u *url.URL, dial backendDialer) (pfs.FS, error
 	if err := urlopt.Decode(&o, q); err != nil {
 		return nil, fmt.Errorf("nfs: URL %q: %w", u.Redacted(), err)
 	}
+	// Options given to Open come after the URL, in the order given.
+	if cfg != nil {
+		for _, v := range cfg.ProtocolOptions("nfs") {
+			opt, ok := v.(Option)
+			if !ok {
+				return nil, fmt.Errorf("nfs: unexpected option of type %T", v)
+			}
+			opt(&o)
+		}
+	}
 	addr := fmt.Sprintf("%s:%s", host, port)
 	if strings.Contains(host, ":") {
 		addr = fmt.Sprintf("[%s]:%s", host, port)
 	}
 	if explicit == "" {
-		return Dial(ctx, addr, u.Path, &o)
+		return dialOptions(ctx, addr, u.Path, &o)
 	}
-	f, err := Dial(ctx, addr, explicit, &o)
+	f, err := dialOptions(ctx, addr, explicit, &o)
 	if err != nil {
 		return nil, err
 	}

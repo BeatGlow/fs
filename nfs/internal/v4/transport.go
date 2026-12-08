@@ -106,6 +106,15 @@ func (t *transport) reconnect(ctx context.Context) error {
 	for {
 		rpc, err := t.dial(ctx)
 		if err == nil {
+			// A port proxy accepts connections while the server behind it
+			// is still starting, then drops them. Only a NULL call that
+			// gets an answer proves the server is there.
+			err = t.ping(ctx, rpc)
+			if err != nil {
+				_ = rpc.Close()
+			}
+		}
+		if err == nil {
 			t.rpc = rpc
 			if t.cfg.Logger != nil {
 				t.cfg.Logger.Info("nfs: reconnected", "addr", t.cfg.Addr)
@@ -125,6 +134,15 @@ func (t *transport) reconnect(ctx context.Context) error {
 		}
 		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+func (t *transport) ping(ctx context.Context, rpc *sunrpc.Client) error {
+	if t.cfg.CallTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, t.cfg.CallTimeout)
+		defer cancel()
+	}
+	return rpc.Call(ctx, nfs4.NFSPROC4_NULL, nil, nil)
 }
 
 func (t *transport) close() {

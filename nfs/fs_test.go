@@ -21,7 +21,7 @@ import (
 
 func mount(t *testing.T, f *fakeBackend) *FS {
 	t.Helper()
-	fsys, err := Dial(t.Context(), "host", "/export", &Options{dialBackend: dialFake(f, "4.0", "4.1", "4.2")})
+	fsys, err := dialOptions(t.Context(), "host", "/export", &Options{dialBackend: dialFake(f, "4.0", "4.1", "4.2")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestDialNegotiation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			fsys, err := Dial(t.Context(), "host", "/export", &Options{Versions: tt.versions, dialBackend: dialFake(newFake(), tt.supported...)})
+			fsys, err := dialOptions(t.Context(), "host", "/export", &Options{Versions: tt.versions, dialBackend: dialFake(newFake(), tt.supported...)})
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("Dial error = %v, want %q", err, tt.wantErr)
@@ -76,7 +76,7 @@ func TestDialStopsOnOtherErrors(t *testing.T) {
 		tried = append(tried, v)
 		return nil, boom
 	}
-	_, err := Dial(t.Context(), "host:1234", "export", &Options{dialBackend: dial})
+	_, err := dialOptions(t.Context(), "host:1234", "export", &Options{dialBackend: dial})
 	if !errors.Is(err, boom) || len(tried) != 1 {
 		t.Errorf("error = %v after trying %v", err, tried)
 	}
@@ -90,7 +90,7 @@ func TestDialPassesConfig(t *testing.T) {
 		return newFake(), nil
 	}
 	o := &Options{UID: 7, GID: 8, GIDs: []uint32{9}, CallTimeout: time.Second, MaxReadSize: 4096, dialBackend: dial}
-	fsys, err := Dial(t.Context(), "::1", "a//b/../c/", o)
+	fsys, err := dialOptions(t.Context(), "::1", "a//b/../c/", o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,11 +103,11 @@ func TestDialPassesConfig(t *testing.T) {
 
 func TestDialErrors(t *testing.T) {
 	t.Parallel()
-	if _, err := Dial(t.Context(), "", "/x", nil); err == nil {
+	if _, err := Dial(t.Context(), "", "/x"); err == nil {
 		t.Error("empty address accepted")
 	}
 	failRoot := &failingRoot{newFake()}
-	_, err := Dial(t.Context(), "h", "/x", &Options{dialBackend: func(context.Context, proto.Config, string) (proto.Backend, error) { return failRoot, nil }})
+	_, err := dialOptions(t.Context(), "h", "/x", &Options{dialBackend: func(context.Context, proto.Config, string) (proto.Backend, error) { return failRoot, nil }})
 	if err == nil || !failRoot.closed {
 		t.Errorf("Dial = %v, backend closed = %v; want error and a closed backend", err, failRoot.closed)
 	}
@@ -749,7 +749,7 @@ func TestMaxOpenFilesBlocks(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFake()
-		fsys, err := Dial(t.Context(), "h", "/export", &Options{MaxOpenFiles: 2, dialBackend: dialFake(f, "4.0")})
+		fsys, err := dialOptions(t.Context(), "h", "/export", &Options{MaxOpenFiles: 2, dialBackend: dialFake(f, "4.0")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -866,7 +866,7 @@ func TestContextCancelledByClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFake()
 		f.readGate = make(chan struct{})
-		fsys, err := Dial(t.Context(), "h", "/export", &Options{dialBackend: dialFake(f, "4.0")})
+		fsys, err := dialOptions(t.Context(), "h", "/export", &Options{dialBackend: dialFake(f, "4.0")})
 		if err != nil {
 			t.Fatal(err)
 		}

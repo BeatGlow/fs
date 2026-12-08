@@ -541,3 +541,43 @@ func TestCloseStopsRenewal(t *testing.T) {
 		}
 	})
 }
+
+// A port proxy in front of a restarting server accepts connections and
+// drops them. Reconnecting must not settle for such a connection.
+func TestReconnectSkipsConnectionsThatDie(t *testing.T) {
+	t.Parallel()
+	for _, version := range allVersions {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			faults := new(nfstest.Faults)
+			srv := nfstest.NewServer(t, testFS(), &nfstest.Options{Faults: faults})
+			var deadDials atomic.Int32
+			var armed atomic.Bool
+			cfg := cfgFor(srv.Dial)
+			dial := cfg.Dialer
+			cfg.Dialer = func(ctx context.Context, n, a string) (net.Conn, error) {
+				if armed.Load() && deadDials.Add(1) <= 2 {
+					c, s := net.Pipe()
+					_ = s.Close()
+					return c, nil
+				}
+				return dial(ctx, n, a)
+			}
+			b, err := v4.Dial(t.Context(), cfg, version)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := b.(*v4.Client)
+			defer c.Close(context.Background()) //nolint:errcheck // test
+			root, _ := c.Root(t.Context())
+			armed.Store(true)
+			faults.DropAfter(0)
+			if _, err := c.GetAttr(t.Context(), root.Handle); err != nil {
+				t.Errorf("GetAttr: %v", err)
+			}
+			if deadDials.Load() < 3 {
+				t.Errorf("%d dials, want the two dead connections to be skipped", deadDials.Load())
+			}
+		})
+	}
+}

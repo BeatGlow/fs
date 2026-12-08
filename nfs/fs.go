@@ -84,11 +84,18 @@ var (
 
 // Dial connects to the NFS server at addr ("host" or "host:port", default
 // port 2049) and mounts export, an absolute path on the server. It tries
-// the versions in opts.Versions in order and uses the first one the server
+// the versions of [WithVersions] (default 4.2, 4.1, 4.0) in order and uses the first one the server
 // supports.
 //
 // ctx bounds connecting only. Call [FS.Close] to release the connection.
-func Dial(ctx context.Context, addr, export string, opts *Options) (*FS, error) {
+func Dial(ctx context.Context, addr, export string, opts ...Option) (*FS, error) {
+	var o Options
+	o.apply(opts)
+	return dialOptions(ctx, addr, export, &o)
+}
+
+// dialOptions is Dial with the options already collected.
+func dialOptions(ctx context.Context, addr, export string, opts *Options) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
 		return nil, err
