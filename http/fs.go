@@ -57,9 +57,16 @@ var (
 // listing once to check that the server provides one. The URL may name a
 // directory without the trailing slash if the server redirects to it. User
 // name and password in the URL are used as credentials when opts has no
-// provider. The URL carries no query: use opts, and options, which apply to a
-// copy of *opts in order.
-func Dial(ctx context.Context, baseURL string, opts *Options, options ...Option) (*FS, error) {
+// provider. The URL carries no query: pass settings as options, which apply
+// in the order given.
+func Dial(ctx context.Context, baseURL string, opts ...Option) (*FS, error) {
+	var o Options
+	o.apply(opts)
+	return dial(ctx, baseURL, o)
+}
+
+// dial opens baseURL with fully decoded options.
+func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("http: parse URL: %w", err)
@@ -75,11 +82,6 @@ func Dial(ctx context.Context, baseURL string, opts *Options, options ...Option)
 	if u.RawQuery != "" || u.ForceQuery {
 		return nil, fmt.Errorf("http: URL %q has a query; pass settings in Options: %w", u.Redacted(), pfs.ErrInvalid)
 	}
-	var o Options
-	if opts != nil {
-		o = *opts
-	}
-	o.apply(options)
 	set, err := o.resolved()
 	if err != nil {
 		return nil, err

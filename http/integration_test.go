@@ -32,7 +32,7 @@ func serverURL(t *testing.T, env string) string {
 
 func dialEnv(t *testing.T, env string, o *http.Options) *http.FS {
 	t.Helper()
-	f, err := http.Dial(t.Context(), serverURL(t, env), o)
+	f, err := http.Dial(t.Context(), serverURL(t, env), withPtr(o))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestIntegration_ManyFiles(t *testing.T) {
 		})
 	}
 	t.Run("limit", func(t *testing.T) {
-		_, err := http.Dial(t.Context(), serverURL(t, "HTTP_TEST_NGINX_JSON_URL")+"many/", &http.Options{MaxEntries: 100})
+		_, err := http.Dial(t.Context(), serverURL(t, "HTTP_TEST_NGINX_JSON_URL")+"many/", http.WithListingLimits(0, 100))
 		if !errors.Is(err, http.ErrTooManyEntries) {
 			t.Fatalf("err = %v, want ErrTooManyEntries", err)
 		}
