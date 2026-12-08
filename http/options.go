@@ -81,12 +81,13 @@ type Options struct {
 	TLSConfig *tls.Config
 
 	// InsecureSkipVerify turns off verification of the server's TLS
-	// certificate and host name, for servers with a self-signed
-	// certificate such as a home NAS. It is dangerous: anyone on the path
-	// can impersonate the server and read or change what you send and get,
+	// certificate and host name, for servers with a self-signed certificate
+	// such as a home NAS. It is dangerous: anyone on the path can
+	// impersonate the server and read or change what you send and get,
 	// including credentials. Default false. When TLSConfig is set, a clone
 	// of it gets the flag; otherwise the client uses a new configuration
 	// with TLS 1.2 as the minimum. Ignored when Transport is set. A warning
+	// ("TLS certificate verification is disabled", with the redacted URL)
 	// goes to Logger once per Dial. Not settable from a URL, so a pasted
 	// link cannot turn it on.
 	InsecureSkipVerify bool

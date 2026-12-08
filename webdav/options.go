@@ -62,10 +62,16 @@ type Options struct {
 	// newer. Not available from a URL, so a copied URL cannot weaken TLS.
 	TLSConfig *tls.Config
 
-	// InsecureSkipVerify turns off certificate and host name verification
-	// for https, so any server can impersonate the real one. Use it only
-	// for testing. A TLSConfig is cloned, not changed. Default: false. Not
-	// available from a URL. Dial logs a warning when it is set.
+	// InsecureSkipVerify turns off verification of the server's TLS
+	// certificate and host name, for servers with a self-signed certificate
+	// such as a home NAS. It is dangerous: anyone on the path can
+	// impersonate the server and read or change what you send and get,
+	// including credentials. Default false. When TLSConfig is set, a clone
+	// of it gets the flag; otherwise the client uses a new configuration
+	// with TLS 1.2 as the minimum. Ignored when Transport is set. A warning
+	// ("TLS certificate verification is disabled", with the redacted URL)
+	// goes to Logger once per Dial. Not settable from a URL, so a pasted
+	// link cannot turn it on.
 	InsecureSkipVerify bool
 
 	// Proxy chooses a proxy for each request. Default:
@@ -192,9 +198,10 @@ func WithTLSConfig(c *tls.Config) Option {
 	return func(o *Options) { o.TLSConfig = c }
 }
 
-// WithInsecure sets Options.InsecureSkipVerify to true: https connections
-// accept any certificate. It exists for tests and lab servers with
-// self-signed certificates, and has no URL parameter.
+// WithInsecure sets InsecureSkipVerify to true, which skips verification of
+// the server's TLS certificate. It is dangerous; see the field. It has no URL
+// parameter, and is not the same as [WithInsecureAuth], which allows Basic
+// and Bearer authentication over plain http.
 func WithInsecure() Option {
 	return func(o *Options) { o.InsecureSkipVerify = true }
 }

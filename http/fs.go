@@ -91,8 +91,8 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	if probe.Path == "" {
 		probe.Path = "/"
 	}
-	if set.InsecureSkipVerify && set.Logger != nil {
-		set.Logger.Warn("http: TLS certificate verification is off", "host", u.Host)
+	if set.InsecureSkipVerify {
+		httpx.WarnInsecureTLS(set.Logger, &probe)
 	}
 	c, err := newClient(set, u)
 	if err != nil {

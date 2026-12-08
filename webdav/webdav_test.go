@@ -1030,3 +1030,29 @@ func TestWithInsecure(t *testing.T) {
 		t.Error("?insecureskipverify accepted")
 	}
 }
+
+// TestInsecureWarningText: the warning has the same text as the http package's
+// and carries the redacted URL, without the password, once per FS.
+func TestInsecureWarningText(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("DAV", "1") }))
+	defer srv.Close()
+	var log bytes.Buffer
+	l := slog.New(slog.NewTextHandler(&log, nil))
+	u := strings.Replace(srv.URL, "https://", "https://user:hunter2@", 1) + "/"
+	f, err := Dial(context.Background(), u, WithInsecure(), WithLogger(l))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	out := log.String()
+	if n := strings.Count(out, `msg="TLS certificate verification is disabled"`); n != 1 {
+		t.Errorf("warnings = %d, want 1: %s", n, out)
+	}
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "url="+srv.URL+"/") {
+		t.Errorf("want a WARN with url=%s/: %s", srv.URL, out)
+	}
+	if strings.Contains(out, "hunter2") {
+		t.Errorf("password in log: %s", out)
+	}
+}
