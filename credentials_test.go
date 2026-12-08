@@ -1,11 +1,14 @@
 package fs
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +80,26 @@ func TestOpenProtocolOptions(t *testing.T) {
 	wrong := probeOption{n: 3, kinds: []string{"nfs"}}
 	if _, err := Open(context.Background(), "optprobe://h/", wrong); !errors.Is(err, ErrOptionKind) {
 		t.Errorf("Open() with foreign option error = %v, want ErrOptionKind", err)
+	}
+}
+
+// TestCredentialsL9Redacted checks that no formatting path prints the
+// password.
+func TestCredentialsL9Redacted(t *testing.T) {
+	t.Parallel()
+	c := Credentials{Username: "bob", Password: "s3cret", Domain: "D"}
+	var buf bytes.Buffer
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "creds", c)
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "creds", c)
+	for _, out := range []string{
+		fmt.Sprint(c), fmt.Sprintf("%v", c), fmt.Sprintf("%+v", c), fmt.Sprintf("%#v", c),
+		fmt.Sprint(&c), buf.String(),
+	} {
+		if strings.Contains(out, "s3cret") {
+			t.Errorf("password leaked: %s", out)
+		}
+		if !strings.Contains(out, "bob") {
+			t.Errorf("username missing: %s", out)
+		}
 	}
 }

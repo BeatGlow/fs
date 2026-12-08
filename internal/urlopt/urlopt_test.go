@@ -270,3 +270,57 @@ func FuzzDecode(f *testing.F) {
 		_ = Decode(&o, q) // must not panic
 	})
 }
+
+type secretOpts struct {
+	Password string   `url:"password,secret"`
+	Port     uint16   `url:"port,secret"`
+	Keys     []uint16 `url:"keys,secret"`
+	Name     string   `url:"name"`
+}
+
+// TestDecodeL9SecretNotEchoed checks that secret fields never appear in
+// errors.
+func TestDecodeL9SecretNotEchoed(t *testing.T) {
+	t.Parallel()
+	for _, q := range []url.Values{
+		{"port": {"hunter2"}},
+		{"keys": {"1,hunter2"}},
+		{"password": {"a", "hunter2"}}, // repeated
+	} {
+		var o secretOpts
+		err := Decode(&o, q)
+		var ue *Error
+		if !errors.As(err, &ue) {
+			t.Fatalf("Decode(%v) = %v; want *Error", q, err)
+		}
+		if strings.Contains(err.Error(), "hunter2") || strings.Contains(ue.Value, "hunter2") {
+			t.Errorf("Decode(%v) leaked the secret: %v", q, err)
+		}
+	}
+	var o secretOpts
+	if err := Decode(&o, url.Values{"password": {"pw"}, "name": {"n"}}); err != nil || o.Password != "pw" {
+		t.Fatalf("Decode = %v, %+v", err, o)
+	}
+	// A non-secret field still reports its value.
+	err := Decode(&opts{}, url.Values{"timeout": {"bogus"}})
+	if err == nil || !strings.Contains(err.Error(), "bogus") {
+		t.Errorf("non-secret error = %v", err)
+	}
+	if _, err := Keys(&struct {
+		X string `url:"x,bogus"`
+	}{}); err == nil {
+		t.Error("unknown tag option accepted")
+	}
+}
+
+// TestDecodeL9EmptyValues checks that a key with no values is skipped.
+func TestDecodeL9EmptyValues(t *testing.T) {
+	t.Parallel()
+	o := opts{Common: Common{Timeout: time.Second}}
+	if err := Decode(&o, url.Values{"timeout": {}, "vers": nil}); err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if o.Timeout != time.Second {
+		t.Errorf("Timeout = %v", o.Timeout)
+	}
+}

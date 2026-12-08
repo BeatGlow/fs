@@ -146,3 +146,41 @@ func populate(t *testing.T) string {
 	}
 	return dir
 }
+
+// TestRootL6SubSharesDescriptor checks that Sub views keep working after
+// siblings are closed and stay confined to their directory.
+func TestRootL6SubSharesDescriptor(t *testing.T) {
+	t.Parallel()
+	root, err := OpenRoot(populate(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	for range 3 {
+		s, err := root.Sub("sub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sr := s.(*Root)
+		if err := sr.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := sr.ReadFile("b.txt"); err != nil || len(b) == 0 {
+			t.Fatalf("ReadFile after view Close = %q, %v", b, err)
+		}
+		if _, err := sr.Open("../a.txt"); err == nil {
+			t.Error("view escaped its directory")
+		}
+		_, err = sr.Open("missing")
+		var pe *PathError
+		if !errors.As(err, &pe) || pe.Path != "missing" {
+			t.Errorf("error path = %v; want missing", err)
+		}
+	}
+	if _, err := root.ReadFile("a.txt"); err != nil {
+		t.Fatalf("parent unusable after view Close: %v", err)
+	}
+	if _, err := root.Sub("a.txt"); err == nil {
+		t.Error("Sub of a file succeeded")
+	}
+}
