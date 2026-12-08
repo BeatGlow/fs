@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	"errors"
 	"io"
 	iofs "io/fs"
@@ -446,3 +447,37 @@ type statErrFS struct{ err error }
 
 func (s statErrFS) Open(string) (iofs.File, error)     { return nil, s.err }
 func (s statErrFS) Stat(string) (iofs.FileInfo, error) { return nil, s.err }
+
+// unsortedFS lists its root in reverse name order and repeats the first entry,
+// which the Union must tolerate from a misbehaving layer.
+type unsortedFS struct{ *Memory }
+
+func (u unsortedFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, error) {
+	des, err := u.Memory.ReadDirContext(ctx, name)
+	if err != nil || len(des) == 0 {
+		return des, err
+	}
+	slices.Reverse(des)
+	return append(des, des[0]), nil
+}
+
+func TestUnionReadDirMergesUnsortedLayers(t *testing.T) {
+	t.Parallel()
+	top := unsortedFS{NewMemory(map[string][]byte{"b": []byte("top"), "d": []byte("top"), "a": []byte("top")})}
+	bottom := NewMemory(map[string][]byte{"c": []byte("bottom"), "b": []byte("bottom"), "e": []byte("bottom")})
+	ents, err := Union(top, bottom).ReadDirContext(noCtx, ".")
+	if err != nil {
+		t.Fatalf("ReadDir(.) returned error: %v", err)
+	}
+	var got []string
+	for _, e := range ents {
+		got = append(got, e.Name())
+	}
+	if want := []string{"a", "b", "c", "d", "e"}; !slices.Equal(got, want) {
+		t.Fatalf("ReadDir(.) = %q, want %q", got, want)
+	}
+	info, err := ents[1].Info()
+	if err != nil || info.Size() != int64(len("top")) {
+		t.Errorf("entry b: Info() = %v, %v; want the top layer's file (size 3)", info, err)
+	}
+}

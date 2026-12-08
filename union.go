@@ -244,8 +244,8 @@ func (u *unionFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, 
 // mergeEntries merges the entries of every layer in which name is a
 // directory. Earlier layers shadow later ones.
 func (u *unionFS) mergeEntries(ctx context.Context, name string) ([]DirEntry, error) {
-	seen := make(map[string]struct{})
 	entries := []DirEntry{}
+	first := true
 	for _, l := range u.layers {
 		info, err := l.StatContext(ctx, name)
 		if err != nil {
@@ -266,18 +266,53 @@ func (u *unionFS) mergeEntries(ctx context.Context, name string) ([]DirEntry, er
 		if err != nil {
 			return nil, err
 		}
-		for _, de := range des {
-			if _, ok := seen[de.Name()]; ok {
-				continue
-			}
-			seen[de.Name()] = struct{}{}
-			entries = append(entries, de)
+		// The layers list their entries sorted by name, so the merged
+		// listing is built by merging sorted runs. An unsorted answer is
+		// sorted (stably, on a copy) first.
+		if !slices.IsSortedFunc(des, compareEntries) {
+			des = slices.Clone(des)
+			slices.SortStableFunc(des, compareEntries)
+		}
+		if first {
+			entries = mergeSorted(nil, des)
+			first = false
+		} else {
+			entries = mergeSorted(entries, des)
 		}
 	}
-	slices.SortFunc(entries, func(a, b DirEntry) int {
-		return strings.Compare(a.Name(), b.Name())
-	})
 	return entries, nil
+}
+
+func compareEntries(a, b DirEntry) int { return strings.Compare(a.Name(), b.Name()) }
+
+// mergeSorted returns the union of the name-sorted lists a and b as a new
+// name-sorted slice, never nil. An entry of a shadows an entry of b with the
+// same name, and of equal names within one list the first wins.
+func mergeSorted(a, b []DirEntry) []DirEntry {
+	out := make([]DirEntry, 0, len(a)+len(b))
+	emit := func(e DirEntry) {
+		if n := len(out); n > 0 && out[n-1].Name() == e.Name() {
+			return
+		}
+		out = append(out, e)
+	}
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if compareEntries(a[i], b[j]) <= 0 {
+			emit(a[i])
+			i++
+		} else {
+			emit(b[j])
+			j++
+		}
+	}
+	for ; i < len(a); i++ {
+		emit(a[i])
+	}
+	for ; j < len(b); j++ {
+		emit(b[j])
+	}
+	return out
 }
 
 // Sub returns a union of the sub-trees rooted at dir in every layer in which
