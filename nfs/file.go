@@ -7,10 +7,12 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	pfs "personal/fs"
 	"personal/fs/nfs/internal/proto"
 )
 
@@ -32,6 +34,19 @@ func (fi *fileInfo) Mode() fs.FileMode  { return fi.attr.Mode | typeBits(fi.attr
 
 // Sys returns a *[Attr] holding a copy of the server's attributes.
 func (fi *fileInfo) Sys() any { a := fi.attr; return &a }
+
+// FileID identifies the file within the server: file system and file ID.
+func (fi *fileInfo) FileID() string {
+	return fmt.Sprintf("%d.%d/%d", fi.attr.FSID[0], fi.attr.FSID[1], fi.attr.FileID)
+}
+
+// Version is the server's change attribute, or empty when it has none.
+func (fi *fileInfo) Version() string {
+	if fi.attr.Change == 0 {
+		return ""
+	}
+	return strconv.FormatUint(fi.attr.Change, 10)
+}
 
 func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
 
@@ -81,9 +96,10 @@ type File struct {
 }
 
 var (
-	_ fs.ReadDirFile = (*File)(nil)
-	_ io.ReaderAt    = (*File)(nil)
-	_ io.Seeker      = (*File)(nil)
+	_ fs.ReadDirFile   = (*File)(nil)
+	_ pfs.IdentityInfo = (*fileInfo)(nil)
+	_ io.ReaderAt      = (*File)(nil)
+	_ io.Seeker        = (*File)(nil)
 )
 
 func (f *File) err(op string, err error) error {
@@ -102,11 +118,19 @@ func (f *File) Stat() (fs.FileInfo, error) {
 }
 
 // Read reads from the current offset.
-func (f *File) Read(p []byte) (int, error) {
+func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //nolint:staticcheck // nil means no cancellation
+
+// ReadContext is like Read and honours ctx.
+func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.of == nil {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
-	if f.isClosed() {
+	ctx, done, err := f.c.begin(ctx, "read", f.name)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	if f.closed.Load() {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrClosed}
 	}
 	f.mu.Lock()
@@ -114,7 +138,7 @@ func (f *File) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	n, eof, err := f.of.ReadAt(f.c.ctx, p, f.pos)
+	n, eof, err := f.of.ReadAt(ctx, p, f.pos)
 	f.pos += int64(n)
 	switch {
 	case err != nil:
@@ -127,17 +151,25 @@ func (f *File) Read(p []byte) (int, error) {
 
 // ReadAt reads len(p) bytes at offset off without changing the current
 // offset. At the end of the file it returns the bytes read and [io.EOF].
-func (f *File) ReadAt(p []byte, off int64) (int, error) {
+func (f *File) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext(nil, p, off) } //nolint:staticcheck // nil means no cancellation
+
+// ReadAtContext is like ReadAt and honours ctx.
+func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.of == nil {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
-	if f.isClosed() {
+	ctx, done, err := f.c.begin(ctx, "read", f.name)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	if f.closed.Load() {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrClosed}
 	}
 	if off < 0 {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", fs.ErrInvalid)}
 	}
-	n, eof, err := f.of.ReadAt(f.c.ctx, p, off)
+	n, eof, err := f.of.ReadAt(ctx, p, off)
 	switch {
 	case err != nil:
 		return n, f.err("read", err)
@@ -150,10 +182,21 @@ func (f *File) ReadAt(p []byte, off int64) (int, error) {
 // Seek sets the offset for the next Read. [io.SeekEnd] is relative to the
 // size reported when the file was opened.
 func (f *File) Seek(offset int64, whence int) (int64, error) {
+	return f.SeekContext(nil, offset, whence) //nolint:staticcheck // nil means no cancellation
+} //nolint:staticcheck // nil means no cancellation
+
+// SeekContext is like Seek. It makes no server call, so ctx only matters if
+// it is already done.
+func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.of == nil {
 		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: errIsDir}
 	}
-	if f.isClosed() {
+	_, done, err := f.c.begin(ctx, "seek", f.name)
+	if err != nil {
+		return 0, err
+	}
+	done()
+	if f.closed.Load() {
 		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrClosed}
 	}
 	f.mu.Lock()
@@ -191,18 +234,26 @@ func (f *File) Close() error {
 }
 
 // ReadDir implements [io/fs.ReadDirFile]. Entries come in server order.
-func (f *File) ReadDir(n int) ([]fs.DirEntry, error) {
+func (f *File) ReadDir(n int) ([]fs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
+
+// ReadDirContext is like ReadDir and honours ctx.
+func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
 	if f.dir == nil {
 		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: errNotDir}
 	}
-	if f.isClosed() {
+	ctx, done, err := f.c.begin(ctx, "readdir", f.name)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if f.closed.Load() {
 		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrClosed}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d := f.dir
 	for !d.eof && (n <= 0 || len(d.pending) < n) {
-		if err := f.fill(); err != nil {
+		if err := f.fill(ctx); err != nil {
 			return nil, f.err("readdir", err)
 		}
 	}
@@ -219,9 +270,9 @@ func (f *File) ReadDir(n int) ([]fs.DirEntry, error) {
 }
 
 // fill reads one READDIR page into the pending list.
-func (f *File) fill() error {
+func (f *File) fill(ctx context.Context) error {
 	d := f.dir
-	ents, next, eof, err := f.c.b.ReadDir(f.c.ctx, f.entry.Handle, d.cookie, d.verf, dirPageBytes)
+	ents, next, eof, err := f.c.b.ReadDir(ctx, f.entry.Handle, d.cookie, d.verf, dirPageBytes)
 	if err != nil {
 		return err
 	}
@@ -233,7 +284,7 @@ func (f *File) fill() error {
 	}
 	d.verf, d.eof, d.started = next, eof, true
 	for _, e := range ents {
-		info, err := f.entryInfo(e)
+		info, err := f.entryInfo(ctx, e)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // removed since it was listed
 		}
@@ -247,11 +298,11 @@ func (f *File) fill() error {
 
 // entryInfo returns the info for a listed entry, asking the server when the
 // listing did not carry attributes.
-func (f *File) entryInfo(e proto.DirEntry) (*fileInfo, error) {
+func (f *File) entryInfo(ctx context.Context, e proto.DirEntry) (*fileInfo, error) {
 	if e.Attr != nil {
 		return newFileInfo(e.Name, *e.Attr), nil
 	}
-	ents, err := f.c.b.LookupPath(f.c.ctx, f.entry.Handle, []string{e.Name})
+	ents, err := f.c.b.LookupPath(ctx, f.entry.Handle, []string{e.Name})
 	if err != nil {
 		return nil, err
 	}

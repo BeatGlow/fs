@@ -39,8 +39,8 @@ const (
 var (
 	errEscape   = fmt.Errorf("%w: symbolic link leaves the file system root", fs.ErrInvalid)
 	errTooMany  = fmt.Errorf("%w: too many symbolic links", fs.ErrInvalid)
-	errNotDir   = errors.New("not a directory")
-	errIsDir    = errors.New("is a directory")
+	errNotDir   = fmt.Errorf("%w: not a directory", fs.ErrInvalid)
+	errIsDir    = fmt.Errorf("%w: is a directory", fs.ErrInvalid)
 	errNotRegul = fmt.Errorf("%w: not a regular file or directory", fs.ErrInvalid)
 )
 
@@ -73,6 +73,7 @@ type FS struct {
 var (
 	_ pfs.FS          = (*FS)(nil)
 	_ pfs.TypedStatFS = (*FS)(nil)
+	_ pfs.File        = (*File)(nil)
 	_ fs.ReadFileFS   = (*FS)(nil)
 	_ fs.ReadDirFS    = (*FS)(nil)
 	_ fs.StatFS       = (*FS)(nil)
@@ -157,21 +158,35 @@ func (f *FS) Close() error {
 	return nil
 }
 
-func (c *core) check(op, name string) error {
-	if c.closed.Load() {
-		return &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
-	}
-	return nil
-}
-
 // acquire waits for a free open-file slot.
-func (c *core) acquire() error {
+func (c *core) acquire(ctx context.Context) error {
 	select {
 	case c.slots <- struct{}{}:
 		return nil
-	case <-c.ctx.Done():
-		return fs.ErrClosed
+	case <-ctx.Done():
+		if c.closed.Load() {
+			return fs.ErrClosed
+		}
+		return ctx.Err()
 	}
+}
+
+// begin prepares one operation. The returned context ends when ctx ends or
+// the file system is closed; a nil ctx means no cancellation of its own. It
+// fails without doing work when the file system is closed or ctx is done.
+func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
+	if c.closed.Load() {
+		return nil, nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.ctx, cancel)
+	return ctx, func() { stop(); cancel() }, nil
 }
 
 func (c *core) release() { <-c.slots }
@@ -289,12 +304,15 @@ func hasPrefix(s, prefix []string) bool {
 }
 
 // Stat returns the file info of name, following symlinks.
-func (f *FS) Stat(name string) (fs.FileInfo, error) {
-	if err := f.c.check("stat", name); err != nil {
+func (f *FS) Stat(name string) (fs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil means no cancellation
+
+// StatContext is like Stat and honours ctx.
+func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
+	ctx, done, err := f.c.begin(ctx, "stat", name)
+	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(f.c.ctx)
-	defer cancel()
+	defer done()
 	r, err := f.resolve(ctx, name)
 	if err != nil {
 		return nil, f.c.pathError("stat", name, err)
@@ -310,7 +328,12 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 
 // StatTyped is like Stat but also reports the file system type, "nfs".
 func (f *FS) StatTyped(name string) (pfs.TypedFileInfo, error) {
-	fi, err := f.Stat(name)
+	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// StatTypedContext is like StatTyped and honours ctx.
+func (f *FS) StatTypedContext(ctx context.Context, name string) (pfs.TypedFileInfo, error) {
+	fi, err := f.StatContext(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -324,18 +347,31 @@ func baseName(name string) string {
 	return path.Base(name)
 }
 
-// Open opens a regular file or directory. It implements [io/fs.FS].
+// Open opens a regular file or directory. It implements [io/fs.FS]; the
+// dynamic type of the file is [*File].
 func (f *FS) Open(name string) (fs.File, error) {
-	if err := f.c.check("open", name); err != nil {
+	file, err := f.OpenContext(nil, name) //nolint:staticcheck // nil means no cancellation
+	if err != nil {
 		return nil, err
 	}
-	r, err := f.resolve(f.c.ctx, name)
+	return file, nil
+}
+
+// OpenContext is like Open and honours ctx while resolving and opening. The
+// file itself outlives ctx.
+func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+	ctx, done, err := f.c.begin(ctx, "open", name)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	r, err := f.resolve(ctx, name)
 	if err != nil {
 		return nil, f.c.pathError("open", name, err)
 	}
 	e := r.entry
 	if len(r.rel) == len(f.rel) {
-		if e.Attr, err = f.c.b.GetAttr(f.c.ctx, e.Handle); err != nil {
+		if e.Attr, err = f.c.b.GetAttr(ctx, e.Handle); err != nil {
 			return nil, f.c.pathError("open", name, err)
 		}
 	}
@@ -345,10 +381,10 @@ func (f *FS) Open(name string) (fs.File, error) {
 		file.dir = &dirState{}
 		return file, nil
 	case proto.TypeRegular:
-		if err := f.c.acquire(); err != nil {
+		if err := f.c.acquire(ctx); err != nil {
 			return nil, f.c.pathError("open", name, err)
 		}
-		of, err := f.c.b.Open(f.c.ctx, e.Handle)
+		of, err := f.c.b.Open(ctx, e.Handle)
 		if err != nil {
 			f.c.release()
 			return nil, f.c.pathError("open", name, err)
@@ -361,11 +397,16 @@ func (f *FS) Open(name string) (fs.File, error) {
 }
 
 // ReadFile returns the contents of the named file.
-func (f *FS) ReadFile(name string) ([]byte, error) {
-	if err := f.c.check("readfile", name); err != nil {
+func (f *FS) ReadFile(name string) ([]byte, error) { return f.ReadFileContext(nil, name) } //nolint:staticcheck // nil means no cancellation
+
+// ReadFileContext is like ReadFile and honours ctx.
+func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	ctx, done, err := f.c.begin(ctx, "readfile", name)
+	if err != nil {
 		return nil, err
 	}
-	r, err := f.resolve(f.c.ctx, name)
+	defer done()
+	r, err := f.resolve(ctx, name)
 	if err != nil {
 		return nil, f.c.pathError("readfile", name, err)
 	}
@@ -376,16 +417,16 @@ func (f *FS) ReadFile(name string) ([]byte, error) {
 	default:
 		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errNotRegul}
 	}
-	if err := f.c.acquire(); err != nil {
+	if err := f.c.acquire(ctx); err != nil {
 		return nil, f.c.pathError("readfile", name, err)
 	}
 	defer f.c.release()
-	of, err := f.c.b.Open(f.c.ctx, r.entry.Handle)
+	of, err := f.c.b.Open(ctx, r.entry.Handle)
 	if err != nil {
 		return nil, f.c.pathError("readfile", name, err)
 	}
-	defer of.Close(f.c.ctx) //nolint:errcheck // read-only, nothing to flush
-	data, err := readAll(f.c.ctx, of, r.entry.Attr.Size, int(f.c.b.MaxRead()))
+	defer of.Close(context.Background()) //nolint:errcheck // read-only, nothing to flush
+	data, err := readAll(ctx, of, r.entry.Attr.Size, int(f.c.b.MaxRead()))
 	if err != nil {
 		return nil, f.c.pathError("readfile", name, err)
 	}
@@ -415,30 +456,25 @@ func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk int) ([]
 
 // ReadDir reads the named directory and returns its entries sorted by
 // file name.
-func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
-	d, err := f.Open(name)
+func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) { return f.ReadDirContext(nil, name) } //nolint:staticcheck // nil means no cancellation
+
+// ReadDirContext is like ReadDir and honours ctx.
+func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
+	d, err := f.OpenContext(ctx, name)
 	if err != nil {
-		return nil, unwrapOp(err, "readdir")
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			return nil, &fs.PathError{Op: "readdir", Path: pe.Path, Err: pe.Err}
+		}
+		return nil, err
 	}
 	defer d.Close() //nolint:errcheck // read-only
-	rd, ok := d.(fs.ReadDirFile)
-	if !ok || d.(*File).dir == nil {
-		return nil, &fs.PathError{Op: "readdir", Path: name, Err: errNotDir}
-	}
-	ents, err := rd.ReadDir(-1)
+	ents, err := d.ReadDirContext(ctx, -1)
 	if err != nil {
 		return nil, err
 	}
 	slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return ents, nil
-}
-
-func unwrapOp(err error, op string) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		return &fs.PathError{Op: op, Path: pe.Path, Err: pe.Err}
-	}
-	return err
 }
 
 // Sub returns a view of the file system rooted at dir. The view shares the
@@ -449,16 +485,18 @@ func (f *FS) Sub(dir string) (fs.FS, error) {
 }
 
 func (f *FS) subFS(dir string) (*FS, error) {
-	if err := f.c.check("sub", dir); err != nil {
+	ctx, done, err := f.c.begin(nil, "sub", dir) //nolint:staticcheck // nil means no cancellation
+	if err != nil {
 		return nil, err
 	}
+	defer done()
 	if !fs.ValidPath(dir) {
 		return nil, &fs.PathError{Op: "sub", Path: dir, Err: fs.ErrInvalid}
 	}
 	if dir == "." {
 		return &FS{c: f.c, root: f.root, rel: f.rel, sub: true}, nil
 	}
-	r, err := f.resolve(f.c.ctx, dir)
+	r, err := f.resolve(ctx, dir)
 	if err != nil {
 		return nil, f.c.pathError("sub", dir, err)
 	}

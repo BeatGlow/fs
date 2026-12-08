@@ -35,6 +35,16 @@
 // nfs://host/projects/x?export=/srv/data the path /projects/x is a
 // directory inside /srv/data. Unknown parameters are rejected.
 //
+// # Contexts
+//
+// [FS] and [File] implement the context-aware interfaces of package
+// personal/fs. Every operation has a Context variant (OpenContext,
+// StatContext, ReadDirContext, ReadFileContext on the FS; ReadContext,
+// ReadAtContext, SeekContext, ReadDirContext on a File), and the plain
+// method is the same call with a nil context. A context that ends
+// interrupts the call in flight; [FS.Close] interrupts all calls. Each
+// protocol call also runs under [Options.CallTimeout].
+//
 // # Concurrency
 //
 // An [*FS] and its [*File] values are safe for concurrent use. Files
