@@ -5,6 +5,13 @@ set -e
 
 export_dir="${1:-.}"
 
+# A restarted container keeps its tree. Rewriting the files would change
+# their change attribute, which clients rightly notice.
+marker="/.testtree-done"
+if [ -e "$marker" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+
 # Create test files
 echo "hello, world" > "$export_dir/hello.txt"
 
@@ -25,11 +32,11 @@ sha256sum "$export_dir/big.bin" | awk '{print $1}' > "$export_dir/big.bin.sha256
 
 # Create relative symlink
 cd "$export_dir"
-ln -s hello.txt link
+ln -sfn hello.txt link
 cd /
 
 # Create symlink escaping the export (as a symlink, not resolving it)
-ln -s ../../etc/passwd "$export_dir/escape"
+ln -sfn ../../etc/passwd "$export_dir/escape"
 
 # Create directory with many files for READDIR paging tests
 mkdir -p "$export_dir/many"
@@ -39,3 +46,5 @@ done
 
 # Create file with unicode name
 echo "unicode" > "$export_dir/ünïcödé.txt"
+
+touch "$marker"

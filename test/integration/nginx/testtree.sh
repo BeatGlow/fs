@@ -25,11 +25,11 @@ sha256sum "$export_dir/big.bin" | awk '{print $1}' > "$export_dir/big.bin.sha256
 
 # Create relative symlink
 cd "$export_dir"
-ln -s hello.txt link
+ln -sfn hello.txt link
 cd /
 
 # Create symlink escaping the export (as a symlink, not resolving it)
-ln -s ../../etc/passwd "$export_dir/escape"
+ln -sfn ../../etc/passwd "$export_dir/escape"
 
 # Create directory with many files for READDIR paging tests
 mkdir -p "$export_dir/many"
