@@ -142,7 +142,7 @@ func TestOptions_URLTags(t *testing.T) {
 	}
 	for _, k := range keys {
 		switch k {
-		case "bearer", "credentials", "insecurebasic", "tls", "proxy", "transport", "logger":
+		case "bearer", "credentials", "insecureauth", "tls", "proxy", "transport", "logger":
 			t.Errorf("security-sensitive key %q is URL-settable", k)
 		}
 	}
@@ -169,7 +169,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		{"WithLogger", WithLogger(slog.New(slog.DiscardHandler)), func(o Options) bool { return o.Logger != nil }},
 		{"WithStatMissing", WithStatMissing(), func(o Options) bool { return o.StatMissing }},
 		{"WithBearerToken", WithBearerToken(token), func(o Options) bool { return o.BearerToken != nil }},
-		{"WithInsecureBasic", WithInsecureBasic(), func(o Options) bool { return o.AllowInsecureBasic }},
+		{"WithInsecureAuth", WithInsecureAuth(), func(o Options) bool { return o.AllowInsecureAuth }},
 		{"WithInsecure", WithInsecure(), func(o Options) bool { return o.InsecureSkipVerify }},
 		{"WithTLSConfig", WithTLSConfig(tlsCfg), func(o Options) bool { return o.TLSConfig == tlsCfg }},
 		{"WithProxy", WithProxy(proxy), func(o Options) bool { return o.Proxy != nil }},

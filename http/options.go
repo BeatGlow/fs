@@ -70,9 +70,10 @@ type Options struct {
 	// from a URL.
 	BearerToken func(ctx context.Context) (string, error)
 
-	// AllowInsecureBasic permits Basic authentication over plain http.
-	// Default false: Basic is only sent over TLS. Not settable from a URL.
-	AllowInsecureBasic bool
+	// AllowInsecureAuth permits Basic and Bearer authentication over plain
+	// http. Default false: both are only sent over TLS. Digest does not
+	// need the flag. Not settable from a URL.
+	AllowInsecureAuth bool
 
 	// TLSConfig configures TLS. Nil means system roots and TLS 1.2 or
 	// later. Not settable from a URL.
@@ -227,14 +228,14 @@ func WithBearerToken(token func(ctx context.Context) (string, error)) Option {
 	return func(o *Options) { o.BearerToken = token }
 }
 
-// WithInsecureBasic sets AllowInsecureBasic to true, which permits Basic
-// authentication over plain http. It has no URL parameter.
-func WithInsecureBasic() Option { return func(o *Options) { o.AllowInsecureBasic = true } }
+// WithInsecureAuth sets AllowInsecureAuth to true, which permits Basic and
+// Bearer authentication over plain http. It has no URL parameter.
+func WithInsecureAuth() Option { return func(o *Options) { o.AllowInsecureAuth = true } }
 
 // WithInsecure sets InsecureSkipVerify to true, which skips verification of
 // the server's TLS certificate. It is dangerous; see the field. It has no URL
-// parameter, and is not the same as [WithInsecureBasic], which allows Basic
-// authentication over plain http.
+// parameter, and is not the same as [WithInsecureAuth], which allows Basic
+// and Bearer authentication over plain http.
 func WithInsecure() Option { return func(o *Options) { o.InsecureSkipVerify = true } }
 
 // WithTLSConfig sets TLSConfig. It has no URL parameter.

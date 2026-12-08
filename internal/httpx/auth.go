@@ -38,8 +38,8 @@ var (
 
 // Auth handles 401 challenges (RFC 9110 §11): Bearer through a hook, Digest
 // (RFC 7616: MD5, SHA-256, SHA-512/256, -sess, qop=auth) and Basic
-// (RFC 7617, TLS only unless AllowInsecureBasic). The order of preference is
-// Bearer, Digest, Basic. Credentials are cached per origin and realm.
+// (RFC 7617). Basic and Bearer travel over TLS only unless AllowInsecureAuth.
+// The order of preference is Bearer, Digest, Basic. Credentials are cached per origin and realm.
 type Auth struct {
 	// Kind is the file system kind, passed to Credentials as
 	// fs.CredentialRequest.Kind.
@@ -56,8 +56,9 @@ type Auth struct {
 	// can refresh. Nil: Bearer is not available.
 	Bearer func(ctx context.Context) (string, error)
 
-	// AllowInsecureBasic permits Basic over plain http. Default false.
-	AllowInsecureBasic bool
+	// AllowInsecureAuth permits Basic and Bearer over plain http. Default
+	// false. Digest is always allowed.
+	AllowInsecureAuth bool
 }
 
 // session is the authentication state for one origin and realm. Fields other
@@ -160,11 +161,18 @@ func (a *authState) respond(ctx context.Context, origin string, r *http.Request,
 	defer a.mu.Unlock()
 	oa := a.origin(origin)
 
+	insecure := r.URL.Scheme != "https" && !a.cfg.AllowInsecureAuth
+	refused := false
 	if a.cfg.Bearer != nil {
 		for _, c := range chs {
-			if c.scheme == "bearer" {
-				return a.respondBearer(ctx, oa, c.params["realm"], used)
+			if c.scheme != "bearer" {
+				continue
 			}
+			if insecure {
+				refused = true // a token never goes over plain http; try Digest
+				break
+			}
+			return a.respondBearer(ctx, oa, c.params["realm"], used)
 		}
 	}
 	var digest *digestChallenge
@@ -182,14 +190,14 @@ func (a *authState) respond(ctx context.Context, origin string, r *http.Request,
 			}
 		}
 	}
-	insecureBasic := basic != nil && r.URL.Scheme != "https" && !a.cfg.AllowInsecureBasic
+	refused = refused || (basic != nil && insecure)
 	switch {
 	case digest != nil:
 		return a.respondPassword(ctx, oa, r, userHint, "digest", digest.realm, digest, used)
-	case basic != nil && !insecureBasic:
+	case basic != nil && !insecure:
 		return a.respondPassword(ctx, oa, r, userHint, "basic", basic.params["realm"], nil, used)
-	case insecureBasic:
-		return nil, fmt.Errorf("%w: Basic over plain http needs AllowInsecureBasic (server offers %s)", ErrAuthUnsupported, offered(chs))
+	case refused:
+		return nil, fmt.Errorf("%w: Basic and Bearer over plain http need AllowInsecureAuth (server offers %s)", ErrAuthUnsupported, offered(chs))
 	}
 	return nil, fmt.Errorf("%w: server offers %s", ErrAuthUnsupported, offered(chs))
 }

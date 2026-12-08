@@ -253,7 +253,7 @@ func TestCrossOriginRedirect(t *testing.T) {
 		http.Redirect(w, r, otherURL+r.URL.Path, http.StatusFound) //nolint:gosec // test server
 	}))
 	defer home.Close()
-	auth := &Auth{Kind: "test", Credentials: staticCreds("u", "p"), AllowInsecureBasic: true}
+	auth := &Auth{Kind: "test", Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}
 
 	refuse := newTestClient(t, Config{Auth: auth})
 	if _, _, err := do(t, refuse, newReq(t, "GET", home.URL+"/x", "")); !errors.Is(err, ErrRedirect) {

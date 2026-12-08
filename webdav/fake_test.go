@@ -525,7 +525,7 @@ func TestFakeAuth(t *testing.T) {
 				}
 				return pfs.Credentials{Username: "user", Password: "secret"}, nil
 			})
-			f, srv := fakeFS(t, &davtest.Options{Auth: mode.auth, DigestAlgorithm: mode.alg}, &Options{Credentials: prov, AllowInsecureBasic: true})
+			f, srv := fakeFS(t, &davtest.Options{Auth: mode.auth, DigestAlgorithm: mode.alg}, &Options{Credentials: prov, AllowInsecureAuth: true})
 			for i := 0; i < 3; i++ {
 				if b, err := f.ReadFile("a.txt"); err != nil || string(b) != "0123456789" {
 					t.Fatalf("ReadFile = %q %v", b, err)
@@ -539,8 +539,8 @@ func TestFakeAuth(t *testing.T) {
 			}
 		})
 	}
-	_, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "secret"}), AllowInsecureBasic: true})
-	if _, err := Dial(context.Background(), srv.URL(), use(&Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "wrong"}), AllowInsecureBasic: true})); !errors.Is(err, fs.ErrPermission) {
+	_, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "secret"}), AllowInsecureAuth: true})
+	if _, err := Dial(context.Background(), srv.URL(), use(&Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "wrong"}), AllowInsecureAuth: true})); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("wrong password: %v", err)
 	}
 }

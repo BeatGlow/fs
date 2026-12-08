@@ -198,7 +198,7 @@ func TestDialProbe(t *testing.T) {
 		{"401 without credentials", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
 			w.WriteHeader(401)
-		}, "AllowInsecureBasic", fs.ErrPermission},
+		}, "AllowInsecureAuth", fs.ErrPermission},
 		{"405 then PROPFIND 207", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(405)
@@ -305,7 +305,7 @@ func TestStaticCredentialFromURL(t *testing.T) {
 	}))
 	defer srv.Close()
 	u := strings.Replace(srv.URL, "http://", "http://me:s3cret@", 1)
-	f, err := Dial(context.Background(), u, use(&Options{AllowInsecureBasic: true}))
+	f, err := Dial(context.Background(), u, use(&Options{AllowInsecureAuth: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,8 +313,8 @@ func TestStaticCredentialFromURL(t *testing.T) {
 	if sawAuth.Load() != "me" {
 		t.Error("credential from URL not used")
 	}
-	// Without AllowInsecureBasic the password stays home.
-	if _, err := Dial(context.Background(), u); err == nil || !strings.Contains(err.Error(), "AllowInsecureBasic") {
+	// Without AllowInsecureAuth the password stays home.
+	if _, err := Dial(context.Background(), u); err == nil || !strings.Contains(err.Error(), "AllowInsecureAuth") {
 		t.Errorf("err = %v", err)
 	}
 	if strings.Contains(fmt.Sprint(err), "s3cret") {
@@ -341,11 +341,11 @@ func TestOpenerRegistered(t *testing.T) {
 		}
 		return pfs.Credentials{Username: "u", Password: "p"}, nil
 	})
-	// The opener maps webdav:// to http://, and AllowInsecureBasic cannot
+	// The opener maps webdav:// to http://, and AllowInsecureAuth cannot
 	// come from a URL, so use https-free server with a provider that is
 	// not reached: Basic over http is refused.
 	_, err := pfs.Open(context.Background(), strings.Replace(srv.URL, "http://", "webdav://", 1)+"/dav/", pfs.WithCredentials(p))
-	if err == nil || !strings.Contains(err.Error(), "AllowInsecureBasic") {
+	if err == nil || !strings.Contains(err.Error(), "AllowInsecureAuth") {
 		t.Errorf("err = %v", err)
 	}
 	if prov.Load() != 0 {
@@ -901,7 +901,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	var o Options
 	for _, opt := range []Option{
-		WithCredentials(prov), WithBearerToken(bearer), WithInsecureBasic(), WithTLSConfig(tlsCfg), WithProxy(proxy),
+		WithCredentials(prov), WithBearerToken(bearer), WithInsecureAuth(), WithTLSConfig(tlsCfg), WithProxy(proxy),
 		WithTransport(rt), WithTimeouts(1, 2, 3, 4), WithRetryTimeout(5), WithConnLimits(6, 7),
 		WithMaxRangeBytes(8), WithReadAhead(9), WithMaxRedirects(10), WithCrossOriginRedirects(), WithUserAgent("ua"),
 		WithMaxReadFile(11), WithInsecure(), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(), WithLogger(logger),
@@ -909,7 +909,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		opt(&o)
 	}
 	checks := map[string]bool{
-		"Credentials": o.Credentials != nil, "BearerToken": o.BearerToken != nil, "AllowInsecureBasic": o.AllowInsecureBasic,
+		"Credentials": o.Credentials != nil, "BearerToken": o.BearerToken != nil, "AllowInsecureAuth": o.AllowInsecureAuth,
 		"TLSConfig": o.TLSConfig == tlsCfg, "Proxy": o.Proxy != nil, "Transport": o.Transport == rt,
 		"timeouts":     o.DialTimeout == 1 && o.TLSHandshakeTimeout == 2 && o.ResponseHeaderTimeout == 3 && o.StallTimeout == 4,
 		"RetryTimeout": o.RetryTimeout == 5, "MaxConnsPerHost": o.MaxConnsPerHost == 6, "MaxInFlight": o.MaxInFlight == 7,

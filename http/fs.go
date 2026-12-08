@@ -533,7 +533,7 @@ func newClient(s settings, u *url.URL) (*httpx.Client, error) {
 		}
 	}
 	if creds != nil || s.BearerToken != nil {
-		auth = &httpx.Auth{Kind: "http", Credentials: creds, Bearer: s.BearerToken, AllowInsecureBasic: s.AllowInsecureBasic}
+		auth = &httpx.Auth{Kind: "http", Credentials: creds, Bearer: s.BearerToken, AllowInsecureAuth: s.AllowInsecureAuth}
 	}
 	return httpx.New(httpx.Config{
 		TLSConfig: s.tlsConfig(), Proxy: s.Proxy, Transport: s.Transport,

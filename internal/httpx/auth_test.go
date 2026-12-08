@@ -76,13 +76,13 @@ func TestBasicOverHTTP(t *testing.T) {
 	srv := basicServer(t, false, &ch)
 	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p")}})
 	_, _, err := do(t, c, newReq(t, "GET", srv.URL, ""))
-	if !errors.Is(err, ErrAuthUnsupported) || !strings.Contains(err.Error(), "AllowInsecureBasic") {
-		t.Errorf("err = %v, want ErrAuthUnsupported naming AllowInsecureBasic", err)
+	if !errors.Is(err, ErrAuthUnsupported) || !strings.Contains(err.Error(), "AllowInsecureAuth") {
+		t.Errorf("err = %v, want ErrAuthUnsupported naming AllowInsecureAuth", err)
 	}
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Error("ErrAuthUnsupported should match fs.ErrPermission")
 	}
-	c = newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureBasic: true}})
+	c = newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}})
 	if status, body, err := do(t, c, newReq(t, "GET", srv.URL, "")); err != nil || status != 200 || body != "secret" {
 		t.Errorf("insecure allowed: status %d, body %q, err %v", status, body, err)
 	}
@@ -108,7 +108,7 @@ func TestCredentialAttempts(t *testing.T) {
 		attempts = append(attempts, req.Attempt)
 		return fs.Credentials{Username: "u", Password: "wrong"}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
 	_, _, err := do(t, c, newReq(t, "GET", srv.URL, ""))
 	if !errors.Is(err, ErrAuthFailed) || !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("err = %v", err)
@@ -137,7 +137,7 @@ func TestCredentialsAttemptAfterSuccessResets(t *testing.T) {
 		attempts = append(attempts, req.Attempt)
 		return fs.Credentials{Username: "u", Password: req.Realm[:0] + pass.Load().(string)}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
 	if status, _, err := do(t, c, newReq(t, "GET", srv.URL, "")); err != nil || status != 200 {
 		t.Fatal(status, err)
 	}
@@ -154,7 +154,7 @@ func TestStaticCredentialsWrongPassword(t *testing.T) {
 	t.Parallel()
 	var ch atomic.Int32
 	srv := basicServer(t, false, &ch)
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: fs.StaticCredentials(fs.Credentials{Username: "u", Password: "bad"}), AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: fs.StaticCredentials(fs.Credentials{Username: "u", Password: "bad"}), AllowInsecureAuth: true}})
 	_, _, err := do(t, c, newReq(t, "GET", srv.URL, ""))
 	if !errors.Is(err, ErrAuthFailed) || !errors.Is(err, fs.ErrNoCredentials) {
 		t.Errorf("err = %v", err)
@@ -174,8 +174,8 @@ func TestProviderErrors(t *testing.T) {
 		auth *Auth
 		want error
 	}{
-		{"provider error", &Auth{Credentials: fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) { return fs.Credentials{}, boom }), AllowInsecureBasic: true}, boom},
-		{"no provider", &Auth{AllowInsecureBasic: true}, fs.ErrNoCredentials},
+		{"provider error", &Auth{Credentials: fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) { return fs.Credentials{}, boom }), AllowInsecureAuth: true}, boom},
+		{"no provider", &Auth{AllowInsecureAuth: true}, fs.ErrNoCredentials},
 	}
 	for _, tc := range tests {
 		c := newTestClient(t, Config{Auth: tc.auth})
@@ -367,7 +367,7 @@ func TestDigestPreferredOverBasic(t *testing.T) {
 		ds.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("Mufasa", "Circle of Life"), AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("Mufasa", "Circle of Life"), AllowInsecureAuth: true}})
 	if status, _, err := do(t, c, newReq(t, "GET", srv.URL, "")); err != nil || status != 200 || sawBasic.Load() {
 		t.Errorf("status %d, basic used %v, err %v", status, sawBasic.Load(), err)
 	}
@@ -391,7 +391,7 @@ func TestBearer(t *testing.T) {
 	defer srv.Close()
 	var n atomic.Int32
 	hook := func(context.Context) (string, error) { return fmt.Sprintf("t%d", n.Add(1)), nil }
-	c := newTestClient(t, Config{Auth: &Auth{Bearer: hook, Credentials: staticCreds("u", "p"), AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Bearer: hook, Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}})
 	get := func() int {
 		status, _, err := do(t, c, newReq(t, "GET", srv.URL, ""))
 		if err != nil {
@@ -427,7 +427,7 @@ func TestBearerRejectedWhenFresh(t *testing.T) {
 		{"empty token", func(context.Context) (string, error) { return "", nil }, ErrAuthFailed},
 	}
 	for _, tc := range tests {
-		c := newTestClient(t, Config{Auth: &Auth{Bearer: tc.hook}})
+		c := newTestClient(t, Config{Auth: &Auth{Bearer: tc.hook, AllowInsecureAuth: true}})
 		if _, _, err := do(t, c, newReq(t, "GET", srv.URL, "")); !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v", tc.name, err)
 		}
@@ -446,7 +446,7 @@ func TestConcurrentChallengesAskOnce(t *testing.T) {
 		calls.Add(1)
 		return fs.Credentials{Username: "u", Password: "p"}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -473,7 +473,7 @@ func TestAuthKeyedPerOrigin(t *testing.T) {
 		hosts = append(hosts, r.Host)
 		return fs.Credentials{Username: "u", Password: "p"}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
 	for _, s := range []*httptest.Server{a, b, a, b} {
 		if status, _, err := do(t, c, newReq(t, "GET", s.URL, "")); err != nil || status != 200 {
 			t.Fatal(status, err)
@@ -502,11 +502,58 @@ func TestRedirectKeepsAuthSameOrigin(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}})
 	if status, _, err := do(t, c, newReq(t, "PROPFIND", srv.URL+"/old", "<x/>")); err != nil || status != 200 {
 		t.Fatal(status, err)
 	}
 	if want := "/old auth=false|/old auth=true|/new auth=true"; strings.Join(got, "|") != want {
 		t.Errorf("requests = %q, want %q", strings.Join(got, "|"), want)
+	}
+}
+
+// TestBearerRefusedOverPlainHTTP is the M1 regression: a Bearer token must
+// not go over plain http unless AllowInsecureAuth is set.
+func TestBearerRefusedOverPlainHTTP(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		allow   bool
+		wantErr bool
+	}{
+		{"refused", false, true},
+		{"allowed", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var leaked atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+					leaked.Add(1)
+					return
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer realm="api"`)
+				w.WriteHeader(401)
+			}))
+			t.Cleanup(srv.Close)
+			var hooked atomic.Int32
+			hook := func(context.Context) (string, error) { hooked.Add(1); return "tok", nil }
+			c := newTestClient(t, Config{Auth: &Auth{Bearer: hook, AllowInsecureAuth: tc.allow}})
+			resp, err := c.Do(t.Context(), newReq(t, "GET", srv.URL+"/", ""))
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if tc.wantErr {
+				if !errors.Is(err, ErrAuthUnsupported) || !strings.Contains(err.Error(), "AllowInsecureAuth") {
+					t.Fatalf("err = %v, want ErrAuthUnsupported naming AllowInsecureAuth", err)
+				}
+				if leaked.Load() != 0 || hooked.Load() != 0 {
+					t.Errorf("token leaked %d times, hook called %d times", leaked.Load(), hooked.Load())
+				}
+				return
+			}
+			if err != nil || leaked.Load() != 1 {
+				t.Fatalf("err = %v, token sends = %d, want nil and 1", err, leaked.Load())
+			}
+		})
 	}
 }
