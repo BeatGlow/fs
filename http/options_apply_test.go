@@ -2,6 +2,7 @@ package http_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log/slog"
 	nethttp "net/http"
@@ -11,6 +12,7 @@ import (
 	pfs "personal/fs"
 	"personal/fs/http"
 	"personal/fs/http/internal/idxtest"
+	"personal/fs/internal/urlopt"
 )
 
 func TestOptions_Precedence(t *testing.T) {
@@ -123,5 +125,48 @@ func TestOptions_TLSConfigWorks(t *testing.T) {
 	}
 	if _, err := pfs.Open(t.Context(), srv.URL+"/", http.WithTLSConfig(srv.TLSConfig())); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWithInsecure(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.NewTLS(tree(), idxtest.Options{})
+	t.Cleanup(srv.Close)
+
+	if _, err := http.Dial(t.Context(), srv.URL+"/"); err == nil {
+		t.Fatal("untrusted certificate accepted by default")
+	}
+	var warned atomic.Int32
+	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecure(), http.WithLogger(slog.New(countHandler{&warned})))
+	if err != nil {
+		t.Fatalf("WithInsecure: %v", err)
+	}
+	if b, err := f.ReadFile("a b.txt"); err != nil || string(b) != "twelve bytes" {
+		t.Fatalf("ReadFile = %q, %v", b, err)
+	}
+	if warned.Load() == 0 {
+		t.Error("no warning was logged")
+	}
+
+	// With a caller TLS config the flag applies to a clone, keeping its other
+	// settings and leaving the caller's value unchanged.
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithTLSConfig(cfg), http.WithInsecure()); err != nil {
+		t.Fatalf("WithTLSConfig + WithInsecure: %v", err)
+	}
+	if cfg.InsecureSkipVerify {
+		t.Error("WithInsecure changed the caller's tls.Config")
+	}
+}
+
+func TestInsecureNotSettableFromURL(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.NewTLS(tree(), idxtest.Options{})
+	t.Cleanup(srv.Close)
+	for _, q := range []string{"?insecure", "?insecure=true", "?insecureskipverify=1"} {
+		_, err := pfs.Open(t.Context(), srv.URL+"/"+q)
+		if !errors.Is(err, urlopt.ErrUnknown) {
+			t.Errorf("Open(%q) err = %v, want unknown parameter", q, err)
+		}
 	}
 }

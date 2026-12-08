@@ -91,6 +91,9 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	if probe.Path == "" {
 		probe.Path = "/"
 	}
+	if set.InsecureSkipVerify && set.Logger != nil {
+		set.Logger.Warn("http: TLS certificate verification is off", "host", u.Host)
+	}
 	c, err := newClient(set, u)
 	if err != nil {
 		return nil, fmt.Errorf("http: %w", err)
@@ -533,7 +536,7 @@ func newClient(s settings, u *url.URL) (*httpx.Client, error) {
 		auth = &httpx.Auth{Kind: "http", Credentials: creds, Bearer: s.BearerToken, AllowInsecureBasic: s.AllowInsecureBasic}
 	}
 	return httpx.New(httpx.Config{
-		TLSConfig: s.TLSConfig, Proxy: s.Proxy, Transport: s.Transport,
+		TLSConfig: s.tlsConfig(), Proxy: s.Proxy, Transport: s.Transport,
 		DialTimeout: s.DialTimeout, TLSHandshakeTimeout: s.TLSHandshakeTimeout,
 		ResponseHeaderTimeout: s.ResponseHeaderTimeout, StallTimeout: s.StallTimeout,
 		RetryTimeout: s.RetryTimeout, MaxConnsPerHost: s.MaxConnsPerHost, MaxInFlight: s.MaxInFlight,

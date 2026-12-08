@@ -78,6 +78,17 @@ type Options struct {
 	// later. Not settable from a URL.
 	TLSConfig *tls.Config
 
+	// InsecureSkipVerify turns off verification of the server's TLS
+	// certificate and host name, for servers with a self-signed
+	// certificate such as a home NAS. It is dangerous: anyone on the path
+	// can impersonate the server and read or change what you send and get,
+	// including credentials. Default false. When TLSConfig is set, a clone
+	// of it gets the flag; otherwise the client uses a new configuration
+	// with TLS 1.2 as the minimum. Ignored when Transport is set. A warning
+	// goes to Logger once per Dial. Not settable from a URL, so a pasted
+	// link cannot turn it on.
+	InsecureSkipVerify bool
+
 	// Proxy chooses the proxy for a request. Nil means
 	// net/http.ProxyFromEnvironment. Not settable from a URL.
 	Proxy func(*nethttp.Request) (*url.URL, error)
@@ -218,6 +229,12 @@ func WithBearerToken(token func(ctx context.Context) (string, error)) Option {
 // authentication over plain http. It has no URL parameter.
 func WithInsecureBasic() Option { return func(o *Options) { o.AllowInsecureBasic = true } }
 
+// WithInsecure sets InsecureSkipVerify to true, which skips verification of
+// the server's TLS certificate. It is dangerous; see the field. It has no URL
+// parameter, and is not the same as [WithInsecureBasic], which allows Basic
+// authentication over plain http.
+func WithInsecure() Option { return func(o *Options) { o.InsecureSkipVerify = true } }
+
 // WithTLSConfig sets TLSConfig. It has no URL parameter.
 func WithTLSConfig(c *tls.Config) Option { return func(o *Options) { o.TLSConfig = c } }
 
@@ -352,6 +369,23 @@ func (o *Options) resolved() (settings, error) {
 		s.loc = loc
 	}
 	return s, nil
+}
+
+// tlsConfig returns the configuration for https: TLSConfig, cloned and
+// marked insecure if requested, or a new one when InsecureSkipVerify is the
+// only setting. It returns nil for the defaults.
+func (s settings) tlsConfig() *tls.Config {
+	if !s.InsecureSkipVerify {
+		return s.TLSConfig
+	}
+	var c *tls.Config
+	if s.TLSConfig != nil {
+		c = s.TLSConfig.Clone()
+	} else {
+		c = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	c.InsecureSkipVerify = true //nolint:gosec // opt-in through WithInsecure for self-signed servers; documented as dangerous
+	return c
 }
 
 func setInt(p *int, def int) {

@@ -170,6 +170,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		{"WithStatMissing", WithStatMissing(), func(o Options) bool { return o.StatMissing }},
 		{"WithBearerToken", WithBearerToken(token), func(o Options) bool { return o.BearerToken != nil }},
 		{"WithInsecureBasic", WithInsecureBasic(), func(o Options) bool { return o.AllowInsecureBasic }},
+		{"WithInsecure", WithInsecure(), func(o Options) bool { return o.InsecureSkipVerify }},
 		{"WithTLSConfig", WithTLSConfig(tlsCfg), func(o Options) bool { return o.TLSConfig == tlsCfg }},
 		{"WithProxy", WithProxy(proxy), func(o Options) bool { return o.Proxy != nil }},
 		{"WithTransport", WithTransport(rt), func(o Options) bool { return o.Transport == rt }},
