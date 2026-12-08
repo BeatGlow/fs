@@ -38,3 +38,35 @@ check: fmt-check pure-go vet lint test race
 .PHONY: hooks
 hooks:
 	pre-commit install
+
+.PHONY: integration-up
+integration-up:
+	docker build -t personal/fs-nfs-ganesha:latest test/integration/ganesha
+	docker volume rm fs-ganesha-export 2>/dev/null || true
+	docker volume create fs-ganesha-export
+	docker run -d --privileged --name fs-ganesha -p 127.0.0.1:20490:2049/tcp -v fs-ganesha-export:/export personal/fs-nfs-ganesha:latest
+	@echo "Waiting for NFS-Ganesha to be ready..."
+	@for i in {1..60}; do \
+		if nc -z 127.0.0.1 20490 2>/dev/null; then \
+			echo "NFS-Ganesha is ready!"; \
+			sleep 6; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for NFS-Ganesha"; \
+	docker logs fs-ganesha; \
+	exit 1
+
+.PHONY: integration-down
+integration-down:
+	docker stop fs-ganesha 2>/dev/null || true
+	docker rm fs-ganesha 2>/dev/null || true
+	docker volume rm fs-ganesha-export 2>/dev/null || true
+
+.PHONY: integration
+integration: integration-up
+	@exit_code=0; \
+	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export go test -tags integration -count=1 ./nfs/... || exit_code=$$?; \
+	$(MAKE) integration-down; \
+	exit $$exit_code
