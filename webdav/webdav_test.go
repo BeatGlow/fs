@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -901,7 +902,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 	var o Options
 	for _, opt := range []Option{
 		WithCredentials(prov), WithBearerToken(bearer), WithInsecureBasic(), WithTLSConfig(tlsCfg), WithProxy(proxy),
-		WithTransport(rt), WithTimeouts(1, 2, 3, 4), WithRetryTimeout(5), WithMaxConnsPerHost(6), WithMaxInFlight(7),
+		WithTransport(rt), WithTimeouts(1, 2, 3, 4), WithRetryTimeout(5), WithConnLimits(6, 7),
 		WithMaxRangeBytes(8), WithReadAhead(9), WithMaxRedirects(10), WithCrossOriginRedirects(), WithUserAgent("ua"),
 		WithMaxReadFile(11), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(), WithLogger(logger),
 	} {
@@ -960,8 +961,8 @@ func TestOpenPrecedenceAndKinds(t *testing.T) {
 		}
 	}
 	// A webdav option with another kind of URL is rejected by fs.Open.
-	if _, err := pfs.Open(ctx, "memory://x/", WithUserAgent("x")); err != nil && !errors.Is(err, pfs.ErrOptionKind) && !errors.Is(err, pfs.ErrUnknownKind) {
-		t.Errorf("err = %v", err)
+	if _, err := pfs.Open(ctx, "memory://", WithUserAgent("x")); !errors.Is(err, pfs.ErrOptionKind) {
+		t.Errorf("err = %v, want ErrOptionKind", err)
 	}
 	// A webdav option is accepted for webdavs as well; the TLS config reaches the client.
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("DAV", "1") }))
@@ -976,5 +977,19 @@ func TestOpenPrecedenceAndKinds(t *testing.T) {
 	// fs.WithCredentials still works and a webdav option overrides it.
 	if _, err := pfs.Open(ctx, base, pfs.WithCredentials(nil), WithLogger(slog.New(slog.DiscardHandler))); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestGroupedOptionsZeroLeavesFieldsUnchanged(t *testing.T) {
+	t.Parallel()
+	o := Options{DialTimeout: 1, TLSHandshakeTimeout: 2, ResponseHeaderTimeout: 3, StallTimeout: 4, MaxConnsPerHost: 5, MaxInFlight: 6, MaxResponseBytes: 7, MaxEntries: 8, MaxXMLDepth: 9}
+	WithTimeouts(0, 20, 0, 40)(&o)
+	WithConnLimits(50, 0)(&o)
+	WithListingLimits(0, 80, 0)(&o)
+	got := []int64{int64(o.DialTimeout), int64(o.TLSHandshakeTimeout), int64(o.ResponseHeaderTimeout), int64(o.StallTimeout),
+		int64(o.MaxConnsPerHost), int64(o.MaxInFlight), o.MaxResponseBytes, int64(o.MaxEntries), int64(o.MaxXMLDepth)}
+	want := []int64{1, 20, 3, 40, 50, 6, 7, 80, 9}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

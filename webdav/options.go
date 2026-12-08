@@ -191,10 +191,17 @@ func WithTransport(t http.RoundTripper) Option {
 // WithTimeouts sets the four connection and body timeouts: DialTimeout,
 // TLSHandshakeTimeout, ResponseHeaderTimeout and StallTimeout. The URL
 // parameters are dialtimeout, tlstimeout, headertimeout and stalltimeout. A
-// zero value selects the default.
+// zero argument leaves that field unchanged.
 func WithTimeouts(dial, tlsHandshake, responseHeader, stall time.Duration) Option {
 	return func(o *Options) {
-		o.DialTimeout, o.TLSHandshakeTimeout, o.ResponseHeaderTimeout, o.StallTimeout = dial, tlsHandshake, responseHeader, stall
+		for _, v := range []struct {
+			dst *time.Duration
+			d   time.Duration
+		}{{&o.DialTimeout, dial}, {&o.TLSHandshakeTimeout, tlsHandshake}, {&o.ResponseHeaderTimeout, responseHeader}, {&o.StallTimeout, stall}} {
+			if v.d != 0 {
+				*v.dst = v.d
+			}
+		}
 	}
 }
 
@@ -203,14 +210,17 @@ func WithRetryTimeout(d time.Duration) Option {
 	return func(o *Options) { o.RetryTimeout = d }
 }
 
-// WithMaxConnsPerHost sets Options.MaxConnsPerHost (URL parameter maxconns).
-func WithMaxConnsPerHost(n int) Option {
-	return func(o *Options) { o.MaxConnsPerHost = n }
-}
-
-// WithMaxInFlight sets Options.MaxInFlight (URL parameter maxinflight).
-func WithMaxInFlight(n int) Option {
-	return func(o *Options) { o.MaxInFlight = n }
+// WithConnLimits sets MaxConnsPerHost and MaxInFlight (URL parameters
+// maxconns and maxinflight). A zero argument leaves that field unchanged.
+func WithConnLimits(maxConnsPerHost, maxInFlight int) Option {
+	return func(o *Options) {
+		if maxConnsPerHost != 0 {
+			o.MaxConnsPerHost = maxConnsPerHost
+		}
+		if maxInFlight != 0 {
+			o.MaxInFlight = maxInFlight
+		}
+	}
 }
 
 // WithMaxRangeBytes sets Options.MaxRangeBytes (URL parameter maxrange).
@@ -246,10 +256,18 @@ func WithMaxReadFile(n int64) Option {
 
 // WithListingLimits sets the limits on a PROPFIND reply: MaxResponseBytes,
 // MaxEntries and MaxXMLDepth. The URL parameters are maxresponse,
-// maxentries and maxxmldepth. A zero value selects the default.
+// maxentries and maxxmldepth. A zero argument leaves that field unchanged.
 func WithListingLimits(maxBytes int64, maxEntries, maxDepth int) Option {
 	return func(o *Options) {
-		o.MaxResponseBytes, o.MaxEntries, o.MaxXMLDepth = maxBytes, maxEntries, maxDepth
+		if maxBytes != 0 {
+			o.MaxResponseBytes = maxBytes
+		}
+		if maxEntries != 0 {
+			o.MaxEntries = maxEntries
+		}
+		if maxDepth != 0 {
+			o.MaxXMLDepth = maxDepth
+		}
 	}
 }
 
