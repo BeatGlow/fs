@@ -439,7 +439,7 @@ func (c *Client) send(st *sendState) (*http.Response, error) {
 			continue
 		}
 		if used != nil && resp.StatusCode != http.StatusUnauthorized {
-			c.auth.confirm(origin, used)
+			c.auth.confirm(origin, used, resp.StatusCode/100 == 2)
 		}
 		if delay, ok := c.retryableStatus(st, resp, tries); ok {
 			_ = resp.Body.Close()

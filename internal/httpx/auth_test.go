@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"personal/fs"
 )
@@ -556,4 +558,212 @@ func TestBearerRefusedOverPlainHTTP(t *testing.T) {
 			}
 		})
 	}
+}
+
+// challengeServer answers 401 with a Basic challenge for realm(n), n being
+// the 1-based request number, until the request carries Authorization; then
+// it answers status.
+func challengeServer(t *testing.T, status int, realm func(n int) string) *httptest.Server {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k := int(n.Add(1))
+		if r.Header.Get("Authorization") == "" || status == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Basic realm=%q", realm(k)))
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestAuthWaiterHonoursContext is the L1 regression: while one request sits in
+// a slow credentials provider, a second one with a short deadline fails with
+// its own context error instead of waiting for the provider.
+func TestAuthWaiterHonoursContext(t *testing.T) {
+	t.Parallel()
+	srv := challengeServer(t, http.StatusOK, func(int) string { return "files" })
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	prov := fs.CredentialsFunc(func(ctx context.Context, _ fs.CredentialRequest) (fs.Credentials, error) {
+		once.Do(func() { close(entered) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return fs.Credentials{Username: "u", Password: "p"}, nil
+	})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
+
+	first := make(chan error, 1)
+	go func() {
+		resp, err := c.Do(context.Background(), newReq(t, "GET", srv.URL+"/a", ""))
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		first <- err
+	}()
+	<-entered
+	defer func() {
+		close(release)
+		if err := <-first; err != nil {
+			t.Errorf("first request: %v", err)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	second := make(chan error, 1)
+	go func() {
+		resp, err := c.Do(ctx, newReq(t, "GET", srv.URL+"/b", ""))
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("second request: %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("second request still waiting for the slow provider after its context expired")
+	}
+}
+
+// TestAuthApplyDoesNotWaitForProvider: the mutex is free while a callback
+// runs, so preemptive credentials for an origin are never held up.
+func TestAuthApplyDoesNotWaitForProvider(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		close(entered)
+		<-release
+		return fs.Credentials{Username: "u", Password: "p"}, nil
+	})
+	a := newAuthState(&Auth{Credentials: prov, AllowInsecureAuth: true})
+	req := newReq(t, "GET", "http://example.test/", "")
+	done := make(chan error, 1)
+	go func() {
+		h := http.Header{"Www-Authenticate": {`Basic realm="r"`}}
+		_, err := a.respond(t.Context(), "http://example.test:80", req, "", h, nil)
+		done <- err
+	}()
+	<-entered
+	applied := make(chan struct{})
+	go func() {
+		a.apply("http://example.test:80", newReq(t, "GET", "http://example.test/", ""))
+		close(applied)
+	}()
+	select {
+	case <-applied:
+	case <-time.After(3 * time.Second):
+		t.Error("apply blocked behind the credentials provider")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Errorf("respond: %v", err)
+	}
+}
+
+// TestAuthRealmCap is the L4 regression for realms: a server that names a new
+// realm on every challenge gets at most maxRealmsPerOrigin provider calls.
+func TestAuthRealmCap(t *testing.T) {
+	t.Parallel()
+	srv := challengeServer(t, http.StatusUnauthorized, func(n int) string { return fmt.Sprintf("realm-%d", n) })
+	var calls atomic.Int32
+	prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		calls.Add(1)
+		return fs.Credentials{Username: "u", Password: "p"}, nil
+	})
+	// Each request answers a few challenges (maxAuthRound), so several
+	// requests are needed to reach the cap.
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
+	var last error
+	for range 20 {
+		resp, err := c.Do(t.Context(), newReq(t, "GET", srv.URL+"/", ""))
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		last = err
+	}
+	if !errors.Is(last, ErrAuthFailed) {
+		t.Errorf("last error = %v, want ErrAuthFailed", last)
+	}
+	if n := calls.Load(); n > maxRealmsPerOrigin {
+		t.Errorf("provider called %d times, want at most %d", n, maxRealmsPerOrigin)
+	}
+}
+
+// TestAuthProviderCallsPerOriginCap: successes reset the per-realm attempts
+// but not the total for the origin.
+func TestAuthProviderCallsPerOriginCap(t *testing.T) {
+	t.Parallel()
+	var calls int
+	prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		calls++
+		return fs.Credentials{Username: "u", Password: "p"}, nil
+	})
+	a := newAuthState(&Auth{Credentials: prov, AllowInsecureAuth: true})
+	const origin = "http://example.test:80"
+	req := newReq(t, "GET", "http://example.test/", "")
+	h := http.Header{"Www-Authenticate": {`Basic realm="r"`}}
+	var used *session
+	var err error
+	for range 40 {
+		var s *session
+		if s, err = a.respond(t.Context(), origin, req, "", h, used); err != nil {
+			break
+		}
+		a.confirm(origin, s, true)
+		used = s
+	}
+	if !errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("error after %d calls = %v, want ErrAuthFailed", calls, err)
+	}
+	if calls != maxProviderCallsPerOrigin {
+		t.Errorf("provider calls = %d, want %d", calls, maxProviderCallsPerOrigin)
+	}
+}
+
+// TestAuthAttemptsSurviveNon2xx: a 403 (or a redirect) after credentials were
+// sent confirms the session for preemptive use but does not reset the
+// attempt count; only a 2xx does.
+func TestAuthAttemptsSurviveNon2xx(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status       int
+		wantAttempts int
+	}{
+		{http.StatusForbidden, 1},
+		{http.StatusOK, 0},
+	} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			t.Parallel()
+			srv := challengeServer(t, tc.status, func(int) string { return "files" })
+			c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}})
+			resp, err := c.Do(t.Context(), newReq(t, "GET", srv.URL+"/", ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			c.auth.mu.Lock()
+			got := c.auth.origin(originKey(mustURL(t, srv.URL))).attempts["files"]
+			c.auth.mu.Unlock()
+			if got != tc.wantAttempts {
+				t.Errorf("attempts after %d = %d, want %d", tc.status, got, tc.wantAttempts)
+			}
+		})
+	}
+}
+
+func mustURL(t *testing.T, s string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
