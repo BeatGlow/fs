@@ -57,7 +57,12 @@ type core struct {
 	closed atomic.Bool
 	once   sync.Once
 	slots  chan struct{} // MaxOpenFiles semaphore
+
+	dirLimits dirLimits
 }
+
+// dirLimits bounds one directory listing; see [maxDirEntries].
+type dirLimits struct{ entries, pages int }
 
 // FS is a read-only NFS file system. It implements [io/fs.FS],
 // [io/fs.ReadFileFS], [io/fs.ReadDirFS], [io/fs.StatFS] and [io/fs.SubFS],
@@ -142,7 +147,8 @@ func newFS(b proto.Backend, o Options, export string) (*FS, error) {
 		return nil, fmt.Errorf("nfs: root: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &core{b: b, opts: o, rootFSID: root.Attr.FSID, export: export, ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles)}
+	c := &core{b: b, opts: o, rootFSID: root.Attr.FSID, export: export, ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles),
+		dirLimits: dirLimits{entries: maxDirEntries, pages: maxDirPages}}
 	return &FS{c: c, root: root}, nil
 }
 
