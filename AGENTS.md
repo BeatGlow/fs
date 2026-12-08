@@ -10,6 +10,47 @@ Guidance for AI agents and contributors working on `personal/fs`.
 
 These rules are enforced by the `pure-go` pre-commit hook (`scripts/check-pure-go.sh`) and the `depguard` linter in `.golangci.yml`.
 
+## Clean-room rule (NFS client)
+
+The NFSv4 client (`nfs/`, `internal/xdr`, `internal/xdrgen`, `internal/sunrpc`) is a clean-room
+implementation. Allowed references: `docs/nfs/**` (RFCs and extracted XDR),
+the Go standard library and its documentation, and this repository's own code. Do **not** read,
+search for or copy from other NFS/RPC/XDR implementations (Linux kernel, libnfs, nfs-ganesha
+source, go-nfs*, rpcgen output, etc.). Running NFS-Ganesha as a black-box test server is allowed.
+
+## Go style
+
+All Go code follows [`docs/go-style.md`](docs/go-style.md), an extract of the Google Go Style
+Guide. Read it before writing or reviewing Go code.
+
+## Package layout
+
+- Reusable building blocks that are not NFS-specific go in `internal/` (e.g. `internal/xdr`,
+  `internal/xdrgen`, `internal/sunrpc`).
+- NFS-specific code that is not public API goes in `nfs/internal/*`.
+- The public API of `personal/fs/nfs` stays small: `Dial`, `Options`, `FS`, `File`, `Error`.
+- The module is standard-library only (enforced by `depguard`).
+
+## Skills
+
+Agents writing Go code in this repo must load and follow these skills:
+
+| Requirement | Skills |
+|---|---|
+| **Required** | `go-coding`, `go-test-quality`, `go-test-table-driven`, `go-error-handling`, `go-concurrency-review`, `go-context`, `go-defensive-coding` (all server input is untrusted), `go-naming`, `go-documentation`, `go-interface-design` |
+| **Optional** (use when relevant) | `go-security-audit` (decoders, limits), `go-performance-review`, `go-code-review`, `go-architecture-review`, `go-project-layout`, `go-observability`, `go-modernize`, `go-dependency-audit`, `go-troubleshooting`, `go-data-structures`, `security-review` |
+| Not applicable | `go-api-design`, `go-grpc`, `go-graphql`, `go-openapi`, `go-database`, `go-cli`, `go-binary-size`, `go-build-release` |
+
+## Testing
+
+- Table-driven tests with `t.Parallel()`; stdlib only (no assertion libraries).
+- Concurrency-sensitive code is tested under `-race`; timing and goroutine-leak tests use
+  `testing/synctest`.
+- Decoders of untrusted input have fuzz tests.
+- Integration tests against NFS-Ganesha in Docker use the `integration` build tag and run with
+  `make integration` (not in pre-commit).
+- Target coverage: at least 85% per package.
+
 ## Workflow
 
 - The library is read-only: `FS` = `io/fs.FS` + `Type() string`. Do not add write operations.

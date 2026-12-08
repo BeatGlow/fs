@@ -10,3 +10,6 @@ coverage.out
 
 # Build
 *.out
+
+# Agent worktrees
+.claude/worktrees/
