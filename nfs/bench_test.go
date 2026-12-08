@@ -17,10 +17,14 @@ import (
 // a directory "many" of 1500 entries and a small file.
 func benchFS(b *testing.B) *nfs.FS {
 	b.Helper()
+	big := make([]byte, 5<<20)
+	for i := range big {
+		big[i] = byte(i%251 + 1) // never zero, so the server sends data rather than a hole
+	}
 	root := fstest.MapFS{
 		"hello.txt":        {Data: []byte("hello, world\n")},
 		"dir/sub/deep.txt": {Data: []byte("deep\n")},
-		"big":              {Data: make([]byte, 5<<20)},
+		"big":              {Data: big},
 	}
 	for i := range 1500 {
 		root[fmt.Sprintf("many/file-%04d.txt", i)] = &fstest.MapFile{Data: []byte("x")}
