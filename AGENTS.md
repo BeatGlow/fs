@@ -56,7 +56,10 @@ follows the same conventions:
   `cfg.AddProtocolOption(o, <the package's kinds>...)`. One `With*` per option, except that options
   normally set together share one function (`nfs.WithIdentity(uid, gid, gids...)`,
   `http.WithTimeouts(dial, tlsHandshake, responseHeader, stall)`). Each `With*` has a doc comment
-  naming the fields it sets and the matching URL parameters.
+  naming the fields it sets and the matching URL parameters. In a grouped `With*` of timeouts,
+  limits or sizes, a zero argument leaves that field as it was (the URL's value, an earlier option's,
+  or the default), so one call can set some fields and keep the rest. `WithIdentity` is exempt: 0 is
+  root.
 - Precedence: defaults, then URL query parameters, then `With*` options in the order given to
   `fs.Open`. Openers apply `cfg.ProtocolOptions(kind)` after `urlopt.Decode` and before `resolved()`.
   `fs.Open` rejects an option meant for another kind (`fs.ErrOptionKind`).

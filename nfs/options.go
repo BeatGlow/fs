@@ -280,23 +280,43 @@ func WithIdentity(uid, gid uint32, gids ...uint32) Option {
 func WithAnonymous() Option { return func(o *Options) { o.Anonymous = true } }
 
 // WithTimeouts sets [Options.DialTimeout], [Options.CallTimeout] and
-// [Options.RetryTimeout]. A zero value selects the default. URL
-// parameters: dialtimeout, timeout, retrytimeout.
+// [Options.RetryTimeout]. A zero argument leaves that field as it was (the
+// URL's value, an earlier option's, or else the default). URL parameters:
+// dialtimeout, timeout, retrytimeout.
 func WithTimeouts(dial, call, retry time.Duration) Option {
-	return func(o *Options) { o.DialTimeout, o.CallTimeout, o.RetryTimeout = dial, call, retry }
+	return func(o *Options) {
+		setIfNonZero(&o.DialTimeout, dial)
+		setIfNonZero(&o.CallTimeout, call)
+		setIfNonZero(&o.RetryTimeout, retry)
+	}
 }
 
 // WithLimits sets [Options.MaxOpenFiles] and [Options.MaxInFlight]. A zero
-// value selects the default. URL parameters: maxopen, maxinflight.
+// argument leaves that field as it was. URL parameters: maxopen,
+// maxinflight.
 func WithLimits(maxOpenFiles, maxInFlight int) Option {
-	return func(o *Options) { o.MaxOpenFiles, o.MaxInFlight = maxOpenFiles, maxInFlight }
+	return func(o *Options) {
+		setIfNonZero(&o.MaxOpenFiles, maxOpenFiles)
+		setIfNonZero(&o.MaxInFlight, maxInFlight)
+	}
 }
 
 // WithSizes sets [Options.MaxReadSize] and [Options.MaxRecordSize], in
-// bytes. A zero value selects the default. URL parameters: rsize,
+// bytes. A zero argument leaves that field as it was. URL parameters: rsize,
 // maxrecord.
 func WithSizes(maxRead, maxRecord int) Option {
-	return func(o *Options) { o.MaxReadSize, o.MaxRecordSize = maxRead, maxRecord }
+	return func(o *Options) {
+		setIfNonZero(&o.MaxReadSize, maxRead)
+		setIfNonZero(&o.MaxRecordSize, maxRecord)
+	}
+}
+
+// setIfNonZero stores v in *p unless v is the zero value.
+func setIfNonZero[T comparable](p *T, v T) {
+	var zero T
+	if v != zero {
+		*p = v
+	}
 }
 
 // WithMaxReadFile sets [Options.MaxReadFile], the most bytes [FS.ReadFile]
