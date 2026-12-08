@@ -47,7 +47,8 @@ func BenchmarkCall(b *testing.B) {
 			b.Cleanup(func() { _ = c.Close(); _ = srvConn.Close() })
 			args := blob(make([]byte, size))
 			var res blob
-			ctx := context.Background()
+			ctx, cancel := context.WithCancel(b.Context()) // callers pass cancelable contexts
+			defer cancel()
 			b.SetBytes(int64(size))
 			b.ReportAllocs()
 			for b.Loop() {
@@ -64,7 +65,8 @@ func BenchmarkCallParallel(b *testing.B) {
 	go echoServer(srvConn)
 	c := NewClient(cli, Config{Prog: 100003, Vers: 4, Cred: AuthNone()})
 	b.Cleanup(func() { _ = c.Close(); _ = srvConn.Close() })
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(b.Context())
+	defer cancel()
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {
 		args := blob(make([]byte, 32))
