@@ -18,6 +18,13 @@ the Go standard library and its documentation, and this repository's own code. D
 search for or copy from other NFS/RPC/XDR implementations (Linux kernel, libnfs, nfs-ganesha
 source, go-nfs*, rpcgen output, etc.). Running NFS-Ganesha as a black-box test server is allowed.
 
+## Reference documents
+
+Protocol specifications live in `docs/<protocol>/`. References shared by more
+than one protocol (IANA registries such as port numbers, URI, TLS, DNS,
+GSS-API) go at the top of `docs/` and are indexed in `docs/README.md`;
+protocol folders link to them instead of keeping copies.
+
 ## Go style
 
 All Go code follows [`docs/go-style.md`](docs/go-style.md), an extract of the Google Go Style
