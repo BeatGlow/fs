@@ -174,12 +174,16 @@ func (r *compoundReply) UnmarshalXDR(d *xdr.Decoder) error {
 	if err := v.Tag.UnmarshalXDR(d); err != nil {
 		return fmt.Errorf("COMPOUND4res.Tag: %w", err)
 	}
-	n, err := d.ArrayLen(r.maxOps)
-	if errors.Is(err, xdr.ErrTooLarge) {
+	// ArrayLen reads a bound of 0 as "unbounded", so ask for at least 1 and
+	// compare with maxOps here.
+	n, err := d.ArrayLen(max(r.maxOps, 1))
+	switch {
+	case errors.Is(err, xdr.ErrTooLarge):
 		return fmt.Errorf("%w: reply has more results than the %d operations sent: %w", ErrBadReply, r.maxOps, err)
-	}
-	if err != nil {
+	case err != nil:
 		return fmt.Errorf("COMPOUND4res.Resarray: %w", err)
+	case n > r.maxOps:
+		return fmt.Errorf("%w: reply has %d results for %d operations", ErrBadReply, n, r.maxOps)
 	}
 	if n > 0 {
 		v.Resarray = make([]NfsResop4, n)

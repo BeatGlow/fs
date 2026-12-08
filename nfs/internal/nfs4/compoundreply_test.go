@@ -74,3 +74,26 @@ func TestCompoundReplyAcceptsShorterArrays(t *testing.T) {
 		}
 	}
 }
+
+// FuzzBoundedCompoundReply feeds arbitrary bytes to the COMPOUND reply decoder. It
+// must return an error or a reply with at most maxOps results, and never
+// panic.
+func FuzzBoundedCompoundReply(f *testing.F) {
+	ok := &COMPOUND4res{Status: NFS4_OK, Resarray: []NfsResop4{{Resop: OP_PUTFH, Opputfh: &PUTFH4res{}}}}
+	var e xdr.Encoder
+	if err := ok.MarshalXDR(&e); err != nil {
+		f.Fatal(err)
+	}
+	f.Add(e.Bytes(), uint8(1))
+	f.Add(forgedReply(8), uint8(1))
+	f.Add([]byte{}, uint8(0))
+	f.Fuzz(func(t *testing.T, data []byte, maxOps uint8) {
+		r := compoundReply{maxOps: int(maxOps)}
+		if err := r.UnmarshalXDR(xdr.NewDecoder(data, xdr.Limits{})); err != nil {
+			return
+		}
+		if len(r.res.Resarray) > int(maxOps) {
+			t.Errorf("decoded %d results for maxOps %d", len(r.res.Resarray), maxOps)
+		}
+	})
+}
