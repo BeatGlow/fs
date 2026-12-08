@@ -51,3 +51,31 @@ func TestOpenPassesConfig(t *testing.T) {
 		t.Errorf("Open() without options passed %+v, want empty non-nil config", got)
 	}
 }
+
+type probeOption struct {
+	n     int
+	kinds []string
+}
+
+func (p probeOption) ApplyOpen(c *OpenConfig) { c.AddProtocolOption(p, p.kinds...) }
+
+func TestOpenProtocolOptions(t *testing.T) {
+	t.Parallel()
+	var got []any
+	Register("optprobe", func(_ context.Context, _ *url.URL, cfg *OpenConfig) (FS, error) {
+		got = cfg.ProtocolOptions("OptProbe")
+		return NewMemory(nil), nil
+	})
+	a := probeOption{n: 1, kinds: []string{"optprobe", "optprobes"}}
+	b := probeOption{n: 2, kinds: []string{"OPTPROBE"}}
+	if _, err := Open(context.Background(), "optprobe://h/", a, nil, b); err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	if len(got) != 2 || got[0].(probeOption).n != 1 || got[1].(probeOption).n != 2 {
+		t.Errorf("ProtocolOptions() = %v, want options 1 and 2 in order", got)
+	}
+	wrong := probeOption{n: 3, kinds: []string{"nfs"}}
+	if _, err := Open(context.Background(), "optprobe://h/", wrong); !errors.Is(err, ErrOptionKind) {
+		t.Errorf("Open() with foreign option error = %v, want ErrOptionKind", err)
+	}
+}

@@ -25,21 +25,66 @@ type OpenConfig struct {
 	// Logger receives debug messages from the file system. Nil discards
 	// them.
 	Logger *slog.Logger
+
+	protocol []protocolOption
 }
 
-// OpenOption configures Open.
-type OpenOption func(*OpenConfig)
+type protocolOption struct {
+	kinds []string
+	value any
+}
+
+// AddProtocolOption records v as an option for the file system kinds
+// listed. Protocol packages call it from the ApplyOpen method of their
+// option type; their opener reads the values back with ProtocolOptions.
+// Open fails if an option does not list the kind being opened.
+func (c *OpenConfig) AddProtocolOption(v any, kinds ...string) {
+	lower := make([]string, len(kinds))
+	for i, k := range kinds {
+		lower[i] = strings.ToLower(k)
+	}
+	c.protocol = append(c.protocol, protocolOption{kinds: lower, value: v})
+}
+
+// ProtocolOptions returns, in the order given to Open, the values added
+// for kind with AddProtocolOption.
+func (c *OpenConfig) ProtocolOptions(kind string) []any {
+	kind = strings.ToLower(kind)
+	var out []any
+	for _, o := range c.protocol {
+		if slices.Contains(o.kinds, kind) {
+			out = append(out, o.value)
+		}
+	}
+	return out
+}
+
+// OpenOption configures Open. The fs package provides WithCredentials and
+// WithLogger; protocol packages provide options of their own (for example
+// http.WithStatMissing) whose ApplyOpen calls AddProtocolOption.
+type OpenOption interface {
+	ApplyOpen(c *OpenConfig)
+}
+
+type openOptionFunc func(*OpenConfig)
+
+func (f openOptionFunc) ApplyOpen(c *OpenConfig) { f(c) }
 
 // WithCredentials makes Open pass p to the file system, which calls it
 // when the server requires a login.
 func WithCredentials(p CredentialsProvider) OpenOption {
-	return func(c *OpenConfig) { c.Credentials = p }
+	return openOptionFunc(func(c *OpenConfig) { c.Credentials = p })
 }
 
 // WithLogger makes Open pass l to the file system for debug messages.
 func WithLogger(l *slog.Logger) OpenOption {
-	return func(c *OpenConfig) { c.Logger = l }
+	return openOptionFunc(func(c *OpenConfig) { c.Logger = l })
 }
+
+// ErrOptionKind is returned by Open when a protocol option is given for a
+// different kind of file system than the URI names, for example an http
+// option with an nfs:// URI.
+var ErrOptionKind = errors.New("fs: option does not apply to this file system kind")
 
 // ErrUnknownKind is returned by Open when no Opener is registered for the
 // URI scheme.
@@ -85,7 +130,8 @@ func Kinds() []string {
 // "file:///var/data" or "nfs://server/export/path", using the Opener
 // registered for the URI scheme. Query parameters configure the file
 // system (see each protocol's Options); opts supply what cannot appear in
-// a URL, such as credentials.
+// a URL, such as credentials, and override query parameters: defaults
+// apply first, then the URL, then opts in order.
 func Open(ctx context.Context, uri string, opts ...OpenOption) (FS, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
@@ -103,7 +149,14 @@ func Open(ctx context.Context, uri string, opts ...OpenOption) (FS, error) {
 	}
 	cfg := &OpenConfig{}
 	for _, o := range opts {
-		o(cfg)
+		if o != nil {
+			o.ApplyOpen(cfg)
+		}
+	}
+	for _, po := range cfg.protocol {
+		if !slices.Contains(po.kinds, kind) {
+			return nil, fmt.Errorf("fs: %T for %v used with %q: %w", po.value, po.kinds, kind, ErrOptionKind)
+		}
 	}
 	return opener(ctx, u, cfg)
 }
