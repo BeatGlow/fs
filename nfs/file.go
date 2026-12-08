@@ -87,7 +87,14 @@ type dirState struct {
 	started bool
 	eof     bool
 	pending []fs.DirEntry
+
+	restarts int
+	seen     map[string]struct{} // names already listed, to skip repeats after a restart
 }
+
+// maxDirRestarts bounds how often one open directory restarts its listing
+// because the server rejected the cookie.
+const maxDirRestarts = 3
 
 // File is an open file or directory. It implements [io/fs.File],
 // [io.ReaderAt] and [io.Seeker] for regular files, and [io/fs.ReadDirFile]
@@ -230,6 +237,9 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	if offset > 0 && base > math.MaxInt64-offset || base+offset < 0 {
 		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", fs.ErrInvalid)}
 	}
+	if base+offset != f.pos {
+		f.ra.reset()
+	}
 	f.pos = base + offset
 	return f.pos, nil
 }
@@ -290,6 +300,13 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 func (f *File) fill(ctx context.Context) error {
 	d := f.dir
 	ents, next, eof, err := f.c.b.ReadDir(ctx, f.entry.Handle, d.cookie, d.verf, dirPageBytes)
+	if isStaleCookie(err) && d.restarts < maxDirRestarts {
+		// The directory changed under the listing. Start over and skip the
+		// names that were already returned.
+		d.restarts++
+		d.cookie, d.verf, d.eof = 0, [8]byte{}, false
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -301,6 +318,9 @@ func (f *File) fill(ctx context.Context) error {
 	}
 	d.verf, d.eof, d.started = next, eof, true
 	for _, e := range ents {
+		if _, dup := d.seen[e.Name]; dup {
+			continue
+		}
 		info, err := f.entryInfo(ctx, e)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // removed since it was listed
@@ -308,9 +328,20 @@ func (f *File) fill(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if d.seen == nil {
+			d.seen = make(map[string]struct{})
+		}
+		d.seen[e.Name] = struct{}{}
 		d.pending = append(d.pending, dirEntry{info})
 	}
 	return nil
+}
+
+// isStaleCookie reports whether err says that the server no longer accepts
+// the cookie or its verifier (NFS4ERR_BAD_COOKIE, NFS4ERR_NOT_SAME).
+func isStaleCookie(err error) bool {
+	var se *proto.StatusError
+	return errors.As(err, &se) && (se.Status == proto.StatusBadCookie || se.Status == proto.StatusNotSame)
 }
 
 // entryInfo returns the info for a listed entry, asking the server when the

@@ -264,3 +264,22 @@ func dialFake(f *fakeBackend, supported ...string) backendDialer {
 		return nil, errors.Join(proto.ErrVersionUnsupported, errors.New("fake: no "+version))
 	}
 }
+
+// staleDir fails a ReadDir call with NFS4ERR_NOT_SAME as scripted.
+type staleDir struct {
+	*fakeBackend
+	mu    sync.Mutex
+	calls int
+	fail  func(call int) error
+}
+
+func (s *staleDir) ReadDir(ctx context.Context, d proto.Handle, c uint64, v [8]byte, m uint32) ([]proto.DirEntry, [8]byte, bool, error) {
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	s.mu.Unlock()
+	if err := s.fail(call); err != nil {
+		return nil, v, false, err
+	}
+	return s.fakeBackend.ReadDir(ctx, d, c, v, m)
+}
