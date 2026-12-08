@@ -25,6 +25,41 @@ type mountFS struct {
 	typ    string
 	base   FS
 	mounts []mountPoint // sorted by path, unique
+
+	// Lookup tables derived from mounts by newMountFS and never modified, so
+	// that routing needs no scan, string concatenation or allocation.
+	index map[string]int      // mount path -> position in mounts
+	kids  map[string][]string // directory -> sorted names of entries leading to mount points
+}
+
+// newMountFS returns a mountFS for the sorted, unique mounts and builds its
+// lookup tables.
+func newMountFS(typ string, base FS, mounts []mountPoint) *mountFS {
+	m := &mountFS{typ: typ, base: base, mounts: mounts}
+	m.index = make(map[string]int, len(mounts))
+	m.kids = make(map[string][]string)
+	for i, mp := range mounts {
+		m.index[mp.path] = i
+		if mp.path == "." {
+			continue
+		}
+		// Every ancestor directory of the mount point (including the root)
+		// lists the next path element as a child.
+		dir, rest := ".", mp.path
+		for {
+			comp, tail, more := strings.Cut(rest, "/")
+			m.kids[dir] = append(m.kids[dir], comp)
+			if !more {
+				break
+			}
+			dir, rest = joinName(dir, comp), tail
+		}
+	}
+	for d, names := range m.kids {
+		slices.Sort(names)
+		m.kids[d] = slices.Compact(names)
+	}
+	return m
 }
 
 var (
@@ -62,82 +97,59 @@ func Mount(base FS, path string, other FS) FS {
 	if base == nil || other == nil {
 		panic("fs: Mount: nil file system")
 	}
-	m := &mountFS{typ: base.Type(), base: base}
+	typ := base.Type()
+	var mounts []mountPoint
 	if mb, ok := base.(*mountFS); ok {
-		m.typ, m.base = mb.typ, mb.base
-		m.mounts = slices.Clone(mb.mounts)
+		typ, base = mb.typ, mb.base
+		mounts = slices.Clone(mb.mounts)
 	}
 	mp := mountPoint{path: path, fs: other}
-	i, found := slices.BinarySearchFunc(m.mounts, path, func(e mountPoint, t string) int {
+	i, found := slices.BinarySearchFunc(mounts, path, func(e mountPoint, t string) int {
 		return strings.Compare(e.path, t)
 	})
 	if found {
-		m.mounts[i] = mp
+		mounts[i] = mp
 	} else {
-		m.mounts = slices.Insert(m.mounts, i, mp)
+		mounts = slices.Insert(mounts, i, mp)
 	}
-	return m
+	return newMountFS(typ, base, mounts)
 }
 
 // Type reports the type of the base file system.
 func (m *mountFS) Type() string { return m.typ }
 
 // route finds the mount with the longest path covering name and returns its
-// file system and the name relative to it.
+// file system and the name relative to it. It tries name and then each of its
+// parent directories against the index, longest first, and last the mount at
+// ".", which covers every name.
 func (m *mountFS) route(name string) (target FS, rel string, ok bool) {
-	best := -1
-	for i, mp := range m.mounts {
-		if mp.path != "." && name != mp.path && !strings.HasPrefix(name, mp.path+"/") {
-			continue
+	p := name
+	for {
+		if i, found := m.index[p]; found {
+			target = m.mounts[i].fs
+			rel = "." // p == name, including name == "."
+			if p != name {
+				rel = name[len(p)+1:]
+			}
+			return target, rel, true
 		}
-		if best < 0 || mountDepth(mp.path) > mountDepth(m.mounts[best].path) {
-			best = i
+		j := strings.LastIndexByte(p, '/')
+		if j < 0 {
+			break
+		}
+		p = p[:j]
+	}
+	if p != "." {
+		if i, found := m.index["."]; found {
+			return m.mounts[i].fs, name, true
 		}
 	}
-	if best < 0 {
-		return nil, "", false
-	}
-	mp := m.mounts[best]
-	switch {
-	case mp.path == ".":
-		rel = name
-	case name == mp.path:
-		rel = "."
-	default:
-		rel = name[len(mp.path)+1:]
-	}
-	return mp.fs, rel, true
-}
-
-func mountDepth(p string) int {
-	if p == "." {
-		return 0
-	}
-	return len(p)
+	return nil, "", false
 }
 
 // childNames lists, sorted, the names of the entries of directory name that
-// lead to mount points.
-func (m *mountFS) childNames(name string) []string {
-	var out []string
-	for _, mp := range m.mounts {
-		var rest string
-		switch {
-		case mp.path == ".":
-			continue
-		case name == ".":
-			rest = mp.path
-		case strings.HasPrefix(mp.path, name+"/"):
-			rest = mp.path[len(name)+1:]
-		default:
-			continue
-		}
-		comp, _, _ := strings.Cut(rest, "/")
-		out = append(out, comp)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
+// lead to mount points. The result is shared and must not be modified.
+func (m *mountFS) childNames(name string) []string { return m.kids[name] }
 
 func joinName(dir, elem string) string {
 	if dir == "." {
@@ -378,14 +390,14 @@ func (m *mountFS) Sub(dir string) (iofs.FS, error) {
 		}
 		base = Union()
 	}
-	sub := &mountFS{typ: m.typ, base: Wrap(m.typ, base)}
+	var mounts []mountPoint
 	for _, mp := range m.mounts {
 		if strings.HasPrefix(mp.path, dir+"/") {
-			sub.mounts = append(sub.mounts, mountPoint{path: mp.path[len(dir)+1:], fs: mp.fs})
+			mounts = append(mounts, mountPoint{path: mp.path[len(dir)+1:], fs: mp.fs})
 		}
 	}
-	slices.SortFunc(sub.mounts, func(a, b mountPoint) int { return strings.Compare(a.path, b.path) })
-	return sub, nil
+	slices.SortFunc(mounts, func(a, b mountPoint) int { return strings.Compare(a.path, b.path) })
+	return newMountFS(m.typ, Wrap(m.typ, base), mounts), nil
 }
 
 var errMountIsDir = errors.New("is a directory")
