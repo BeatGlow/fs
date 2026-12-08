@@ -904,7 +904,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		WithCredentials(prov), WithBearerToken(bearer), WithInsecureBasic(), WithTLSConfig(tlsCfg), WithProxy(proxy),
 		WithTransport(rt), WithTimeouts(1, 2, 3, 4), WithRetryTimeout(5), WithConnLimits(6, 7),
 		WithMaxRangeBytes(8), WithReadAhead(9), WithMaxRedirects(10), WithCrossOriginRedirects(), WithUserAgent("ua"),
-		WithMaxReadFile(11), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(), WithLogger(logger),
+		WithMaxReadFile(11), WithInsecure(), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(), WithLogger(logger),
 	} {
 		opt(&o)
 	}
@@ -916,7 +916,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		"MaxRangeBytes": o.MaxRangeBytes == 8, "ReadAheadBytes": o.ReadAheadBytes == 9, "MaxRedirects": o.MaxRedirects == 10,
 		"AllowCrossOriginRedirects": o.AllowCrossOriginRedirects, "UserAgent": o.UserAgent == "ua", "MaxReadFile": o.MaxReadFile == 11,
 		"limits": o.MaxResponseBytes == 12 && o.MaxEntries == 13 && o.MaxXMLDepth == 14, "Extensions": len(o.Extensions) == 1,
-		"DisableSync": o.DisableSync, "Logger": o.Logger == logger,
+		"DisableSync": o.DisableSync, "InsecureSkipVerify": o.InsecureSkipVerify, "Logger": o.Logger == logger,
 	}
 	for name, ok := range checks {
 		if !ok {
@@ -991,5 +991,42 @@ func TestGroupedOptionsZeroLeavesFieldsUnchanged(t *testing.T) {
 	want := []int64{1, 20, 3, 40, 50, 6, 7, 80, 9}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestWithInsecure(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("DAV", "1") }))
+	defer srv.Close()
+	ctx := context.Background()
+	if _, err := Dial(ctx, srv.URL+"/", WithRetryTimeout(-1)); err == nil {
+		t.Fatal("untrusted certificate accepted by default")
+	}
+	var log bytes.Buffer
+	l := slog.New(slog.NewTextHandler(&log, nil))
+	f, err := Dial(ctx, srv.URL+"/", WithInsecure(), WithLogger(l))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if n := strings.Count(log.String(), "verification is disabled"); n != 1 {
+		t.Errorf("warnings = %d, want 1: %s", n, log.String())
+	}
+	// Through fs.Open too; the caller's TLSConfig is not modified.
+	own := &tls.Config{MinVersion: tls.VersionTLS13}
+	g, err := pfs.Open(ctx, strings.Replace(srv.URL, "https://", "webdavs://", 1)+"/", WithTLSConfig(own), WithInsecure())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = g.(*FS).Close()
+	if own.InsecureSkipVerify {
+		t.Error("WithInsecure modified the caller's TLSConfig")
+	}
+	// There is no URL parameter for it.
+	if _, err := pfs.Open(ctx, strings.Replace(srv.URL, "https://", "webdavs://", 1)+"/?insecure"); err == nil || !strings.Contains(err.Error(), "insecure") {
+		t.Errorf("?insecure: err = %v", err)
+	}
+	if _, err := pfs.Open(ctx, strings.Replace(srv.URL, "https://", "webdavs://", 1)+"/?insecureskipverify=true"); err == nil {
+		t.Error("?insecureskipverify accepted")
 	}
 }

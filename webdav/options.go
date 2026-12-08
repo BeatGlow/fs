@@ -61,6 +61,12 @@ type Options struct {
 	// newer. Not available from a URL, so a copied URL cannot weaken TLS.
 	TLSConfig *tls.Config
 
+	// InsecureSkipVerify turns off certificate and host name verification
+	// for https, so any server can impersonate the real one. Use it only
+	// for testing. A TLSConfig is cloned, not changed. Default: false. Not
+	// available from a URL. Dial logs a warning when it is set.
+	InsecureSkipVerify bool
+
 	// Proxy chooses a proxy for each request. Default:
 	// http.ProxyFromEnvironment. Not available from a URL.
 	Proxy func(*http.Request) (*url.URL, error)
@@ -176,6 +182,13 @@ func WithInsecureBasic() Option {
 // WithTLSConfig sets Options.TLSConfig.
 func WithTLSConfig(c *tls.Config) Option {
 	return func(o *Options) { o.TLSConfig = c }
+}
+
+// WithInsecure sets Options.InsecureSkipVerify to true: https connections
+// accept any certificate. It exists for tests and lab servers with
+// self-signed certificates, and has no URL parameter.
+func WithInsecure() Option {
+	return func(o *Options) { o.InsecureSkipVerify = true }
 }
 
 // WithProxy sets Options.Proxy.
@@ -366,10 +379,24 @@ func (o *Options) resolved() (Options, error) {
 	return r, nil
 }
 
+// tlsConfig returns the TLS configuration for the transport. With
+// InsecureSkipVerify it is a copy of TLSConfig that skips verification.
+func (o *Options) tlsConfig() *tls.Config {
+	if !o.InsecureSkipVerify {
+		return o.TLSConfig
+	}
+	c := o.TLSConfig.Clone()
+	if c == nil {
+		c = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	c.InsecureSkipVerify = true //nolint:gosec // opt-in through WithInsecure, warned about in Dial
+	return c
+}
+
 // httpConfig returns the httpx configuration for resolved options o.
 func (o *Options) httpConfig() httpx.Config {
 	return httpx.Config{
-		TLSConfig:             o.TLSConfig,
+		TLSConfig:             o.tlsConfig(),
 		Proxy:                 o.Proxy,
 		Transport:             o.Transport,
 		DialTimeout:           o.DialTimeout,

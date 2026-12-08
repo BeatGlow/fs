@@ -88,6 +88,9 @@ func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error)
 	if c.log == nil {
 		c.log = slog.New(slog.DiscardHandler)
 	}
+	if o.InsecureSkipVerify {
+		c.log.Warn("webdav: TLS certificate verification is disabled", "url", base.Redacted())
+	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	if err := c.probe(ctx); err != nil {
 		c.shutdown()
