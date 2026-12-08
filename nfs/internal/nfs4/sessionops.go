@@ -1,6 +1,9 @@
 package nfs4
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Err returns the first argument error remembered by the builder, or nil.
 func (c *Compound) Err() error { return c.err }
@@ -158,3 +161,6 @@ func (r *Result) StatusOnly(i int, want NfsOpnum4) error {
 	}
 	return fmt.Errorf("nfs4: %v is not a status-only result", want)
 }
+
+// Ops returns a copy of the operations added so far, in request order.
+func (c *Compound) Ops() []NfsArgop4 { return slices.Clone(c.ops) }
