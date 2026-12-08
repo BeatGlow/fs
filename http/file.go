@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net/url"
 	"sync"
 	"sync/atomic"
 
 	pfs "personal/fs"
+	"personal/fs/internal/httpx"
 )
 
 // file is an open regular file. ReadAt is safe for concurrent use. Read and
@@ -17,7 +17,7 @@ type file struct {
 	fsys *FS
 	name string
 	info *fileInfo
-	url  *url.URL
+	rr   *httpx.RangeReader
 
 	closed atomic.Bool
 
@@ -132,7 +132,6 @@ func (f *file) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 
 func (f *file) readAt(ctx context.Context, p []byte, off int64) (int, error) {
 	size, maxRange := f.info.size, f.fsys.set.MaxRangeBytes
-	v := validator{etag: f.info.attr.ETag, lastModified: f.info.attr.LastModified}
 	total := 0
 	for len(p) > 0 {
 		if off >= size {
@@ -142,7 +141,7 @@ func (f *file) readAt(ctx context.Context, p []byte, off int64) (int, error) {
 		if int64(len(piece)) > maxRange {
 			piece = piece[:maxRange]
 		}
-		n, err := f.fsys.c.readAt(ctx, f.url, size, v, piece, off)
+		n, err := f.rr.ReadAtContext(bg(ctx), piece, off)
 		total += n
 		off += int64(n)
 		p = p[n:]

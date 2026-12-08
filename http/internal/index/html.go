@@ -180,6 +180,9 @@ func (p *htmlParser) start(tag string, z *html.Tokenizer, hasAttr bool) error {
 		if !ok {
 			return nil
 		}
+		if strings.HasPrefix(href, "?C=") { // Apache column-sort link
+			p.sawIndex = true
+		}
 		name, dir, good := CleanHref(href, p.dirPath)
 		if !good || !validName(name, p.lim.MaxNameLen) {
 			return nil

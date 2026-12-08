@@ -1,0 +1,11 @@
+[
+{ "name":"dir", "type":"directory", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT" },
+{ "name":"empty", "type":"directory", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT" },
+{ "name":"many", "type":"directory", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT" },
+{ "name":"big.bin", "type":"file", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT", "size":5242880 },
+{ "name":"big.bin.sha256", "type":"file", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT", "size":65 },
+{ "name":"escape", "type":"other", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT" },
+{ "name":"hello.txt", "type":"file", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT", "size":13 },
+{ "name":"link", "type":"file", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT", "size":13 },
+{ "name":"ünïcödé.txt", "type":"file", "mtime":"Tue, 08 Dec 2026 20:39:39 GMT", "size":8 }
+]
