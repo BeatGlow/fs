@@ -22,15 +22,26 @@ var errClosed = fmt.Errorf("v4: client closed: %w", sunrpc.ErrClosed)
 type transport struct {
 	cfg proto.Config
 
+	// mu guards rpc and closed. It is held only to read or swap them, never
+	// across a dial, a call or a wait.
 	mu     sync.Mutex
 	rpc    *sunrpc.Client
 	closed bool
+
+	// reconnecting has capacity 1 and serializes reconnects. A caller waits
+	// for it with ctx, so a slow reconnect never blocks anything else.
+	reconnecting chan struct{}
+
+	life   context.Context //nolint:containedctx // ends when the transport closes, to stop a reconnect in progress
+	cancel context.CancelFunc
 }
 
 func newTransport(ctx context.Context, cfg proto.Config) (*transport, error) {
-	t := &transport{cfg: cfg}
+	t := &transport{cfg: cfg, reconnecting: make(chan struct{}, 1)}
+	t.life, t.cancel = context.WithCancel(context.Background())
 	rpc, err := t.dial(ctx)
 	if err != nil {
+		t.cancel()
 		return nil, err
 	}
 	t.rpc = rpc
@@ -91,16 +102,32 @@ func (t *transport) null(ctx context.Context) error {
 // it is healthy, so concurrent callers share one new connection. It dials
 // with exponential backoff until the retry budget or ctx runs out; with no
 // budget it tries once.
+//
+// Reconnects are serialized, but a caller waits for its turn only as long as
+// ctx lives, and [transport.close] ends a reconnect in progress.
 func (t *transport) reconnect(ctx context.Context) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
+	select {
+	case t.reconnecting <- struct{}{}:
+		defer func() { <-t.reconnecting }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.life.Done():
 		return errClosed
 	}
-	if !dead(t.rpc) {
-		return nil
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(t.life, cancel)() // close ends the dial and the backoff
+
+	t.mu.Lock()
+	closed, old := t.closed, t.rpc
+	t.mu.Unlock()
+	if closed {
+		return errClosed
 	}
-	_ = t.rpc.Close()
+	if !dead(old) {
+		return nil // another caller reconnected while this one waited
+	}
+	_ = old.Close()
 	deadline := time.Now().Add(t.cfg.RetryTimeout)
 	backoff := initialBackoff
 	for {
@@ -115,11 +142,17 @@ func (t *transport) reconnect(ctx context.Context) error {
 			}
 		}
 		if err == nil {
-			t.rpc = rpc
+			if !t.swap(rpc) {
+				_ = rpc.Close()
+				return errClosed
+			}
 			if t.cfg.Logger != nil {
 				t.cfg.Logger.Info("nfs: reconnected", "addr", t.cfg.Addr)
 			}
 			return nil
+		}
+		if t.life.Err() != nil {
+			return errClosed
 		}
 		wait := backoff/2 + rand.N(backoff/2+1) //nolint:gosec // jitter only
 		if ctx.Err() != nil || t.cfg.RetryTimeout <= 0 || time.Now().Add(wait).After(deadline) {
@@ -129,11 +162,25 @@ func (t *transport) reconnect(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			if t.life.Err() != nil {
+				return errClosed
+			}
 			return ctx.Err()
 		case <-timer.C:
 		}
 		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+// swap installs rpc as the connection unless the transport has closed.
+func (t *transport) swap(rpc *sunrpc.Client) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return false
+	}
+	t.rpc = rpc
+	return true
 }
 
 func (t *transport) ping(ctx context.Context, rpc *sunrpc.Client) error {
@@ -145,9 +192,13 @@ func (t *transport) ping(ctx context.Context, rpc *sunrpc.Client) error {
 	return rpc.Call(ctx, nfs4.NFSPROC4_NULL, nil, nil)
 }
 
+// close marks the transport closed and closes the connection. It does not
+// wait for a reconnect in progress, which ends on its own.
 func (t *transport) close() {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.closed = true
-	_ = t.rpc.Close()
+	rpc := t.rpc
+	t.mu.Unlock()
+	t.cancel()
+	_ = rpc.Close()
 }
