@@ -2,6 +2,7 @@ package nfstest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -145,6 +146,8 @@ type env struct {
 	ownerSeq map[string]uint32
 	names    map[string]string // filehandle to last path component
 	parents  map[string][]byte // filehandle to its directory's filehandle
+	failed   bool
+	owner    string // client owner string; "test-client" if empty
 }
 
 func dialClient(t testing.TB, srv *Server) *sunrpc.Client {
@@ -176,11 +179,12 @@ func newEnv(t testing.TB, minor uint32, root fs.FS, opts *Options) *env {
 
 func (e *env) establish() {
 	e.t.Helper()
+	owner := cmp.Or(e.owner, "test-client")
 	if e.minor == 0 {
-		e.clientid = e.setClientID("test-client", [8]byte{1})
+		e.clientid = e.setClientID(owner, [8]byte{1})
 		return
 	}
-	e.sid = e.createSession("test-client", [8]byte{1})
+	e.sid = e.createSession(owner, [8]byte{1})
 }
 
 func (e *env) setClientID(id string, verf [8]byte) uint64 {
@@ -339,4 +343,72 @@ func (e *env) callRaw(args rawArgs) *nfs4.COMPOUND4res {
 		e.t.Fatalf("COMPOUND: %v", err)
 	}
 	return &res
+}
+
+// The *Quiet helpers report problems with t.Error instead of t.Fatal, so
+// goroutines other than the test's own can use them.
+
+func (e *env) establishQuiet() {
+	defer func() {
+		if r := recover(); r != nil {
+			e.failed = true
+		}
+	}()
+	e.establish()
+}
+
+func (e *env) fhQuiet(names ...string) ([]byte, bool) {
+	ops := []nfs4.NfsArgop4{opPutRoot(), opLookup("export")}
+	for _, n := range names {
+		ops = append(ops, opLookup(n))
+	}
+	ops = append(ops, opGetFH())
+	r, ok := e.doQuiet(ops...)
+	if !ok || r.Status != nfs4.NFS4_OK {
+		e.t.Errorf("lookup %v: %v", names, r)
+		return nil, false
+	}
+	return r.Ops[len(r.Ops)-1].Opgetfh.Resok4.Object, true
+}
+
+func (e *env) doQuiet(ops ...nfs4.NfsArgop4) (*result, bool) {
+	var all []*nfs4.NfsArgop4
+	if e.minor >= 1 {
+		e.nextSeq++
+		all = append(all, e.sequence(0, e.nextSeq, false))
+	}
+	for i := range ops {
+		all = append(all, &ops[i])
+	}
+	args := &nfs4.COMPOUND4args{Minorversion: e.minor}
+	for _, o := range all {
+		args.Argarray = append(args.Argarray, *o)
+	}
+	var res nfs4.COMPOUND4res
+	if err := e.cli.Call(context.Background(), procCompound, args, &res); err != nil {
+		e.t.Errorf("COMPOUND: %v", err)
+		return nil, false
+	}
+	out := &result{Status: res.Status, Ops: res.Resarray}
+	if e.minor >= 1 && len(out.Ops) > 0 {
+		out.Ops = out.Ops[1:]
+	}
+	return out, true
+}
+
+func (e *env) readAllQuiet(fh []byte) ([]byte, bool) {
+	var data []byte
+	for range 1000 {
+		r, ok := e.doQuiet(opPutFH(fh), opRead(anonymous, uint64(len(data)), 1<<20))
+		if !ok || r.Status != nfs4.NFS4_OK || len(r.Ops) < 2 {
+			e.t.Errorf("READ at %d: %v", len(data), r)
+			return data, false
+		}
+		ok2 := r.Ops[1].Opread.Resok4
+		data = append(data, ok2.Data...)
+		if ok2.Eof {
+			return data, true
+		}
+	}
+	return data, false
 }

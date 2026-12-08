@@ -150,9 +150,6 @@ func (f *Faults) setCount(p *int, n int) {
 
 // take decrements *p if it is positive and reports whether it was.
 func (f *Faults) take(p *int) bool {
-	if f == nil {
-		return false
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if *p > 0 {
@@ -171,9 +168,6 @@ func (f *Faults) takeOversize() bool      { return f.take(&f.oversize) }
 func (f *Faults) takeWrongXID() bool      { return f.take(&f.wrongXID) }
 
 func (f *Faults) takeDelayOp(op nfs4.NfsOpnum4) bool {
-	if f == nil {
-		return false
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.delayOps[op] > 0 {
@@ -184,9 +178,6 @@ func (f *Faults) takeDelayOp(op nfs4.NfsOpnum4) bool {
 }
 
 func (f *Faults) takeMinorMismatch(v uint32) bool {
-	if f == nil {
-		return false
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.minorMismatch[v] > 0 {
@@ -197,18 +188,12 @@ func (f *Faults) takeMinorMismatch(v uint32) bool {
 }
 
 func (f *Faults) inGrace(now time.Time) bool {
-	if f == nil {
-		return false
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return now.Before(f.graceUntil)
 }
 
 func (f *Faults) replyDelayValue() time.Duration {
-	if f == nil {
-		return 0
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.replyDelay
@@ -217,9 +202,6 @@ func (f *Faults) replyDelayValue() time.Duration {
 // afterReply reports whether the connection must be closed after a reply was
 // written. It counts the reply against the DropAfter budget.
 func (f *Faults) afterReply() bool {
-	if f == nil {
-		return false
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.dropArmed {
@@ -236,9 +218,6 @@ func (f *Faults) afterReply() bool {
 // beforeReply reports whether the connection must be closed before the
 // reply is written (DropAfter(0)).
 func (f *Faults) beforeReply() bool {
-	if f == nil {
-		return false
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.dropArmed && f.dropAfter == 0 {
