@@ -1,11 +1,15 @@
 package nfs
 
 import (
+	"reflect"
+
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"personal/fs/internal/urlopt"
 
 	"personal/fs/nfs/internal/proto"
 
@@ -190,5 +194,93 @@ func TestRegistered(t *testing.T) {
 	_, err := pfs.Open(t.Context(), "nfs:///x")
 	if err == nil || errors.Is(err, pfs.ErrUnknownKind) {
 		t.Errorf("Open error = %v, want the opener's error", err)
+	}
+}
+
+func TestOptionsURLRoundTrip(t *testing.T) {
+	t.Parallel()
+	in := Options{
+		Versions:      []string{"4.1", "4.0"},
+		UID:           1000,
+		GID:           1001,
+		GIDs:          []uint32{4, 5},
+		Anonymous:     true,
+		DialTimeout:   3 * time.Second,
+		CallTimeout:   20 * time.Second,
+		RetryTimeout:  time.Minute,
+		MaxOpenFiles:  7,
+		MaxInFlight:   9,
+		MaxReadSize:   65536,
+		MaxRecordSize: 1 << 20,
+		ReadAhead:     -1,
+	}
+	q, err := urlopt.Encode(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"vers", "uid", "gid", "gids", "anonymous", "dialtimeout", "timeout", "retrytimeout", "maxopen", "maxinflight", "rsize", "maxrecord", "readahead"} {
+		if !q.Has(key) {
+			t.Errorf("parameter %q missing from the encoded query %v", key, q)
+		}
+	}
+	var out Options
+	if err := urlopt.Decode(&out, q); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(in, out) {
+		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
+	}
+	keys, err := urlopt.Keys(&Options{})
+	if err != nil || len(keys) != 13 {
+		t.Errorf("Options has %d URL parameters (%v), want 13", len(keys), err)
+	}
+}
+
+func TestOpenURLParameterErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		url  string
+		is   error
+	}{
+		{"unknown", "nfs://srv/e?bogus=1", urlopt.ErrUnknown},
+		{"misspelt", "nfs://srv/e?version=4.0", urlopt.ErrUnknown},
+		{"repeated uid", "nfs://srv/e?uid=1&uid=2", urlopt.ErrRepeated},
+		{"repeated timeout", "nfs://srv/e?timeout=1s&timeout=2s", urlopt.ErrRepeated},
+		{"repeated export", "nfs://srv/e?export=/a&export=/b", urlopt.ErrRepeated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := url.Parse(tt.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dialed := false
+			_, err = openURL(t.Context(), u, func(context.Context, proto.Config, string) (proto.Backend, error) {
+				dialed = true
+				return newFake(), nil
+			})
+			if !errors.Is(err, tt.is) || dialed {
+				t.Errorf("error = %v (dialed %v), want %v before dialing", err, dialed, tt.is)
+			}
+		})
+	}
+}
+
+func TestOpenURLNewParameters(t *testing.T) {
+	t.Parallel()
+	u, _ := url.Parse("nfs://srv/e?anonymous&gids=1,2&dialtimeout=2s&retrytimeout=7s&maxrecord=2097152&readahead=-1")
+	var cfg proto.Config
+	fsys, err := openURL(t.Context(), u, func(_ context.Context, c proto.Config, _ string) (proto.Backend, error) {
+		cfg = c
+		return newFake(), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fsys.(interface{ Close() error }).Close() //nolint:errcheck // test
+	if !cfg.Anonymous || len(cfg.GIDs) != 2 || cfg.DialTimeout != 2*time.Second || cfg.RetryTimeout != 7*time.Second || cfg.MaxRecordSize != 2<<20 {
+		t.Errorf("config = %+v", cfg)
 	}
 }

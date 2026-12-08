@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
-	"strconv"
 	"strings"
-	"time"
 
 	pfs "personal/fs"
+	"personal/fs/internal/urlopt"
 )
 
 func init() {
@@ -32,36 +31,14 @@ func openURL(ctx context.Context, u *url.URL, dial backendDialer) (pfs.FS, error
 		port = DefaultPort
 	}
 	o := Options{dialBackend: dial}
-	var explicit string
 	q := u.Query()
-	for key, vals := range q {
-		val := vals[len(vals)-1]
-		var err error
-		switch key {
-		case "vers":
-			o.Versions = strings.Split(val, ",")
-		case "uid":
-			o.UID, err = parseUint32(val)
-		case "gid":
-			o.GID, err = parseUint32(val)
-		case "timeout":
-			o.CallTimeout, err = time.ParseDuration(val)
-		case "maxopen":
-			o.MaxOpenFiles, err = strconv.Atoi(val)
-		case "maxinflight":
-			o.MaxInFlight, err = strconv.Atoi(val)
-		case "rsize":
-			o.MaxReadSize, err = strconv.Atoi(val)
-		case "readahead":
-			o.ReadAhead, err = strconv.Atoi(val)
-		case "export":
-			explicit = val
-		default:
-			err = fmt.Errorf("unknown parameter")
-		}
-		if err != nil {
-			return nil, fmt.Errorf("nfs: URL parameter %q: %w", key, err)
-		}
+	if len(q["export"]) > 1 {
+		return nil, fmt.Errorf("nfs: URL parameter %q: %w", "export", urlopt.ErrRepeated)
+	}
+	explicit := q.Get("export")
+	q.Del("export")
+	if err := urlopt.Decode(&o, q); err != nil {
+		return nil, fmt.Errorf("nfs: URL %q: %w", u.Redacted(), err)
 	}
 	addr := fmt.Sprintf("%s:%s", host, port)
 	if strings.Contains(host, ":") {
@@ -90,9 +67,4 @@ func openURL(ctx context.Context, u *url.URL, dial backendDialer) (pfs.FS, error
 	// The view owns the connection: closing it closes the mount.
 	v.sub = false
 	return v, nil
-}
-
-func parseUint32(s string) (uint32, error) {
-	v, err := strconv.ParseUint(s, 10, 32)
-	return uint32(v), err
 }
