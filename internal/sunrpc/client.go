@@ -27,7 +27,24 @@ const (
 	// record instead of copying out of it. Below it the copy is cheap and a
 	// small value must not pin a record of up to MaxRecordSize bytes.
 	aliasMinOpaque = 4 << 10
+
+	// maxPooledRequest is the largest request buffer kept for reuse.
+	maxPooledRequest = 64 << 10
 )
+
+// encoderPool holds encoders with a request buffer, to spare an encoder and
+// a 512-byte allocation per call.
+var encoderPool = sync.Pool{
+	New: func() any { return xdr.NewEncoder(make([]byte, 0, initialRequestBufSize)) },
+}
+
+// releaseEncoder returns e to the pool unless its buffer grew large. The
+// caller must be done with e.Bytes().
+func releaseEncoder(e *xdr.Encoder) {
+	if cap(e.Bytes()) <= maxPooledRequest {
+		encoderPool.Put(e)
+	}
+}
 
 // Config configures a [Client]. Prog, Vers and Cred are sent in every call.
 type Config struct {
@@ -243,7 +260,7 @@ func (c *Client) Call(ctx context.Context, proc uint32, args xdr.Marshaler, res 
 	defer func() { <-c.slots }()
 
 	xid := c.nextXID.Add(1)
-	rec, err := c.encodeCall(xid, proc, args)
+	enc, err := c.encodeCall(xid, proc, args)
 	if err != nil {
 		return err
 	}
@@ -252,13 +269,16 @@ func (c *Client) Call(ctx context.Context, proc uint32, args xdr.Marshaler, res 
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
+		releaseEncoder(enc)
 		return c.dead()
 	}
 	c.pending[xid] = ch
 	c.mu.Unlock()
 	defer c.forget(xid)
 
-	if err := c.send(ctx, rec); err != nil {
+	err = c.send(ctx, enc.Bytes())
+	releaseEncoder(enc) // the write has returned; nothing reads the buffer now
+	if err != nil {
 		return err
 	}
 
@@ -284,21 +304,28 @@ func (c *Client) forget(xid uint32) {
 	c.mu.Unlock()
 }
 
-// encodeCall returns the call message for one request.
-func (c *Client) encodeCall(xid, proc uint32, args xdr.Marshaler) ([]byte, error) {
-	e := xdr.NewEncoder(make([]byte, 0, initialRequestBufSize))
+// encodeCall returns an encoder holding the call message for one request,
+// preceded by recordHeaderLen bytes for the record header (see writeFramed).
+// The caller releases it with releaseEncoder.
+func (c *Client) encodeCall(xid, proc uint32, args xdr.Marshaler) (*xdr.Encoder, error) {
+	e := encoderPool.Get().(*xdr.Encoder) //nolint:forcetypeassert // New only makes encoders
+	e.Reset()
+	e.Uint32(0) // record header, filled in by writeFramed
 	if err := encodeCallHeader(e, xid, c.cfg.Prog, c.cfg.Vers, proc, c.cfg.Cred); err != nil {
+		releaseEncoder(e)
 		return nil, err
 	}
 	if args != nil {
 		if err := args.MarshalXDR(e); err != nil {
+			releaseEncoder(e)
 			return nil, fmt.Errorf("sunrpc: encode args: %w", err)
 		}
 	}
-	return e.Bytes(), nil
+	return e, nil
 }
 
-// send writes one record. ctx interrupts a blocked write by moving the write
+// send writes one record; rec starts with the reserved header bytes of
+// writeFramed. ctx interrupts a blocked write by moving the write
 // deadline to now. A failed or interrupted write may leave a partial record
 // on the wire, so any write error kills the client.
 func (c *Client) send(ctx context.Context, rec []byte) error {
@@ -311,7 +338,7 @@ func (c *Client) send(ctx context.Context, rec []byte) error {
 		defer close(fired)
 		_ = c.conn.SetWriteDeadline(time.Now()) // an error means the conn is closed already
 	})
-	err := writeRecord(c.conn, rec, int(c.cfg.MaxFragmentSize))
+	err := writeFramed(c.conn, rec, int(c.cfg.MaxFragmentSize))
 	if !stop() {
 		<-fired // the deadline is set; never leave it behind for the next write
 		if err == nil {
