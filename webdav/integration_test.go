@@ -34,7 +34,7 @@ func serverURL(t *testing.T, env string) string {
 
 func dial(t *testing.T, env string, o *webdav.Options) *webdav.FS {
 	t.Helper()
-	f, err := webdav.Dial(context.Background(), serverURL(t, env), o)
+	f, err := webdav.Dial(context.Background(), serverURL(t, env), use(o))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestApacheAuth(t *testing.T) {
 				t.Errorf("attempts = %v, want [1]", attempts)
 			}
 			bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "wrong"})
-			_, err := webdav.Dial(context.Background(), serverURL(t, env), &webdav.Options{Credentials: bad, AllowInsecureBasic: true})
+			_, err := webdav.Dial(context.Background(), serverURL(t, env), use(&webdav.Options{Credentials: bad, AllowInsecureBasic: true}))
 			if !errors.Is(err, fs.ErrPermission) {
 				t.Errorf("wrong password: %v", err)
 			}
@@ -211,5 +211,23 @@ func TestApacheOpenViaRegistry(t *testing.T) {
 	defer func() { _ = f.(*webdav.FS).Close() }()
 	if b, err := f.ReadFileContext(context.Background(), "hello.txt"); err != nil || string(b) != "hello, world\n" {
 		t.Errorf("ReadFile = %q %v", b, err)
+	}
+}
+
+// use turns an Options struct into an Option, for tests that set several fields.
+func use(o *webdav.Options) webdav.Option {
+	if o == nil {
+		return func(*webdav.Options) {}
+	}
+	c := *o
+	return func(d *webdav.Options) { *d = c }
+}
+
+// Apache mod_dav does not implement sync-collection, so Changes must report
+// that and leave the caller to list.
+func TestApacheChangesUnsupported(t *testing.T) {
+	f := dial(t, "WEBDAV_TEST_URL", nil)
+	if _, err := f.Changes(context.Background(), ".", ""); !errors.Is(err, webdav.ErrSyncUnsupported) {
+		t.Errorf("err = %v, want ErrSyncUnsupported", err)
 	}
 }

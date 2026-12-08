@@ -42,7 +42,7 @@ func fakeFS(t *testing.T, so *davtest.Options, o *Options) (*FS, *davtest.Server
 	if o == nil {
 		o = &Options{}
 	}
-	f, err := Dial(context.Background(), srv.URL(), o)
+	f, err := Dial(context.Background(), srv.URL(), use(o))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestFakeAuth(t *testing.T) {
 		})
 	}
 	_, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "secret"}), AllowInsecureBasic: true})
-	if _, err := Dial(context.Background(), srv.URL(), &Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "wrong"}), AllowInsecureBasic: true}); !errors.Is(err, fs.ErrPermission) {
+	if _, err := Dial(context.Background(), srv.URL(), use(&Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "wrong"}), AllowInsecureBasic: true})); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("wrong password: %v", err)
 	}
 }

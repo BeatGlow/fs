@@ -23,7 +23,14 @@ func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) 
 	}
 	o.Credentials = cfg.Credentials
 	o.Logger = cfg.Logger
-	f, err := Dial(ctx, u.String(), &o)
+	for _, v := range cfg.ProtocolOptions(u.Scheme) {
+		opt, ok := v.(Option)
+		if !ok {
+			return nil, fmt.Errorf("webdav: unexpected option type %T", v)
+		}
+		opt(&o)
+	}
+	f, err := dialOptions(ctx, u.String(), o)
 	if err != nil {
 		return nil, err
 	}

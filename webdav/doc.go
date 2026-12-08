@@ -20,6 +20,22 @@
 // strong ETag, else Last-Modified). If the file changed in between, reads
 // fail with an error that matches [ErrChanged] and [io/fs.ErrInvalid].
 //
+// # Incremental sync
+//
+// [FS.Changes] asks a collection what changed since a sync token, using the
+// sync-collection report of RFC 6578. It costs time in proportion to the
+// change, not the collection size, so an indexer can rescan a large library
+// quickly. The server must advertise the report in DAV:supported-report-set;
+// otherwise Changes returns [ErrSyncUnsupported] and the caller lists the
+// collection instead. Apache mod_dav and nginx do not support the report;
+// SabreDAV, Nextcloud and ownCloud do. The package is tested against the
+// davtest fake server only, because no real server with the report runs in
+// the integration setup.
+//
+// Tokens belong to one collection, and a change deeper in the tree does not
+// have to change the parent's token, so a full incremental scan makes one
+// call per directory.
+//
 // # Errors
 //
 // Failures are [*io/fs.PathError] values. A server status is reported as an
@@ -37,4 +53,10 @@
 // as a static credential when the caller passes no credentials provider.
 // Settings that could weaken security (TLS configuration, insecure Basic,
 // proxy) are not available from a URL.
+//
+// # Options
+//
+// Every [Options] field also has a With function, for example [WithTimeouts]
+// or [WithTLSConfig]. [Dial] and fs.Open accept them. The precedence is the
+// defaults, then the URL query, then the With options in the order given.
 package webdav

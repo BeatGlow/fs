@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	pfs "personal/fs"
@@ -147,6 +148,125 @@ type Options struct {
 	// Logger receives debug and retry messages. Default: discard. Not
 	// available from a URL.
 	Logger *slog.Logger
+}
+
+// Option sets one or more fields of [Options]. Pass options to [Dial] or to
+// fs.Open; as an fs.OpenOption an Option applies only to the kinds "webdav"
+// and "webdavs". Options apply in the order given, after the URL query.
+type Option func(*Options)
+
+// ApplyOpen implements fs.OpenOption.
+func (o Option) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "webdav", "webdavs") }
+
+// WithCredentials sets Options.Credentials.
+func WithCredentials(p pfs.CredentialsProvider) Option {
+	return func(o *Options) { o.Credentials = p }
+}
+
+// WithBearerToken sets Options.BearerToken.
+func WithBearerToken(f func(ctx context.Context) (string, error)) Option {
+	return func(o *Options) { o.BearerToken = f }
+}
+
+// WithInsecureBasic sets Options.AllowInsecureBasic to true.
+func WithInsecureBasic() Option {
+	return func(o *Options) { o.AllowInsecureBasic = true }
+}
+
+// WithTLSConfig sets Options.TLSConfig.
+func WithTLSConfig(c *tls.Config) Option {
+	return func(o *Options) { o.TLSConfig = c }
+}
+
+// WithProxy sets Options.Proxy.
+func WithProxy(f func(*http.Request) (*url.URL, error)) Option {
+	return func(o *Options) { o.Proxy = f }
+}
+
+// WithTransport sets Options.Transport.
+func WithTransport(t http.RoundTripper) Option {
+	return func(o *Options) { o.Transport = t }
+}
+
+// WithTimeouts sets the four connection and body timeouts: DialTimeout,
+// TLSHandshakeTimeout, ResponseHeaderTimeout and StallTimeout. The URL
+// parameters are dialtimeout, tlstimeout, headertimeout and stalltimeout. A
+// zero value selects the default.
+func WithTimeouts(dial, tlsHandshake, responseHeader, stall time.Duration) Option {
+	return func(o *Options) {
+		o.DialTimeout, o.TLSHandshakeTimeout, o.ResponseHeaderTimeout, o.StallTimeout = dial, tlsHandshake, responseHeader, stall
+	}
+}
+
+// WithRetryTimeout sets Options.RetryTimeout (URL parameter retrytimeout).
+func WithRetryTimeout(d time.Duration) Option {
+	return func(o *Options) { o.RetryTimeout = d }
+}
+
+// WithMaxConnsPerHost sets Options.MaxConnsPerHost (URL parameter maxconns).
+func WithMaxConnsPerHost(n int) Option {
+	return func(o *Options) { o.MaxConnsPerHost = n }
+}
+
+// WithMaxInFlight sets Options.MaxInFlight (URL parameter maxinflight).
+func WithMaxInFlight(n int) Option {
+	return func(o *Options) { o.MaxInFlight = n }
+}
+
+// WithMaxRangeBytes sets Options.MaxRangeBytes (URL parameter maxrange).
+func WithMaxRangeBytes(n int64) Option {
+	return func(o *Options) { o.MaxRangeBytes = n }
+}
+
+// WithReadAhead sets Options.ReadAheadBytes (URL parameter readahead).
+func WithReadAhead(n int64) Option {
+	return func(o *Options) { o.ReadAheadBytes = n }
+}
+
+// WithMaxRedirects sets Options.MaxRedirects (URL parameter maxredirects).
+func WithMaxRedirects(n int) Option {
+	return func(o *Options) { o.MaxRedirects = n }
+}
+
+// WithCrossOriginRedirects sets Options.AllowCrossOriginRedirects to true
+// (URL parameter crossorigin).
+func WithCrossOriginRedirects() Option {
+	return func(o *Options) { o.AllowCrossOriginRedirects = true }
+}
+
+// WithUserAgent sets Options.UserAgent (URL parameter useragent).
+func WithUserAgent(s string) Option {
+	return func(o *Options) { o.UserAgent = s }
+}
+
+// WithMaxReadFile sets Options.MaxReadFile (URL parameter maxreadfile).
+func WithMaxReadFile(n int64) Option {
+	return func(o *Options) { o.MaxReadFile = n }
+}
+
+// WithListingLimits sets the limits on a PROPFIND reply: MaxResponseBytes,
+// MaxEntries and MaxXMLDepth. The URL parameters are maxresponse,
+// maxentries and maxxmldepth. A zero value selects the default.
+func WithListingLimits(maxBytes int64, maxEntries, maxDepth int) Option {
+	return func(o *Options) {
+		o.MaxResponseBytes, o.MaxEntries, o.MaxXMLDepth = maxBytes, maxEntries, maxDepth
+	}
+}
+
+// WithExtensions sets Options.Extensions (URL parameter ext). Only "oc" is
+// known.
+func WithExtensions(names ...string) Option {
+	return func(o *Options) { o.Extensions = slices.Clone(names) }
+}
+
+// WithNoSync sets Options.DisableSync to true (URL parameter nosync).
+func WithNoSync() Option {
+	return func(o *Options) { o.DisableSync = true }
+}
+
+// WithLogger sets Options.Logger.
+func WithLogger(l *slog.Logger) Option {
+	return func(o *Options) { o.Logger = l }
 }
 
 // resolved returns a copy of o with every default applied and every value

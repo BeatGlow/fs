@@ -29,6 +29,9 @@ type core struct {
 	cancel context.CancelFunc
 	once   sync.Once
 	closed atomic.Bool
+
+	syncMu      sync.Mutex
+	syncSupport map[string]bool // collection URL -> advertises sync-collection
 }
 
 // FS is a read-only view of a WebDAV collection. It is safe for concurrent
@@ -48,8 +51,18 @@ type FS struct {
 // Dial sends OPTIONS to the base URL and requires a DAV header that lists
 // class 1. A server that rejects OPTIONS with 405 or 501 gets a PROPFIND
 // with Depth 0 instead. ctx bounds only this probe. Call [FS.Close] to
-// release idle connections.
-func Dial(ctx context.Context, baseURL string, opts *Options) (*FS, error) {
+// release idle connections. Options apply in the order given; the query of
+// baseURL is ignored (only fs.Open reads it).
+func Dial(ctx context.Context, baseURL string, opts ...Option) (*FS, error) {
+	var o Options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return dialOptions(ctx, baseURL, o)
+}
+
+// dialOptions is Dial with the options already collected.
+func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
 		return nil, err
