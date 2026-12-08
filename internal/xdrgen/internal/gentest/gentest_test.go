@@ -108,7 +108,7 @@ func TestSampleLimits(t *testing.T) {
 			t.Parallel()
 			var e xdr.Encoder
 			if err := tt.s.MarshalXDR(&e); !errors.Is(err, xdr.ErrTooLarge) {
-				t.Errorf("error = %v, want ErrTooLarge", err)
+				t.Errorf("MarshalXDR error = %v, want ErrTooLarge", err)
 			}
 		})
 	}
@@ -125,7 +125,7 @@ func TestSampleDecodeLimits(t *testing.T) {
 	var out Sample
 	err := out.UnmarshalXDR(xdr.NewDecoder(b, xdr.Limits{}))
 	if !errors.Is(err, xdr.ErrTooLarge) {
-		t.Errorf("error = %v, want ErrTooLarge", err)
+		t.Errorf("UnmarshalXDR error = %v, want ErrTooLarge", err)
 	}
 	if err == nil || !strings.Contains(err.Error(), "Sample.K") {
 		t.Errorf("error %v does not name the field", err)
@@ -223,7 +223,7 @@ func TestUnionEncodeValidation(t *testing.T) {
 				t.Fatal("no error")
 			}
 			if !errors.Is(err, xdr.ErrInvalid) && !errors.Is(err, xdr.ErrTooLarge) {
-				t.Errorf("error = %v, want ErrInvalid or ErrTooLarge", err)
+				t.Errorf("MarshalXDR error = %v, want ErrInvalid or ErrTooLarge", err)
 			}
 		})
 	}
@@ -234,7 +234,7 @@ func TestUnionDecodeUnknownDiscriminant(t *testing.T) {
 	var v Value
 	err := decode([]byte{0, 0, 0, 9}, &v)
 	if !errors.Is(err, xdr.ErrInvalid) {
-		t.Errorf("error = %v, want ErrInvalid", err)
+		t.Errorf("UnmarshalXDR error = %v, want ErrInvalid", err)
 	}
 	var r Result // has a default arm, accepts anything
 	if err := decode([]byte{0, 0, 0, 9}, &r); err != nil || r.Status != 9 {

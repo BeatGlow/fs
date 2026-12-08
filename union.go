@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	"errors"
 	"io"
 	iofs "io/fs"
@@ -36,6 +37,11 @@ type unionFS struct {
 var (
 	_ TypedStatFS = (*unionFS)(nil)
 	_ iofs.SubFS  = (*unionFS)(nil)
+	_ ReadFileFS  = (*unionFS)(nil)
+	_ ReadDirFS   = (*unionFS)(nil)
+	_ StatFS      = (*unionFS)(nil)
+	_ File        = (*unionDir)(nil)
+	_ ReadDirFile = (*unionDir)(nil)
 )
 
 // Type reports "union".
@@ -51,12 +57,12 @@ func (u *unionFS) validate(op, name string) error {
 // shadowed reports whether, in layer l, a proper ancestor of name exists as a
 // non-directory. Such a file hides everything below it, including whatever
 // later layers hold at name.
-func shadowed(l FS, name string) (bool, error) {
+func shadowed(ctx context.Context, l FS, name string) (bool, error) {
 	for i := 0; i < len(name); i++ {
 		if name[i] != '/' {
 			continue
 		}
-		info, err := iofs.Stat(l, name[:i])
+		info, err := l.StatContext(ctx, name[:i])
 		if err != nil {
 			if errors.Is(err, ErrNotExist) {
 				return false, nil
@@ -72,20 +78,26 @@ func shadowed(l FS, name string) (bool, error) {
 
 // Open opens the named file from the first layer that has it. Directories
 // are returned as a merged view of all layers holding a directory at name.
-func (u *unionFS) Open(name string) (File, error) {
+func (u *unionFS) Open(name string) (iofs.File, error) { return openPlain(u, name) }
+
+// OpenContext is like Open but returns a File and passes ctx to the layers.
+func (u *unionFS) OpenContext(ctx context.Context, name string) (File, error) {
+	if err := checkCtx(ctx, "open", name); err != nil {
+		return nil, err
+	}
 	if err := u.validate("open", name); err != nil {
 		return nil, err
 	}
 	if len(u.layers) == 0 && name == "." {
-		return &unionDir{fsys: u, name: name, info: emptyRootInfo{}}, nil
+		return &unionDir{dirNoSeek: dirNoSeek{name}, fsys: u, name: name, info: emptyRootInfo{}}, nil
 	}
 	for _, l := range u.layers {
-		f, err := l.Open(name)
+		f, err := l.OpenContext(ctx, name)
 		if err != nil {
 			if !errors.Is(err, ErrNotExist) {
 				return nil, err
 			}
-			if stop, serr := shadowed(l, name); serr != nil {
+			if stop, serr := shadowed(ctx, l, name); serr != nil {
 				return nil, serr
 			} else if stop {
 				break
@@ -100,13 +112,19 @@ func (u *unionFS) Open(name string) (File, error) {
 		if !info.IsDir() {
 			return f, nil
 		}
-		return &unionDir{fsys: u, name: name, first: f, info: info}, nil
+		return &unionDir{dirNoSeek: dirNoSeek{name}, fsys: u, name: name, first: f, info: info}, nil
 	}
 	return nil, &PathError{Op: "open", Path: name, Err: ErrNotExist}
 }
 
 // Stat returns the FileInfo of name from the first layer that has it.
-func (u *unionFS) Stat(name string) (FileInfo, error) {
+func (u *unionFS) Stat(name string) (FileInfo, error) { return u.StatContext(noCtx, name) }
+
+// StatContext is like Stat but passes ctx to the layers.
+func (u *unionFS) StatContext(ctx context.Context, name string) (FileInfo, error) {
+	if err := checkCtx(ctx, "stat", name); err != nil {
+		return nil, err
+	}
 	if err := u.validate("stat", name); err != nil {
 		return nil, err
 	}
@@ -114,12 +132,12 @@ func (u *unionFS) Stat(name string) (FileInfo, error) {
 		return emptyRootInfo{}, nil
 	}
 	for _, l := range u.layers {
-		info, err := iofs.Stat(l, name)
+		info, err := l.StatContext(ctx, name)
 		if err != nil {
 			if !errors.Is(err, ErrNotExist) {
 				return nil, err
 			}
-			if stop, serr := shadowed(l, name); serr != nil {
+			if stop, serr := shadowed(ctx, l, name); serr != nil {
 				return nil, serr
 			} else if stop {
 				break
@@ -134,6 +152,14 @@ func (u *unionFS) Stat(name string) (FileInfo, error) {
 // StatTyped is like Stat but also reports the Type of the layer that serves
 // name. Nested composites report their own leaf file system's type.
 func (u *unionFS) StatTyped(name string) (TypedFileInfo, error) {
+	return u.StatTypedContext(noCtx, name)
+}
+
+// StatTypedContext is like StatTyped but passes ctx to the layers.
+func (u *unionFS) StatTypedContext(ctx context.Context, name string) (TypedFileInfo, error) {
+	if err := checkCtx(ctx, "stat", name); err != nil {
+		return nil, err
+	}
 	if err := u.validate("stat", name); err != nil {
 		return nil, err
 	}
@@ -141,12 +167,12 @@ func (u *unionFS) StatTyped(name string) (TypedFileInfo, error) {
 		return WithFSType(emptyRootInfo{}, u.Type()), nil
 	}
 	for _, l := range u.layers {
-		info, err := StatTyped(l, name)
+		info, err := statTypedCtx(ctx, l, name)
 		if err != nil {
 			if !errors.Is(err, ErrNotExist) {
 				return nil, err
 			}
-			if stop, serr := shadowed(l, name); serr != nil {
+			if stop, serr := shadowed(ctx, l, name); serr != nil {
 				return nil, serr
 			} else if stop {
 				break
@@ -159,7 +185,13 @@ func (u *unionFS) StatTyped(name string) (TypedFileInfo, error) {
 }
 
 // ReadFile reads the named file from the first layer that has it.
-func (u *unionFS) ReadFile(name string) ([]byte, error) {
+func (u *unionFS) ReadFile(name string) ([]byte, error) { return u.ReadFileContext(noCtx, name) }
+
+// ReadFileContext is like ReadFile but passes ctx to the layers.
+func (u *unionFS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	if err := checkCtx(ctx, "readfile", name); err != nil {
+		return nil, err
+	}
 	if err := u.validate("readfile", name); err != nil {
 		return nil, err
 	}
@@ -167,12 +199,12 @@ func (u *unionFS) ReadFile(name string) ([]byte, error) {
 		return nil, &PathError{Op: "read", Path: name, Err: errIsDir}
 	}
 	for _, l := range u.layers {
-		b, err := iofs.ReadFile(l, name)
+		b, err := l.ReadFileContext(ctx, name)
 		if err != nil {
 			if !errors.Is(err, ErrNotExist) {
 				return nil, err
 			}
-			if stop, serr := shadowed(l, name); serr != nil {
+			if stop, serr := shadowed(ctx, l, name); serr != nil {
 				return nil, serr
 			} else if stop {
 				break
@@ -185,11 +217,17 @@ func (u *unionFS) ReadFile(name string) ([]byte, error) {
 }
 
 // ReadDir reads the merged, name-sorted contents of the directory name.
-func (u *unionFS) ReadDir(name string) ([]DirEntry, error) {
+func (u *unionFS) ReadDir(name string) ([]DirEntry, error) { return u.ReadDirContext(noCtx, name) }
+
+// ReadDirContext is like ReadDir but passes ctx to the layers.
+func (u *unionFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, error) {
+	if err := checkCtx(ctx, "readdir", name); err != nil {
+		return nil, err
+	}
 	if err := u.validate("readdir", name); err != nil {
 		return nil, err
 	}
-	info, err := u.Stat(name)
+	info, err := u.StatContext(ctx, name)
 	if err != nil {
 		var pe *PathError
 		if errors.As(err, &pe) && pe.Op == "stat" {
@@ -200,21 +238,21 @@ func (u *unionFS) ReadDir(name string) ([]DirEntry, error) {
 	if !info.IsDir() {
 		return nil, &PathError{Op: "readdir", Path: name, Err: errNotDir}
 	}
-	return u.mergeEntries(name)
+	return u.mergeEntries(ctx, name)
 }
 
 // mergeEntries merges the entries of every layer in which name is a
 // directory. Earlier layers shadow later ones.
-func (u *unionFS) mergeEntries(name string) ([]DirEntry, error) {
+func (u *unionFS) mergeEntries(ctx context.Context, name string) ([]DirEntry, error) {
 	seen := make(map[string]struct{})
 	entries := []DirEntry{}
 	for _, l := range u.layers {
-		info, err := iofs.Stat(l, name)
+		info, err := l.StatContext(ctx, name)
 		if err != nil {
 			if !errors.Is(err, ErrNotExist) {
 				return nil, err
 			}
-			if stop, serr := shadowed(l, name); serr != nil {
+			if stop, serr := shadowed(ctx, l, name); serr != nil {
 				return nil, serr
 			} else if stop {
 				break
@@ -224,7 +262,7 @@ func (u *unionFS) mergeEntries(name string) ([]DirEntry, error) {
 		if !info.IsDir() {
 			continue
 		}
-		des, err := iofs.ReadDir(l, name)
+		des, err := l.ReadDirContext(ctx, name)
 		if err != nil {
 			return nil, err
 		}
@@ -256,13 +294,13 @@ func (u *unionFS) Sub(dir string) (iofs.FS, error) {
 	subs := make([]FS, 0, len(u.layers))
 layers:
 	for _, l := range u.layers {
-		info, err := iofs.Stat(l, dir)
+		info, err := l.StatContext(noCtx, dir)
 		switch {
 		case err == nil:
 		case !errors.Is(err, ErrNotExist):
 			return nil, err
 		default:
-			stop, serr := shadowed(l, dir)
+			stop, serr := shadowed(noCtx, l, dir)
 			if serr != nil {
 				return nil, serr
 			}
@@ -277,11 +315,11 @@ layers:
 			}
 			continue
 		}
-		sub, err := iofs.Sub(l, dir)
+		sub, err := Sub(l, dir)
 		if err != nil {
 			return nil, err
 		}
-		subs = append(subs, Wrap(l.Type(), sub))
+		subs = append(subs, sub)
 	}
 	if len(subs) == 0 {
 		return nil, &PathError{Op: "sub", Path: dir, Err: ErrNotExist}
@@ -291,6 +329,7 @@ layers:
 
 // unionDir is the merged directory file returned by Open.
 type unionDir struct {
+	dirNoSeek
 	fsys    *unionFS
 	name    string
 	first   File // nil for the synthesized empty root
@@ -308,7 +347,12 @@ func (d *unionDir) Stat() (FileInfo, error) {
 	return d.info, nil
 }
 
-func (d *unionDir) Read([]byte) (int, error) {
+func (d *unionDir) Read(p []byte) (int, error) { return d.ReadContext(noCtx, p) }
+
+func (d *unionDir) ReadContext(ctx context.Context, _ []byte) (int, error) {
+	if err := checkCtx(ctx, "read", d.name); err != nil {
+		return 0, err
+	}
 	if d.closed {
 		return 0, &PathError{Op: "read", Path: d.name, Err: ErrClosed}
 	}
@@ -326,14 +370,20 @@ func (d *unionDir) Close() error {
 	return nil
 }
 
-// ReadDir implements io/fs.ReadDirFile.
-func (d *unionDir) ReadDir(n int) ([]DirEntry, error) {
+func (d *unionDir) ReadDir(n int) ([]DirEntry, error) { return d.ReadDirContext(noCtx, n) }
+
+// ReadDirContext implements File. ctx covers the merge of the layers on the
+// first call.
+func (d *unionDir) ReadDirContext(ctx context.Context, n int) ([]DirEntry, error) {
+	if err := checkCtx(ctx, "readdir", d.name); err != nil {
+		return nil, err
+	}
 	if d.closed {
 		return nil, &PathError{Op: "readdir", Path: d.name, Err: ErrClosed}
 	}
 	if !d.loaded {
 		if len(d.fsys.layers) > 0 {
-			es, err := d.fsys.mergeEntries(d.name)
+			es, err := d.fsys.mergeEntries(ctx, d.name)
 			if err != nil {
 				return nil, err
 			}

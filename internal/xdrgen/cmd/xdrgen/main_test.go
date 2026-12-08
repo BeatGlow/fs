@@ -87,7 +87,7 @@ func TestRunErrors(t *testing.T) {
 			t.Parallel()
 			err := run(tt.args, &bytes.Buffer{})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error = %v, want containing %q", err, tt.want)
+				t.Errorf("run(%q) error = %v, want containing %q", tt.args, err, tt.want)
 			}
 		})
 	}

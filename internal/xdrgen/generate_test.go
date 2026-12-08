@@ -61,7 +61,7 @@ func TestGenerateErrors(t *testing.T) {
 			case tt.want == "" && err != nil:
 				t.Errorf("unexpected error: %v", err)
 			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
-				t.Errorf("error = %v, want containing %q", err, tt.want)
+				t.Errorf("Generate(%q) error = %v, want containing %q", tt.name, err, tt.want)
 			}
 		})
 	}

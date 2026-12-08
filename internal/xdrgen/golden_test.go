@@ -61,7 +61,7 @@ func TestGenerateGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			if string(got) != string(want) {
-				t.Errorf("output differs from %s (run go test -update)", path)
+				t.Errorf("Generate output differs from %s (run go test -update)", path)
 			}
 			typeCheck(t, tt.name, got)
 		})
