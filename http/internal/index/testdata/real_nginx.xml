@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<list>
+<directory mtime="2026-12-08T20:39:39Z">dir</directory>
+<directory mtime="2026-12-08T20:39:39Z">empty</directory>
+<directory mtime="2026-12-08T20:39:39Z">many</directory>
+<file mtime="2026-12-08T20:39:39Z" size="5242880">big.bin</file>
+<file mtime="2026-12-08T20:39:39Z" size="65">big.bin.sha256</file>
+<other mtime="2026-12-08T20:39:39Z">escape</other>
+<file mtime="2026-12-08T20:39:39Z" size="13">hello.txt</file>
+<file mtime="2026-12-08T20:39:39Z" size="13">link</file>
+<file mtime="2026-12-08T20:39:39Z" size="8">ünïcödé.txt</file>
+</list>

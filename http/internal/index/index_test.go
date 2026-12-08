@@ -321,3 +321,65 @@ func equalEntries(t *testing.T, got, want []index.Entry) {
 		}
 	}
 }
+
+// The real_* fixtures are the output of nginx 1.27.0 and Apache 2.4.61 from
+// the integration containers (test/integration), captured on 2026-12-08.
+func TestRealServerFixtures(t *testing.T) {
+	t.Parallel()
+	const stamp = "2026-12-08T20:39:39Z"
+	mt, _ := time.Parse(time.RFC3339, stamp)
+	file := func(n string, size int64) index.Entry {
+		return index.Entry{Name: n, Size: size, SizeExact: true, ModTime: mt, ModTimeKnown: true}
+	}
+	dir := func(n string) index.Entry { return index.Entry{Name: n, Dir: true, ModTime: mt, ModTimeKnown: true} }
+	other := index.Entry{Name: "escape", Other: true, ModTime: mt, ModTimeKnown: true}
+	structured := []index.Entry{
+		dir("dir"), dir("empty"), dir("many"), file("big.bin", 5242880), file("big.bin.sha256", 65),
+		other, file("hello.txt", 13), file("link", 13), file("ünïcödé.txt", 8),
+	}
+	t.Run("nginx json", func(t *testing.T) {
+		t.Parallel()
+		got, err := index.ParseJSON(strings.NewReader(fixture(t, "real_nginx.json")), index.Limits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		equalEntries(t, got, structured)
+	})
+	t.Run("nginx xml", func(t *testing.T) {
+		t.Parallel()
+		got, err := index.ParseXML(strings.NewReader(fixture(t, "real_nginx.xml")), index.Limits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		equalEntries(t, got, structured)
+	})
+	t.Run("nginx html", func(t *testing.T) {
+		t.Parallel()
+		got, flavor, err := index.ParseHTML(strings.NewReader(fixture(t, "real_nginx.html")), "/html/", nil, index.Limits{})
+		if err != nil || flavor != index.FlavorNginx {
+			t.Fatalf("flavor %v, err %v", flavor, err)
+		}
+		// Minute precision, and "other" shows as a file.
+		m := mt.Truncate(time.Minute)
+		f := func(n string, s int64) index.Entry {
+			return index.Entry{Name: n, Size: s, SizeExact: true, ModTime: m, ModTimeKnown: true}
+		}
+		d := func(n string) index.Entry { return index.Entry{Name: n, Dir: true, ModTime: m, ModTimeKnown: true} }
+		equalEntries(t, got, []index.Entry{d("dir"), d("empty"), d("many"), f("big.bin", 5242880), f("big.bin.sha256", 65),
+			f("escape", 9), f("hello.txt", 13), f("link", 13), f("ünïcödé.txt", 8)})
+	})
+	t.Run("apache", func(t *testing.T) {
+		t.Parallel()
+		got, flavor, err := index.ParseHTML(strings.NewReader(fixture(t, "real_apache.html")), "/index/", nil, index.Limits{})
+		if err != nil || flavor != index.FlavorApache {
+			t.Fatalf("flavor %v, err %v", flavor, err)
+		}
+		m := mt.Truncate(time.Minute)
+		f := func(n string, s int64, exact bool) index.Entry {
+			return index.Entry{Name: n, Size: s, SizeExact: exact, ModTime: m, ModTimeKnown: true}
+		}
+		d := func(n string) index.Entry { return index.Entry{Name: n, Dir: true, ModTime: m, ModTimeKnown: true} }
+		equalEntries(t, got, []index.Entry{f("big.bin", 5<<20, false), f("big.bin.sha256", 65, true), d("dir"), d("empty"),
+			f("hello.txt", 13, true), f("link", 13, true), d("many"), f("ünïcödé.txt", 8, true)})
+	})
+}

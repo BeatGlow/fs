@@ -18,6 +18,7 @@ import (
 
 	pfs "personal/fs"
 	"personal/fs/http/internal/index"
+	"personal/fs/internal/httpx"
 )
 
 // FS is a read-only file system over a web server's directory listing. It is
@@ -36,7 +37,7 @@ type FS struct {
 
 // root is the state shared by an FS and its Sub views.
 type root struct {
-	c      client
+	c      *httpx.Client
 	base   *url.URL // directory URL, path ends in "/", no user info or query
 	set    settings
 	log    *slog.Logger
@@ -86,18 +87,22 @@ func Dial(ctx context.Context, baseURL string, opts *Options) (*FS, error) {
 	if probe.Path == "" {
 		probe.Path = "/"
 	}
-	r := &root{c: newClient(set), set: set, log: set.Logger}
+	c, err := newClient(set, u)
+	if err != nil {
+		return nil, fmt.Errorf("http: %w", err)
+	}
+	r := &root{c: c, set: set, log: set.Logger}
 	l, err := r.fetchListing(ctx, &probe)
 	if err != nil {
-		r.c.closeIdle()
-		var he *Error
+		r.c.CloseIdleConnections()
+		var he *httpx.Error
 		if errors.As(err, &he) && (he.Status == nethttp.StatusForbidden || he.Status == nethttp.StatusNotFound) {
 			return nil, fmt.Errorf("http: %s: directory listing disabled or not found: %w", u.Redacted(), err)
 		}
 		return nil, fmt.Errorf("http: %s: %w", u.Redacted(), err)
 	}
 	if !strings.HasSuffix(l.final.Path, "/") {
-		r.c.closeIdle()
+		r.c.CloseIdleConnections()
 		return nil, fmt.Errorf("http: %s is not a directory (no trailing slash): %w", u.Redacted(), pfs.ErrInvalid)
 	}
 	r.base = l.final
@@ -118,7 +123,7 @@ func (f *FS) Type() string { return "http" }
 // calls on the FS and its files fail with fs.ErrClosed.
 func (f *FS) Close() error {
 	if f.owner && f.closed.CompareAndSwap(false, true) {
-		f.c.closeIdle()
+		f.c.CloseIdleConnections()
 	}
 	return nil
 }
@@ -211,7 +216,8 @@ func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
 	if fi.IsDir() {
 		return &dir{fsys: f, name: name, info: fi}, nil
 	}
-	return &file{fsys: f, name: name, info: fi, url: f.urlFor(name, false)}, nil
+	u := f.urlFor(name, false)
+	return &file{fsys: f, name: name, info: fi, rr: httpx.NewRangeReader(f.c, u, fi.size, validatorOf(fi))}, nil
 }
 
 // Stat returns file info for name. It is StatContext with a nil context.
@@ -245,18 +251,25 @@ func (f *FS) StatContext(ctx context.Context, name string) (pfs.FileInfo, error)
 	u := f.urlFor(name, false)
 	resp, err := f.head(ctx, u)
 	if err != nil {
+		if errors.Is(err, httpx.ErrRedirect) && f.isDirectory(ctx, name) {
+			// The server redirects to name/ but names a host we refuse to
+			// follow (nginx behind a port mapping drops the port). The
+			// listing at name/ tells us it is a directory.
+			return &fileInfo{name: path.Base(name), mode: modeDir}, nil
+		}
 		return nil, pathErr("stat", name, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
 	base := path.Base(name)
+	if resp.Request.URL.Path == u.Path+"/" {
+		_ = resp.Body.Close()
+		return &fileInfo{name: base, mode: modeDir}, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == nethttp.StatusMethodNotAllowed || resp.StatusCode == nethttp.StatusNotImplemented:
 		return f.statByRange(ctx, name, base, u)
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return nil, pathErr("stat", name, statusError(resp))
-	}
-	if final := resp.Request.URL; final.Path == u.Path+"/" {
-		return &fileInfo{name: base, mode: modeDir}, nil
+		return nil, pathErr("stat", name, httpx.StatusError(resp))
 	}
 	fi, err := f.infoFromHeaders(base, resp)
 	if err != nil {
@@ -291,7 +304,7 @@ func (f *FS) head(ctx context.Context, u *url.URL) (*nethttp.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.c.do(ctx, req)
+	return f.c.Do(bg(ctx), req)
 }
 
 func (f *FS) infoFromHeaders(name string, resp *nethttp.Response) (*fileInfo, error) {
@@ -321,7 +334,7 @@ func (f *FS) statByRange(ctx context.Context, name, base string, u *url.URL) (pf
 	}
 	req.Header.Set("Range", "bytes=0-0")
 	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := f.c.do(ctx, req)
+	resp, err := f.c.Do(bg(ctx), req)
 	if err != nil {
 		return nil, pathErr("stat", name, err)
 	}
@@ -331,7 +344,7 @@ func (f *FS) statByRange(ctx context.Context, name, base string, u *url.URL) (pf
 	}
 	switch resp.StatusCode {
 	case nethttp.StatusPartialContent:
-		if total, ok := contentRangeTotal(resp.Header.Get("Content-Range")); ok {
+		if _, _, total, err := httpx.ParseContentRange(resp.Header.Get("Content-Range")); err == nil && total >= 0 {
 			return f.fileInfoOf(base, total, resp), nil
 		}
 	case nethttp.StatusOK:
@@ -339,7 +352,7 @@ func (f *FS) statByRange(ctx context.Context, name, base string, u *url.URL) (pf
 			return f.fileInfoOf(base, resp.ContentLength, resp), nil
 		}
 	default:
-		return nil, pathErr("stat", name, statusError(resp))
+		return nil, pathErr("stat", name, httpx.StatusError(resp))
 	}
 	return nil, pathErr("stat", name, errors.New("http: server does not report the file size"))
 }
@@ -441,13 +454,13 @@ func (r *root) getListing(ctx context.Context, u *url.URL, f Format) (*listing, 
 		return nil, err
 	}
 	req.Header.Set("Accept", f.accept())
-	resp, err := r.c.do(ctx, req)
+	resp, err := r.c.Do(bg(ctx), req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != nethttp.StatusOK {
-		return nil, statusError(resp)
+		return nil, httpx.StatusError(resp)
 	}
 	br := bufio.NewReaderSize(resp.Body, 4096)
 	head, _ := br.Peek(512)
@@ -478,4 +491,43 @@ func (r *root) getListing(ctx context.Context, u *url.URL, f Format) (*listing, 
 	}
 	r.debug("listing", "url", u.Redacted(), "kind", kind.String(), "flavor", l.flavor.String(), "entries", strconv.Itoa(len(l.entries)))
 	return l, nil
+}
+
+// bg returns ctx, or context.Background for the nil context.
+func bg(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+// validatorOf returns what guards reads of the file described by fi.
+func validatorOf(fi *fileInfo) httpx.Validator {
+	v := httpx.Validator{LastModified: fi.attr.LastModified}
+	if tag, weak, ok := httpx.ParseETag(fi.attr.ETag); ok {
+		v.ETag, v.Weak = tag, weak
+	}
+	return v
+}
+
+// newClient builds the HTTP client for set. Credentials come from the
+// provider, else from the password in u.
+func newClient(s settings, u *url.URL) (*httpx.Client, error) {
+	var auth *httpx.Auth
+	creds := s.Credentials
+	if creds == nil && u.User != nil {
+		if pw, ok := u.User.Password(); ok {
+			creds = pfs.StaticCredentials(pfs.Credentials{Username: u.User.Username(), Password: pw})
+		}
+	}
+	if creds != nil || s.BearerToken != nil {
+		auth = &httpx.Auth{Kind: "http", Credentials: creds, Bearer: s.BearerToken, AllowInsecureBasic: s.AllowInsecureBasic}
+	}
+	return httpx.New(httpx.Config{
+		TLSConfig: s.TLSConfig, Proxy: s.Proxy, Transport: s.Transport,
+		DialTimeout: s.DialTimeout, TLSHandshakeTimeout: s.TLSHandshakeTimeout,
+		ResponseHeaderTimeout: s.ResponseHeaderTimeout, StallTimeout: s.StallTimeout,
+		RetryTimeout: s.RetryTimeout, MaxConnsPerHost: s.MaxConnsPerHost, MaxInFlight: s.MaxInFlight,
+		MaxRedirects: s.MaxRedirects, UserAgent: s.UserAgent, Auth: auth, Logger: s.Logger,
+	})
 }

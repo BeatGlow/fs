@@ -1,0 +1,103 @@
+package http_test
+
+import (
+	"context"
+	"errors"
+	iofs "io/fs"
+	nethttp "net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	pfs "personal/fs"
+	"personal/fs/http"
+	"personal/fs/http/internal/idxtest"
+)
+
+// basicServer demands Basic credentials test:secret on every request.
+func basicServer(t *testing.T) *idxtest.Server {
+	t.Helper()
+	srv := idxtest.New(tree(), idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if u, p, ok := r.BasicAuth(); !ok || u != "test" || p != "secret" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="files"`)
+			nethttp.Error(w, "auth", nethttp.StatusUnauthorized)
+			return true
+		}
+		return false
+	}})
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestAuth_BasicProvider(t *testing.T) {
+	t.Parallel()
+	srv := basicServer(t)
+	var calls atomic.Int32
+	prov := pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+		calls.Add(1)
+		if req.Kind != "http" || req.Realm != "files" {
+			t.Errorf("request = %+v", req)
+		}
+		return pfs.Credentials{Username: "test", Password: "secret"}, nil
+	})
+	// Basic over plain http needs the explicit opt-in.
+	f, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{Credentials: prov, AllowInsecureBasic: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := f.ReadFile("a b.txt"); err != nil || string(b) != "twelve bytes" {
+		t.Fatalf("ReadFile = %q, %v", b, err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("provider called %d times, want 1 (cached)", calls.Load())
+	}
+}
+
+func TestAuth_URLPasswordAndRefusals(t *testing.T) {
+	t.Parallel()
+	srv := basicServer(t)
+	u, _ := url.Parse(srv.URL + "/")
+
+	u.User = url.UserPassword("test", "secret")
+	if _, err := http.Dial(t.Context(), u.String(), &http.Options{AllowInsecureBasic: true}); err != nil {
+		t.Errorf("userinfo password: %v", err)
+	}
+	// Without the opt-in, Basic is not sent over plain http.
+	if _, err := http.Dial(t.Context(), u.String(), nil); !errors.Is(err, iofs.ErrPermission) {
+		t.Errorf("insecure basic: err = %v, want ErrPermission", err)
+	}
+	// Wrong password: rejected, and the error names no password.
+	u.User = url.UserPassword("test", "wrong")
+	_, err := http.Dial(t.Context(), u.String(), &http.Options{AllowInsecureBasic: true})
+	if !errors.Is(err, iofs.ErrPermission) {
+		t.Errorf("wrong password: err = %v", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "wrong") {
+		t.Errorf("error leaks the password: %v", err)
+	}
+	// No credentials at all.
+	if _, err := http.Dial(t.Context(), srv.URL+"/", nil); !errors.Is(err, iofs.ErrPermission) {
+		t.Errorf("anonymous: err = %v", err)
+	}
+}
+
+func TestAuth_Bearer(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.New(tree(), idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="api"`)
+			nethttp.Error(w, "auth", nethttp.StatusUnauthorized)
+			return true
+		}
+		return false
+	}})
+	t.Cleanup(srv.Close)
+	f, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{BearerToken: func(context.Context) (string, error) { return "tok", nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ReadDir("docs"); err != nil {
+		t.Fatal(err)
+	}
+}

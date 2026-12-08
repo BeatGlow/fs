@@ -239,12 +239,10 @@ func TestOpen_ReadAtSeekRead(t *testing.T) {
 			}
 			defer func() { _ = h.Close() }()
 			want := content(bigSize)
-			if !ignore {
-				// Sequential read, via the read-ahead buffer.
-				got, err := io.ReadAll(h)
-				if err != nil || !bytes.Equal(got, want) {
-					t.Fatalf("ReadAll: %d bytes, err %v", len(got), err)
-				}
+			// Sequential read, via the read-ahead buffer.
+			got, err := io.ReadAll(h)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("ReadAll: %d bytes, err %v", len(got), err)
 			}
 			ra := h.(io.ReaderAt)
 			p := make([]byte, 30_000)
@@ -253,8 +251,9 @@ func TestOpen_ReadAtSeekRead(t *testing.T) {
 				t.Fatalf("ReadAt(0): %d, %v", n, err)
 			}
 			if ignore {
-				if _, err := ra.ReadAt(p[:10], 5); !errors.Is(err, http.ErrRangeUnsupported) {
-					t.Fatalf("ReadAt(5) = %v, want ErrRangeUnsupported", err)
+				// httpx skips a short prefix when the server ignores Range.
+				if n, err := ra.ReadAt(p[:10], 5); err != nil || !bytes.Equal(p[:n], want[5:15]) {
+					t.Fatalf("ReadAt(5) = %d, %v", n, err)
 				}
 				return
 			}
@@ -743,5 +742,39 @@ func TestReaderAdapter(t *testing.T) {
 	n, err := io.Copy(&buf, pfs.NewReader(t.Context(), h))
 	if err != nil || n != bigSize || !bytes.Equal(buf.Bytes(), content(bigSize)) {
 		t.Fatalf("Copy = %d, %v", n, err)
+	}
+}
+
+func TestReadAt_RangeIgnoredFarOffset(t *testing.T) {
+	t.Parallel()
+	fsys := fstest.MapFS{"huge.bin": {Data: make([]byte, 3<<20), ModTime: mod}}
+	f, _ := dialTree(t, fsys, idxtest.Options{IgnoreRange: true}, nil)
+	h, err := f.Open("huge.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Close() }()
+	if _, err := h.(io.ReaderAt).ReadAt(make([]byte, 10), 2<<20); !errors.Is(err, http.ErrRangeUnsupported) {
+		t.Fatalf("err = %v, want ErrRangeUnsupported", err)
+	}
+}
+
+// nginx behind a port mapping redirects "dir" to a URL without the port. The
+// client refuses that redirect and still recognizes the directory.
+func TestStat_DirectoryRedirectToOtherOrigin(t *testing.T) {
+	t.Parallel()
+	f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if r.URL.Path == "/docs" {
+			nethttp.Redirect(w, r, "http://example.invalid/docs/", nethttp.StatusMovedPermanently)
+			return true
+		}
+		return false
+	}}, nil)
+	fi, err := f.Stat("docs")
+	if err != nil || !fi.IsDir() {
+		t.Fatalf("Stat = %v, %v", fi, err)
+	}
+	if _, err := f.Stat("a b.txt"); err != nil {
+		t.Fatal(err)
 	}
 }
