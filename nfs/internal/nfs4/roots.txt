@@ -1,0 +1,27 @@
+# Types the read-only client needs. Everything reachable from these is
+# generated. nfs_argop4 and nfs_resop4 span every operation, so write
+# operations are generated too (see gen.go).
+COMPOUND4args
+COMPOUND4res
+nfsstat4
+fattr4
+fattr4_supported_attrs
+fattr4_type
+fattr4_fh_expire_type
+fattr4_change
+fattr4_size
+fattr4_fsid
+fattr4_filehandle
+fattr4_fileid
+fattr4_mode
+fattr4_numlinks
+fattr4_owner
+fattr4_owner_group
+fattr4_time_access
+fattr4_time_modify
+fattr4_time_metadata
+fattr4_lease_time
+fattr4_maxread
+fattr4_maxname
+fattr4_rdattr_error
+fattr4_mounted_on_fileid
