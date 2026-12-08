@@ -15,17 +15,17 @@
 // # Ownership
 //
 // [NewClient] takes ownership of the [net.Conn]. The caller must not read,
-// write or close it afterwards; [Client.Close] closes it. Byte slices
-// returned by a call's decoder are copies, so they stay valid after the call
-// returns.
+// write or close it afterwards; [Client.Close] closes it. Results are decoded
+// into the caller's value before Call returns, and the client keeps no
+// reference to the reply buffer.
 //
 // # Failure model
 //
 // Cancelling a call's context abandons that call only. Anything that leaves
-// the byte stream in an unknown state makes the whole client unusable: a
-// read or write error, a record that breaks the framing rules or exceeds
-// [Config.MaxRecordSize], or a reply whose RPC header cannot be decoded. The
-// client then closes the connection, fails every pending call, closes the
+// the byte stream in an unknown state makes the whole client unusable. That
+// covers a read or write error, a record that breaks the framing rules or
+// exceeds [Config.MaxRecordSize], and a reply whose RPC header cannot be
+// decoded. The client then closes the connection, fails every pending call, closes the
 // channel returned by [Client.Done] and reports the cause from
 // [Client.Err]. A dead client never recovers; the caller creates a new one
 // on a new connection.
