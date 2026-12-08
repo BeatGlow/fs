@@ -1,0 +1,469 @@
+package nfs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	pfs "personal/fs"
+	"personal/fs/nfs/internal/proto"
+	v4 "personal/fs/nfs/internal/v4"
+)
+
+// maxSymlinks caps the symbolic links followed while resolving one path.
+const maxSymlinks = 40
+
+// Attr holds the attributes the server reported for a file. [FileInfo.Sys]
+// returns a *Attr.
+type Attr = proto.Attr
+
+// FileType is the kind of object an [Attr] describes.
+type FileType = proto.FileType
+
+// File types.
+const (
+	TypeOther   = proto.TypeOther
+	TypeRegular = proto.TypeRegular
+	TypeDir     = proto.TypeDir
+	TypeSymlink = proto.TypeSymlink
+)
+
+var (
+	errEscape   = fmt.Errorf("%w: symbolic link leaves the file system root", fs.ErrInvalid)
+	errTooMany  = fmt.Errorf("%w: too many symbolic links", fs.ErrInvalid)
+	errNotDir   = errors.New("not a directory")
+	errIsDir    = errors.New("is a directory")
+	errNotRegul = fmt.Errorf("%w: not a regular file or directory", fs.ErrInvalid)
+)
+
+// core is the state shared by an [FS] and its Sub views.
+type core struct {
+	b      proto.Backend
+	opts   Options
+	export string // cleaned absolute export path
+
+	ctx    context.Context //nolint:containedctx // cancelled by Close to stop in-flight calls
+	cancel context.CancelFunc
+	closed atomic.Bool
+	once   sync.Once
+	slots  chan struct{} // MaxOpenFiles semaphore
+}
+
+// FS is a read-only NFS file system. It implements [io/fs.FS],
+// [io/fs.ReadFileFS], [io/fs.ReadDirFS], [io/fs.StatFS] and [io/fs.SubFS],
+// and the personal/fs interfaces on top of them. All methods are safe for
+// concurrent use.
+type FS struct {
+	c    *core
+	root proto.Entry
+	// rel is the export-relative path of the root of this view; empty for
+	// the export itself.
+	rel []string
+	sub bool // a Sub view: Close does nothing
+}
+
+var (
+	_ pfs.FS          = (*FS)(nil)
+	_ pfs.TypedStatFS = (*FS)(nil)
+	_ fs.ReadFileFS   = (*FS)(nil)
+	_ fs.ReadDirFS    = (*FS)(nil)
+	_ fs.StatFS       = (*FS)(nil)
+	_ fs.SubFS        = (*FS)(nil)
+)
+
+// Dial connects to the NFS server at addr ("host" or "host:port", default
+// port 2049) and mounts export, an absolute path on the server. It tries
+// the versions in opts.Versions in order and uses the first one the server
+// supports.
+//
+// ctx bounds connecting only. Call [FS.Close] to release the connection.
+func Dial(ctx context.Context, addr, export string, opts *Options) (*FS, error) {
+	o, err := opts.resolved()
+	if err != nil {
+		return nil, err
+	}
+	hostport, err := withPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	export = path.Clean("/" + export)
+	dial := o.dialBackend
+	if dial == nil {
+		dial = v4.Dial
+	}
+	cfg := o.config(hostport, export)
+	var unsupported []error
+	for _, version := range o.Versions {
+		b, err := dial(ctx, cfg, version)
+		if err == nil {
+			return newFS(b, o, export)
+		}
+		if !errors.Is(err, proto.ErrVersionUnsupported) {
+			return nil, fmt.Errorf("nfs: dial %s%s: %w", hostport, export, err)
+		}
+		unsupported = append(unsupported, err)
+	}
+	return nil, fmt.Errorf("nfs: %s offers none of the versions %v: %w", hostport, o.Versions, errors.Join(unsupported...))
+}
+
+func withPort(addr string) (string, error) {
+	if addr == "" {
+		return "", errors.New("nfs: empty server address")
+	}
+	if _, _, err := net.SplitHostPort(addr); err == nil {
+		return addr, nil
+	}
+	host := strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]")
+	return net.JoinHostPort(host, DefaultPort), nil
+}
+
+func newFS(b proto.Backend, o Options, export string) (*FS, error) {
+	root, err := b.Root(context.Background())
+	if err != nil {
+		_ = b.Close(context.Background())
+		return nil, fmt.Errorf("nfs: root: %w", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &core{b: b, opts: o, export: export, ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles)}
+	return &FS{c: c, root: root}, nil
+}
+
+// Type returns "nfs".
+func (f *FS) Type() string { return "nfs" }
+
+// Version returns the protocol version in use, for example "4.1".
+func (f *FS) Version() string { return f.c.b.Version() }
+
+// Close closes the connection. It is safe to call more than once; later
+// calls on the FS, its views and its open files fail with
+// [io/fs.ErrClosed]. Closing a view made by [FS.Sub] does nothing.
+func (f *FS) Close() error {
+	if f.sub {
+		return nil
+	}
+	f.c.once.Do(func() {
+		f.c.closed.Store(true)
+		f.c.cancel()
+		_ = f.c.b.Close(context.Background())
+	})
+	return nil
+}
+
+func (c *core) check(op, name string) error {
+	if c.closed.Load() {
+		return &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+	}
+	return nil
+}
+
+// acquire waits for a free open-file slot.
+func (c *core) acquire() error {
+	select {
+	case c.slots <- struct{}{}:
+		return nil
+	case <-c.ctx.Done():
+		return fs.ErrClosed
+	}
+}
+
+func (c *core) release() { <-c.slots }
+
+// resolved is the outcome of resolving a path.
+type resolved struct {
+	entry proto.Entry
+	rel   []string // export-relative path of entry, symlinks expanded
+}
+
+// resolve walks name from the root of the view, following symlinks.
+func (f *FS) resolve(ctx context.Context, name string) (resolved, error) {
+	if !fs.ValidPath(name) {
+		return resolved{}, fs.ErrInvalid
+	}
+	stack := []proto.Entry{f.root}
+	var todo []string
+	if name != "." {
+		todo = strings.Split(name, "/")
+	}
+	hops := 0
+	for len(todo) > 0 {
+		if todo[0] == ".." {
+			if len(stack) == 1 {
+				return resolved{}, errEscape
+			}
+			stack, todo = stack[:len(stack)-1], todo[1:]
+			continue
+		}
+		n := 1
+		for n < len(todo) && todo[n] != ".." {
+			n++
+		}
+		ents, err := f.c.b.LookupPath(ctx, stack[len(stack)-1].Handle, todo[:n])
+		link := slices.IndexFunc(ents, func(e proto.Entry) bool { return e.Attr.Type == proto.TypeSymlink })
+		if link < 0 {
+			if err != nil {
+				return resolved{}, err
+			}
+			stack, todo = append(stack, ents...), todo[n:]
+			continue
+		}
+		// The server stops at the link (the next LOOKUP fails), so the
+		// error, if any, is about the component behind it.
+		stack = append(stack, ents[:link]...)
+		if hops++; hops > maxSymlinks {
+			return resolved{}, errTooMany
+		}
+		target, err := f.c.b.ReadLink(ctx, ents[link].Handle)
+		if err != nil {
+			return resolved{}, err
+		}
+		rest := todo[link+1:]
+		expanded, abs, err := f.expandTarget(target)
+		if err != nil {
+			return resolved{}, err
+		}
+		if abs {
+			stack = stack[:1]
+		}
+		todo = slices.Concat(expanded, rest)
+	}
+	rel := slices.Clone(f.rel)
+	for _, e := range stack[1:] {
+		rel = append(rel, e.Name)
+	}
+	return resolved{entry: stack[len(stack)-1], rel: rel}, nil
+}
+
+// expandTarget turns a symlink target into path elements. For an absolute
+// target it reports abs and returns the elements relative to the view root;
+// a target outside the export, or outside the view, is an escape.
+func (f *FS) expandTarget(target string) (elems []string, abs bool, err error) {
+	if target == "" {
+		return nil, false, fmt.Errorf("%w: empty symbolic link", fs.ErrInvalid)
+	}
+	clean := func(p string) []string {
+		var out []string
+		for _, e := range strings.Split(p, "/") {
+			if e != "" && e != "." {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	if !strings.HasPrefix(target, "/") {
+		return clean(target), false, nil
+	}
+	elems = clean(target)
+	exp := clean(f.c.export)
+	if !hasPrefix(elems, exp) {
+		return nil, true, errEscape
+	}
+	elems = elems[len(exp):]
+	// Resolve ".." lexically so that the prefix check sees the real place.
+	var norm []string
+	for _, e := range elems {
+		if e == ".." {
+			if len(norm) == 0 {
+				return nil, true, errEscape
+			}
+			norm = norm[:len(norm)-1]
+			continue
+		}
+		norm = append(norm, e)
+	}
+	if !hasPrefix(norm, f.rel) {
+		return nil, true, errEscape
+	}
+	return norm[len(f.rel):], true, nil
+}
+
+func hasPrefix(s, prefix []string) bool {
+	return len(s) >= len(prefix) && slices.Equal(s[:len(prefix)], prefix)
+}
+
+// Stat returns the file info of name, following symlinks.
+func (f *FS) Stat(name string) (fs.FileInfo, error) {
+	if err := f.c.check("stat", name); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(f.c.ctx)
+	defer cancel()
+	r, err := f.resolve(ctx, name)
+	if err != nil {
+		return nil, f.c.pathError("stat", name, err)
+	}
+	attr := r.entry.Attr
+	if len(r.rel) == len(f.rel) { // the root: refresh its attributes
+		if attr, err = f.c.b.GetAttr(ctx, r.entry.Handle); err != nil {
+			return nil, f.c.pathError("stat", name, err)
+		}
+	}
+	return newFileInfo(baseName(name), attr), nil
+}
+
+// StatTyped is like Stat but also reports the file system type, "nfs".
+func (f *FS) StatTyped(name string) (pfs.TypedFileInfo, error) {
+	fi, err := f.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	return pfs.WithFSType(fi, f.Type()), nil
+}
+
+func baseName(name string) string {
+	if name == "." {
+		return "."
+	}
+	return path.Base(name)
+}
+
+// Open opens a regular file or directory. It implements [io/fs.FS].
+func (f *FS) Open(name string) (fs.File, error) {
+	if err := f.c.check("open", name); err != nil {
+		return nil, err
+	}
+	r, err := f.resolve(f.c.ctx, name)
+	if err != nil {
+		return nil, f.c.pathError("open", name, err)
+	}
+	e := r.entry
+	if len(r.rel) == len(f.rel) {
+		if e.Attr, err = f.c.b.GetAttr(f.c.ctx, e.Handle); err != nil {
+			return nil, f.c.pathError("open", name, err)
+		}
+	}
+	file := &File{c: f.c, name: name, entry: e, info: newFileInfo(baseName(name), e.Attr)}
+	switch e.Attr.Type {
+	case proto.TypeDir:
+		file.dir = &dirState{}
+		return file, nil
+	case proto.TypeRegular:
+		if err := f.c.acquire(); err != nil {
+			return nil, f.c.pathError("open", name, err)
+		}
+		of, err := f.c.b.Open(f.c.ctx, e.Handle)
+		if err != nil {
+			f.c.release()
+			return nil, f.c.pathError("open", name, err)
+		}
+		file.of = of
+		return file, nil
+	default:
+		return nil, &fs.PathError{Op: "open", Path: name, Err: errNotRegul}
+	}
+}
+
+// ReadFile returns the contents of the named file.
+func (f *FS) ReadFile(name string) ([]byte, error) {
+	if err := f.c.check("readfile", name); err != nil {
+		return nil, err
+	}
+	r, err := f.resolve(f.c.ctx, name)
+	if err != nil {
+		return nil, f.c.pathError("readfile", name, err)
+	}
+	switch r.entry.Attr.Type {
+	case proto.TypeRegular:
+	case proto.TypeDir:
+		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errIsDir}
+	default:
+		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errNotRegul}
+	}
+	if err := f.c.acquire(); err != nil {
+		return nil, f.c.pathError("readfile", name, err)
+	}
+	defer f.c.release()
+	of, err := f.c.b.Open(f.c.ctx, r.entry.Handle)
+	if err != nil {
+		return nil, f.c.pathError("readfile", name, err)
+	}
+	defer of.Close(f.c.ctx) //nolint:errcheck // read-only, nothing to flush
+	data, err := readAll(f.c.ctx, of, r.entry.Attr.Size, int(f.c.b.MaxRead()))
+	if err != nil {
+		return nil, f.c.pathError("readfile", name, err)
+	}
+	return data, nil
+}
+
+// readAll reads of to the end. size is only a hint: it comes from the
+// server, so the buffer grows with the data that arrives.
+func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk int) ([]byte, error) {
+	chunk = max(chunk, 4096)
+	buf := make([]byte, 0, int(min(size, 1<<20))+1) //nolint:gosec // bounded by 1<<20
+	for {
+		buf = slices.Grow(buf, chunk)
+		n, eof, err := of.ReadAt(ctx, buf[len(buf):len(buf)+chunk], int64(len(buf)))
+		buf = buf[:len(buf)+n]
+		if err != nil {
+			return nil, err
+		}
+		if eof {
+			return buf, nil
+		}
+		if n == 0 {
+			return nil, io.ErrNoProgress
+		}
+	}
+}
+
+// ReadDir reads the named directory and returns its entries sorted by
+// file name.
+func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
+	d, err := f.Open(name)
+	if err != nil {
+		return nil, unwrapOp(err, "readdir")
+	}
+	defer d.Close() //nolint:errcheck // read-only
+	rd, ok := d.(fs.ReadDirFile)
+	if !ok || d.(*File).dir == nil {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: errNotDir}
+	}
+	ents, err := rd.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return ents, nil
+}
+
+func unwrapOp(err error, op string) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &fs.PathError{Op: op, Path: pe.Path, Err: pe.Err}
+	}
+	return err
+}
+
+// Sub returns a view of the file system rooted at dir. The view shares the
+// connection with f, confines symlinks to dir, and closing it does nothing:
+// close f instead. The returned value is an [*FS].
+func (f *FS) Sub(dir string) (fs.FS, error) {
+	return f.subFS(dir)
+}
+
+func (f *FS) subFS(dir string) (*FS, error) {
+	if err := f.c.check("sub", dir); err != nil {
+		return nil, err
+	}
+	if !fs.ValidPath(dir) {
+		return nil, &fs.PathError{Op: "sub", Path: dir, Err: fs.ErrInvalid}
+	}
+	if dir == "." {
+		return &FS{c: f.c, root: f.root, rel: f.rel, sub: true}, nil
+	}
+	r, err := f.resolve(f.c.ctx, dir)
+	if err != nil {
+		return nil, f.c.pathError("sub", dir, err)
+	}
+	if r.entry.Attr.Type != proto.TypeDir {
+		return nil, &fs.PathError{Op: "sub", Path: dir, Err: errNotDir}
+	}
+	return &FS{c: f.c, root: r.entry, rel: r.rel, sub: true}, nil
+}

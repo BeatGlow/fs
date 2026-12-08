@@ -1,0 +1,262 @@
+package nfs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"personal/fs/nfs/internal/proto"
+)
+
+// dirPageBytes is the READDIR reply size asked for per page.
+const dirPageBytes = 32 << 10
+
+type fileInfo struct {
+	name string
+	attr proto.Attr
+}
+
+func newFileInfo(name string, a proto.Attr) *fileInfo { return &fileInfo{name: name, attr: a} }
+
+func (fi *fileInfo) Name() string       { return fi.name }
+func (fi *fileInfo) Size() int64        { return int64(min(fi.attr.Size, math.MaxInt64)) } //nolint:gosec // clamped
+func (fi *fileInfo) ModTime() time.Time { return fi.attr.MTime }
+func (fi *fileInfo) IsDir() bool        { return fi.attr.Type == proto.TypeDir }
+func (fi *fileInfo) Mode() fs.FileMode  { return fi.attr.Mode | typeBits(fi.attr.Type) }
+
+// Sys returns a *[Attr] holding a copy of the server's attributes.
+func (fi *fileInfo) Sys() any { a := fi.attr; return &a }
+
+func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
+
+func typeBits(t proto.FileType) fs.FileMode {
+	switch t {
+	case proto.TypeDir:
+		return fs.ModeDir
+	case proto.TypeSymlink:
+		return fs.ModeSymlink
+	case proto.TypeOther:
+		return fs.ModeIrregular
+	}
+	return 0
+}
+
+type dirEntry struct{ info *fileInfo }
+
+func (e dirEntry) Name() string               { return e.info.name }
+func (e dirEntry) IsDir() bool                { return e.info.IsDir() }
+func (e dirEntry) Type() fs.FileMode          { return e.info.Mode().Type() }
+func (e dirEntry) Info() (fs.FileInfo, error) { return e.info, nil }
+func (e dirEntry) String() string             { return fs.FormatDirEntry(e) }
+
+// dirState is the paging state of an open directory.
+type dirState struct {
+	cookie  uint64
+	verf    [8]byte
+	started bool
+	eof     bool
+	pending []fs.DirEntry
+}
+
+// File is an open file or directory. It implements [io/fs.File],
+// [io.ReaderAt] and [io.Seeker] for regular files, and [io/fs.ReadDirFile]
+// for directories. Methods are safe for concurrent use.
+type File struct {
+	c     *core
+	name  string
+	entry proto.Entry
+	info  *fileInfo
+	of    proto.OpenFile // regular files
+	dir   *dirState      // directories
+
+	closed atomic.Bool
+	mu     sync.Mutex // guards pos and dir
+	pos    int64
+}
+
+var (
+	_ fs.ReadDirFile = (*File)(nil)
+	_ io.ReaderAt    = (*File)(nil)
+	_ io.Seeker      = (*File)(nil)
+)
+
+func (f *File) err(op string, err error) error {
+	if f.isClosed() {
+		err = fs.ErrClosed
+	}
+	return f.c.pathError(op, f.name, err)
+}
+
+// Stat returns the file info as of Open.
+func (f *File) Stat() (fs.FileInfo, error) {
+	if f.isClosed() {
+		return nil, &fs.PathError{Op: "stat", Path: f.name, Err: fs.ErrClosed}
+	}
+	return f.info, nil
+}
+
+// Read reads from the current offset.
+func (f *File) Read(p []byte) (int, error) {
+	if f.of == nil {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
+	}
+	if f.isClosed() {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrClosed}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(p) == 0 {
+		return 0, nil
+	}
+	n, eof, err := f.of.ReadAt(f.c.ctx, p, f.pos)
+	f.pos += int64(n)
+	switch {
+	case err != nil:
+		return n, f.err("read", err)
+	case n == 0 && eof:
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+// ReadAt reads len(p) bytes at offset off without changing the current
+// offset. At the end of the file it returns the bytes read and [io.EOF].
+func (f *File) ReadAt(p []byte, off int64) (int, error) {
+	if f.of == nil {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
+	}
+	if f.isClosed() {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrClosed}
+	}
+	if off < 0 {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", fs.ErrInvalid)}
+	}
+	n, eof, err := f.of.ReadAt(f.c.ctx, p, off)
+	switch {
+	case err != nil:
+		return n, f.err("read", err)
+	case n < len(p) && eof:
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+// Seek sets the offset for the next Read. [io.SeekEnd] is relative to the
+// size reported when the file was opened.
+func (f *File) Seek(offset int64, whence int) (int64, error) {
+	if f.of == nil {
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: errIsDir}
+	}
+	if f.isClosed() {
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrClosed}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var base int64
+	switch whence {
+	case io.SeekStart:
+	case io.SeekCurrent:
+		base = f.pos
+	case io.SeekEnd:
+		base = f.info.Size()
+	default:
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: whence %d", fs.ErrInvalid, whence)}
+	}
+	if offset > 0 && base > math.MaxInt64-offset || base+offset < 0 {
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", fs.ErrInvalid)}
+	}
+	f.pos = base + offset
+	return f.pos, nil
+}
+
+// Close releases the file. Like os.File, a second Close reports
+// [io/fs.ErrClosed].
+func (f *File) Close() error {
+	if !f.closed.CompareAndSwap(false, true) {
+		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
+	}
+	if f.of != nil {
+		defer f.c.release()
+		if err := f.of.Close(context.Background()); err != nil {
+			return f.c.pathError("close", f.name, err)
+		}
+	}
+	return nil
+}
+
+// ReadDir implements [io/fs.ReadDirFile]. Entries come in server order.
+func (f *File) ReadDir(n int) ([]fs.DirEntry, error) {
+	if f.dir == nil {
+		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: errNotDir}
+	}
+	if f.isClosed() {
+		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrClosed}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d := f.dir
+	for !d.eof && (n <= 0 || len(d.pending) < n) {
+		if err := f.fill(); err != nil {
+			return nil, f.err("readdir", err)
+		}
+	}
+	take := len(d.pending)
+	if n > 0 {
+		take = min(n, take)
+	}
+	out := d.pending[:take:take]
+	d.pending = d.pending[take:]
+	if n > 0 && len(out) == 0 {
+		return nil, io.EOF
+	}
+	return out, nil
+}
+
+// fill reads one READDIR page into the pending list.
+func (f *File) fill() error {
+	d := f.dir
+	ents, next, eof, err := f.c.b.ReadDir(f.c.ctx, f.entry.Handle, d.cookie, d.verf, dirPageBytes)
+	if err != nil {
+		return err
+	}
+	if len(ents) == 0 && !eof {
+		return fmt.Errorf("readdir made no progress: %w", io.ErrNoProgress)
+	}
+	if len(ents) > 0 {
+		d.cookie = ents[len(ents)-1].Cookie
+	}
+	d.verf, d.eof, d.started = next, eof, true
+	for _, e := range ents {
+		info, err := f.entryInfo(e)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // removed since it was listed
+		}
+		if err != nil {
+			return err
+		}
+		d.pending = append(d.pending, dirEntry{info})
+	}
+	return nil
+}
+
+// entryInfo returns the info for a listed entry, asking the server when the
+// listing did not carry attributes.
+func (f *File) entryInfo(e proto.DirEntry) (*fileInfo, error) {
+	if e.Attr != nil {
+		return newFileInfo(e.Name, *e.Attr), nil
+	}
+	ents, err := f.c.b.LookupPath(f.c.ctx, f.entry.Handle, []string{e.Name})
+	if err != nil {
+		return nil, err
+	}
+	return newFileInfo(e.Name, ents[0].Attr), nil
+}
+
+// isClosed reports whether f or its file system is closed.
+func (f *File) isClosed() bool { return f.closed.Load() || f.c.closed.Load() }
