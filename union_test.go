@@ -150,7 +150,7 @@ func TestUnionFileDirConflict(t *testing.T) {
 	t.Run("dir wins", func(t *testing.T) {
 		t.Parallel()
 		es, err := iofs.ReadDir(dirFirst, "p")
-		if err != nil || !slices.Equal(names(es), []string{"x", "y"}) {
+		if err != nil || !slices.Equal(names(es), []string{"x"}) { // the file in layer 2 hides layer 3
 			t.Fatalf("ReadDir = %v, %v", names(es), err)
 		}
 	})
@@ -397,3 +397,52 @@ func TestUnionFileShadowsBelow(t *testing.T) {
 		t.Fatal("union does not implement SubFS")
 	}
 }
+
+// TestUnionM3FileShadowsLaterDirs checks that a file in a middle layer hides
+// the directory of the same name in later layers for ReadDir and Sub.
+func TestUnionM3FileShadowsLaterDirs(t *testing.T) {
+	t.Parallel()
+	u := Union(
+		memLayer(fstest.MapFS{"d/a": file("a")}),
+		memLayer(fstest.MapFS{"d": file("file")}),
+		memLayer(fstest.MapFS{"d/x": file("x")}),
+	)
+	es, err := ReadDir(u, "d")
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, e := range es {
+		if e.Name() == "x" {
+			t.Errorf("ReadDir(d) lists x from a shadowed layer")
+		}
+	}
+	sub, err := Sub(u, "d")
+	if err != nil {
+		t.Fatalf("Sub: %v", err)
+	}
+	if _, err := sub.Open("x"); err == nil {
+		t.Errorf("Sub(d).Open(x) succeeded through a shadowing file")
+	}
+	if _, err := sub.Open("a"); err != nil {
+		t.Errorf("Sub(d).Open(a): %v", err)
+	}
+}
+
+// TestUnionL8ReadDirDoesNotMutateLayerError checks that ReadDir leaves the
+// layer's own PathError untouched.
+func TestUnionL8ReadDirDoesNotMutateLayerError(t *testing.T) {
+	t.Parallel()
+	orig := &PathError{Op: "stat", Path: "d", Err: errors.New("boom")}
+	u := Union(Wrap("err", statErrFS{err: orig}))
+	if _, err := ReadDir(u, "d"); err == nil {
+		t.Fatal("want error")
+	}
+	if orig.Op != "stat" {
+		t.Errorf("layer error mutated: Op = %q", orig.Op)
+	}
+}
+
+type statErrFS struct{ err error }
+
+func (s statErrFS) Open(string) (iofs.File, error)     { return nil, s.err }
+func (s statErrFS) Stat(string) (iofs.FileInfo, error) { return nil, s.err }
