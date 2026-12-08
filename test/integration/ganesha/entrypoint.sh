@@ -3,6 +3,10 @@ set -e
 
 export_dir="/export"
 
+# Create required runtime directories for Ganesha
+mkdir -p /var/run/ganesha
+mkdir -p /var/log/ganesha
+
 # Create the export directory
 mkdir -p "$export_dir"
 
