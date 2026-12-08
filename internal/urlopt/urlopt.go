@@ -37,6 +37,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -74,6 +75,35 @@ type field struct {
 	key    string
 	index  []int
 	secret bool
+	scalar bool // takes one value: not a slice, or a slice type that unmarshals itself
+}
+
+// table is the field table of one struct type.
+type table struct {
+	fields []field
+	byKey  map[string]int // key -> position in fields
+}
+
+// tables caches the table of each struct type, so that reflection over the
+// type and its tags runs once per type and not once per call. Only successful
+// results are stored.
+var tables sync.Map // reflect.Type -> *table
+
+// tableOf returns the table of struct type t.
+func tableOf(t reflect.Type) (*table, error) {
+	if tb, ok := tables.Load(t); ok {
+		return tb.(*table), nil
+	}
+	fs, err := fields(t)
+	if err != nil {
+		return nil, err
+	}
+	tb := &table{fields: fs, byKey: make(map[string]int, len(fs))}
+	for i, f := range fs {
+		tb.byKey[f.key] = i
+	}
+	actual, _ := tables.LoadOrStore(t, tb)
+	return actual.(*table), nil
 }
 
 // newError builds the *Error for key k. For a secret field the value and the
@@ -123,7 +153,9 @@ func fields(t reflect.Type) ([]field, error) {
 				return fmt.Errorf("urlopt: field %s has unsupported type %s", sf.Name, sf.Type)
 			}
 			seen[tag] = true
-			out = append(out, field{key: tag, index: idx, secret: hasOpt})
+			scalar := sf.Type.Kind() != reflect.Slice || sf.Type.Implements(textUnmarshalerType) ||
+				reflect.PointerTo(sf.Type).Implements(textUnmarshalerType)
+			out = append(out, field{key: tag, index: idx, secret: hasOpt, scalar: scalar})
 		}
 		return nil
 	}
@@ -164,12 +196,12 @@ func Keys(dst any) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	fs, err := fields(v.Type())
+	tb, err := tableOf(v.Type())
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]string, len(fs))
-	for i, f := range fs {
+	keys := make([]string, len(tb.fields))
+	for i, f := range tb.fields {
 		keys[i] = f.key
 	}
 	return keys, nil
@@ -183,31 +215,29 @@ func Decode(dst any, q url.Values) error {
 	if err != nil {
 		return err
 	}
-	fs, err := fields(v.Type())
+	tb, err := tableOf(v.Type())
 	if err != nil {
 		return err
 	}
-	byKey := make(map[string]field, len(fs))
-	for _, f := range fs {
-		byKey[f.key] = f
-	}
-	keys := make([]string, 0, len(q))
+	// Keys are visited in sorted order so the first error is deterministic.
+	var keyBuf [32]string
+	keys := keyBuf[:0]
 	for k := range q {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		f, ok := byKey[k]
+		i, ok := tb.byKey[k]
 		if !ok {
 			return &Error{Key: k, Err: ErrUnknown}
 		}
+		f := tb.fields[i]
 		fv := v.FieldByIndex(f.index)
 		vals := q[k]
 		if len(vals) == 0 {
 			continue
 		}
-		if fv.Kind() != reflect.Slice || fv.Type().Implements(textUnmarshalerType) ||
-			reflect.PointerTo(fv.Type()).Implements(textUnmarshalerType) {
+		if f.scalar {
 			if len(vals) > 1 {
 				return &Error{Key: k, Err: ErrRepeated}
 			}
@@ -296,12 +326,12 @@ func Encode(src any) (url.Values, error) {
 	if v.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("urlopt: want a struct or pointer to a struct, got %T", src)
 	}
-	fs, err := fields(v.Type())
+	tb, err := tableOf(v.Type())
 	if err != nil {
 		return nil, err
 	}
 	q := url.Values{}
-	for _, f := range fs {
+	for _, f := range tb.fields {
 		fv := v.FieldByIndex(f.index)
 		if fv.IsZero() {
 			continue
