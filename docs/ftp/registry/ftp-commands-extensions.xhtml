@@ -1,0 +1,1293 @@
+
+<!doctype html>
+<html>
+<head>
+	<title>FTP Commands and Extensions</title>
+
+	<meta charset="utf-8" />
+	<meta http-equiv="Content-type" content="text/html; charset=utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	
+    <link rel="stylesheet" href="/static/css/iana_website.68dd615b61e5.css"/>
+    <link rel="shortcut icon" type="image/ico" href="/static/img/bookmark_icon.e14a2530b3e9.ico"/>
+    <script type="text/javascript" src="/static/js/jquery.a8e7cabd4d49.js"></script>
+    <script type="text/javascript" src="/static/js/dtable.46ee921d4414.js" defer></script>
+    <script type="text/javascript" src="/static/js/relative-time.afe302b05f0d.js" defer></script>
+
+	
+</head>
+
+<body>
+
+
+
+<header class="full-width">
+    <div id="header">
+        <div id="logo">
+            <a href="/"><img src="/static/img/iana-logo-header.426b3ac01d35.svg" alt="Homepage"/></a>
+        </div>
+        <div class="navigation">
+            <ul>
+                <li><a href="/domains">Domains</a></li>
+                <li><a href="/protocols">Protocols</a></li>
+                <li><a href="/numbers">Numbers</a></li>
+                <li><a href="/about">About</a></li>
+            </ul>
+        </div>
+    </div>
+    
+    
+</header>
+
+<div id="body">
+<article class="hemmed sidenav full-width">
+    <main>
+<div class="registry-content">
+<div class="registry" id="ftp-commands-extensions"><h1>FTP Commands and Extensions</h1>
+<h3 class="registry-meta">Created</h3><ul class="registry-refs"><li>2010-01-07</li></ul><h3 class="registry-meta">Last Updated</h3><ul class="registry-refs"><li>2024-04-22</li></ul><h3 class="registry-meta">Available Formats</h3><ul class="registry-refs registry-formats"><li><a href="/assignments/ftp-commands-extensions/ftp-commands-extensions.xml">XML</a></li><li><a href="/assignments/ftp-commands-extensions">HTML</a></li><li><a href="/assignments/ftp-commands-extensions/ftp-commands-extensions.txt">TXT</a></li></ul>
+
+
+</div><hr/><div class="registry" id="ftp-commands-extensions-2"><h2>FTP Commands and Extensions</h2>
+<h3 class="registry-meta">Expert(s)</h3><ul class="registry-refs"><li>John Klensin</li></ul><h3 class="registry-meta">Reference</h3><ul class="registry-refs"><li><a href="https://www.iana.org/go/rfc5797">RFC 5797</a>: FTP Command and Extension Registry</li></ul><h3 class="registry-meta">Note</h3><p>Note: An IESG Standards Action is allowed to direct IANA to change the
+Conformance Requirements listed for any entry. </p>
+<p>The following commands are part of the base FTP specification
+<a href="https://www.iana.org/go/rfc959">RFC 959</a> and are listed in the registry with the immutable pseudo
+FEAT code "base".</p>
+<p>Mandatory commands:</p>
+<p>ABOR, ACCT, ALLO, APPE, CWD, DELE, HELP, LIST, MODE, NLST, NOOP,
+PASS, PASV, PORT, QUIT, REIN, REST, RETR, RNFR, RNTO, SITE, STAT,
+STOR, STRU, TYPE, USER</p>
+<p>Optional commands:</p>
+<p>CDUP, MKD, PWD, RMD, SMNT, STOU, SYST</p>
+<p>Note: STD 3 <a href="https://www.iana.org/go/rfc1123">RFC 1123</a> clarified and updated the status and
+implementation requirements of these standard FTP commands, and it
+contains important complementary information for the following
+commands:</p>
+<p>LIST, NLST, PASV, REST, SITE, STOU</p>
+<p>The following commands were specified as experimental in an extension
+to an early version of the FTP specification <a href="https://www.iana.org/go/rfc775">RFC 775</a> but later
+deprecated by <a href="https://www.iana.org/go/rfc1123">RFC 1123</a>, because Standard FTP <a href="https://www.iana.org/go/rfc959">RFC 959</a>
+specifies their standard successors.  They are listed in the registry
+with the immutable pseudo FEAT code "hist".</p>
+<p>XCUP, XCWD, XMKD, XPWD, XRMD</p>
+<p>Implementation note:  Deployed FTP clients still make use of the
+deprecated commands and most FTP servers support them as aliases
+for the standard commands.</p>
+<p>The following commands were specified as part of the "FOOBAR" IPng
+effort in <a href="https://www.iana.org/go/rfc1545">RFC 1545</a> and, later, <a href="https://www.iana.org/go/rfc1639">RFC 1639</a> and are
+now obsolete.  They are listed in the registry with the immutable
+pseudo FEAT code "hist".</p>
+<p>LPRT, LPSV</p>
+<p>Legend for the registry:</p>
+<ul>
+<li>
+<p>cmd (Command Name)</p>
+<p>Amended versions of commands are tagged with a trailing "+"</p>
+</li>
+<li>
+<p>FEAT Code</p>
+<p>Keyword returned in FEAT response line for this command/extension:</p>
+<ul>
+<li>actual FEAT codes are given in upper case</li>
+<li>placeholders (pseudo FEAT codes) are shown in lower case</li>
+<li>"-N/A-" indicates a feature not related to one particular command</li>
+</ul>
+<p>See the "Extension name" clause in <a href="https://www.iana.org/go/rfc5797#section-2.2">Section 2.2 of RFC 5797</a> for details.</p>
+</li>
+<li>
+<p>description</p>
+<p>Brief description of command / extension</p>
+</li>
+<li>
+<p>type (Command Type)</p>
+<p>Type or "kind" of command, based on <a href="https://www.iana.org/go/rfc959#section-4.1">Section 4.1 of RFC 959</a>:</p>
+<p><pre>
+  'a'  ... access control
+  'p'  ... parameter setting
+  's'  ... service execution
+</pre></p>
+<p>Combinations like 'p/s' are possible.</p>
+</li>
+<li>
+<p>conf (Conformance Requirements)</p>
+<p>Expectation for support in modern FTP implementations:</p>
+<p><pre>
+  'm'  ... mandatory to implement
+  'o'  ... optional
+  'h'  ... historic
+</pre></p>
+</li>
+</ul><h3 class="registry-meta">Available Formats</h3><ul class="registry-refs registry-formats"><li><a href="/assignments/ftp-commands-extensions/ftp-commands-extensions-2.csv">CSV</a></li></ul>
+<div class="dtable-wrap dtable-wrap--shade"><table class="sortable dtable dtable--divided dtable--compact" id="table-ftp-commands-extensions-2-range">
+<thead>
+<tr>
+<th aria-sort="none" class="dtable-sortable" tabindex="0"><span class="dtable-sort-tail">Range<span class="dtable-sort"></span></span></th>
+<th aria-sort="none" class="dtable-sortable" tabindex="0">Registration <span class="dtable-sort-tail">Procedures<span class="dtable-sort"></span></span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>registration marked "mandatory" ('m' in the "conf" column)</td>
+<td>Standards Action</td>
+</tr>
+<tr>
+<td>all other registrations</td>
+<td>Specification Required</td>
+</tr>
+</tbody>
+</table></div>
+<div class="dtable-wrap dtable-wrap--shade"><table class="sortable dtable dtable--divided dtable--compact" id="table-ftp-commands-extensions-2">
+<thead>
+<tr>
+<th align="left" aria-sort="none" class="dtable-sortable" tabindex="0"><span class="dtable-sort-tail">cmd<span class="dtable-sort"></span></span></th>
+<th align="left" aria-sort="none" class="dtable-sortable" tabindex="0">FEAT <span class="dtable-sort-tail">code<span class="dtable-sort"></span></span></th>
+<th align="left" aria-sort="none" class="dtable-sortable" tabindex="0"><span class="dtable-sort-tail">description<span class="dtable-sort"></span></span></th>
+<th align="left" aria-sort="none" class="dtable-sortable" tabindex="0"><span class="dtable-sort-tail">type<span class="dtable-sort"></span></span></th>
+<th align="left" aria-sort="none" class="dtable-sortable" tabindex="0"><span class="dtable-sort-tail">conf<span class="dtable-sort"></span></span></th>
+<th aria-sort="none" class="dtable-sortable" tabindex="0">References and <span class="dtable-sort-tail">Notes<span class="dtable-sort"></span></span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ABOR</td>
+<td>base</td>
+<td>Abort</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>ACCT</td>
+<td>base</td>
+<td>Account</td>
+<td>a</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>ADAT</td>
+<td>secu</td>
+<td>Authentication/Security Data</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2228">RFC 2228</a>; <a href="https://www.iana.org/go/rfc2773">RFC 2773</a>; <a href="https://www.iana.org/go/rfc4217">RFC 4217</a></td>
+</tr>
+<tr>
+<td>ALGS</td>
+<td></td>
+<td>FTP64 ALG status</td>
+<td></td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc6384#section-11">RFC 6384, Section 11</a></td>
+</tr>
+<tr>
+<td>ALLO</td>
+<td>base</td>
+<td>Allocate</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>APPE</td>
+<td>base</td>
+<td>Append (with create)</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>AUTH</td>
+<td>secu</td>
+<td>Authentication/Security Mechanism</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2228">RFC 2228</a></td>
+</tr>
+<tr>
+<td>AUTH+</td>
+<td>AUTH</td>
+<td>Authentication/Security Mechanism</td>
+<td>a</td>
+<td>o</td>
+<td>[<a href="#note2">2</a>]<a href="https://www.iana.org/go/rfc2773">RFC 2773</a>; <a href="https://www.iana.org/go/rfc4217">RFC 4217</a></td>
+</tr>
+<tr>
+<td>CCC</td>
+<td>secu</td>
+<td>Clear Command Channel</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2228">RFC 2228</a></td>
+</tr>
+<tr>
+<td>CDUP</td>
+<td>base</td>
+<td>Change to Parent Directory</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>CONF</td>
+<td>secu</td>
+<td>Confidentiality Protected Command</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2228">RFC 2228</a></td>
+</tr>
+<tr>
+<td>CWD</td>
+<td>base</td>
+<td>Change Working Directory</td>
+<td>a</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>DELE</td>
+<td>base</td>
+<td>Delete File</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>ENC</td>
+<td>secu</td>
+<td>Privacy Protected Command</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2228">RFC 2228</a>; <a href="https://www.iana.org/go/rfc2773">RFC 2773</a>; <a href="https://www.iana.org/go/rfc4217">RFC 4217</a></td>
+</tr>
+<tr>
+<td>EPRT</td>
+<td>nat6</td>
+<td>Extended Port</td>
+<td>p</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2428">RFC 2428</a></td>
+</tr>
+<tr>
+<td>EPSV</td>
+<td>nat6</td>
+<td>Extended Passive Mode</td>
+<td>p</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2428">RFC 2428</a></td>
+</tr>
+<tr>
+<td>FEAT</td>
+<td>feat</td>
+<td>Feature Negotiation</td>
+<td>a</td>
+<td>m [<a href="#note1">1</a>]</td>
+<td><a href="https://www.iana.org/go/rfc2389">RFC 2389</a></td>
+</tr>
+<tr>
+<td>HELP</td>
+<td>base</td>
+<td>Help</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>HOST</td>
+<td>HOST</td>
+<td>Hostname</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc7151">RFC 7151</a></td>
+</tr>
+<tr>
+<td>LANG</td>
+<td>UTF8</td>
+<td>Language (for Server Messages)</td>
+<td>p</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2640">RFC 2640</a></td>
+</tr>
+<tr>
+<td>LIST</td>
+<td>base</td>
+<td>List</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>LPRT</td>
+<td>hist</td>
+<td>Data Port {FOOBAR}</td>
+<td>p</td>
+<td>h</td>
+<td><a href="https://www.iana.org/go/rfc1545">RFC 1545</a>; <a href="https://www.iana.org/go/rfc1639">RFC 1639</a></td>
+</tr>
+<tr>
+<td>LPSV</td>
+<td>hist</td>
+<td>Passive Mode {FOOBAR}</td>
+<td>p</td>
+<td>h</td>
+<td><a href="https://www.iana.org/go/rfc1545">RFC 1545</a>; <a href="https://www.iana.org/go/rfc1639">RFC 1639</a></td>
+</tr>
+<tr>
+<td>MDTM</td>
+<td>MDTM</td>
+<td>File Modification Time</td>
+<td>s</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc3659">RFC 3659</a></td>
+</tr>
+<tr>
+<td>MIC</td>
+<td>secu</td>
+<td>Integrity Protected Command</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2228">RFC 2228</a>; <a href="https://www.iana.org/go/rfc2773">RFC 2773</a>; <a href="https://www.iana.org/go/rfc4217">RFC 4217</a></td>
+</tr>
+<tr>
+<td>MKD</td>
+<td>base</td>
+<td>Make Directory</td>
+<td>s</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>MLSD</td>
+<td>MLST</td>
+<td>List Directory (for machine)</td>
+<td>s</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc3659">RFC 3659</a></td>
+</tr>
+<tr>
+<td>MLST</td>
+<td>MLST</td>
+<td>List Single Object</td>
+<td>s</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc3659">RFC 3659</a></td>
+</tr>
+<tr>
+<td>MODE</td>
+<td>base</td>
+<td>Transfer Mode</td>
+<td>p</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>NLST</td>
+<td>base</td>
+<td>Name List</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>NOOP</td>
+<td>base</td>
+<td>No-Op</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>OPTS</td>
+<td>feat</td>
+<td>Options</td>
+<td>p</td>
+<td>m [<a href="#note1">1</a>]</td>
+<td><a href="https://www.iana.org/go/rfc2389">RFC 2389</a></td>
+</tr>
+<tr>
+<td>PASS</td>
+<td>base</td>
+<td>Password</td>
+<td>a</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>PASV</td>
+<td>base</td>
+<td>Passive Mode</td>
+<td>p</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>PBSZ</td>
+<td>secu</td>
+<td>Protection Buffer Size</td>
+<td>p</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2228">RFC 2228</a></td>
+</tr>
+<tr>
+<td>PBSZ+</td>
+<td>PBSZ</td>
+<td>Protection Buffer Size</td>
+<td>p</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc4217">RFC 4217</a></td>
+</tr>
+<tr>
+<td>PORT</td>
+<td>base</td>
+<td>Data Port</td>
+<td>p</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>PROT</td>
+<td>secu</td>
+<td>Data Channel Protection Level</td>
+<td>p</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc2228">RFC 2228</a></td>
+</tr>
+<tr>
+<td>PROT+</td>
+<td>PROT</td>
+<td>Data Channel Protection Level</td>
+<td>p</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc4217">RFC 4217</a></td>
+</tr>
+<tr>
+<td>PWD</td>
+<td>base</td>
+<td>Print Directory</td>
+<td>s</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>QUIT</td>
+<td>base</td>
+<td>Logout</td>
+<td>a</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>REIN</td>
+<td>base</td>
+<td>Reinitialize</td>
+<td>a</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>REST</td>
+<td>base</td>
+<td>Restart</td>
+<td>s/p</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>REST+</td>
+<td>REST</td>
+<td>Restart (for STREAM mode)</td>
+<td>s/p</td>
+<td>m</td>
+<td>[<a href="#note3">3</a>]<a href="https://www.iana.org/go/rfc3659">RFC 3659</a></td>
+</tr>
+<tr>
+<td>RETR</td>
+<td>base</td>
+<td>Retrieve</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>RMD</td>
+<td>base</td>
+<td>Remove Directory</td>
+<td>s</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>RNFR</td>
+<td>base</td>
+<td>Rename From</td>
+<td>s/p</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>RNTO</td>
+<td>base</td>
+<td>Rename To</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a>; <a href="https://www.iana.org/go/eid5748">RFC Errata 5748</a></td>
+</tr>
+<tr>
+<td>SITE</td>
+<td>base</td>
+<td>Site Parameters</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>SIZE</td>
+<td>SIZE</td>
+<td>File Size</td>
+<td>s</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc3659">RFC 3659</a></td>
+</tr>
+<tr>
+<td>SMNT</td>
+<td>base</td>
+<td>Structure Mount</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>STAT</td>
+<td>base</td>
+<td>Status</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>STOR</td>
+<td>base</td>
+<td>Store</td>
+<td>s</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>STOU</td>
+<td>base</td>
+<td>Store Unique</td>
+<td>a</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>STRU</td>
+<td>base</td>
+<td>File Structure</td>
+<td>p</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>SYST</td>
+<td>base</td>
+<td>System</td>
+<td>s</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>TYPE</td>
+<td>base</td>
+<td>Representation Type</td>
+<td>p</td>
+<td>m</td>
+<td>[<a href="#note4">4</a>]<a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>USER</td>
+<td>base</td>
+<td>User Name</td>
+<td>a</td>
+<td>m</td>
+<td><a href="https://www.iana.org/go/rfc959">RFC 959</a></td>
+</tr>
+<tr>
+<td>XCUP</td>
+<td>hist</td>
+<td>{precursor for CDUP}</td>
+<td>s</td>
+<td>h</td>
+<td><a href="https://www.iana.org/go/rfc775">RFC 775</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>XCWD</td>
+<td>hist</td>
+<td>{precursor for CWD}</td>
+<td>s</td>
+<td>h</td>
+<td><a href="https://www.iana.org/go/rfc775">RFC 775</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>XMKD</td>
+<td>hist</td>
+<td>{precursor for MKD}</td>
+<td>s</td>
+<td>h</td>
+<td><a href="https://www.iana.org/go/rfc775">RFC 775</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>XPWD</td>
+<td>hist</td>
+<td>{precursor for PWD}</td>
+<td>s</td>
+<td>h</td>
+<td><a href="https://www.iana.org/go/rfc775">RFC 775</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>XRMD</td>
+<td>hist</td>
+<td>{precursor for RMD}</td>
+<td>s</td>
+<td>h</td>
+<td><a href="https://www.iana.org/go/rfc775">RFC 775</a>; <a href="https://www.iana.org/go/rfc1123">RFC 1123</a></td>
+</tr>
+<tr>
+<td>-N/A-</td>
+<td>TVFS</td>
+<td>Trivial Virtual File Store</td>
+<td>p</td>
+<td>o</td>
+<td><a href="https://www.iana.org/go/rfc3659">RFC 3659</a></td>
+</tr>
+</tbody>
+</table></div>
+</div><hr/><h2>Footnotes</h2>
+<div class="dtable-wrap dtable-wrap--shade"><table class="fn dtable dtable--divided dtable--compact">
+<tr>
+<td class="fn" valign="top"><a id="note1" name="note1">[1]</a></td>
+<td class="fn"><p>While an IETF Standards Action would be required to make the FEAT
+mechanism <a href="https://www.iana.org/go/rfc2389">RFC 2389</a> mandatory, implementation of that extension
+mechanism is clearly required in conjunction with any extension or
+feature that depends on it.</p></td>
+</tr>
+<tr>
+<td class="fn" valign="top"><a id="note2" name="note2">[2]</a></td>
+<td class="fn"><p>FEAT String for <a href="https://www.iana.org/go/rfc4217">RFC 4217</a>: AUTH TLS</p>
+<p>FEAT String for <a href="https://www.iana.org/go/rfc2773">RFC 2773</a>: AUTH KEA-SKIPJACK</p></td>
+</tr>
+<tr>
+<td class="fn" valign="top"><a id="note3" name="note3">[3]</a></td>
+<td class="fn"><p>FEAT String: REST STREAM</p></td>
+</tr>
+<tr>
+<td class="fn" valign="top"><a id="note4" name="note4">[4]</a></td>
+<td class="fn"><p>FEAT String: TYPE {semicolon-separated list of supported types}</p></td>
+</tr>
+</table></div>
+</div>
+</main>
+    
+
+
+</article>
+</div>
+<footer class="full-width">
+    <div id="footer">
+        <table class="navigation">
+            <tr>
+                <td class="section"><a href="/domains">Domain&nbsp;Names</a></td>
+                <td class="subsection">
+                    <ul>
+                        <li><a href="/domains/root">Root Zone Registry</a></li>
+                        <li><a href="/domains/int">.INT Registry</a></li>
+                        <li><a href="/domains/arpa">.ARPA Registry</a></li>
+                        <li><a href="/domains/idn-tables">IDN Repository</a></li>
+                    </ul>
+                </td>
+            </tr>
+            <tr>
+                <td class="section"><a href="/numbers">Number&nbsp;Resources</a></td>
+                <td class="subsection">
+                    <ul>
+                        <li><a href="/numbers/registries">Number Registries</a></li>
+                        <li><a href="/numbers/allocations/">RIR Allocation Data</a></li>
+                        <li><a href="/help/abuse">Abuse Information</a></li>
+                    </ul>
+                </td>
+            </tr>
+            <tr>
+                <td class="section"><a href="/protocols">Protocols</a></td>
+                <td class="subsection">
+                    <ul>
+                        <li><a href="/protocols">Protocol Registries</a></li>
+                        <li><a href="/time-zones">Time Zone Database</a></li>
+                    </ul>
+                </td>
+            </tr>
+            <tr>
+                <td class="section"><a href="/about">About&nbsp;Us</a></td>
+                <td class="subsection">
+                    <ul>
+                        <li><a href="/news">News</a></li>
+                        <li><a href="/performance">Performance</a></li>
+                        <li><a href="/about/organization">The Organization</a></li>
+                        <li><a href="/archive">Archive</a></li>
+                        <li><a href="/contact">Contact Us</a></li>
+                    </ul>
+                </td>
+            </tr>
+        </table>
+        <div id="custodian">
+            <p>The IANA functions coordinate the Internet’s globally unique identifiers, and
+                are provided by <a href="https://pti.icann.org">Public Technical Identifiers</a>, an affiliate of
+                <a href="https://www.icann.org/">ICANN</a>.</p>
+        </div>
+        <div id="legalnotice">
+            <ul>
+                <li><a href="https://www.icann.org/privacy/policy">Privacy Policy</a></li>
+                <li><a href="https://www.icann.org/privacy/tos">Terms of Service</a></li>
+                
+                <li><a href="/help/licensing-terms">Licensing Terms</a></li>
+                
+            </ul>
+        </div>
+    </div>
+</footer>
+
+
+<script type="text/javascript">
+// Registry side nav: hierarchy, filtering, and scroll tracking.
+(function () {
+    "use strict";
+
+    var nav = document.querySelector(".registry-nav");
+    if (!nav) return;
+
+    // Distance below the viewport top at which a section counts as current.
+    var SCROLLSPY_LINE = 120;
+
+    var items = Array.prototype.slice.call(nav.querySelectorAll(".registry-nav-item"));
+    var toggles = Array.prototype.slice.call(nav.querySelectorAll(".registry-nav-toggle"));
+    var filter = nav.querySelector("#registry-nav-filter");
+    var status = nav.querySelector(".registry-nav-status");
+    var clearFilter = nav.querySelector(".dtable-search__clear");
+
+    function setExpanded(item, expanded) {
+        var toggle = item.querySelector(":scope > .registry-nav-toggle");
+        if (!toggle) return;
+        item.classList.toggle("is-collapsed", !expanded);
+        toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+        var title = item.querySelector(":scope > a");
+        toggle.setAttribute(
+            "aria-label",
+            (expanded ? "Collapse " : "Expand ") + (title ? title.getAttribute("data-title") : "")
+        );
+    }
+
+    function ancestors(el) {
+        var out = [];
+        for (var p = el.parentElement; p && nav.contains(p); p = p.parentElement) {
+            if (p.classList.contains("registry-nav-item")) out.push(p);
+        }
+        return out;
+    }
+
+    function revealItem(item) {
+        ancestors(item).forEach(function (parent) {
+            setExpanded(parent, true);
+        });
+    }
+
+    // Branches start expanded; just wire up the toggles.
+
+    toggles.forEach(function (toggle) {
+        toggle.addEventListener("click", function () {
+            var item = toggle.closest(".registry-nav-item");
+            setExpanded(item, item.classList.contains("is-collapsed"));
+        });
+    });
+
+    // ===== Phone and tablet drawer =====
+    // The checkbox in the template already opens/closes the off-canvas nav
+    // via CSS alone (see _apps.scss), so it works with no JavaScript
+    // at all. This just layers on convenience: closing after a tap, Escape,
+    // a resize past the breakpoint, and locking body scroll while it's open.
+
+    // The element an in-page link points at. A fragment that isn't valid
+    // percent-encoding (a stray "%") is looked up as written.
+    function fragmentTarget(href) {
+        if (!href || href.charAt(0) !== "#") return null;
+        var id = href.slice(1);
+        try {
+            id = decodeURIComponent(id);
+        } catch (e) {}
+        return document.getElementById(id);
+    }
+
+    var mobileCheckbox = document.getElementById("registry-nav-checkbox");
+    var NAV_DRAWER_QUERY = "(max-width: 1000px)"; // $breakpoint-lg in _apps.scss
+
+    // Closing the drawer hides it (visibility: hidden), which would strand
+    // focus inside it, so hand focus back to the toggle (its :focus-visible
+    // ring shows on the label). Not past the breakpoint: there the nav is a
+    // visible sidebar and focus can stay where it is. Not after following a
+    // link either (keepFocus): focus goes to the chosen section instead.
+    // Focus that is elsewhere on the page stays put; focus that is on nothing
+    // (the body) goes to the toggle too.
+    function setNavOpen(open, keepFocus) {
+        var active = document.activeElement;
+        var strandFocus = !open && !keepFocus && mobileCheckbox && mobileCheckbox.checked &&
+            (!active || active === document.body || nav.contains(active)) &&
+            window.matchMedia(NAV_DRAWER_QUERY).matches;
+        if (mobileCheckbox) mobileCheckbox.checked = open;
+        document.body.classList.toggle("registry-nav-open", open);
+        if (strandFocus) mobileCheckbox.focus({preventScroll: true});
+    }
+
+    if (mobileCheckbox) {
+        mobileCheckbox.addEventListener("change", function () {
+            document.body.classList.toggle("registry-nav-open", mobileCheckbox.checked);
+        });
+    }
+
+    // Closing after a tap lets the user actually see the section they picked.
+    // Focus moves to that section too: left on the link, it would be stranded
+    // in the hidden drawer, and a section that isn't focusable doesn't take
+    // focus from the fragment navigation by itself. preventScroll leaves the
+    // scrolling to the link's own navigation. A section made focusable only
+    // for this loses its tabindex again once focus moves on. Modified clicks
+    // (open in a new tab) navigate elsewhere, so the drawer stays as it is.
+    // A link to a section that doesn't exist hands focus back to the toggle.
+    nav.addEventListener("click", function (event) {
+        var link = event.target.closest("a");
+        if (!link || !window.matchMedia(NAV_DRAWER_QUERY).matches) return;
+        if (event.defaultPrevented || event.button !== 0 ||
+            event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        var section = fragmentTarget(link.getAttribute("href"));
+        setNavOpen(false, !!section);
+        if (section) {
+            if (!section.hasAttribute("tabindex")) {
+                section.setAttribute("tabindex", "-1");
+                section.classList.add("registry-nav-target");
+                section.addEventListener("blur", function () {
+                    section.removeAttribute("tabindex");
+                    section.classList.remove("registry-nav-target");
+                }, {once: true});
+            }
+            section.focus({preventScroll: true});
+        }
+    });
+
+    window.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && mobileCheckbox && mobileCheckbox.checked) setNavOpen(false);
+    });
+
+    // A resize past the breakpoint (e.g. rotating the device) shouldn't
+    // leave the drawer open with no toggle left to close it.
+    window.addEventListener("resize", function () {
+        if (!window.matchMedia(NAV_DRAWER_QUERY).matches) setNavOpen(false);
+    });
+
+    // ===== Filtering =====
+
+    // Search only visible label text; the screen-reader-only elided prefix is excluded
+    function labelNode(link) {
+        var label = link.querySelector(".registry-nav-label");
+        if (!label) return null;
+        return Array.prototype.find.call(label.childNodes, function (node) {
+            return node.nodeType === Node.TEXT_NODE && node.nodeValue.trim() !== "";
+        });
+    }
+
+    function markMatch(link, term) {
+        var node = labelNode(link);
+        if (!node) return;
+        var text = node.nodeValue;
+        var at = text.toLowerCase().indexOf(term);
+        if (at === -1) return;
+
+        var mark = document.createElement("mark");
+        mark.textContent = text.substr(at, term.length);
+        var fragment = document.createDocumentFragment();
+        fragment.appendChild(document.createTextNode(text.slice(0, at)));
+        fragment.appendChild(mark);
+        fragment.appendChild(document.createTextNode(text.slice(at + term.length)));
+        node.parentNode.replaceChild(fragment, node);
+    }
+
+    function clearMarks() {
+        Array.prototype.forEach.call(nav.querySelectorAll("mark"), function (mark) {
+            var parent = mark.parentNode;
+            mark.replaceWith(mark.textContent);
+            parent.normalize();
+        });
+    }
+
+    function applyFilter() {
+        var term = filter.value.trim().toLowerCase();
+        nav.classList.toggle("is-filtering", term !== "");
+        if (clearFilter) clearFilter.hidden = !filter.value;
+        clearMarks();
+
+        if (!term) {
+            items.forEach(function (item) {
+                item.classList.remove("is-hidden", "is-match");
+            });
+            if (status) status.hidden = true;
+            return;
+        }
+
+        var matched = 0;
+        items.forEach(function (item) {
+            var link = item.querySelector(":scope > a");
+            var hit = link && link.getAttribute("data-title").toLowerCase().indexOf(term) !== -1;
+            item.classList.toggle("is-match", !!hit);
+            item.classList.add("is-hidden");
+            if (!hit) return;
+            markMatch(link, term);
+            matched++;
+        });
+        // Keep a match's ancestors for context and children for navigation.
+        items.forEach(function (item) {
+            if (!item.classList.contains("is-match")) return;
+            item.classList.remove("is-hidden");
+            ancestors(item).forEach(function (parent) {
+                parent.classList.remove("is-hidden");
+                setExpanded(parent, true);
+            });
+            Array.prototype.forEach.call(item.querySelectorAll(".registry-nav-item"), function (child) {
+                child.classList.remove("is-hidden");
+            });
+            setExpanded(item, true);
+        });
+        if (status) {
+            status.hidden = false;
+            status.textContent = matched === 0
+                ? "No registries match your search"
+                : matched + " of " + items.length + " registries match your search";
+        }
+    }
+
+    if (filter) {
+        filter.addEventListener("input", applyFilter);
+        filter.addEventListener("keydown", function (event) {
+            if (event.key !== "Escape" || !filter.value) return;
+            filter.value = "";
+            applyFilter();
+            // This Escape only clears the filter; it shouldn't also close the drawer.
+            event.stopPropagation();
+        });
+    }
+
+    if (clearFilter) {
+        clearFilter.addEventListener("click", function () {
+            filter.value = "";
+            applyFilter();
+            filter.focus();
+        });
+    }
+
+    // ===== Scroll tracking =====
+
+    var sections = Array.prototype.map.call(
+        nav.querySelectorAll('a[href^="#"]'),
+        function (a) {
+            return {link: a, target: fragmentTarget(a.getAttribute("href"))};
+        }
+    ).filter(function (s) {
+        return s.target;
+    });
+    if (!sections.length) return;
+
+    // Start from the link the server marked current, so it is unmarked when another section becomes active
+    var current = nav.querySelector("a.is-current");
+
+    var scroller = nav.querySelector(".registry-nav-scroll");
+
+    // Gap left between the highlighted row and the edges it is kept clear of.
+    var KEEP_VISIBLE_MARGIN = 4;
+
+    // scrollIntoView({block: "nearest"}) parks the row underneath the sticky
+    // head, which is painted over it, and it also scrolls the window. Scroll
+    // the nav column by hand instead, measuring from the head's bottom edge.
+    function keepVisible(link) {
+        if (!scroller) return;
+        var scrollRect = scroller.getBoundingClientRect();
+        var head = scroller.querySelector(".registry-nav-head");
+        var top = (head ? head.getBoundingClientRect().bottom : scrollRect.top) + KEEP_VISIBLE_MARGIN;
+        var bottom = scrollRect.bottom - KEEP_VISIBLE_MARGIN;
+        var linkRect = link.getBoundingClientRect();
+        var delta = 0;
+
+        if (linkRect.top < top) {
+            delta = linkRect.top - top;
+        } else if (linkRect.bottom > bottom) {
+            // Never push the top of a tall row out of sight to reveal its end.
+            delta = Math.min(linkRect.bottom - bottom, linkRect.top - top);
+        }
+        if (delta) scroller.scrollTop += delta;
+    }
+
+    function update() {
+        var active = sections[0];
+        for (var i = 0; i < sections.length; i++) {
+            if (sections[i].target.getBoundingClientRect().top - SCROLLSPY_LINE <= 0) {
+                active = sections[i];
+            }
+        }
+        if (!active || active.link === current) return;
+
+        if (current) {
+            current.classList.remove("is-current");
+            current.removeAttribute("aria-current");
+            ancestors(current).forEach(function (parent) {
+                parent.classList.remove("is-ancestor");
+            });
+        }
+        active.link.classList.add("is-current");
+        active.link.setAttribute("aria-current", "location");
+        var item = active.link.closest(".registry-nav-item");
+        // Open and mark the path to the current section.
+        revealItem(item);
+        ancestors(active.link).forEach(function (parent) {
+            parent.classList.add("is-ancestor");
+        });
+        current = active.link;
+        if (!nav.classList.contains("is-filtering")) {
+            keepVisible(active.link);
+        }
+    }
+
+    var ticking = false;
+
+    function onScroll() {
+        if (ticking) return;
+        ticking = true;
+        window.requestAnimationFrame(function () {
+            update();
+            ticking = false;
+        });
+    }
+
+    window.addEventListener("scroll", onScroll, {passive: true});
+    window.addEventListener("resize", onScroll);
+    update();
+})();
+
+(function () {
+    "use strict";
+
+    var form = document.querySelector(".registry-content form");
+    var input = form && form.querySelector('input[type="text"]');
+    var submit = form && form.querySelector('input[type="submit"]');
+    if (!form || !input) return;
+
+    form.classList.add("dtable-search");
+    input.type = "search";
+    input.removeAttribute("size");
+    input.setAttribute("autocomplete", "off");
+    // The placeholder disappears once there is text, so it can't be the input's name.
+    input.setAttribute("aria-label", "Search registry");
+    if (!input.value) input.setAttribute("placeholder", "Search…");
+
+    var icon = document.createElement("img");
+    icon.src = "/static/icons/magnifying-glass.svg";
+    icon.alt = "";
+    icon.className = "dtable-search__icon";
+    form.insertBefore(icon, input);
+
+    if (submit) submit.className = "dtable-search__clear";
+})();
+</script>
+
+<script type="text/javascript">
+    (function () {
+        "use strict";
+
+        var collator;
+
+        function hexList(text) {
+            return (text.match(/[\dA-Fa-f]+/g) || []).map(function (hex) {
+                return parseInt(hex, 16);
+            });
+        }
+
+        function ipv6List(text) {
+            var parts = text.split(/\s*-\s*/)[0].split("/");
+            // The address is the first word, so a trailing annotation such as
+            // "::1 (loopback)" doesn't count. Text that isn't an address at all
+            // ("Reserved", "Note: see below", "Add: ...", empty) sorts together,
+            // ahead of every prefix including ::/0. Every IPv6 address has at
+            // least two colons, which rules out hex-looking words like "Add:".
+            var address = parts[0].trim().split(/\s+/)[0];
+            if (address.split(":").length < 3 || !/^[\dA-Fa-fXx:.]+$/.test(address)) return [-1];
+            // 16-bit groups; a dotted IPv4 tail (::ffff:192.0.2.0) is two of them.
+            function groupValues(groups) {
+                var values = [];
+                groups.split(":").forEach(function (group) {
+                    if (!group) return;
+                    var octets = group.split(".");
+                    if (octets.length > 1) {
+                        var bytes = [0, 1, 2, 3].map(function (i) {
+                            return parseInt(octets[i], 10) || 0;
+                        });
+                        values.push(bytes[0] * 256 + bytes[1], bytes[2] * 256 + bytes[3]);
+                    } else {
+                        values.push(parseInt(group.replace(/X/gi, "0"), 16) || 0);
+                    }
+                });
+                return values;
+            }
+            // Exactly eight groups so the prefix length always compares against
+            // the prefix length: "::" takes the zeros, else they go at the end
+            // (an abbreviated prefix like 2001:db8:0:0/64), and malformed extra
+            // groups are dropped. A malformed second "::" is read as a ":".
+            var halves = address.split("::");
+            var values = groupValues(halves[0]);
+            var tail = groupValues(halves.slice(1).join(":"));
+            while (values.length + tail.length < 8) values.push(0);
+            values = values.concat(tail).slice(0, 8);
+            values.push(parseInt(parts[1], 10) || 0);
+            return values;
+        }
+
+        function listCompare(a, b) {
+            for (var i = 0; i < a.length && i < b.length; i++) {
+                if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+            }
+            return a.length - b.length;
+        }
+
+        var NUMERIC = {key: hexList, compare: listCompare};
+        var IPV6 = {key: ipv6List, compare: listCompare};
+        var TEXT = {
+            key: function (text) { return text.replace(/^\W+/, "").toLowerCase(); },
+            compare: function (a, b) {
+                return (collator || (collator = new Intl.Collator())).compare(a, b);
+            }
+        };
+
+        function cellText(row, index) {
+            var cell = row.cells[index];
+            return cell ? cell.textContent : "";
+        }
+
+        function columnType(rows, th, index) {
+            if (th.classList.contains("sortNumeric")) return NUMERIC;
+            if (th.classList.contains("sortIPv6")) return IPV6;
+            for (var i = 0; i < rows.length; i++) {
+                if (/\w/.test(cellText(rows[i], index).replace(/(0x)?[\dA-Fa-f]+/g, ""))) return TEXT;
+            }
+            return NUMERIC;
+        }
+
+        function sortTable(table, th, index) {
+            var tbody = table.tBodies[0];
+            if (!tbody) return;
+            var rows = Array.prototype.slice.call(tbody.rows);
+            var current = th.getAttribute("aria-sort");
+
+            if (current === "ascending" || current === "descending") {
+                rows.reverse();
+                th.setAttribute("aria-sort", current === "ascending" ? "descending" : "ascending");
+            } else {
+                var type = th.sortType || (th.sortType = columnType(rows, th, index));
+                rows = rows.map(function (row) {
+                    return {key: type.key(cellText(row, index)), row: row};
+                }).sort(function (a, b) {
+                    return type.compare(a.key, b.key);
+                }).map(function (entry) {
+                    return entry.row;
+                });
+                Array.prototype.forEach.call(th.parentNode.cells, function (cell) {
+                    cell.setAttribute("aria-sort", cell === th ? "ascending" : "none");
+                });
+            }
+
+            // Emptying the body first makes the re-insert one DOM operation
+            // instead of one move per row -- over ten times faster on large registries.
+            var fragment = document.createDocumentFragment();
+            tbody.textContent = "";
+            rows.forEach(function (row) {
+                fragment.appendChild(row);
+            });
+            tbody.appendChild(fragment);
+        }
+
+        var params = new URLSearchParams(location.search);
+        var serverKeys = params.getAll("skey");
+
+        function serverSort(column) {
+            var ascending = String(column);
+            var descending = String(-column);
+            var next = serverKeys.filter(function (key) {
+                return key !== ascending && key !== descending;
+            });
+            if (serverKeys.indexOf(ascending) !== -1) {
+                next.push(descending);
+            } else if (serverKeys.indexOf(descending) === -1) {
+                next.push(ascending);
+            }
+            params.delete("page");
+            params.delete("skey");
+            next.forEach(function (key) {
+                params.append("skey", key);
+            });
+            location.search = params.toString();
+        }
+
+        if (serverKeys.length) {
+            Array.prototype.forEach.call(
+                document.querySelectorAll("table.sortable_srv > thead > tr:first-child > th.dtable-sortable"),
+                function (th) {
+                    var column = th.cellIndex + 1;
+                    serverKeys.forEach(function (key) {
+                        if (key === String(column)) th.setAttribute("aria-sort", "ascending");
+                        if (key === String(-column)) th.setAttribute("aria-sort", "descending");
+                    });
+                }
+            );
+        }
+
+        // Returns whether th is a sort header (and was sorted), so a keypress
+        // that sorted doesn't also scroll the page (Space).
+        function activate(th) {
+            var table = th && th.closest("table");
+            if (!table || !table.tHead || th.parentNode !== table.tHead.rows[0]) return false;
+            if (table.classList.contains("sortable_srv")) {
+                serverSort(th.cellIndex + 1);
+            } else {
+                sortTable(table, th, th.cellIndex);
+            }
+            return true;
+        }
+
+        // A link beside the header text (e.g. a footnote) only follows the
+        // link, by mouse or keyboard alike; the rest of the header, including
+        // a bare <a name> anchor, sorts. A link that is the whole header text
+        // would leave nothing to click, so a click there sorts instead; Enter
+        // on it still follows it.
+        document.addEventListener("click", function (event) {
+            var target = event.target;
+            if (!target.closest) return;
+            var th = target.closest("th.dtable-sortable");
+            var link = target.closest("th.dtable-sortable a[href]");
+            if (link && th && link.textContent.trim() !== th.textContent.trim()) return;
+            if (activate(th) && link) event.preventDefault();
+        });
+        // Only when the header itself has focus, which also keeps Enter on a
+        // link inside it a plain link. Held keys and modified keys (browser
+        // shortcuts like Shift+Space) are left alone.
+        document.addEventListener("keydown", function (event) {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (!event.target.matches || !event.target.matches("th.dtable-sortable")) return;
+            if (activate(event.target)) event.preventDefault();
+        });
+    })();
+</script>
+
+</body>
+
+</html>
