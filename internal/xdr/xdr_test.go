@@ -34,7 +34,7 @@ func TestEncoderPrimitives(t *testing.T) {
 			var e xdr.Encoder
 			tt.do(&e)
 			if !bytes.Equal(e.Bytes(), tt.want) {
-				t.Errorf("got % x, want % x", e.Bytes(), tt.want)
+				t.Errorf("encoded bytes = % x, want % x", e.Bytes(), tt.want)
 			}
 			if e.Len() != len(tt.want) {
 				t.Errorf("Len() = %d, want %d", e.Len(), len(tt.want))
@@ -59,7 +59,7 @@ func TestEncoderLimits(t *testing.T) {
 			t.Parallel()
 			e := xdr.NewEncoder(nil)
 			if err := tt.do(e); !errors.Is(err, xdr.ErrTooLarge) {
-				t.Errorf("error = %v, want ErrTooLarge", err)
+				t.Errorf("encode error = %v, want ErrTooLarge", err)
 			}
 			if e.Len() != 0 {
 				t.Errorf("encoder wrote %d bytes despite error", e.Len())
@@ -78,7 +78,7 @@ func TestEncoderReset(t *testing.T) {
 	}
 	e.Uint32(8)
 	if !bytes.Equal(e.Bytes(), []byte{0, 0, 0, 8}) {
-		t.Errorf("got % x after reuse", e.Bytes())
+		t.Errorf("Bytes() after Reset and reuse = % x, want 00 00 00 08", e.Bytes())
 	}
 }
 
@@ -117,7 +117,7 @@ func TestDecoderErrors(t *testing.T) {
 			t.Parallel()
 			d := xdr.NewDecoder(tt.in, xdr.Limits{})
 			if err := tt.do(d); !errors.Is(err, tt.want) {
-				t.Errorf("error = %v, want %v", err, tt.want)
+				t.Errorf("%s: decode error = %v, want %v", tt.name, err, tt.want)
 			}
 		})
 	}
@@ -187,11 +187,11 @@ func TestDecoderLimitsApply(t *testing.T) {
 	t.Parallel()
 	d := xdr.NewDecoder([]byte{0, 0, 0, 3, 1, 2, 3, 0}, xdr.Limits{MaxOpaque: 2})
 	if _, err := d.Opaque(0); !errors.Is(err, xdr.ErrTooLarge) {
-		t.Errorf("error = %v, want ErrTooLarge", err)
+		t.Errorf("Opaque error = %v, want ErrTooLarge", err)
 	}
 	d = xdr.NewDecoder([]byte{0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, xdr.Limits{MaxArray: 2})
 	if _, err := d.ArrayLen(0); !errors.Is(err, xdr.ErrTooLarge) {
-		t.Errorf("error = %v, want ErrTooLarge", err)
+		t.Errorf("ArrayLen error = %v, want ErrTooLarge", err)
 	}
 }
 
