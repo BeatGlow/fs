@@ -31,7 +31,7 @@ func openURL(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, erro
 	}
 	base := *u
 	base.RawQuery = ""
-	f, err := Dial(ctx, base.String(), &o)
+	f, err := dial(ctx, base.String(), o)
 	if err != nil {
 		return nil, err
 	}

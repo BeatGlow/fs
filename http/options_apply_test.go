@@ -1,7 +1,9 @@
 package http_test
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	nethttp "net/http"
 	"sync/atomic"
 	"testing"
@@ -61,23 +63,56 @@ func TestOptions_ApplyOpenKinds(t *testing.T) {
 	}
 }
 
-func TestOptions_DialOptionsApplyToCopy(t *testing.T) {
+func TestOptions_DialAppliesInOrder(t *testing.T) {
 	t.Parallel()
 	srv := idxtest.New(tree(), idxtest.Options{})
 	t.Cleanup(srv.Close)
-	base := &http.Options{MaxEntries: 1000}
-	f, err := http.Dial(t.Context(), srv.URL+"/", base, http.WithLimits(0, 2))
-	if err == nil {
-		_ = f.Close()
-		t.Fatal("Dial with MaxEntries 2 succeeded on a larger listing")
-	}
+	_, err := http.Dial(t.Context(), srv.URL+"/", http.WithListingLimits(0, 1000), http.WithListingLimits(0, 2))
 	if !errors.Is(err, http.ErrTooManyEntries) {
-		t.Fatalf("err = %v", err)
+		t.Fatalf("err = %v, want ErrTooManyEntries", err)
 	}
-	if base.MaxEntries != 1000 {
-		t.Errorf("Dial changed the caller's Options: MaxEntries = %d", base.MaxEntries)
+	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithListingLimits(0, 2), http.WithListingLimits(0, 1000))
+	if err != nil {
+		t.Fatalf("later option did not win: %v", err)
+	}
+	_ = f.Close()
+}
+
+func TestOptions_CredentialsAndLoggerOptions(t *testing.T) {
+	t.Parallel()
+	srv := basicServer(t)
+	good := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
+	// http.WithCredentials works with Dial and with fs.Open, and overrides
+	// fs.WithCredentials when it comes later.
+	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureBasic()); err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "no"})
+	if _, err := pfs.Open(t.Context(), srv.URL+"/", pfs.WithCredentials(bad), http.WithCredentials(good), http.WithInsecureBasic()); err != nil {
+		t.Fatalf("Open with later http.WithCredentials: %v", err)
+	}
+	if _, err := pfs.Open(t.Context(), srv.URL+"/", http.WithCredentials(bad), pfs.WithCredentials(good), http.WithInsecureBasic()); err == nil {
+		t.Fatal("fs.WithCredentials should not override an http.WithCredentials given earlier")
+	}
+	var logged atomic.Int32
+	h := slog.New(countHandler{&logged})
+	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureBasic(), http.WithLogger(h)); err != nil {
+		t.Fatal(err)
+	}
+	if logged.Load() == 0 {
+		t.Error("WithLogger received no messages")
 	}
 }
+
+type countHandler struct{ n *atomic.Int32 }
+
+func (countHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h countHandler) Handle(context.Context, slog.Record) error {
+	h.n.Add(1)
+	return nil
+}
+func (h countHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h countHandler) WithGroup(string) slog.Handler      { return h }
 
 func TestOptions_TLSConfigWorks(t *testing.T) {
 	t.Parallel()

@@ -155,8 +155,8 @@ type Options struct {
 // the kinds "http" and "https"; fs.Open rejects it for any other kind with
 // fs.ErrOptionKind.
 //
-// Credentials and Logger have no Option here. Use fs.WithCredentials and
-// fs.WithLogger with fs.Open, or the Options fields with Dial.
+// With fs.Open, fs.WithCredentials and fs.WithLogger are equivalent to
+// [WithCredentials] and [WithLogger]; an http option given later wins.
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
@@ -171,15 +171,26 @@ func (o *Options) apply(opts []Option) {
 	}
 }
 
+// WithCredentials sets Credentials, the provider called when the server asks
+// for a login. It has no URL parameter, and with fs.Open it is equivalent to
+// fs.WithCredentials.
+func WithCredentials(p pfs.CredentialsProvider) Option {
+	return func(o *Options) { o.Credentials = p }
+}
+
+// WithLogger sets Logger, which receives debug messages. It has no URL
+// parameter, and with fs.Open it is equivalent to fs.WithLogger.
+func WithLogger(l *slog.Logger) Option { return func(o *Options) { o.Logger = l } }
+
 // WithFormat sets Format, the listing format. URL parameter: format.
 func WithFormat(f Format) Option { return func(o *Options) { o.Format = f } }
 
-// WithLimits sets MaxListingBytes and MaxEntries. A zero argument leaves that
-// field as it was. URL parameters: maxlisting and maxentries.
-func WithLimits(maxListingBytes int64, maxEntries int) Option {
+// WithListingLimits sets MaxListingBytes and MaxEntries. A zero argument
+// leaves that field as it was. URL parameters: maxlisting and maxentries.
+func WithListingLimits(maxBytes int64, maxEntries int) Option {
 	return func(o *Options) {
-		if maxListingBytes != 0 {
-			o.MaxListingBytes = maxListingBytes
+		if maxBytes != 0 {
+			o.MaxListingBytes = maxBytes
 		}
 		if maxEntries != 0 {
 			o.MaxEntries = maxEntries

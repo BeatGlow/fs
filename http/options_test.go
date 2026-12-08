@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	nethttp "net/http"
 	"net/url"
 	"reflect"
@@ -161,9 +162,11 @@ func TestWithOptionsSetFields(t *testing.T) {
 		ok   func(Options) bool
 	}{
 		{"WithFormat", WithFormat(FormatXML), func(o Options) bool { return o.Format == FormatXML }},
-		{"WithLimits", WithLimits(10, 20), func(o Options) bool { return o.MaxListingBytes == 10 && o.MaxEntries == 20 }},
+		{"WithListingLimits", WithListingLimits(10, 20), func(o Options) bool { return o.MaxListingBytes == 10 && o.MaxEntries == 20 }},
 		{"WithProbeJSONQuery", WithProbeJSONQuery(), func(o Options) bool { return o.ProbeJSONQuery }},
 		{"WithHTMLTimeZone", WithHTMLTimeZone("UTC"), func(o Options) bool { return o.HTMLTimeZone == "UTC" }},
+		{"WithCredentials", WithCredentials(pfs.StaticCredentials(pfs.Credentials{})), func(o Options) bool { return o.Credentials != nil }},
+		{"WithLogger", WithLogger(slog.New(slog.DiscardHandler)), func(o Options) bool { return o.Logger != nil }},
 		{"WithStatMissing", WithStatMissing(), func(o Options) bool { return o.StatMissing }},
 		{"WithBearerToken", WithBearerToken(token), func(o Options) bool { return o.BearerToken != nil }},
 		{"WithInsecureBasic", WithInsecureBasic(), func(o Options) bool { return o.AllowInsecureBasic }},
@@ -194,7 +197,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 	t.Run("zero arguments keep earlier values", func(t *testing.T) {
 		t.Parallel()
 		o := Options{MaxEntries: 7, MaxListingBytes: 8, DialTimeout: time.Second, MaxInFlight: 9}
-		o.apply([]Option{WithLimits(0, 0), WithTimeouts(0, 0, 0, 0), WithConnLimits(0, 0), nil})
+		o.apply([]Option{WithListingLimits(0, 0), WithTimeouts(0, 0, 0, 0), WithConnLimits(0, 0), nil})
 		if o.MaxEntries != 7 || o.MaxListingBytes != 8 || o.DialTimeout != time.Second || o.MaxInFlight != 9 {
 			t.Errorf("zero arguments overwrote values: %+v", o)
 		}
