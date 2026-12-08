@@ -18,8 +18,13 @@ import (
 	v4 "personal/fs/nfs/internal/v4"
 )
 
-// maxSymlinks caps the symbolic links followed while resolving one path.
-const maxSymlinks = 40
+// Limits on resolving one path. The server controls symlink targets, so
+// without them a handful of links could keep one Open walking for long.
+const (
+	maxSymlinks    = 40   // symbolic links followed
+	maxLinkTarget  = 4096 // bytes in one READLINK target
+	maxResolveWalk = 4096 // path components looked at, links expanded
+)
 
 // Attr holds the attributes the server reported for a file. [FileInfo.Sys]
 // returns a *Attr.
@@ -39,6 +44,8 @@ const (
 var (
 	errEscape   = fmt.Errorf("%w: symbolic link leaves the file system root", fs.ErrInvalid)
 	errTooMany  = fmt.Errorf("%w: too many symbolic links", fs.ErrInvalid)
+	errLongLink = fmt.Errorf("%w: symbolic link target too long", fs.ErrInvalid)
+	errLongWalk = fmt.Errorf("%w: path too long after expanding symbolic links", fs.ErrInvalid)
 	errNotDir   = fmt.Errorf("%w: not a directory", fs.ErrInvalid)
 	errIsDir    = fmt.Errorf("%w: is a directory", fs.ErrInvalid)
 	errNotRegul = fmt.Errorf("%w: not a regular file or directory", fs.ErrInvalid)
@@ -222,8 +229,11 @@ func (f *FS) resolve(ctx context.Context, name string) (resolved, error) {
 	if name != "." {
 		todo = strings.Split(name, "/")
 	}
-	hops := 0
+	hops, walked := 0, 0
 	for len(todo) > 0 {
+		if walked += min(len(todo), 1); walked > maxResolveWalk {
+			return resolved{}, errLongWalk
+		}
 		if todo[0] == ".." {
 			if len(stack) == 1 {
 				return resolved{}, errEscape
@@ -234,6 +244,9 @@ func (f *FS) resolve(ctx context.Context, name string) (resolved, error) {
 		n := 1
 		for n < len(todo) && todo[n] != ".." {
 			n++
+		}
+		if walked += n - 1; walked > maxResolveWalk {
+			return resolved{}, errLongWalk
 		}
 		ents, err := f.c.b.LookupPath(ctx, stack[len(stack)-1].Handle, todo[:n])
 		link := slices.IndexFunc(ents, func(e proto.Entry) bool { return e.Attr.Type == proto.TypeSymlink })
@@ -253,6 +266,9 @@ func (f *FS) resolve(ctx context.Context, name string) (resolved, error) {
 		target, err := f.c.b.ReadLink(ctx, ents[link].Handle)
 		if err != nil {
 			return resolved{}, err
+		}
+		if len(target) > maxLinkTarget {
+			return resolved{}, errLongLink
 		}
 		rest := todo[link+1:]
 		expanded, abs, err := f.expandTarget(target)
