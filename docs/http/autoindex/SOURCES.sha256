@@ -1,0 +1,6 @@
+# sha256  URL  (pages fetched with curl on 2026-12-08, then deleted: the content is not stored here)
+# nginx.org pages carry "(c) F5, Inc. All rights reserved"; the lighttpd wiki page states no license.
+# The Apache page (Apache License 2.0) is stored next to this file as apache-mod_autoindex.html.
+5965e8b3480635fdc8263192082c782c121899dcc48792cbe8ccc31bbc3a5d98  https://nginx.org/en/docs/http/ngx_http_autoindex_module.html
+5a30e1cd6320a2f002dec01051c23c57cf98513a67c7db658fdd5d428c4a0f7d  https://nginx.org/en/docs/http/ngx_http_dav_module.html
+771bb3e1e0cb1d02004b27054e2567e22154dc03ec09719582b7b5945e3c2505  https://redmine.lighttpd.net/projects/lighttpd/wiki/Docs_ModDirlisting
