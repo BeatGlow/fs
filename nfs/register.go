@@ -52,6 +52,8 @@ func openURL(ctx context.Context, u *url.URL, dial backendDialer) (pfs.FS, error
 			o.MaxInFlight, err = strconv.Atoi(val)
 		case "rsize":
 			o.MaxReadSize, err = strconv.Atoi(val)
+		case "readahead":
+			o.ReadAhead, err = strconv.Atoi(val)
 		case "export":
 			explicit = val
 		default:

@@ -64,6 +64,11 @@ type Options struct {
 	// leave room for MaxReadSize.
 	MaxRecordSize int
 
+	// ReadAhead is the number of MaxReadSize-sized chunks prefetched after
+	// sequential reads of a file. Zero means 2; a negative value disables
+	// read-ahead. At most 64.
+	ReadAhead int
+
 	// Dialer connects to the server. The default is a [net.Dialer].
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Logger receives debug messages. Nil discards them.
@@ -133,6 +138,14 @@ func (o *Options) resolved() (Options, error) {
 	}
 	if !r.Anonymous && r.UID == 0 && r.GID == 0 {
 		r.UID, r.GID = processIDs()
+	}
+	switch {
+	case r.ReadAhead == 0:
+		r.ReadAhead = 2
+	case r.ReadAhead < 0:
+		r.ReadAhead = 0
+	case r.ReadAhead > 64:
+		return r, errors.New("nfs: Options.ReadAhead exceeds 64")
 	}
 	if r.Logger == nil {
 		r.Logger = slog.New(slog.DiscardHandler)
