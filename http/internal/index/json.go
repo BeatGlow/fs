@@ -1,7 +1,9 @@
 package index
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const httpDate = "Mon, 02 Jan 2006 15:04:05 GMT"
@@ -23,13 +26,13 @@ const maxJSONDepth = 8
 // seconds or RFC 3339 for "mtime". Unknown keys are ignored.
 func ParseJSON(r io.Reader, lim Limits) ([]Entry, error) {
 	lim = lim.resolved()
-	dec := json.NewDecoder(&limitReader{r: r, n: lim.MaxBytes})
-	dec.UseNumber()
+	dec := jsontext.NewDecoder(&limitReader{r: r, n: lim.MaxBytes},
+		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	if err := expectDelim(dec, '['); err != nil {
 		return nil, err
 	}
 	c := newCollector(lim)
-	for dec.More() {
+	for dec.PeekKind() != ']' {
 		e, err := readJSONEntry(dec)
 		if err != nil {
 			return nil, err
@@ -54,77 +57,122 @@ func jsonErr(err error) error {
 	return fmt.Errorf("%w: json: %w", ErrMalformed, err)
 }
 
-func expectDelim(dec *json.Decoder, want json.Delim) error {
-	t, err := dec.Token()
+func expectDelim(dec *jsontext.Decoder, want jsontext.Kind) error {
+	t, err := dec.ReadToken()
 	if err != nil {
 		return jsonErr(err)
 	}
-	if d, ok := t.(json.Delim); !ok || d != want {
-		return fmt.Errorf("%w: json: expected %q, got %v", ErrMalformed, rune(want), t)
+	if t.Kind() != want {
+		return fmt.Errorf("%w: json: expected %q, got %v", ErrMalformed, rune(want), t.Kind())
 	}
 	return nil
 }
 
-func readJSONEntry(dec *json.Decoder) (Entry, error) {
+// jsonString returns the string held by the JSON string value raw (with its
+// quotes). The common case, no escapes and valid UTF-8, copies the bytes;
+// anything else is decoded, replacing invalid UTF-8 with U+FFFD.
+func jsonString(raw jsontext.Value) (string, error) {
+	in := raw[1 : len(raw)-1]
+	if bytes.IndexByte(in, '\\') < 0 && utf8.Valid(in) {
+		return string(in), nil
+	}
+	return decodeJSONString(raw)
+}
+
+func decodeJSONString(raw jsontext.Value) (string, error) {
+	t, err := json.NewDecoder(bytes.NewReader(raw)).Token()
+	if err != nil {
+		return "", jsonErr(err)
+	}
+	s, _ := t.(string)
+	return s, nil
+}
+
+func readJSONEntry(dec *jsontext.Decoder) (Entry, error) {
 	var e Entry
 	if err := expectDelim(dec, '{'); err != nil {
 		return e, err
 	}
 	var typ, mtime string
-	var size json.Number
+	var size int64
 	haveSize := false
-	for dec.More() {
-		kt, err := dec.Token()
+	for dec.PeekKind() != '}' {
+		kv, err := dec.ReadValue()
 		if err != nil {
 			return e, jsonErr(err)
 		}
-		key, ok := kt.(string)
-		if !ok {
-			return e, fmt.Errorf("%w: json: object key %v", ErrMalformed, kt)
+		if kv.Kind() != '"' {
+			return e, fmt.Errorf("%w: json: object key %s", ErrMalformed, kv)
 		}
-		vt, err := dec.Token()
-		if err != nil {
-			return e, jsonErr(err)
+		// Keys are plain ASCII in practice; one with escapes is decoded.
+		var key string
+		if bytes.IndexByte(kv, '\\') < 0 {
+			switch string(kv) {
+			case `"name"`:
+				key = "name"
+			case `"type"`:
+				key = "type"
+			case `"mtime"`:
+				key = "mtime"
+			case `"size"`:
+				key = "size"
+			}
+		} else if k, err := decodeJSONString(kv); err == nil {
+			key = k
 		}
-		if d, isDelim := vt.(json.Delim); isDelim {
-			if d == '{' || d == '[' {
-				if err := skipJSON(dec, 1); err != nil {
-					return e, err
-				}
-			} else {
-				return e, fmt.Errorf("%w: json: unexpected %v", ErrMalformed, vt)
+		switch k := dec.PeekKind(); k {
+		case '{', '[':
+			if _, err := dec.ReadToken(); err != nil {
+				return e, jsonErr(err)
+			}
+			if err := skipJSON(dec, 1); err != nil {
+				return e, err
 			}
 			continue
 		}
+		v, err := dec.ReadValue()
+		if err != nil {
+			return e, jsonErr(err)
+		}
 		switch key {
 		case "name":
-			if s, ok := vt.(string); ok {
-				e.Name = s
+			if v.Kind() == '"' {
+				if e.Name, err = jsonString(v); err != nil {
+					return e, err
+				}
 			}
 		case "type":
-			if s, ok := vt.(string); ok {
-				typ = s
+			if v.Kind() == '"' {
+				if typ, err = jsonString(v); err != nil {
+					return e, err
+				}
 			}
 		case "mtime":
-			switch v := vt.(type) {
-			case string:
-				mtime = v
-			case json.Number:
-				mtime = v.String()
+			switch v.Kind() {
+			case '"':
+				if mtime, err = jsonString(v); err != nil {
+					return e, err
+				}
+			case '0':
+				mtime = string(v)
 			}
 		case "size":
-			if n, ok := vt.(json.Number); ok {
-				size, haveSize = n, true
+			if v.Kind() == '0' {
+				if n, err := strconv.ParseInt(string(v), 10, 64); err == nil {
+					size, haveSize = n, true
+				} else {
+					size, haveSize = -1, true // a number that is not a non-negative integer
+				}
 			}
 		}
 	}
 	if err := expectDelim(dec, '}'); err != nil {
 		return e, err
 	}
-	switch strings.ToLower(typ) {
-	case "directory", "dir":
+	switch {
+	case strings.EqualFold(typ, "directory"), strings.EqualFold(typ, "dir"):
 		e.Dir = true
-	case "other":
+	case strings.EqualFold(typ, "other"):
 		e.Other = true
 	}
 	if strings.HasSuffix(e.Name, "/") {
@@ -134,31 +182,27 @@ func readJSONEntry(dec *json.Decoder) (Entry, error) {
 	if t, ok := parseJSONTime(mtime); ok {
 		e.ModTime, e.ModTimeKnown = t, true
 	}
-	if haveSize && !e.Dir {
-		if n, err := strconv.ParseInt(size.String(), 10, 64); err == nil && n >= 0 {
-			e.Size, e.SizeExact = n, true
-		}
+	if haveSize && !e.Dir && size >= 0 {
+		e.Size, e.SizeExact = size, true
 	}
 	return e, nil
 }
 
 // skipJSON consumes tokens until the container opened at depth closes.
-func skipJSON(dec *json.Decoder, depth int) error {
+func skipJSON(dec *jsontext.Decoder, depth int) error {
 	for depth > 0 {
-		t, err := dec.Token()
+		t, err := dec.ReadToken()
 		if err != nil {
 			return jsonErr(err)
 		}
-		if d, ok := t.(json.Delim); ok {
-			switch d {
-			case '{', '[':
-				depth++
-				if depth > maxJSONDepth {
-					return fmt.Errorf("%w: json: nesting too deep", ErrMalformed)
-				}
-			default:
-				depth--
+		switch t.Kind() {
+		case '{', '[':
+			depth++
+			if depth > maxJSONDepth {
+				return fmt.Errorf("%w: json: nesting too deep", ErrMalformed)
 			}
+		case '}', ']':
+			depth--
 		}
 	}
 	return nil

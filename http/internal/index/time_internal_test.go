@@ -95,3 +95,19 @@ func TestSplitWordsMatchesFields(t *testing.T) {
 		}
 	}
 }
+
+func TestParseJSONStringEdgeCases(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ in, name string }{
+		{`[{"name":"abc","type":"file"}]`, "abc"},
+		{`[{"name":"x","type":"file"}]`, "x"},
+		{"[{\"name\":\"a\xffb\"}]", "a�b"},
+		{`[{"name":"q\"uote"}]`, `q"uote`},
+		{`[{"name":"d","type":"DIR"}]`, "d"},
+	} {
+		es, err := ParseJSON(strings.NewReader(tc.in), Limits{})
+		if err != nil || len(es) != 1 || es[0].Name != tc.name {
+			t.Errorf("%q: got %+v, %v; want name %q", tc.in, es, err, tc.name)
+		}
+	}
+}
