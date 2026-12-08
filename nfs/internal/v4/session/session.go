@@ -275,6 +275,15 @@ func (s *Session) establish(ctx context.Context, newClient bool) error {
 			return err
 		}
 		s.mu.Lock()
+		if s.closed.Load() {
+			// Close ran while the new session was being made. It has
+			// destroyed the session it found, so this one would outlive the
+			// Session on the server.
+			s.mu.Unlock()
+			g.seq.Close()
+			s.abandon(ctx, g, newClient)
+			return ErrClosed
+		}
 		old := s.cur
 		s.cur = g
 		s.mu.Unlock()
@@ -288,6 +297,26 @@ func (s *Session) establish(ctx context.Context, newClient bool) error {
 			}
 		}
 		return nil
+	}
+}
+
+// abandon destroys the session g that [Session.Close] left behind, and the
+// client ID when this establish made a new one. It is best effort and runs
+// even if ctx has ended, within the call timeout.
+func (s *Session) abandon(ctx context.Context, g *generation, newClient bool) {
+	ctx, cancel := s.withCallTimeout(context.WithoutCancel(ctx))
+	defer cancel()
+	if _, err := s.call(ctx, new(nfs4.Compound).DestroySession(g.id)); err != nil {
+		s.log.Debug("nfs: destroying a session made while closing", "err", err)
+	}
+	if !newClient {
+		return
+	}
+	s.mu.RLock()
+	cid := s.clientID
+	s.mu.RUnlock()
+	if _, err := s.call(ctx, new(nfs4.Compound).DestroyClientID(cid)); err != nil {
+		s.log.Debug("nfs: destroying a client ID made while closing", "err", err)
 	}
 }
 

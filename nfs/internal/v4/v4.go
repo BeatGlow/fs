@@ -117,6 +117,9 @@ type Client struct {
 
 	omu   sync.Mutex
 	opens map[*openFile]struct{}
+	// opensClosed is set, under omu, when Close takes its snapshot of opens.
+	// A later Open must not register a file that nothing would close.
+	opensClosed bool
 
 	bg     sync.WaitGroup // 4.0 renewal goroutine
 	bgStop context.CancelFunc

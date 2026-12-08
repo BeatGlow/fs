@@ -232,6 +232,15 @@ func (c *Client) Open(ctx context.Context, h proto.Handle) (proto.OpenFile, erro
 		return nil, err
 	}
 	c.omu.Lock()
+	if c.opensClosed {
+		// Close has taken its snapshot of the open files, so nothing would
+		// close this one. Do it here.
+		c.omu.Unlock()
+		if err := f.Close(ctx); err != nil && c.cfg.Logger != nil {
+			c.cfg.Logger.Debug("nfs: closing a file opened while closing", "err", err)
+		}
+		return nil, fmt.Errorf("v4: open: %w", fs.ErrClosed)
+	}
 	if c.opens == nil {
 		c.opens = make(map[*openFile]struct{})
 	}
@@ -521,6 +530,7 @@ func (f *openFile) Close(ctx context.Context) error {
 // closeFiles closes every open file, best effort.
 func (c *Client) closeFiles(ctx context.Context) {
 	c.omu.Lock()
+	c.opensClosed = true
 	files := make([]*openFile, 0, len(c.opens))
 	for f := range c.opens {
 		files = append(files, f)
