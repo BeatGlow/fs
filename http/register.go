@@ -23,9 +23,15 @@ func openURL(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, erro
 	}
 	o.Credentials = cfg.Credentials
 	o.Logger = cfg.Logger
+	// Precedence: defaults, URL query (above), then With* options in order.
+	for _, v := range cfg.ProtocolOptions(u.Scheme) {
+		if opt, ok := v.(Option); ok {
+			opt(&o)
+		}
+	}
 	base := *u
 	base.RawQuery = ""
-	f, err := Dial(ctx, base.String(), &o)
+	f, err := dial(ctx, base.String(), o)
 	if err != nil {
 		return nil, err
 	}

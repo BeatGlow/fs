@@ -79,8 +79,11 @@ func (c *core) propfind(ctx context.Context, u *url.URL, depth string) (*http.Re
 // condition from the body when there is one.
 func (c *core) davStatusError(resp *http.Response) error {
 	e := &Error{Op: "PROPFIND", Status: resp.StatusCode}
-	if resp.Request != nil && resp.Request.URL != nil {
-		e.Path = resp.Request.URL.EscapedPath()
+	if resp.Request != nil {
+		e.Op = resp.Request.Method
+		if resp.Request.URL != nil {
+			e.Path = resp.Request.URL.EscapedPath()
+		}
 	}
 	if strings.Contains(resp.Header.Get("Content-Type"), "xml") {
 		cfg := c.decoderConfig()

@@ -34,7 +34,7 @@ func cannedFS(t *testing.T, h func(w http.ResponseWriter, r *http.Request)) *FS 
 		h(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	f, err := Dial(context.Background(), srv.URL+"/dav/", &Options{RetryTimeout: -1})
+	f, err := Dial(context.Background(), srv.URL+"/dav/", use(&Options{RetryTimeout: -1}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestListingLimits(t *testing.T) {
 		multistatus(w, sb.String())
 	}))
 	defer srv.Close()
-	f, err := Dial(context.Background(), srv.URL+"/dav/", &Options{MaxEntries: 10})
+	f, err := Dial(context.Background(), srv.URL+"/dav/", use(&Options{MaxEntries: 10}))
 	if err != nil {
 		t.Fatal(err)
 	}

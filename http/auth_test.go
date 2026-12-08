@@ -42,7 +42,7 @@ func TestAuth_BasicProvider(t *testing.T) {
 		return pfs.Credentials{Username: "test", Password: "secret"}, nil
 	})
 	// Basic over plain http needs the explicit opt-in.
-	f, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{Credentials: prov, AllowInsecureBasic: true})
+	f, err := http.Dial(t.Context(), srv.URL+"/", with(http.Options{Credentials: prov, AllowInsecureBasic: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,16 +60,16 @@ func TestAuth_URLPasswordAndRefusals(t *testing.T) {
 	u, _ := url.Parse(srv.URL + "/")
 
 	u.User = url.UserPassword("test", "secret")
-	if _, err := http.Dial(t.Context(), u.String(), &http.Options{AllowInsecureBasic: true}); err != nil {
+	if _, err := http.Dial(t.Context(), u.String(), with(http.Options{AllowInsecureBasic: true})); err != nil {
 		t.Errorf("userinfo password: %v", err)
 	}
 	// Without the opt-in, Basic is not sent over plain http.
-	if _, err := http.Dial(t.Context(), u.String(), nil); !errors.Is(err, iofs.ErrPermission) {
+	if _, err := http.Dial(t.Context(), u.String()); !errors.Is(err, iofs.ErrPermission) {
 		t.Errorf("insecure basic: err = %v, want ErrPermission", err)
 	}
 	// Wrong password: rejected, and the error names no password.
 	u.User = url.UserPassword("test", "wrong")
-	_, err := http.Dial(t.Context(), u.String(), &http.Options{AllowInsecureBasic: true})
+	_, err := http.Dial(t.Context(), u.String(), with(http.Options{AllowInsecureBasic: true}))
 	if !errors.Is(err, iofs.ErrPermission) {
 		t.Errorf("wrong password: err = %v", err)
 	}
@@ -77,7 +77,7 @@ func TestAuth_URLPasswordAndRefusals(t *testing.T) {
 		t.Errorf("error leaks the password: %v", err)
 	}
 	// No credentials at all.
-	if _, err := http.Dial(t.Context(), srv.URL+"/", nil); !errors.Is(err, iofs.ErrPermission) {
+	if _, err := http.Dial(t.Context(), srv.URL+"/"); !errors.Is(err, iofs.ErrPermission) {
 		t.Errorf("anonymous: err = %v", err)
 	}
 }
@@ -93,7 +93,7 @@ func TestAuth_Bearer(t *testing.T) {
 		return false
 	}})
 	t.Cleanup(srv.Close)
-	f, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{BearerToken: func(context.Context) (string, error) { return "tok", nil }})
+	f, err := http.Dial(t.Context(), srv.URL+"/", with(http.Options{BearerToken: func(context.Context) (string, error) { return "tok", nil }}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestAuth_Digest(t *testing.T) {
 	t.Cleanup(srv.Close)
 	good := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
 	// Digest never sends the password, so plain http needs no opt-in.
-	f, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{Credentials: good})
+	f, err := http.Dial(t.Context(), srv.URL+"/", with(http.Options{Credentials: good}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestAuth_Digest(t *testing.T) {
 		t.Fatalf("ReadFile = %q, %v", b, err)
 	}
 	bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "nope"})
-	if _, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{Credentials: bad}); !errors.Is(err, iofs.ErrPermission) {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", with(http.Options{Credentials: bad})); !errors.Is(err, iofs.ErrPermission) {
 		t.Errorf("wrong password: err = %v", err)
 	}
 }

@@ -1,7 +1,12 @@
 package http
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
+	"log/slog"
+	nethttp "net/http"
+	"net/url"
 	"reflect"
 	"testing"
 	"time"
@@ -141,4 +146,60 @@ func TestOptions_URLTags(t *testing.T) {
 			t.Errorf("security-sensitive key %q is URL-settable", k)
 		}
 	}
+}
+
+// TestWithOptionsSetFields checks that each With* function sets exactly the
+// fields its comment names.
+func TestWithOptionsSetFields(t *testing.T) {
+	t.Parallel()
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	proxy := func(*nethttp.Request) (*url.URL, error) { return nil, nil }
+	token := func(context.Context) (string, error) { return "t", nil }
+	rt := nethttp.DefaultTransport
+	tests := []struct {
+		name string
+		opt  Option
+		ok   func(Options) bool
+	}{
+		{"WithFormat", WithFormat(FormatXML), func(o Options) bool { return o.Format == FormatXML }},
+		{"WithListingLimits", WithListingLimits(10, 20), func(o Options) bool { return o.MaxListingBytes == 10 && o.MaxEntries == 20 }},
+		{"WithProbeJSONQuery", WithProbeJSONQuery(), func(o Options) bool { return o.ProbeJSONQuery }},
+		{"WithHTMLTimeZone", WithHTMLTimeZone("UTC"), func(o Options) bool { return o.HTMLTimeZone == "UTC" }},
+		{"WithCredentials", WithCredentials(pfs.StaticCredentials(pfs.Credentials{})), func(o Options) bool { return o.Credentials != nil }},
+		{"WithLogger", WithLogger(slog.New(slog.DiscardHandler)), func(o Options) bool { return o.Logger != nil }},
+		{"WithStatMissing", WithStatMissing(), func(o Options) bool { return o.StatMissing }},
+		{"WithBearerToken", WithBearerToken(token), func(o Options) bool { return o.BearerToken != nil }},
+		{"WithInsecureBasic", WithInsecureBasic(), func(o Options) bool { return o.AllowInsecureBasic }},
+		{"WithTLSConfig", WithTLSConfig(tlsCfg), func(o Options) bool { return o.TLSConfig == tlsCfg }},
+		{"WithProxy", WithProxy(proxy), func(o Options) bool { return o.Proxy != nil }},
+		{"WithTransport", WithTransport(rt), func(o Options) bool { return o.Transport == rt }},
+		{"WithTimeouts", WithTimeouts(time.Second, 2*time.Second, 3*time.Second, -1), func(o Options) bool {
+			return o.DialTimeout == time.Second && o.TLSHandshakeTimeout == 2*time.Second &&
+				o.ResponseHeaderTimeout == 3*time.Second && o.StallTimeout == -1
+		}},
+		{"WithRetryTimeout", WithRetryTimeout(-1), func(o Options) bool { return o.RetryTimeout == -1 }},
+		{"WithConnLimits", WithConnLimits(3, 4), func(o Options) bool { return o.MaxConnsPerHost == 3 && o.MaxInFlight == 4 }},
+		{"WithMaxRangeBytes", WithMaxRangeBytes(5), func(o Options) bool { return o.MaxRangeBytes == 5 }},
+		{"WithReadAhead", WithReadAhead(-1), func(o Options) bool { return o.ReadAheadBytes == -1 }},
+		{"WithMaxRedirects", WithMaxRedirects(2), func(o Options) bool { return o.MaxRedirects == 2 }},
+		{"WithUserAgent", WithUserAgent("ua"), func(o Options) bool { return o.UserAgent == "ua" }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var o Options
+			tc.opt(&o)
+			if !tc.ok(o) {
+				t.Errorf("fields not set: %+v", o)
+			}
+		})
+	}
+	t.Run("zero arguments keep earlier values", func(t *testing.T) {
+		t.Parallel()
+		o := Options{MaxEntries: 7, MaxListingBytes: 8, DialTimeout: time.Second, MaxInFlight: 9}
+		o.apply([]Option{WithListingLimits(0, 0), WithTimeouts(0, 0, 0, 0), WithConnLimits(0, 0), nil})
+		if o.MaxEntries != 7 || o.MaxListingBytes != 8 || o.DialTimeout != time.Second || o.MaxInFlight != 9 {
+			t.Errorf("zero arguments overwrote values: %+v", o)
+		}
+	})
 }

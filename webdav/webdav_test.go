@@ -3,13 +3,17 @@ package webdav
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,7 +65,7 @@ func dial(t *testing.T, srv *httptest.Server, o *Options) *FS {
 	if o == nil {
 		o = &Options{}
 	}
-	f, err := Dial(context.Background(), srv.URL+"/dav/", o)
+	f, err := Dial(context.Background(), srv.URL+"/dav/", use(o))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +226,7 @@ func TestDialProbe(t *testing.T) {
 			t.Parallel()
 			srv := httptest.NewServer(tc.handler)
 			defer srv.Close()
-			f, err := Dial(context.Background(), srv.URL, &Options{RetryTimeout: -1})
+			f, err := Dial(context.Background(), srv.URL, use(&Options{RetryTimeout: -1}))
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -246,12 +250,12 @@ func TestDialProbe(t *testing.T) {
 func TestDialErrors(t *testing.T) {
 	t.Parallel()
 	for _, in := range []string{"ftp://h/", "webdav:///x", "://bad", "http://h/", "webdav://h/"} {
-		_, err := Dial(context.Background(), in, &Options{DialTimeout: time.Millisecond, RetryTimeout: -1})
+		_, err := Dial(context.Background(), in, use(&Options{DialTimeout: time.Millisecond, RetryTimeout: -1}))
 		if err == nil {
 			t.Errorf("Dial(%q): want error", in)
 		}
 	}
-	if _, err := Dial(context.Background(), "http://h/", &Options{DialTimeout: -1}); err == nil {
+	if _, err := Dial(context.Background(), "http://h/", use(&Options{DialTimeout: -1})); err == nil {
 		t.Error("bad options accepted")
 	}
 }
@@ -301,7 +305,7 @@ func TestStaticCredentialFromURL(t *testing.T) {
 	}))
 	defer srv.Close()
 	u := strings.Replace(srv.URL, "http://", "http://me:s3cret@", 1)
-	f, err := Dial(context.Background(), u, &Options{AllowInsecureBasic: true})
+	f, err := Dial(context.Background(), u, use(&Options{AllowInsecureBasic: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +314,7 @@ func TestStaticCredentialFromURL(t *testing.T) {
 		t.Error("credential from URL not used")
 	}
 	// Without AllowInsecureBasic the password stays home.
-	if _, err := Dial(context.Background(), u, nil); err == nil || !strings.Contains(err.Error(), "AllowInsecureBasic") {
+	if _, err := Dial(context.Background(), u); err == nil || !strings.Contains(err.Error(), "AllowInsecureBasic") {
 		t.Errorf("err = %v", err)
 	}
 	if strings.Contains(fmt.Sprint(err), "s3cret") {
@@ -875,5 +879,117 @@ func TestFileReadNoReadAhead(t *testing.T) {
 	}
 	if file.PreferredReadSize() != DefaultReadAheadBytes {
 		t.Errorf("PreferredReadSize = %d", file.PreferredReadSize())
+	}
+}
+
+// use turns an Options struct into an Option, for tests that set several fields.
+func use(o *Options) Option {
+	if o == nil {
+		return func(*Options) {}
+	}
+	c := *o
+	return func(d *Options) { *d = c }
+}
+
+func TestWithOptionsSetFields(t *testing.T) {
+	t.Parallel()
+	prov := pfs.StaticCredentials(pfs.Credentials{Username: "u"})
+	bearer := func(context.Context) (string, error) { return "t", nil }
+	proxy := func(*http.Request) (*url.URL, error) { return nil, nil }
+	logger := slog.New(slog.DiscardHandler)
+	rt := http.DefaultTransport
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	var o Options
+	for _, opt := range []Option{
+		WithCredentials(prov), WithBearerToken(bearer), WithInsecureBasic(), WithTLSConfig(tlsCfg), WithProxy(proxy),
+		WithTransport(rt), WithTimeouts(1, 2, 3, 4), WithRetryTimeout(5), WithConnLimits(6, 7),
+		WithMaxRangeBytes(8), WithReadAhead(9), WithMaxRedirects(10), WithCrossOriginRedirects(), WithUserAgent("ua"),
+		WithMaxReadFile(11), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(), WithLogger(logger),
+	} {
+		opt(&o)
+	}
+	checks := map[string]bool{
+		"Credentials": o.Credentials != nil, "BearerToken": o.BearerToken != nil, "AllowInsecureBasic": o.AllowInsecureBasic,
+		"TLSConfig": o.TLSConfig == tlsCfg, "Proxy": o.Proxy != nil, "Transport": o.Transport == rt,
+		"timeouts":     o.DialTimeout == 1 && o.TLSHandshakeTimeout == 2 && o.ResponseHeaderTimeout == 3 && o.StallTimeout == 4,
+		"RetryTimeout": o.RetryTimeout == 5, "MaxConnsPerHost": o.MaxConnsPerHost == 6, "MaxInFlight": o.MaxInFlight == 7,
+		"MaxRangeBytes": o.MaxRangeBytes == 8, "ReadAheadBytes": o.ReadAheadBytes == 9, "MaxRedirects": o.MaxRedirects == 10,
+		"AllowCrossOriginRedirects": o.AllowCrossOriginRedirects, "UserAgent": o.UserAgent == "ua", "MaxReadFile": o.MaxReadFile == 11,
+		"limits": o.MaxResponseBytes == 12 && o.MaxEntries == 13 && o.MaxXMLDepth == 14, "Extensions": len(o.Extensions) == 1,
+		"DisableSync": o.DisableSync, "Logger": o.Logger == logger,
+	}
+	for name, ok := range checks {
+		if !ok {
+			t.Errorf("%s not set", name)
+		}
+	}
+	ext := []string{"oc"}
+	WithExtensions(ext...)(&o)
+	ext[0] = "x"
+	if o.Extensions[0] != "oc" {
+		t.Error("WithExtensions did not copy its argument")
+	}
+}
+
+func TestOpenPrecedenceAndKinds(t *testing.T) {
+	t.Parallel()
+	var ua atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ua.Store(r.Header.Get("User-Agent"))
+		w.Header().Set("DAV", "1")
+	}))
+	defer srv.Close()
+	base := strings.Replace(srv.URL, "http://", "webdav://", 1) + "/dav/"
+	ctx := context.Background()
+	// Default, then query, then With* in order (the last one wins).
+	for _, tc := range []struct {
+		url  string
+		opts []pfs.OpenOption
+		want string
+	}{
+		{base, nil, DefaultUserAgent},
+		{base + "?useragent=query", nil, "query"},
+		{base + "?useragent=query", []pfs.OpenOption{WithUserAgent("first"), WithUserAgent("second")}, "second"},
+	} {
+		f, err := pfs.Open(ctx, tc.url, tc.opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = f.(*FS).Close()
+		if got, _ := ua.Load().(string); got != tc.want {
+			t.Errorf("%s %v: User-Agent = %q, want %q", tc.url, len(tc.opts), got, tc.want)
+		}
+	}
+	// A webdav option with another kind of URL is rejected by fs.Open.
+	if _, err := pfs.Open(ctx, "memory://", WithUserAgent("x")); !errors.Is(err, pfs.ErrOptionKind) {
+		t.Errorf("err = %v, want ErrOptionKind", err)
+	}
+	// A webdav option is accepted for webdavs as well; the TLS config reaches the client.
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("DAV", "1") }))
+	defer tlsSrv.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(tlsSrv.Certificate())
+	f, err := pfs.Open(ctx, strings.Replace(tlsSrv.URL, "https://", "webdavs://", 1)+"/", WithTLSConfig(&tls.Config{RootCAs: pool}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.(*FS).Close()
+	// fs.WithCredentials still works and a webdav option overrides it.
+	if _, err := pfs.Open(ctx, base, pfs.WithCredentials(nil), WithLogger(slog.New(slog.DiscardHandler))); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestGroupedOptionsZeroLeavesFieldsUnchanged(t *testing.T) {
+	t.Parallel()
+	o := Options{DialTimeout: 1, TLSHandshakeTimeout: 2, ResponseHeaderTimeout: 3, StallTimeout: 4, MaxConnsPerHost: 5, MaxInFlight: 6, MaxResponseBytes: 7, MaxEntries: 8, MaxXMLDepth: 9}
+	WithTimeouts(0, 20, 0, 40)(&o)
+	WithConnLimits(50, 0)(&o)
+	WithListingLimits(0, 80, 0)(&o)
+	got := []int64{int64(o.DialTimeout), int64(o.TLSHandshakeTimeout), int64(o.ResponseHeaderTimeout), int64(o.StallTimeout),
+		int64(o.MaxConnsPerHost), int64(o.MaxInFlight), o.MaxResponseBytes, int64(o.MaxEntries), int64(o.MaxXMLDepth)}
+	want := []int64{1, 20, 3, 40, 50, 6, 7, 80, 9}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

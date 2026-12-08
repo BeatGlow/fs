@@ -18,9 +18,11 @@
 //	fsys, err := fs.Open(ctx, "https://mirror.example.org/pub/?format=json&tz=Europe/Amsterdam")
 //
 // The query parameters are the url tags of [Options], and the URL path is the
-// directory to serve. [Dial] takes the same URL without parameters, plus an
-// *Options. Passwords belong in an fs.CredentialsProvider (fs.WithCredentials),
-// which is called only when the server asks for a login.
+// directory to serve. [Dial] takes the same URL without parameters, and the
+// settings as [Option] values such as [WithTimeouts]; fs.Open accepts the same
+// options after the URL and applies them after the query. Passwords belong in
+// an fs.CredentialsProvider ([WithCredentials], or fs.WithCredentials with
+// fs.Open), which is called only when the server asks for a login.
 //
 // # What a listing does not say
 //

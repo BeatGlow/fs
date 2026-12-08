@@ -44,6 +44,17 @@ func tree() fstest.MapFS {
 	}
 }
 
+// with returns an Option that replaces all Options with o.
+func with(o http.Options) http.Option { return func(d *http.Options) { *d = o } }
+
+// withPtr is with for an optional *Options; nil means the defaults.
+func withPtr(o *http.Options) http.Option {
+	if o == nil {
+		return func(*http.Options) {}
+	}
+	return with(*o)
+}
+
 func dial(t *testing.T, opts idxtest.Options, o *http.Options) (*http.FS, *idxtest.Server) {
 	t.Helper()
 	return dialTree(t, tree(), opts, o)
@@ -53,7 +64,7 @@ func dialTree(t *testing.T, fsys fstest.MapFS, opts idxtest.Options, o *http.Opt
 	t.Helper()
 	srv := idxtest.New(fsys, opts)
 	t.Cleanup(srv.Close)
-	f, err := http.Dial(t.Context(), srv.URL+"/", o)
+	f, err := http.Dial(t.Context(), srv.URL+"/", withPtr(o))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,14 +573,14 @@ func TestDial_Errors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := http.Dial(t.Context(), tc.url, tc.opts)
+			_, err := http.Dial(t.Context(), tc.url, withPtr(tc.opts))
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 		})
 	}
 	// A directory URL without the slash is accepted through the redirect.
-	if f, err := http.Dial(t.Context(), plain.URL+"/docs", nil); err != nil {
+	if f, err := http.Dial(t.Context(), plain.URL+"/docs"); err != nil {
 		t.Errorf("Dial without slash: %v", err)
 	} else if ents, err := f.ReadDir("."); err != nil || len(ents) != 2 {
 		t.Errorf("ReadDir = %v, %v", ents, err)
@@ -615,7 +626,7 @@ func TestListing_Negotiation(t *testing.T) {
 		}
 		srv := idxtest.New(tree(), idxtest.Options{Flavor: idxtest.NginxXML})
 		t.Cleanup(srv.Close)
-		if _, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{Format: http.FormatJSON}); err == nil {
+		if _, err := http.Dial(t.Context(), srv.URL+"/", with(http.Options{Format: http.FormatJSON})); err == nil {
 			t.Error("forcing json on an xml server succeeded")
 		}
 	})
@@ -875,7 +886,7 @@ func TestReadAheadCapped(t *testing.T) {
 	t.Parallel()
 	srv := idxtest.New(tree(), idxtest.Options{})
 	t.Cleanup(srv.Close)
-	if _, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{ReadAheadBytes: 1 << 40}); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", with(http.Options{ReadAheadBytes: 1 << 40})); !errors.Is(err, iofs.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid", err)
 	}
 	if _, err := pfs.Open(t.Context(), srv.URL+"/?readahead=1099511627776"); !errors.Is(err, iofs.ErrInvalid) {
