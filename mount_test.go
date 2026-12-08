@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	"errors"
 	"io"
 	iofs "io/fs"
@@ -373,5 +374,95 @@ func TestMountStatTyped(t *testing.T) {
 	}
 	if _, err := StatTyped(m, "/bad"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("invalid: err = %v", err)
+	}
+}
+
+// outerErr wraps a *PathError the way a protocol error type might.
+type outerErr struct{ err error }
+
+func (e *outerErr) Error() string { return "outer: " + e.err.Error() }
+func (e *outerErr) Unwrap() error { return e.err }
+
+// outerFS fails every Open and Stat with an *outerErr. It has no Sub method.
+type outerFS struct{ FS }
+
+func (o outerFS) OpenContext(_ context.Context, name string) (File, error) {
+	return nil, &outerErr{&PathError{Op: "open", Path: "inner/" + name, Err: ErrPermission}}
+}
+
+func (o outerFS) StatContext(_ context.Context, name string) (FileInfo, error) {
+	return nil, &outerErr{&PathError{Op: "stat", Path: "inner/" + name, Err: ErrPermission}}
+}
+
+// TestMountL7OuterErrorSurvives checks that Mount and Sub do not strip an
+// outer error type that wraps a *PathError.
+func TestMountL7OuterErrorSurvives(t *testing.T) {
+	t.Parallel()
+	bad := outerFS{FS: mountMem(nil)}
+	m := Mount(bad, "m", mountMem(nil))
+	_, err := m.OpenContext(context.Background(), "x")
+	var oe *outerErr
+	if !errors.As(err, &oe) {
+		t.Errorf("Mount: outer error lost: %T %v", err, err)
+	}
+	sub, err := Sub(bad, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sub.StatContext(context.Background(), "x")
+	if !errors.As(err, &oe) || !errors.Is(err, ErrPermission) {
+		t.Errorf("Sub: outer error lost: %T %v", err, err)
+	}
+}
+
+// fixedIDInfo is a FileInfo with identity.
+type fixedIDInfo struct{ FileInfo }
+
+func (fixedIDInfo) FileID() string  { return "id1" }
+func (fixedIDInfo) Version() string { return "v1" }
+
+// TestRenameInfoL4KeepsIdentity checks that renaming a FileInfo keeps FileID
+// and Version.
+func TestRenameInfoL4KeepsIdentity(t *testing.T) {
+	t.Parallel()
+	info, err := mountMem(fstest.MapFS{"f": mfile("x")}).StatContext(context.Background(), "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := renameInfo(fixedIDInfo{info}, "new")
+	if r.Name() != "new" {
+		t.Errorf("Name = %q", r.Name())
+	}
+	id, ok := r.(IdentityInfo)
+	if !ok || id.FileID() != "id1" || id.Version() != "v1" {
+		t.Errorf("identity lost: %T", r)
+	}
+	ti := WithFSType(r, "k")
+	if id, ok := ti.(IdentityInfo); !ok || id.FileID() != "id1" {
+		t.Errorf("identity lost after WithFSType: %T", ti)
+	}
+	if _, ok := renameInfo(info, "n").(IdentityInfo); ok {
+		t.Error("plain info gained identity")
+	}
+}
+
+// TestMountL5SubSynthesizedDir checks that Sub of a directory that exists only
+// because a mount point lies below it works like Open and ReadDir.
+func TestMountL5SubSynthesizedDir(t *testing.T) {
+	t.Parallel()
+	// A Root base fails Sub for a directory that does not exist.
+	base, err := OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = base.Close() })
+	m := Mount(base, "a/b", mountMem(fstest.MapFS{"f": mfile("F")}))
+	sub, err := Sub(m, "a")
+	if err != nil {
+		t.Fatalf("Sub(a): %v", err)
+	}
+	b, err := ReadFile(sub, "b/f")
+	if err != nil || string(b) != "F" {
+		t.Fatalf("ReadFile = %q, %v", b, err)
 	}
 }

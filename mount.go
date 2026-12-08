@@ -146,10 +146,11 @@ func joinName(dir, elem string) string {
 	return dir + "/" + elem
 }
 
-// fixErr rewrites the path of a *PathError to the name the caller used.
+// fixErr rewrites the path of a *PathError to the name the caller used. Any
+// other error, including one that wraps a *PathError, is returned unchanged so
+// that outer error types and their methods survive.
 func fixErr(err error, name string) error {
-	var pe *PathError
-	if errors.As(err, &pe) {
+	if pe, ok := err.(*PathError); ok { //nolint:errorlint // exact type on purpose, see above
 		return &PathError{Op: pe.Op, Path: name, Err: pe.Err}
 	}
 	return err
@@ -245,7 +246,7 @@ func (m *mountFS) StatContext(ctx context.Context, name string) (FileInfo, error
 		return nil, fixErr(err, name)
 	}
 	if rel == "." && name != "." {
-		info = renamedInfo{FileInfo: info, name: path.Base(name)}
+		info = renameInfo(info, path.Base(name))
 	}
 	return info, nil
 }
@@ -296,7 +297,7 @@ func (m *mountFS) StatTypedContext(ctx context.Context, name string) (TypedFileI
 		return nil, fixErr(err, name)
 	}
 	if rel == "." && name != "." {
-		return WithFSType(renamedInfo{FileInfo: ti, name: path.Base(name)}, ti.FSType()), nil
+		return WithFSType(renameInfo(ti, path.Base(name)), ti.FSType()), nil
 	}
 	return ti, nil
 }
@@ -370,7 +371,12 @@ func (m *mountFS) Sub(dir string) (iofs.FS, error) {
 		base, err = Sub(m.base, dir)
 	}
 	if err != nil {
-		return nil, fixErr(err, dir)
+		// A synthesized directory (an ancestor of a mount point) need not
+		// exist below it; Open and ReadDir treat it as empty, so Sub does too.
+		if len(m.childNames(dir)) == 0 || (!errors.Is(err, ErrNotExist) && !errors.Is(err, errNotDir)) {
+			return nil, fixErr(err, dir)
+		}
+		base = Union()
 	}
 	sub := &mountFS{typ: m.typ, base: Wrap(m.typ, base)}
 	for _, mp := range m.mounts {
@@ -391,6 +397,24 @@ type renamedInfo struct {
 }
 
 func (r renamedInfo) Name() string { return r.name }
+
+// renamedIdentityInfo is a renamedInfo that keeps FileID and Version.
+type renamedIdentityInfo struct {
+	renamedInfo
+	id IdentityInfo
+}
+
+func (r renamedIdentityInfo) FileID() string  { return r.id.FileID() }
+func (r renamedIdentityInfo) Version() string { return r.id.Version() }
+
+// renameInfo returns info under a new name, preserving IdentityInfo.
+func renameInfo(info FileInfo, name string) FileInfo {
+	r := renamedInfo{FileInfo: info, name: name}
+	if id, ok := info.(IdentityInfo); ok {
+		return renamedIdentityInfo{renamedInfo: r, id: id}
+	}
+	return r
+}
 
 // synthDirInfo describes a synthesized directory.
 type synthDirInfo struct{ name string }
@@ -436,7 +460,7 @@ func (d *mountDir) Stat() (FileInfo, error) {
 		return nil, fixErr(err, d.name)
 	}
 	if d.name != "." {
-		info = renamedInfo{FileInfo: info, name: d.baseName()}
+		info = renameInfo(info, d.baseName())
 	}
 	return info, nil
 }

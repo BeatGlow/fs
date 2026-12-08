@@ -127,6 +127,15 @@ var (
 	_ ReadDirFile = (*timeoutDir)(nil)
 )
 
+// PreferredReadSize forwards the read size hint of the underlying file, or
+// reports 0 (no preference) when it has none.
+func (f *timeoutFile) PreferredReadSize() int {
+	if p, ok := f.File.(interface{ PreferredReadSize() int }); ok {
+		return p.PreferredReadSize()
+	}
+	return 0
+}
+
 func (f *timeoutFile) Read(p []byte) (int, error) { return f.ReadContext(noCtx, p) }
 
 func (f *timeoutFile) ReadContext(ctx context.Context, p []byte) (int, error) {
