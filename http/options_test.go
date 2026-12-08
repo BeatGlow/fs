@@ -123,7 +123,7 @@ func TestOptions_URLTags(t *testing.T) {
 		Format: FormatXML, MaxListingBytes: 1 << 20, MaxEntries: 10, ProbeJSONQuery: true, HTMLTimeZone: "UTC",
 		DialTimeout: time.Second, TLSHandshakeTimeout: 2 * time.Second, ResponseHeaderTimeout: 3 * time.Second,
 		StallTimeout: 4 * time.Second, RetryTimeout: 5 * time.Second, MaxConnsPerHost: 2, MaxInFlight: 3,
-		MaxRangeBytes: 4096, ReadAheadBytes: 8192, MaxRedirects: 1, UserAgent: "x", StatMissing: true,
+		MaxRangeBytes: 4096, ReadAheadBytes: 8192, MaxRedirects: 1, UserAgent: "x", StatMissing: true, MaxReadFile: 1 << 20,
 	}
 	q, err := urlopt.Encode(in)
 	if err != nil {
@@ -180,6 +180,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		}},
 		{"WithRetryTimeout", WithRetryTimeout(-1), func(o Options) bool { return o.RetryTimeout == -1 }},
 		{"WithConnLimits", WithConnLimits(3, 4), func(o Options) bool { return o.MaxConnsPerHost == 3 && o.MaxInFlight == 4 }},
+		{"WithMaxReadFile", WithMaxReadFile(6), func(o Options) bool { return o.MaxReadFile == 6 }},
 		{"WithMaxRangeBytes", WithMaxRangeBytes(5), func(o Options) bool { return o.MaxRangeBytes == 5 }},
 		{"WithReadAhead", WithReadAhead(-1), func(o Options) bool { return o.ReadAheadBytes == -1 }},
 		{"WithMaxRedirects", WithMaxRedirects(2), func(o Options) bool { return o.MaxRedirects == 2 }},

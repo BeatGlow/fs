@@ -408,7 +408,9 @@ func (f *FS) listDir(ctx context.Context, name string) ([]pfs.DirEntry, error) {
 // ReadFile reads the named file. It is ReadFileContext with a nil context.
 func (f *FS) ReadFile(name string) ([]byte, error) { return f.ReadFileContext(noCtx, name) }
 
-// ReadFileContext reads the named file in Range-sized pieces.
+// ReadFileContext reads the named file in Range-sized pieces. It fails with
+// an error matching [io/fs.ErrInvalid] when the file is larger than
+// Options.MaxReadFile, before reading it.
 func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	h, err := f.OpenContext(ctx, name)
 	if err != nil {
@@ -419,10 +421,17 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	if !ok {
 		return nil, &pfs.PathError{Op: "readfile", Path: name, Err: pfs.ErrInvalid}
 	}
+	limit := f.set.MaxReadFile
+	if fl.info.size > limit {
+		return nil, pathErr("readfile", name, fmt.Errorf("%w: file is %d bytes, Options.MaxReadFile is %d", pfs.ErrInvalid, fl.info.size, limit))
+	}
 	var out []byte
 	chunk := make([]byte, min(f.set.MaxRangeBytes, 1<<20))
 	for off := int64(0); off < fl.info.size; {
 		n, err := fl.ReadAtContext(ctx, chunk, off)
+		if int64(len(out))+int64(n) > limit {
+			return nil, pathErr("readfile", name, fmt.Errorf("%w: more than Options.MaxReadFile (%d) bytes", pfs.ErrInvalid, limit))
+		}
 		out = append(out, chunk[:n]...)
 		off += int64(n)
 		if err != nil {

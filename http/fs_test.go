@@ -7,6 +7,7 @@ import (
 	"io"
 	iofs "io/fs"
 	nethttp "net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -416,6 +417,33 @@ func TestReadFile(t *testing.T) {
 	}
 	if _, err := f.ReadFile("docs"); err == nil {
 		t.Fatal("ReadFile on a directory succeeded")
+	}
+}
+
+// TestReadFileMaxReadFile is the L2 regression: ReadFile refuses a file over
+// MaxReadFile before reading any of it, and accepts one at the limit.
+func TestReadFileMaxReadFile(t *testing.T) {
+	t.Parallel()
+	f, srv := dial(t, idxtest.Options{}, &http.Options{MaxReadFile: bigSize - 1})
+	before := srv.Count("GET /big.bin")
+	if _, err := f.ReadFile("big.bin"); !errors.Is(err, iofs.ErrInvalid) || !strings.Contains(err.Error(), "MaxReadFile") {
+		t.Fatalf("ReadFile over the limit = %v, want ErrInvalid naming MaxReadFile", err)
+	}
+	if n := srv.Count("GET /big.bin") - before; n != 0 {
+		t.Errorf("%d GET requests for the body of a refused file", n)
+	}
+	if got, err := f.ReadFile("docs/readme.txt"); err != nil || string(got) != "hello" {
+		t.Errorf("small file: %q, %v", got, err)
+	}
+	f, _ = dial(t, idxtest.Options{}, &http.Options{MaxReadFile: bigSize})
+	if got, err := f.ReadFile("big.bin"); err != nil || len(got) != bigSize {
+		t.Errorf("file at the limit: %d bytes, %v", len(got), err)
+	}
+	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithMaxReadFile(-1)); !errors.Is(err, iofs.ErrInvalid) {
+		t.Errorf("negative MaxReadFile: %v", err)
+	}
+	if _, err := pfs.Open(t.Context(), srv.URL+"/?maxreadfile=5"); err != nil {
+		t.Errorf("maxreadfile from a URL: %v", err)
 	}
 }
 
