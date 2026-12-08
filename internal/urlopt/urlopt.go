@@ -1,0 +1,322 @@
+// Package urlopt fills a protocol's Options struct from the query string of
+// a URL passed to fs.Open, using struct tags.
+//
+// A field takes part when it has a `url:"name"` tag; fields without a tag,
+// or tagged `url:"-"`, can only be set from Go code (dialers, loggers,
+// credential providers). For example:
+//
+//	type Options struct {
+//		// Versions lists the protocol versions to try, most preferred first.
+//		Versions []string `url:"vers"`
+//
+//		// CallTimeout bounds each protocol call.
+//		CallTimeout time.Duration `url:"timeout"`
+//	}
+//
+// Supported field types are string, bool, the signed and unsigned integer
+// types, float64, time.Duration, types implementing encoding.TextUnmarshaler,
+// and slices of these. Slice values are comma-separated, and a key may also
+// be repeated. A bool key given without a value ("?anonymous") means true.
+// Durations use time.ParseDuration syntax ("30s", "1m30s").
+//
+// Decode rejects unknown keys and repeated keys for non-slice fields, so a
+// typo in a URL fails loudly instead of being ignored.
+package urlopt
+
+import (
+	"encoding"
+	"errors"
+	"fmt"
+	"net/url"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Error describes a query parameter that could not be applied.
+type Error struct {
+	Key   string // query parameter name
+	Value string // offending value, if any
+	Err   error  // underlying cause
+}
+
+func (e *Error) Error() string {
+	if e.Value == "" {
+		return fmt.Sprintf("urlopt: parameter %q: %v", e.Key, e.Err)
+	}
+	return fmt.Sprintf("urlopt: parameter %q=%q: %v", e.Key, e.Value, e.Err)
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+var (
+	// ErrUnknown reports a query parameter that no field accepts.
+	ErrUnknown = errors.New("unknown parameter")
+	// ErrRepeated reports a non-slice parameter given more than once.
+	ErrRepeated = errors.New("parameter given more than once")
+)
+
+var (
+	durationType        = reflect.TypeFor[time.Duration]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+type field struct {
+	key   string
+	index []int
+}
+
+// fields returns the tagged fields of struct type t, including fields of
+// embedded structs, sorted by key.
+func fields(t reflect.Type) ([]field, error) {
+	var out []field
+	seen := map[string]bool{}
+	var walk func(t reflect.Type, prefix []int) error
+	walk = func(t reflect.Type, prefix []int) error {
+		for i := range t.NumField() {
+			sf := t.Field(i)
+			idx := append(slices.Clone(prefix), i)
+			tag, ok := sf.Tag.Lookup("url")
+			if sf.Anonymous && !ok && sf.Type.Kind() == reflect.Struct {
+				if err := walk(sf.Type, idx); err != nil {
+					return err
+				}
+				continue
+			}
+			if !ok || tag == "-" {
+				continue
+			}
+			if !sf.IsExported() {
+				return fmt.Errorf("urlopt: unexported field %s has a url tag", sf.Name)
+			}
+			if tag == "" {
+				return fmt.Errorf("urlopt: field %s has an empty url tag", sf.Name)
+			}
+			if seen[tag] {
+				return fmt.Errorf("urlopt: url tag %q used twice", tag)
+			}
+			if !supported(sf.Type) {
+				return fmt.Errorf("urlopt: field %s has unsupported type %s", sf.Name, sf.Type)
+			}
+			seen[tag] = true
+			out = append(out, field{key: tag, index: idx})
+		}
+		return nil
+	}
+	if err := walk(t, nil); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b field) int { return strings.Compare(a.key, b.key) })
+	return out, nil
+}
+
+func supported(t reflect.Type) bool {
+	if reflect.PointerTo(t).Implements(textUnmarshalerType) || t == durationType {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.String, reflect.Bool, reflect.Float64,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	case reflect.Slice:
+		return t.Elem().Kind() != reflect.Slice && supported(t.Elem())
+	}
+	return false
+}
+
+func structValue(dst any) (reflect.Value, error) {
+	v := reflect.ValueOf(dst)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return reflect.Value{}, fmt.Errorf("urlopt: want a non-nil pointer to a struct, got %T", dst)
+	}
+	return v.Elem(), nil
+}
+
+// Keys returns the sorted query parameter names that dst accepts.
+// dst must be a pointer to a struct.
+func Keys(dst any) ([]string, error) {
+	v, err := structValue(dst)
+	if err != nil {
+		return nil, err
+	}
+	fs, err := fields(v.Type())
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, len(fs))
+	for i, f := range fs {
+		keys[i] = f.key
+	}
+	return keys, nil
+}
+
+// Decode sets the fields of the struct dst points to from q. Fields whose
+// key is absent from q keep their current value, so callers can fill in
+// defaults first or apply defaults afterwards. Errors are *Error values.
+func Decode(dst any, q url.Values) error {
+	v, err := structValue(dst)
+	if err != nil {
+		return err
+	}
+	fs, err := fields(v.Type())
+	if err != nil {
+		return err
+	}
+	byKey := make(map[string]field, len(fs))
+	for _, f := range fs {
+		byKey[f.key] = f
+	}
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		f, ok := byKey[k]
+		if !ok {
+			return &Error{Key: k, Err: ErrUnknown}
+		}
+		fv := v.FieldByIndex(f.index)
+		vals := q[k]
+		if fv.Kind() != reflect.Slice || fv.Type().Implements(textUnmarshalerType) ||
+			reflect.PointerTo(fv.Type()).Implements(textUnmarshalerType) {
+			if len(vals) > 1 {
+				return &Error{Key: k, Err: ErrRepeated}
+			}
+			if err := set(fv, vals[0]); err != nil {
+				return &Error{Key: k, Value: vals[0], Err: err}
+			}
+			continue
+		}
+		var parts []string
+		for _, s := range vals {
+			for p := range strings.SplitSeq(s, ",") {
+				if p = strings.TrimSpace(p); p != "" {
+					parts = append(parts, p)
+				}
+			}
+		}
+		sl := reflect.MakeSlice(fv.Type(), len(parts), len(parts))
+		for i, p := range parts {
+			if err := set(sl.Index(i), p); err != nil {
+				return &Error{Key: k, Value: p, Err: err}
+			}
+		}
+		fv.Set(sl)
+	}
+	return nil
+}
+
+func set(v reflect.Value, s string) error {
+	if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok {
+		return u.UnmarshalText([]byte(s))
+	}
+	if v.Type() == durationType {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			return errors.New("invalid duration")
+		}
+		v.SetInt(int64(d))
+		return nil
+	}
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString(s)
+	case reflect.Bool:
+		if s == "" {
+			v.SetBool(true)
+			return nil
+		}
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			return errors.New("invalid boolean")
+		}
+		v.SetBool(b)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(s, 0, v.Type().Bits())
+		if err != nil {
+			return errors.New("invalid integer")
+		}
+		v.SetInt(n)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		n, err := strconv.ParseUint(s, 0, v.Type().Bits())
+		if err != nil {
+			return errors.New("invalid unsigned integer")
+		}
+		v.SetUint(n)
+	case reflect.Float64:
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return errors.New("invalid number")
+		}
+		v.SetFloat(f)
+	default:
+		return fmt.Errorf("unsupported type %s", v.Type())
+	}
+	return nil
+}
+
+// Encode returns the query parameters for the non-zero tagged fields of the
+// struct src points to (or of src itself, if it is a struct value). It is
+// the inverse of Decode for the supported types, which makes it useful for
+// round-trip tests and for printing effective options.
+func Encode(src any) (url.Values, error) {
+	v := reflect.ValueOf(src)
+	if v.Kind() == reflect.Pointer {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return nil, fmt.Errorf("urlopt: want a struct or pointer to a struct, got %T", src)
+	}
+	fs, err := fields(v.Type())
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{}
+	for _, f := range fs {
+		fv := v.FieldByIndex(f.index)
+		if fv.IsZero() {
+			continue
+		}
+		if fv.Kind() == reflect.Slice && !isText(fv.Type()) {
+			parts := make([]string, fv.Len())
+			for i := range parts {
+				parts[i] = format(fv.Index(i))
+			}
+			q.Set(f.key, strings.Join(parts, ","))
+			continue
+		}
+		q.Set(f.key, format(fv))
+	}
+	return q, nil
+}
+
+func isText(t reflect.Type) bool {
+	return t.Implements(reflect.TypeFor[encoding.TextMarshaler]())
+}
+
+func format(v reflect.Value) string {
+	if m, ok := v.Interface().(encoding.TextMarshaler); ok {
+		b, err := m.MarshalText()
+		if err == nil {
+			return string(b)
+		}
+	}
+	if v.Type() == durationType {
+		return time.Duration(v.Int()).String()
+	}
+	switch v.Kind() {
+	case reflect.Bool:
+		return strconv.FormatBool(v.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(v.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return strconv.FormatUint(v.Uint(), 10)
+	case reflect.Float64:
+		return strconv.FormatFloat(v.Float(), 'g', -1, 64)
+	}
+	return v.String()
+}

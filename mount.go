@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,8 @@ var (
 	_ StatFS      = (*mountFS)(nil)
 	_ SubFS       = (*mountFS)(nil)
 	_ TypedStatFS = (*mountFS)(nil)
+	_ File        = (*mountDir)(nil)
+	_ ReadDirFile = (*mountDir)(nil)
 )
 
 // Mount returns an FS in which other is attached to base at path.
@@ -157,7 +160,14 @@ func invalid(op, name string) error {
 }
 
 // Open opens the named file.
-func (m *mountFS) Open(name string) (File, error) {
+func (m *mountFS) Open(name string) (iofs.File, error) { return openPlain(m, name) }
+
+// OpenContext is like Open but returns a File and passes ctx to the file
+// system that serves name.
+func (m *mountFS) OpenContext(ctx context.Context, name string) (File, error) {
+	if err := checkCtx(ctx, "open", name); err != nil {
+		return nil, err
+	}
 	if !iofs.ValidPath(name) {
 		return nil, invalid("open", name)
 	}
@@ -167,9 +177,9 @@ func (m *mountFS) Open(name string) (File, error) {
 		err error
 	)
 	if ok {
-		f, err = target.Open(rel)
+		f, err = target.OpenContext(ctx, rel)
 	} else {
-		f, err = m.base.Open(name)
+		f, err = m.base.OpenContext(ctx, name)
 	}
 	children := m.childNames(name)
 	if len(children) == 0 {
@@ -177,8 +187,8 @@ func (m *mountFS) Open(name string) (File, error) {
 			return nil, fixErr(err, name)
 		}
 		if ok && rel == "." && name != "." {
-			if _, isDir := f.(ReadDirFile); isDir {
-				return &mountDir{m: m, name: name, under: f}, nil
+			if isDirFile(f) {
+				return &mountDir{dirNoSeek: dirNoSeek{name}, m: m, name: name, under: f}, nil
 			}
 		}
 		return f, nil
@@ -192,23 +202,33 @@ func (m *mountFS) Open(name string) (File, error) {
 		f = nil
 	}
 	if f != nil {
-		info, serr := f.Stat()
-		_, isRD := f.(ReadDirFile)
-		if serr != nil || !info.IsDir() || !isRD {
+		if !isDirFile(f) {
 			_ = f.Close()
 			f = nil
 		}
 	}
-	return &mountDir{m: m, name: name, under: f, children: children}, nil
+	return &mountDir{dirNoSeek: dirNoSeek{name}, m: m, name: name, under: f, children: children}, nil
+}
+
+// isDirFile reports whether f is a directory.
+func isDirFile(f File) bool {
+	info, err := f.Stat()
+	return err == nil && info.IsDir()
 }
 
 // Stat returns the FileInfo for the named file.
-func (m *mountFS) Stat(name string) (FileInfo, error) {
+func (m *mountFS) Stat(name string) (FileInfo, error) { return m.StatContext(noCtx, name) }
+
+// StatContext is like Stat but passes ctx to the file system that serves name.
+func (m *mountFS) StatContext(ctx context.Context, name string) (FileInfo, error) {
+	if err := checkCtx(ctx, "stat", name); err != nil {
+		return nil, err
+	}
 	if !iofs.ValidPath(name) {
 		return nil, invalid("stat", name)
 	}
 	if len(m.childNames(name)) > 0 {
-		f, err := m.Open(name)
+		f, err := m.OpenContext(ctx, name)
 		if err != nil {
 			return nil, err
 		}
@@ -217,10 +237,10 @@ func (m *mountFS) Stat(name string) (FileInfo, error) {
 	}
 	target, rel, ok := m.route(name)
 	if !ok {
-		info, err := iofs.Stat(m.base, name)
+		info, err := m.base.StatContext(ctx, name)
 		return info, fixErr(err, name)
 	}
-	info, err := iofs.Stat(target, rel)
+	info, err := target.StatContext(ctx, rel)
 	if err != nil {
 		return nil, fixErr(err, name)
 	}
@@ -235,12 +255,21 @@ func (m *mountFS) Stat(name string) (FileInfo, error) {
 // mount point, the base otherwise. Synthesized directories report the base's
 // type.
 func (m *mountFS) StatTyped(name string) (TypedFileInfo, error) {
+	return m.StatTypedContext(noCtx, name)
+}
+
+// StatTypedContext is like StatTyped but passes ctx to the file systems that
+// serve name.
+func (m *mountFS) StatTypedContext(ctx context.Context, name string) (TypedFileInfo, error) {
+	if err := checkCtx(ctx, "stat", name); err != nil {
+		return nil, err
+	}
 	if !iofs.ValidPath(name) {
 		return nil, invalid("stat", name)
 	}
 	target, rel, ok := m.route(name)
 	if len(m.childNames(name)) > 0 {
-		info, err := m.Stat(name)
+		info, err := m.StatContext(ctx, name)
 		if err != nil {
 			return nil, err
 		}
@@ -250,19 +279,19 @@ func (m *mountFS) StatTyped(name string) (TypedFileInfo, error) {
 		if ok {
 			under, urel = target, rel
 		}
-		if ti, terr := StatTyped(under, urel); terr == nil && ti.IsDir() {
+		if ti, terr := statTypedCtx(ctx, under, urel); terr == nil && ti.IsDir() {
 			kind = ti.FSType()
 		}
 		return WithFSType(info, kind), nil
 	}
 	if !ok {
-		ti, err := StatTyped(m.base, name)
+		ti, err := statTypedCtx(ctx, m.base, name)
 		if err != nil {
 			return nil, fixErr(err, name)
 		}
 		return ti, nil
 	}
-	ti, err := StatTyped(target, rel)
+	ti, err := statTypedCtx(ctx, target, rel)
 	if err != nil {
 		return nil, fixErr(err, name)
 	}
@@ -273,7 +302,14 @@ func (m *mountFS) StatTyped(name string) (TypedFileInfo, error) {
 }
 
 // ReadFile reads the named file.
-func (m *mountFS) ReadFile(name string) ([]byte, error) {
+func (m *mountFS) ReadFile(name string) ([]byte, error) { return m.ReadFileContext(noCtx, name) }
+
+// ReadFileContext is like ReadFile but passes ctx to the file system that
+// serves name.
+func (m *mountFS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	if err := checkCtx(ctx, "readfile", name); err != nil {
+		return nil, err
+	}
 	if !iofs.ValidPath(name) {
 		return nil, invalid("readfile", name)
 	}
@@ -282,33 +318,39 @@ func (m *mountFS) ReadFile(name string) ([]byte, error) {
 	}
 	target, rel, ok := m.route(name)
 	if !ok {
-		b, err := iofs.ReadFile(m.base, name)
+		b, err := m.base.ReadFileContext(ctx, name)
 		return b, fixErr(err, name)
 	}
-	b, err := iofs.ReadFile(target, rel)
+	b, err := target.ReadFileContext(ctx, rel)
 	return b, fixErr(err, name)
 }
 
 // ReadDir reads the named directory, sorted by file name.
-func (m *mountFS) ReadDir(name string) ([]DirEntry, error) {
+func (m *mountFS) ReadDir(name string) ([]DirEntry, error) { return m.ReadDirContext(noCtx, name) }
+
+// ReadDirContext is like ReadDir but passes ctx to the file systems involved.
+func (m *mountFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, error) {
+	if err := checkCtx(ctx, "readdir", name); err != nil {
+		return nil, err
+	}
 	if !iofs.ValidPath(name) {
 		return nil, invalid("readdir", name)
 	}
 	if len(m.childNames(name)) == 0 {
 		target, rel, ok := m.route(name)
 		if !ok {
-			ents, err := iofs.ReadDir(m.base, name)
+			ents, err := m.base.ReadDirContext(ctx, name)
 			return ents, fixErr(err, name)
 		}
-		ents, err := iofs.ReadDir(target, rel)
+		ents, err := target.ReadDirContext(ctx, rel)
 		return ents, fixErr(err, name)
 	}
-	f, err := m.Open(name)
+	f, err := m.OpenContext(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close() //nolint:errcheck // read-only
-	return f.(ReadDirFile).ReadDir(-1)
+	return f.ReadDirContext(ctx, -1)
 }
 
 // Sub returns an FS rooted at dir. The result keeps the type of m and the
@@ -320,12 +362,12 @@ func (m *mountFS) Sub(dir string) (iofs.FS, error) {
 	if dir == "." {
 		return m, nil
 	}
-	var base iofs.FS
+	var base FS
 	var err error
 	if target, rel, ok := m.route(dir); ok {
-		base, err = iofs.Sub(target, rel)
+		base, err = Sub(target, rel)
 	} else {
-		base, err = iofs.Sub(m.base, dir)
+		base, err = Sub(m.base, dir)
 	}
 	if err != nil {
 		return nil, fixErr(err, dir)
@@ -363,6 +405,7 @@ func (synthDirInfo) Sys() any           { return nil }
 // mountDir is a directory that merges an optional underlying directory with
 // entries that lead to mount points.
 type mountDir struct {
+	dirNoSeek
 	m        *mountFS
 	name     string
 	under    File // underlying directory, or nil if synthesized
@@ -398,7 +441,12 @@ func (d *mountDir) Stat() (FileInfo, error) {
 	return info, nil
 }
 
-func (d *mountDir) Read([]byte) (int, error) {
+func (d *mountDir) Read(p []byte) (int, error) { return d.ReadContext(noCtx, p) }
+
+func (d *mountDir) ReadContext(ctx context.Context, _ []byte) (int, error) {
+	if err := checkCtx(ctx, "read", d.name); err != nil {
+		return 0, err
+	}
 	if d.closed {
 		return 0, &PathError{Op: "read", Path: d.name, Err: ErrClosed}
 	}
@@ -416,11 +464,11 @@ func (d *mountDir) Close() error {
 	return nil
 }
 
-func (d *mountDir) load() error {
+func (d *mountDir) load(ctx context.Context) error {
 	var ents []DirEntry
 	if d.under != nil {
 		var err error
-		ents, err = d.under.(ReadDirFile).ReadDir(-1)
+		ents, err = d.under.ReadDirContext(ctx, -1)
 		if err != nil {
 			return fixErr(err, d.name)
 		}
@@ -429,7 +477,7 @@ func (d *mountDir) load() error {
 		})
 	}
 	for _, c := range d.children {
-		info, err := d.m.Stat(joinName(d.name, c))
+		info, err := d.m.StatContext(ctx, joinName(d.name, c))
 		if err != nil {
 			info = synthDirInfo{name: c}
 		}
@@ -440,12 +488,17 @@ func (d *mountDir) load() error {
 	return nil
 }
 
-func (d *mountDir) ReadDir(n int) ([]DirEntry, error) {
+func (d *mountDir) ReadDir(n int) ([]DirEntry, error) { return d.ReadDirContext(noCtx, n) }
+
+func (d *mountDir) ReadDirContext(ctx context.Context, n int) ([]DirEntry, error) {
+	if err := checkCtx(ctx, "readdir", d.name); err != nil {
+		return nil, err
+	}
 	if d.closed {
 		return nil, &PathError{Op: "readdir", Path: d.name, Err: ErrClosed}
 	}
 	if !d.loaded {
-		if err := d.load(); err != nil {
+		if err := d.load(ctx); err != nil {
 			return nil, err
 		}
 	}

@@ -1,0 +1,244 @@
+// Package v4 implements [proto.Backend] for NFSv4.
+//
+// This slice speaks minor version 0 only. NFSv4.0 needs no session: reads
+// use the anonymous stateid, so the client sets up no client ID and runs no
+// lease renewal. Versions "4.1" and "4.2" fail with
+// [proto.ErrVersionUnsupported] until session support lands.
+//
+// Every call runs under the configured per-call timeout. A server answer of
+// NFS4ERR_DELAY or NFS4ERR_GRACE is retried with exponential backoff and
+// jitter until the retry budget is spent.
+package v4
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"personal/fs/internal/sunrpc"
+	"personal/fs/nfs/internal/nfs4"
+	"personal/fs/nfs/internal/proto"
+)
+
+const (
+	// headroom is reserved from the RPC record limit for headers around
+	// bulk data.
+	headroom = 4096
+	// defaultMaxRead is used when the server does not report maxread.
+	defaultMaxRead = 64 << 10
+	// lookupChunk bounds the names resolved by one COMPOUND.
+	lookupChunk = 16
+)
+
+// entryAttrs is requested for every resolved object.
+var entryAttrs = nfs4.MustRequest(
+	nfs4.FATTR4_TYPE, nfs4.FATTR4_CHANGE, nfs4.FATTR4_SIZE, nfs4.FATTR4_FSID,
+	nfs4.FATTR4_FILEID, nfs4.FATTR4_MODE, nfs4.FATTR4_NUMLINKS, nfs4.FATTR4_OWNER,
+	nfs4.FATTR4_OWNER_GROUP, nfs4.FATTR4_TIME_ACCESS, nfs4.FATTR4_TIME_METADATA,
+	nfs4.FATTR4_TIME_MODIFY,
+)
+
+// dirAttrs is requested for directory entries: the entry attributes plus the
+// handle and the per-entry error.
+var dirAttrs = nfs4.MustRequest(
+	nfs4.FATTR4_TYPE, nfs4.FATTR4_CHANGE, nfs4.FATTR4_SIZE, nfs4.FATTR4_FSID,
+	nfs4.FATTR4_RDATTR_ERROR, nfs4.FATTR4_FILEHANDLE, nfs4.FATTR4_FILEID,
+	nfs4.FATTR4_MODE, nfs4.FATTR4_NUMLINKS, nfs4.FATTR4_OWNER,
+	nfs4.FATTR4_OWNER_GROUP, nfs4.FATTR4_TIME_ACCESS, nfs4.FATTR4_TIME_METADATA,
+	nfs4.FATTR4_TIME_MODIFY,
+)
+
+// rootAttrs is requested once for the export root.
+var rootAttrs = nfs4.MustRequest(
+	nfs4.FATTR4_TYPE, nfs4.FATTR4_CHANGE, nfs4.FATTR4_SIZE, nfs4.FATTR4_FSID,
+	nfs4.FATTR4_LEASE_TIME, nfs4.FATTR4_FILEID, nfs4.FATTR4_MAXREAD, nfs4.FATTR4_MODE,
+	nfs4.FATTR4_NUMLINKS, nfs4.FATTR4_OWNER, nfs4.FATTR4_OWNER_GROUP,
+	nfs4.FATTR4_TIME_ACCESS, nfs4.FATTR4_TIME_METADATA, nfs4.FATTR4_TIME_MODIFY,
+)
+
+// Client is an NFSv4 [proto.Backend].
+type Client struct {
+	cfg     proto.Config
+	version string
+	minor   uint32
+	rpc     *sunrpc.Client
+
+	root      proto.Entry
+	maxRead   uint32
+	maxDir    uint32 // largest READDIR reply
+	lease     time.Duration
+	closeOnce sync.Once
+}
+
+var _ proto.Backend = (*Client)(nil)
+
+// Dial connects to cfg.Addr, mounts cfg.Export and returns a backend for the
+// given minor version ("4.0", "4.1" or "4.2").
+//
+// Dial wraps [proto.ErrVersionUnsupported] when the server does not offer
+// the version. Versions this package does not implement yet do the same
+// without contacting the server.
+func Dial(ctx context.Context, cfg proto.Config, version string) (proto.Backend, error) {
+	switch version {
+	case "4.0":
+	case "4.1", "4.2":
+		return nil, fmt.Errorf("v4: NFS %s not implemented yet: %w", version, proto.ErrVersionUnsupported)
+	default:
+		return nil, fmt.Errorf("v4: unknown version %q", version)
+	}
+	if !strings.HasPrefix(cfg.Export, "/") {
+		return nil, fmt.Errorf("v4: export %q is not an absolute path", cfg.Export)
+	}
+	conn, err := dialConn(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	rpcCfg, err := rpcConfig(cfg)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	c := &Client{cfg: cfg, version: version, rpc: sunrpc.NewClient(conn, rpcCfg)}
+	if err := c.mount(ctx); err != nil {
+		_ = c.rpc.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+func dialConn(ctx context.Context, cfg proto.Config) (net.Conn, error) {
+	if cfg.DialTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, cfg.DialTimeout)
+		defer cancel()
+	}
+	dial := cfg.Dialer
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	conn, err := dial(ctx, "tcp", cfg.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("v4: dial %s: %w", cfg.Addr, err)
+	}
+	return conn, nil
+}
+
+func rpcConfig(cfg proto.Config) (sunrpc.Config, error) {
+	rc := sunrpc.Config{
+		Prog:          nfs4.NFS4_PROGRAM,
+		Vers:          nfs4.NFS_V4,
+		Cred:          sunrpc.AuthNone(),
+		MaxInFlight:   cfg.MaxInFlight,
+		MaxRecordSize: cfg.MaxRecordSize,
+		Logger:        cfg.Logger,
+	}
+	if !cfg.Anonymous {
+		machine, err := os.Hostname()
+		if err != nil || machine == "" {
+			machine = "localhost"
+		}
+		if len(machine) > 255 {
+			machine = machine[:255]
+		}
+		rc.Cred, err = sunrpc.AuthSys(uint32(time.Now().Unix()), machine, cfg.UID, cfg.GID, cfg.GIDs) //nolint:gosec // stamp wraps by design
+		if err != nil {
+			return rc, fmt.Errorf("v4: credentials: %w", err)
+		}
+	}
+	return rc, nil
+}
+
+// mount pings the server, walks to the export and reads its limits.
+func (c *Client) mount(ctx context.Context) error {
+	err := c.withTimeout(ctx, func(ctx context.Context) error {
+		return c.rpc.Call(ctx, nfs4.NFSPROC4_NULL, nil, nil)
+	})
+	if err != nil {
+		return c.rpcError("NULL", err)
+	}
+	cp := new(nfs4.Compound).PutRootFH()
+	var names []string
+	for _, n := range strings.Split(c.cfg.Export, "/") {
+		if n != "" {
+			names = append(names, n)
+			cp.Lookup(n)
+		}
+	}
+	fhIdx := cp.Len()
+	cp.GetFH().GetAttr(rootAttrs)
+	res, err := c.do(ctx, cp)
+	if err != nil {
+		return err
+	}
+	if err := res.Err(); err != nil {
+		name := ""
+		var oe *nfs4.OpError
+		if errors.As(err, &oe) && oe.Index >= 1 && oe.Index <= len(names) {
+			name = names[oe.Index-1]
+		}
+		return c.statusError(err, name)
+	}
+	fh, err := res.GetFH(fhIdx)
+	if err != nil {
+		return c.statusError(err, "")
+	}
+	raw, err := res.GetAttr(fhIdx + 1)
+	if err != nil {
+		return c.statusError(err, "")
+	}
+	a, err := nfs4.DecodeAttrs(raw)
+	if err != nil {
+		return err
+	}
+	attr := toAttr(a)
+	if attr.Type != proto.TypeDir {
+		return fmt.Errorf("v4: export %q is not a directory: %w", c.cfg.Export, &proto.StatusError{
+			Version: c.version, Op: "LOOKUP", Status: proto.StatusNotDir, Text: "NFS4ERR_NOTDIR"})
+	}
+	c.root = proto.Entry{Handle: fh, Attr: attr}
+	c.lease = time.Duration(a.LeaseTime) * time.Second
+	c.setLimits(a.MaxRead)
+	return nil
+}
+
+func (c *Client) setLimits(serverMax uint64) {
+	record := uint64(c.cfg.MaxRecordSize)
+	if record == 0 {
+		record = sunrpc.DefaultMaxRecordSize
+	}
+	budget := uint32(max(record, 2*headroom) - headroom) //nolint:gosec // record is a uint32 value
+	c.maxDir = budget
+	m := uint64(defaultMaxRead)
+	if serverMax > 0 {
+		m = serverMax
+	}
+	m = min(m, uint64(budget))
+	if c.cfg.MaxReadSize > 0 {
+		m = min(m, uint64(c.cfg.MaxReadSize))
+	}
+	c.maxRead = uint32(max(m, 1)) //nolint:gosec // m <= budget
+}
+
+// Version implements [proto.Backend].
+func (c *Client) Version() string { return c.version }
+
+// MaxRead implements [proto.Backend].
+func (c *Client) MaxRead() uint32 { return c.maxRead }
+
+// Lease returns the server's lease time.
+func (c *Client) Lease() time.Duration { return c.lease }
+
+// Root implements [proto.Backend].
+func (c *Client) Root(context.Context) (proto.Entry, error) { return c.root, nil }
+
+// Close implements [proto.Backend]. It closes the connection and is safe to
+// call more than once.
+func (c *Client) Close(context.Context) error {
+	c.closeOnce.Do(func() { _ = c.rpc.Close() })
+	return nil
+}

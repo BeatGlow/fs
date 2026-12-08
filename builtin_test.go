@@ -79,8 +79,8 @@ func TestOpenMemory(t *testing.T) {
 		t.Error("different names share")
 	}
 
-	m := NewMemFS(map[string][]byte{"hello": []byte("world")})
-	RegisterMemFS("builtin-published", m)
+	m := NewMemory(map[string][]byte{"hello": []byte("world")})
+	RegisterMemory("builtin-published", m)
 	got, err := Open(ctx, "memory://builtin-published")
 	if err != nil || got != FS(m) {
 		t.Fatalf("published: %v %v", got, err)
@@ -91,11 +91,11 @@ func TestOpenMemory(t *testing.T) {
 	}
 }
 
-func TestRegisterMemFSPanics(t *testing.T) {
+func TestRegisterMemoryPanics(t *testing.T) {
 	t.Parallel()
 	for name, fn := range map[string]func(){
-		"empty name": func() { RegisterMemFS("", NewMemFS(nil)) },
-		"nil":        func() { RegisterMemFS("x", nil) },
+		"empty name": func() { RegisterMemory("", NewMemory(nil)) },
+		"nil":        func() { RegisterMemory("x", nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -20,7 +20,7 @@ type errFS struct{}
 var errBoom = errors.New("boom")
 
 func (errFS) Type() string { return "err" }
-func (errFS) Open(name string) (File, error) {
+func (errFS) Open(name string) (iofs.File, error) {
 	if name == "bad" {
 		return nil, &PathError{Op: "open", Path: name, Err: errBoom}
 	}
@@ -158,7 +158,7 @@ func TestUnionFileDirConflict(t *testing.T) {
 
 func TestUnionLayerError(t *testing.T) {
 	t.Parallel()
-	u := Union(errFS{}, memLayer(fstest.MapFS{"bad": file("x"), "ok": file("ok")}))
+	u := Union(Wrap("err", errFS{}), memLayer(fstest.MapFS{"bad": file("x"), "ok": file("ok")}))
 	tests := []struct {
 		name string
 		call func() error

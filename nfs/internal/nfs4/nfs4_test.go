@@ -129,7 +129,7 @@ func TestReaddirChain(t *testing.T) {
 	var out COMPOUND4res
 	err := unmarshal(b, &out, xdr.Limits{MaxDepth: n / 2})
 	if !errors.Is(err, xdr.ErrTooLarge) {
-		t.Errorf("error = %v, want ErrTooLarge", err)
+		t.Errorf("MarshalXDR error = %v, want ErrTooLarge", err)
 	}
 }
 
@@ -235,7 +235,7 @@ func TestUnionValidation(t *testing.T) {
 			t.Parallel()
 			var e xdr.Encoder
 			if err := tt.m.MarshalXDR(&e); !errors.Is(err, xdr.ErrInvalid) {
-				t.Errorf("error = %v, want ErrInvalid", err)
+				t.Errorf("MarshalXDR error = %v, want ErrInvalid", err)
 			}
 		})
 	}
@@ -246,7 +246,7 @@ func TestUnknownOpcodeRejectedOnDecode(t *testing.T) {
 	var op NfsResop4
 	err := unmarshal([]byte{0, 0, 0x27, 0x0f}, &op, xdr.Limits{})
 	if !errors.Is(err, xdr.ErrInvalid) {
-		t.Errorf("error = %v, want ErrInvalid", err)
+		t.Errorf("UnmarshalXDR error = %v, want ErrInvalid", err)
 	}
 }
 
@@ -254,7 +254,7 @@ func TestUnknownStatusIsKept(t *testing.T) {
 	t.Parallel()
 	var r PUTFH4res
 	if err := unmarshal([]byte{0, 0, 0x4e, 0x20}, &r, xdr.Limits{}); err != nil || r.Status != 20000 {
-		t.Errorf("status = %v, err = %v", r.Status, err)
+		t.Errorf("UnmarshalXDR status = %v, err = %v, want 20000, nil", r.Status, err)
 	}
 	if got := r.Status.String(); got != "Nfsstat4(20000)" {
 		t.Errorf("String() = %q", got)

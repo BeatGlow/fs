@@ -62,7 +62,7 @@ func TestParseErrors(t *testing.T) {
 				t.Fatalf("error = %v, want *xdrgen.Error", err)
 			}
 			if perr.Line != tt.line || !strings.Contains(perr.Msg, tt.msg) || perr.File != "t.x" {
-				t.Errorf("got %q (line %d), want line %d containing %q", err, perr.Line, tt.line, tt.msg)
+				t.Errorf("Parse error = %q (line %d), want line %d containing %q", err, perr.Line, tt.line, tt.msg)
 			}
 		})
 	}
