@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -168,3 +169,23 @@ func TestRedirectAndIntercept(t *testing.T) {
 }
 
 func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
+
+func TestDigestChallenge(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.New(tree(), idxtest.Options{Digest: &idxtest.Digest{User: "u", Password: "p", Realm: "r"}})
+	defer srv.Close()
+	for _, auth := range []string{"", "Basic dTpw", "Digest username=", `Digest username="u", realm="r`, `Digest username="u", realm="r", nonce="x", qop=auth, response="00"`} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(resp.Header.Get("WWW-Authenticate"), `Digest realm="r"`) {
+			t.Errorf("Authorization %q: status %d, challenge %q", auth, resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+		}
+	}
+}

@@ -27,6 +27,7 @@ const (
 	DefaultMaxRangeBytes         = 8 << 20
 	DefaultReadAheadBytes        = 256 << 10
 	DefaultMaxRedirects          = 5
+	maxReadAheadBytes            = 64 << 20
 	DefaultUserAgent             = "personal/fs"
 )
 
@@ -124,13 +125,24 @@ type Options struct {
 	MaxRangeBytes int64 `url:"maxrange"`
 
 	// ReadAheadBytes is the size of the buffer that serves sequential Read
-	// calls, in bytes. Negative disables read-ahead. Default 256 KiB.
-	// Query parameter: readahead.
+	// calls, in bytes, at most 64 MiB. Negative disables read-ahead. Default
+	// 256 KiB. Query parameter: readahead.
 	ReadAheadBytes int64 `url:"readahead"`
 
 	// MaxRedirects caps the redirects followed for one request. Default 5.
 	// Query parameter: maxredirects.
 	MaxRedirects int `url:"maxredirects"`
+
+	// StatMissing makes DirEntry.Info fetch what a listing left out. An
+	// entry that is a file without an exact size (Generic and rounded HTML
+	// listings, and any page without a size column) answers Info with one
+	// HEAD request, made on the first call and then cached. The entry's
+	// InfoContext(ctx) method does the same under a context. This costs one
+	// request per file that is inspected, so it suits walks that need sizes
+	// for few files. Default false: Info returns what the listing says, and
+	// Attr.SizeExact tells whether to trust the size. Query parameter:
+	// statmissing.
+	StatMissing bool `url:"statmissing"`
 
 	// UserAgent is the User-Agent header. Default "personal/fs". Query
 	// parameter: useragent.
@@ -191,6 +203,9 @@ func (o *Options) resolved() (settings, error) {
 	setInt64(&s.MaxRangeBytes, DefaultMaxRangeBytes)
 	if s.ReadAheadBytes == 0 {
 		s.ReadAheadBytes = DefaultReadAheadBytes
+	}
+	if s.ReadAheadBytes > maxReadAheadBytes {
+		return s, fmt.Errorf("%w: ReadAheadBytes %d exceeds %d", errInvalidOption, s.ReadAheadBytes, maxReadAheadBytes)
 	}
 	setInt(&s.MaxRedirects, DefaultMaxRedirects)
 	if s.UserAgent == "" {

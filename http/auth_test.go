@@ -101,3 +101,36 @@ func TestAuth_Bearer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAuth_Digest(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.New(tree(), idxtest.Options{Digest: &idxtest.Digest{User: "test", Password: "secret"}})
+	t.Cleanup(srv.Close)
+	good := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
+	// Digest never sends the password, so plain http needs no opt-in.
+	f, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{Credentials: good})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := f.ReadFile("a b.txt"); err != nil || string(b) != "twelve bytes" {
+		t.Fatalf("ReadFile = %q, %v", b, err)
+	}
+	bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "nope"})
+	if _, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{Credentials: bad}); !errors.Is(err, iofs.ErrPermission) {
+		t.Errorf("wrong password: err = %v", err)
+	}
+}
+
+func TestRedirects_CrossOriginFileRefused(t *testing.T) {
+	t.Parallel()
+	f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if r.URL.Path == "/a%20b.txt" || r.URL.Path == "/a b.txt" {
+			nethttp.Redirect(w, r, "http://example.invalid/steal", nethttp.StatusFound)
+			return true
+		}
+		return false
+	}}, nil)
+	if _, err := f.Stat("a b.txt"); err == nil {
+		t.Fatal("Stat followed a cross-origin redirect")
+	}
+}
