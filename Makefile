@@ -42,7 +42,9 @@ hooks:
 .PHONY: integration-up
 integration-up:
 	docker build -t personal/fs-nfs-ganesha:latest test/integration/ganesha
-	docker run -d --name fs-ganesha -p 127.0.0.1:20490:2049/tcp personal/fs-nfs-ganesha:latest
+	docker volume rm fs-ganesha-export 2>/dev/null || true
+	docker volume create fs-ganesha-export
+	docker run -d --privileged --name fs-ganesha -p 127.0.0.1:20490:2049/tcp -v fs-ganesha-export:/export personal/fs-nfs-ganesha:latest
 	@echo "Waiting for NFS-Ganesha to be ready..."
 	@for i in {1..60}; do \
 		if nc -z 127.0.0.1 20490 2>/dev/null; then \
@@ -60,6 +62,7 @@ integration-up:
 integration-down:
 	docker stop fs-ganesha 2>/dev/null || true
 	docker rm fs-ganesha 2>/dev/null || true
+	docker volume rm fs-ganesha-export 2>/dev/null || true
 
 .PHONY: integration
 integration: integration-up

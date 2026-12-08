@@ -47,11 +47,11 @@ echo "unicode" > "$export_dir/ünïcödé.txt"
 
 # Start dbus (ganesha may need it)
 mkdir -p /run/dbus
-dbus-daemon --system --nofork &
+dbus-daemon --system &
 DBUS_PID=$!
 
 # Give dbus time to start
 sleep 1
 
 # Start ganesha.nfsd in foreground with logging to stdout
-exec /usr/bin/ganesha.nfsd -F -L /dev/stdout -f /etc/ganesha/ganesha.conf
+exec /usr/bin/ganesha.nfsd -F -L /dev/stdout -f /etc/ganesha/ganesha.conf 2>&1
