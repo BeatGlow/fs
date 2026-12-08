@@ -47,6 +47,7 @@ import (
 	"time"
 
 	"personal/fs/internal/sunrpc"
+	"personal/fs/internal/xdr"
 	"personal/fs/nfs/internal/nfs4"
 	"personal/fs/nfs/internal/proto"
 	"personal/fs/nfs/internal/v4/session"
@@ -116,6 +117,9 @@ type Client struct {
 
 	omu   sync.Mutex
 	opens map[*openFile]struct{}
+	// opensClosed is set, under omu, when Close takes its snapshot of opens.
+	// A later Open must not register a file that nothing would close.
+	opensClosed bool
 
 	bg     sync.WaitGroup // 4.0 renewal goroutine
 	bgStop context.CancelFunc
@@ -180,6 +184,9 @@ func dialConn(ctx context.Context, cfg proto.Config) (net.Conn, error) {
 	return conn, nil
 }
 
+// maxReplyArray bounds the elements of any array in a decoded reply.
+const maxReplyArray = 1024
+
 func rpcConfig(cfg proto.Config) (sunrpc.Config, error) {
 	rc := sunrpc.Config{
 		Prog:          nfs4.NFS4_PROGRAM,
@@ -188,6 +195,11 @@ func rpcConfig(cfg proto.Config) (sunrpc.Config, error) {
 		MaxInFlight:   cfg.MaxInFlight,
 		MaxRecordSize: cfg.MaxRecordSize,
 		Logger:        cfg.Logger,
+		// No reply array this client requests is longer than a few dozen
+		// entries (a COMPOUND of lookupChunk names has 3*lookupChunk+1
+		// results); the xdr default of 65536 would let a server make each
+		// decoded array cost megabytes.
+		Limits: xdr.Limits{MaxArray: maxReplyArray},
 	}
 	if !cfg.Anonymous {
 		machine, err := os.Hostname()

@@ -135,29 +135,69 @@ func (c *Client) GetAttr(ctx context.Context, h proto.Handle) (proto.Attr, error
 	return toAttr(a), nil
 }
 
-// ReadDir implements [proto.Backend].
+// maxSkippedPages bounds how many consecutive pages of nothing but invalid
+// names ReadDir skips before it hands the empty page to the caller.
+const maxSkippedPages = 8
+
+// ReadDir implements [proto.Backend]. It drops entries a client must not
+// act on: names that are empty, contain '/' or NUL, are "." or "..", or
+// repeat a name earlier in the page. The cookie of a dropped last entry
+// moves to the last kept one, so the caller resumes after the page.
 func (c *Client) ReadDir(ctx context.Context, dir proto.Handle, cookie uint64, verf [8]byte, maxBytes uint32) ([]proto.DirEntry, [8]byte, bool, error) {
 	maxBytes = min(max(maxBytes, 1024), c.maxDir)
+	for range maxSkippedPages {
+		ents, last, next, eof, err := c.readDirPage(ctx, dir, cookie, verf, maxBytes)
+		if err != nil {
+			return nil, verf, false, err
+		}
+		if len(ents) == 0 && !eof && last != cookie {
+			// Only invalid names: ask for the next page here, since the
+			// caller can tell this from a server that makes no progress.
+			cookie, verf = last, next
+			continue
+		}
+		if len(ents) > 0 {
+			ents[len(ents)-1].Cookie = last
+		}
+		return ents, next, eof, nil
+	}
+	return nil, verf, false, fmt.Errorf("v4: readdir: %d pages without a valid name: %w", maxSkippedPages, io.ErrNoProgress)
+}
+
+// readDirPage reads one READDIR page. last is the cookie of the last entry
+// the server sent, valid or not.
+func (c *Client) readDirPage(ctx context.Context, dir proto.Handle, cookie uint64, verf [8]byte, maxBytes uint32) (ents []proto.DirEntry, last uint64, next [8]byte, eof bool, err error) {
 	cp := new(nfs4.Compound).PutFH(dir).ReadDir(cookie, verf, maxBytes, maxBytes, dirAttrs)
 	res, err := c.do(ctx, cp)
 	if err != nil {
-		return nil, verf, false, err
+		return nil, 0, verf, false, err
 	}
 	ok, err := res.ReadDir(1)
 	if err != nil {
-		return nil, verf, false, c.statusError(err, "")
+		return nil, 0, verf, false, c.statusError(err, "")
 	}
-	var ents []proto.DirEntry
+	last = cookie
+	var names map[string]struct{}
 	for e := ok.Reply.Entries; e != nil; e = e.Nextentry {
+		last = uint64(e.Cookie)
 		name := string(e.Name)
-		if name == "." || name == ".." {
+		if nfs4.ValidName(name) != nil {
+			c.debug("nfs: readdir: dropping entry with an invalid name", "name", name)
 			continue
 		}
+		if _, dup := names[name]; dup {
+			c.debug("nfs: readdir: dropping repeated name", "name", name)
+			continue
+		}
+		if names == nil {
+			names = make(map[string]struct{})
+		}
+		names[name] = struct{}{}
 		a, err := nfs4.DecodeAttrs(&e.Attrs)
 		if err != nil {
-			return nil, verf, false, fmt.Errorf("v4: readdir entry %q: %w", name, err)
+			return nil, 0, verf, false, fmt.Errorf("v4: readdir entry %q: %w", name, err)
 		}
-		de := proto.DirEntry{Name: name, Cookie: uint64(e.Cookie)}
+		de := proto.DirEntry{Name: name, Cookie: last}
 		if a.Has(nfs4.FATTR4_FILEHANDLE) {
 			de.Handle = a.Filehandle
 			c.names.put(dir, name, de.Handle)
@@ -168,7 +208,14 @@ func (c *Client) ReadDir(ctx context.Context, dir proto.Handle, cookie uint64, v
 		}
 		ents = append(ents, de)
 	}
-	return ents, [8]byte(ok.Cookieverf), ok.Reply.Eof, nil
+	return ents, last, [8]byte(ok.Cookieverf), ok.Reply.Eof, nil
+}
+
+// debug logs at debug level when the client has a logger.
+func (c *Client) debug(msg string, args ...any) {
+	if c.cfg.Logger != nil {
+		c.cfg.Logger.Debug(msg, args...)
+	}
 }
 
 // ReadLink implements [proto.Backend].

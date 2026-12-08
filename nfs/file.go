@@ -90,7 +90,20 @@ type dirState struct {
 
 	restarts int
 	seen     map[string]struct{} // names already listed, to skip repeats after a restart
+
+	pages   int                 // READDIR pages fetched, over all restarts
+	cookies map[uint64]struct{} // cookies requested since the last restart, to catch a server that loops
 }
+
+// Limits on one open directory's listing. A server that never answers eof,
+// or keeps inventing names, must not make ReadDir allocate without bound.
+const (
+	maxDirEntries = 1 << 20
+	maxDirPages   = 1 << 18
+)
+
+// errDirLimit reports a listing that exceeds [maxDirEntries] or [maxDirPages].
+var errDirLimit = fmt.Errorf("%w: directory listing too large", fs.ErrInvalid)
 
 // maxDirRestarts bounds how often one open directory restarts its listing
 // because the server rejected the cookie.
@@ -304,7 +317,7 @@ func (f *File) fill(ctx context.Context) error {
 		// The directory changed under the listing. Start over and skip the
 		// names that were already returned.
 		d.restarts++
-		d.cookie, d.verf, d.eof = 0, [8]byte{}, false
+		d.cookie, d.verf, d.eof, d.cookies = 0, [8]byte{}, false, nil
 		return nil
 	}
 	if err != nil {
@@ -313,14 +326,29 @@ func (f *File) fill(ctx context.Context) error {
 	if len(ents) == 0 && !eof {
 		return fmt.Errorf("readdir made no progress: %w", io.ErrNoProgress)
 	}
+	if d.pages++; d.pages > f.c.dirLimits.pages {
+		return fmt.Errorf("readdir: more than %d pages: %w", f.c.dirLimits.pages, errDirLimit)
+	}
+	if d.cookies == nil {
+		d.cookies = map[uint64]struct{}{d.cookie: {}}
+	}
 	if len(ents) > 0 {
-		d.cookie = ents[len(ents)-1].Cookie
+		last := ents[len(ents)-1].Cookie
+		if _, again := d.cookies[last]; again && !eof {
+			// The server answered with a cookie it already gave us (or with the
+			// start cookie), so asking again would repeat this page.
+			return fmt.Errorf("readdir repeats cookie %d: %w", last, io.ErrNoProgress)
+		}
+		d.cookies[last] = struct{}{}
+		d.cookie = last
 	}
 	d.verf, d.eof, d.started = next, eof, true
+	fresh := 0
 	for _, e := range ents {
 		if _, dup := d.seen[e.Name]; dup {
 			continue
 		}
+		fresh++
 		info, err := f.entryInfo(ctx, e)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // removed since it was listed
@@ -328,11 +356,19 @@ func (f *File) fill(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if len(d.seen) >= f.c.dirLimits.entries {
+			return fmt.Errorf("readdir: more than %d entries: %w", f.c.dirLimits.entries, errDirLimit)
+		}
 		if d.seen == nil {
 			d.seen = make(map[string]struct{})
 		}
 		d.seen[e.Name] = struct{}{}
 		d.pending = append(d.pending, dirEntry{info})
+	}
+	if fresh == 0 && !eof && d.restarts == 0 {
+		// Without a restart every name of a page is new, so a page of names
+		// we have listed already means the server is going in circles.
+		return fmt.Errorf("readdir page has no new entries: %w", io.ErrNoProgress)
 	}
 	return nil
 }

@@ -894,3 +894,32 @@ func FuzzReplyDecode(f *testing.F) {
 		_, _ = readRecord(bufioReader(rec), 1<<16)
 	})
 }
+
+// TestClient_Call_WriteHonoursCtx covers M2: a request write blocked on a
+// peer that never reads ends with ctx, and the client is dead afterwards
+// because half a record may be on the wire.
+func TestClient_Call_WriteHonoursCtx(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		conn, _ := transports[0].dial(t) // net.Pipe: a write blocks until the peer reads, and nobody reads
+		c := newTestClient(t, conn, Config{})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+
+		err := c.Call(ctx, 0, nil, nil)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Call error = %v, want context.DeadlineExceeded", err)
+		}
+		select {
+		case <-c.Done():
+		default:
+			t.Fatal("client still usable after an interrupted write")
+		}
+		if cerr := c.Err(); cerr == nil || errors.Is(cerr, ErrClosed) {
+			t.Errorf("Err() = %v, want the write failure", cerr)
+		}
+		if err := c.Call(t.Context(), 0, nil, nil); err == nil {
+			t.Error("Call on the dead client succeeded")
+		}
+	})
+}

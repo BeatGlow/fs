@@ -31,7 +31,7 @@
 //
 // Every [Options] field with a url tag has a query parameter of that name:
 // vers, uid, gid, gids, anonymous, dialtimeout, timeout, retrytimeout,
-// maxopen, maxinflight, rsize, maxrecord and readahead. Durations use
+// maxopen, maxinflight, rsize, maxrecord, maxreadfile and readahead. Durations use
 // time.ParseDuration syntax. Unknown and repeated parameters are errors.
 //
 // The default port is 2049. The whole URL path is the export, so

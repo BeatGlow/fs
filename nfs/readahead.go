@@ -88,7 +88,14 @@ func (r *readAhead) read(ctx context.Context, p []byte, off int64) (int, bool, e
 			r.reset()
 			break
 		}
-		skip := int(off + int64(n) - c.off)
+		skip := int(off + int64(n) - c.off) //nolint:gosec // c.off <= pos < c.end, and a chunk is at most the read size
+		if skip < 0 || skip >= len(c.data) {
+			// The chunk is shorter than planned (the file shrank, or the size
+			// was wrong), so it does not reach pos. Drop the read-ahead and
+			// let a direct read find out what is there.
+			r.reset()
+			break
+		}
 		k := copy(p[n:], c.data[skip:])
 		n += k
 		if skip+k < len(c.data) {

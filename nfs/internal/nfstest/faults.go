@@ -1,6 +1,7 @@
 package nfstest
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -30,6 +31,7 @@ type Faults struct {
 	staleClientID  int
 	expired        int
 	minorMismatch  map[uint32]int
+	renameEntries  map[string]string
 	clock          func() time.Time // set by NewServer
 }
 
@@ -140,6 +142,26 @@ func (f *Faults) RejectMinor(v uint32, n int) {
 		f.minorMismatch = make(map[uint32]int)
 	}
 	f.minorMismatch[v] = n
+}
+
+// RenameDirEntries makes READDIR report the entry named k as v, for every
+// pair in names, until it is called again. The name need not be valid: it
+// lets a test play a server that sends empty names, names with a slash or
+// NUL, "." and "..", or the same name twice. Cookies are unchanged.
+func (f *Faults) RenameDirEntries(names map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.renameEntries = maps.Clone(names)
+}
+
+// dirEntryName returns the name READDIR reports for the entry called name.
+func (f *Faults) dirEntryName(name string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v, ok := f.renameEntries[name]; ok {
+		return v
+	}
+	return name
 }
 
 func (f *Faults) setCount(p *int, n int) {

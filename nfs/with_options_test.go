@@ -32,6 +32,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 			Options{DialTimeout: time.Second, CallTimeout: 2 * time.Second, RetryTimeout: 3 * time.Second}},
 		{"limits", WithLimits(5, 6), Options{MaxOpenFiles: 5, MaxInFlight: 6}},
 		{"sizes", WithSizes(7, 8), Options{MaxReadSize: 7, MaxRecordSize: 8}},
+		{"max read file", WithMaxReadFile(9), Options{MaxReadFile: 9}},
 		{"read-ahead", WithReadAhead(-1), Options{ReadAhead: -1}},
 		{"dialer", WithDialer(dialer), Options{Dialer: dialer}},
 		{"logger", WithLogger(logger), Options{Logger: logger}},
@@ -45,7 +46,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 				got.UID != tt.want.UID || got.GID != tt.want.GID || got.Anonymous != tt.want.Anonymous ||
 				got.DialTimeout != tt.want.DialTimeout || got.CallTimeout != tt.want.CallTimeout || got.RetryTimeout != tt.want.RetryTimeout ||
 				got.MaxOpenFiles != tt.want.MaxOpenFiles || got.MaxInFlight != tt.want.MaxInFlight ||
-				got.MaxReadSize != tt.want.MaxReadSize || got.MaxRecordSize != tt.want.MaxRecordSize ||
+				got.MaxReadSize != tt.want.MaxReadSize || got.MaxReadFile != tt.want.MaxReadFile || got.MaxRecordSize != tt.want.MaxRecordSize ||
 				got.ReadAhead != tt.want.ReadAhead || (got.Dialer == nil) != (tt.want.Dialer == nil) || got.Logger != tt.want.Logger {
 				t.Errorf("options = %+v, want %+v", got, tt.want)
 			}
@@ -79,10 +80,10 @@ func TestOpenOptionPrecedence(t *testing.T) {
 	u := mustURL(t, "nfs://host/export?timeout=5s&maxopen=3&uid=7&gid=8&retrytimeout=20s")
 	var cfg pfs.OpenConfig
 	for _, o := range []pfs.OpenOption{
-		WithTimeouts(0, 9*time.Second, 0), // overrides the URL's timeout=5s
+		WithTimeouts(0, 9*time.Second, 0), // overrides the URL's timeout=5s only
 		WithIdentity(100, 101),            // overrides uid and gid from the URL
 		WithIdentity(200, 201, 5),         // the later option wins over the earlier
-		WithLimits(0, 4),                  // maxinflight only; zero selects the default for maxopen
+		WithLimits(0, 4),                  // maxinflight only; maxopen=3 from the URL stays
 	} {
 		o.ApplyOpen(&cfg)
 	}
@@ -95,14 +96,43 @@ func TestOpenOptionPrecedence(t *testing.T) {
 	if got.CallTimeout != 9*time.Second {
 		t.Errorf("CallTimeout = %v, want the option's 9s over the URL's 5s", got.CallTimeout)
 	}
-	if got.RetryTimeout != DefaultRetryTimeout {
-		t.Errorf("RetryTimeout = %v: WithTimeouts sets all three, a zero meaning the default", got.RetryTimeout)
+	if got.RetryTimeout != 20*time.Second {
+		t.Errorf("RetryTimeout = %v, want the URL's 20s: a zero argument of WithTimeouts leaves the field alone", got.RetryTimeout)
 	}
 	if got.UID != 200 || got.GID != 201 || !slices.Equal(got.GIDs, []uint32{5}) {
 		t.Errorf("identity = %d/%d %v, want the last option's 200/201 [5]", got.UID, got.GID, got.GIDs)
 	}
-	if got.MaxInFlight != 4 || got.MaxOpenFiles != DefaultMaxOpenFiles {
-		t.Errorf("MaxInFlight = %d, MaxOpenFiles = %d", got.MaxInFlight, got.MaxOpenFiles)
+	if got.MaxInFlight != 4 || got.MaxOpenFiles != 3 {
+		t.Errorf("MaxInFlight = %d, MaxOpenFiles = %d, want 4 and the URL's 3", got.MaxInFlight, got.MaxOpenFiles)
+	}
+}
+
+// TestGroupedOptionsZeroLeavesFieldUnchanged checks that a zero argument of
+// WithTimeouts, WithLimits and WithSizes keeps what an earlier option set,
+// as in packages http and webdav.
+func TestGroupedOptionsZeroLeavesFieldUnchanged(t *testing.T) {
+	t.Parallel()
+	var o Options
+	o.apply([]Option{
+		WithTimeouts(time.Second, 2*time.Second, 3*time.Second),
+		WithLimits(5, 6),
+		WithSizes(7, 8),
+		WithTimeouts(0, 20*time.Second, 0),
+		WithLimits(0, 60),
+		WithSizes(70, 0),
+		WithTimeouts(0, 0, 0),
+		WithLimits(0, 0),
+		WithSizes(0, 0),
+	})
+	want := Options{
+		DialTimeout: time.Second, CallTimeout: 20 * time.Second, RetryTimeout: 3 * time.Second,
+		MaxOpenFiles: 5, MaxInFlight: 60,
+		MaxReadSize: 70, MaxRecordSize: 8,
+	}
+	if o.DialTimeout != want.DialTimeout || o.CallTimeout != want.CallTimeout || o.RetryTimeout != want.RetryTimeout ||
+		o.MaxOpenFiles != want.MaxOpenFiles || o.MaxInFlight != want.MaxInFlight ||
+		o.MaxReadSize != want.MaxReadSize || o.MaxRecordSize != want.MaxRecordSize {
+		t.Errorf("options = %+v, want %+v", o, want)
 	}
 }
 
