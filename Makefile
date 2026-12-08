@@ -80,3 +80,60 @@ integration: integration-up
 	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export go test -tags integration -count=1 ./nfs/... || exit_code=$$?; \
 	$(MAKE) integration-down; \
 	exit $$exit_code
+
+.PHONY: webdav-up
+webdav-up:
+	docker build -t personal/fs-apache-webdav:latest test/integration/apache
+	docker run -d --name fs-apache -p 127.0.0.1:20080:80 personal/fs-apache-webdav:latest
+	@echo "Waiting for Apache to be ready..."
+	@for i in {1..60}; do \
+		if curl -sf http://127.0.0.1:20080/dav/ >/dev/null 2>&1; then \
+			echo "Apache is ready!"; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for Apache"; \
+	docker logs fs-apache; \
+	exit 1
+
+.PHONY: webdav-down
+webdav-down:
+	docker stop fs-apache 2>/dev/null || true
+	docker rm fs-apache 2>/dev/null || true
+
+.PHONY: http-up
+http-up:
+	docker build -t personal/fs-nginx-http:latest test/integration/nginx
+	docker run -d --name fs-nginx -p 127.0.0.1:20081:80 personal/fs-nginx-http:latest
+	@echo "Waiting for nginx to be ready..."
+	@for i in {1..60}; do \
+		if curl -sf http://127.0.0.1:20081/json/ >/dev/null 2>&1; then \
+			echo "nginx is ready!"; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for nginx"; \
+	docker logs fs-nginx; \
+	exit 1
+
+.PHONY: http-down
+http-down:
+	docker stop fs-nginx 2>/dev/null || true
+	docker rm fs-nginx 2>/dev/null || true
+
+.PHONY: integration-all
+integration-all: integration-up webdav-up http-up
+	@exit_code=0; \
+	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export \
+	WEBDAV_TEST_URL=http://127.0.0.1:20080/dav/ \
+	WEBDAV_TEST_AUTH_URL=http://127.0.0.1:20080/dav-auth/ \
+	WEBDAV_TEST_DIGEST_URL=http://127.0.0.1:20080/dav-digest/ \
+	HTTP_TEST_APACHE_URL=http://127.0.0.1:20080/index/ \
+	HTTP_TEST_NGINX_JSON_URL=http://127.0.0.1:20081/json/ \
+	HTTP_TEST_NGINX_XML_URL=http://127.0.0.1:20081/xml/ \
+	HTTP_TEST_NGINX_HTML_URL=http://127.0.0.1:20081/html/ \
+	go test -tags integration -count=1 ./... || exit_code=$$?; \
+	$(MAKE) integration-down webdav-down http-down; \
+	exit $$exit_code
