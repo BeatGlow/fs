@@ -52,19 +52,26 @@ type Options struct {
 	// it can refresh. Default: none. Not available from a URL.
 	BearerToken func(ctx context.Context) (string, error)
 
-	// AllowInsecureBasic permits Basic authentication over plain http.
-	// Default: false. Not available from a URL, so a copied URL cannot send
-	// a password in clear text.
-	AllowInsecureBasic bool
+	// AllowInsecureAuth permits Basic and Bearer authentication over plain
+	// http. Default: false. Digest does not need the flag. Not available
+	// from a URL, so a copied URL cannot send a password or token in clear
+	// text.
+	AllowInsecureAuth bool
 
 	// TLSConfig is used for webdavs. Default: system roots, TLS 1.2 or
 	// newer. Not available from a URL, so a copied URL cannot weaken TLS.
 	TLSConfig *tls.Config
 
-	// InsecureSkipVerify turns off certificate and host name verification
-	// for https, so any server can impersonate the real one. Use it only
-	// for testing. A TLSConfig is cloned, not changed. Default: false. Not
-	// available from a URL. Dial logs a warning when it is set.
+	// InsecureSkipVerify turns off verification of the server's TLS
+	// certificate and host name, for servers with a self-signed certificate
+	// such as a home NAS. It is dangerous: anyone on the path can
+	// impersonate the server and read or change what you send and get,
+	// including credentials. Default false. When TLSConfig is set, a clone
+	// of it gets the flag; otherwise the client uses a new configuration
+	// with TLS 1.2 as the minimum. Ignored when Transport is set. A warning
+	// ("TLS certificate verification is disabled", with the redacted URL)
+	// goes to Logger once per Dial. Not settable from a URL, so a pasted
+	// link cannot turn it on.
 	InsecureSkipVerify bool
 
 	// Proxy chooses a proxy for each request. Default:
@@ -109,7 +116,8 @@ type Options struct {
 	// Default: 32 MiB. Query parameter: maxresponse.
 	MaxResponseBytes int64 `url:"maxresponse"`
 
-	// MaxEntries caps the response elements in one multistatus reply.
+	// MaxEntries caps the response elements in one multistatus reply, and
+	// the members one Changes call collects over all its requests.
 	// Default: 200000. Query parameter: maxentries.
 	MaxEntries int `url:"maxentries"`
 
@@ -179,9 +187,10 @@ func WithBearerToken(f func(ctx context.Context) (string, error)) Option {
 	return func(o *Options) { o.BearerToken = f }
 }
 
-// WithInsecureBasic sets Options.AllowInsecureBasic to true.
-func WithInsecureBasic() Option {
-	return func(o *Options) { o.AllowInsecureBasic = true }
+// WithInsecureAuth sets Options.AllowInsecureAuth to true: Basic and Bearer
+// may be sent over plain http. It has no URL parameter.
+func WithInsecureAuth() Option {
+	return func(o *Options) { o.AllowInsecureAuth = true }
 }
 
 // WithTLSConfig sets Options.TLSConfig.
@@ -189,9 +198,10 @@ func WithTLSConfig(c *tls.Config) Option {
 	return func(o *Options) { o.TLSConfig = c }
 }
 
-// WithInsecure sets Options.InsecureSkipVerify to true: https connections
-// accept any certificate. It exists for tests and lab servers with
-// self-signed certificates, and has no URL parameter.
+// WithInsecure sets InsecureSkipVerify to true, which skips verification of
+// the server's TLS certificate. It is dangerous; see the field. It has no URL
+// parameter, and is not the same as [WithInsecureAuth], which allows Basic
+// and Bearer authentication over plain http.
 func WithInsecure() Option {
 	return func(o *Options) { o.InsecureSkipVerify = true }
 }
@@ -416,10 +426,10 @@ func (o *Options) httpConfig() httpx.Config {
 		UserAgent:             o.UserAgent,
 		Logger:                o.Logger,
 		Auth: &httpx.Auth{
-			Kind:               "webdav",
-			Credentials:        o.Credentials,
-			Bearer:             o.BearerToken,
-			AllowInsecureBasic: o.AllowInsecureBasic,
+			Kind:              "webdav",
+			Credentials:       o.Credentials,
+			Bearer:            o.BearerToken,
+			AllowInsecureAuth: o.AllowInsecureAuth,
 		},
 	}
 }

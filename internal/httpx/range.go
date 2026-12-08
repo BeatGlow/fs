@@ -17,6 +17,11 @@ import (
 // with ErrRangeUnsupported instead of downloading the file prefix.
 const maxRangeDiscard = 1 << 20
 
+// maxShortReplies is how many 206 replies in a row ReadAtContext accepts
+// that return fewer bytes than asked for. A server that answers one byte per
+// request would otherwise turn one large read into a request per byte.
+const maxShortReplies = 8
+
 // Validator identifies the version of a resource.
 type Validator struct {
 	// ETag is the entity-tag as ParseETag returns it, with quotes and
@@ -70,7 +75,7 @@ func (r *RangeReader) ReadAtContext(ctx context.Context, p []byte, off int64) (i
 	if off < 0 {
 		return 0, errors.New("httpx: negative offset")
 	}
-	total := 0
+	total, short := 0, 0
 	for len(p) > 0 {
 		if r.size >= 0 && off >= r.size {
 			return total, io.EOF
@@ -85,6 +90,13 @@ func (r *RangeReader) ReadAtContext(ctx context.Context, p []byte, off int64) (i
 		off += int64(n)
 		if err != nil {
 			return total, err
+		}
+		if n < want {
+			if short++; short > maxShortReplies {
+				return total, fmt.Errorf("%w: more than %d short replies in a row (last %d of %d bytes)", ErrBadRange, maxShortReplies, n, want)
+			}
+		} else {
+			short = 0
 		}
 	}
 	return total, nil

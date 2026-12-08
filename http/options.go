@@ -27,6 +27,7 @@ const (
 	DefaultMaxRangeBytes         = 8 << 20
 	DefaultReadAheadBytes        = 256 << 10
 	DefaultMaxRedirects          = 5
+	DefaultMaxReadFile           = 256 << 20
 	maxReadAheadBytes            = 64 << 20
 	DefaultUserAgent             = "personal/fs"
 )
@@ -70,21 +71,23 @@ type Options struct {
 	// from a URL.
 	BearerToken func(ctx context.Context) (string, error)
 
-	// AllowInsecureBasic permits Basic authentication over plain http.
-	// Default false: Basic is only sent over TLS. Not settable from a URL.
-	AllowInsecureBasic bool
+	// AllowInsecureAuth permits Basic and Bearer authentication over plain
+	// http. Default false: both are only sent over TLS. Digest does not
+	// need the flag. Not settable from a URL.
+	AllowInsecureAuth bool
 
 	// TLSConfig configures TLS. Nil means system roots and TLS 1.2 or
 	// later. Not settable from a URL.
 	TLSConfig *tls.Config
 
 	// InsecureSkipVerify turns off verification of the server's TLS
-	// certificate and host name, for servers with a self-signed
-	// certificate such as a home NAS. It is dangerous: anyone on the path
-	// can impersonate the server and read or change what you send and get,
+	// certificate and host name, for servers with a self-signed certificate
+	// such as a home NAS. It is dangerous: anyone on the path can
+	// impersonate the server and read or change what you send and get,
 	// including credentials. Default false. When TLSConfig is set, a clone
 	// of it gets the flag; otherwise the client uses a new configuration
 	// with TLS 1.2 as the minimum. Ignored when Transport is set. A warning
+	// ("TLS certificate verification is disabled", with the redacted URL)
 	// goes to Logger once per Dial. Not settable from a URL, so a pasted
 	// link cannot turn it on.
 	InsecureSkipVerify bool
@@ -143,6 +146,13 @@ type Options struct {
 	// MaxRedirects caps the redirects followed for one request. Default 5.
 	// Query parameter: maxredirects.
 	MaxRedirects int `url:"maxredirects"`
+
+	// MaxReadFile caps the size of a file that ReadFile accepts, in bytes.
+	// A larger file fails before any of it is read, with an error that
+	// matches fs.ErrInvalid; the cap also applies while reading, whatever
+	// size the server announced. Use Open and Read to stream bigger files.
+	// Default 256 MiB. Query parameter: maxreadfile.
+	MaxReadFile int64 `url:"maxreadfile"`
 
 	// StatMissing makes DirEntry.Info fetch what a listing left out. An
 	// entry that is a file without an exact size (Generic and rounded HTML
@@ -232,14 +242,14 @@ func WithBearerToken(token func(ctx context.Context) (string, error)) Option {
 	return func(o *Options) { o.BearerToken = token }
 }
 
-// WithInsecureBasic sets AllowInsecureBasic to true, which permits Basic
-// authentication over plain http. It has no URL parameter.
-func WithInsecureBasic() Option { return func(o *Options) { o.AllowInsecureBasic = true } }
+// WithInsecureAuth sets AllowInsecureAuth to true, which permits Basic and
+// Bearer authentication over plain http. It has no URL parameter.
+func WithInsecureAuth() Option { return func(o *Options) { o.AllowInsecureAuth = true } }
 
 // WithInsecure sets InsecureSkipVerify to true, which skips verification of
 // the server's TLS certificate. It is dangerous; see the field. It has no URL
-// parameter, and is not the same as [WithInsecureBasic], which allows Basic
-// authentication over plain http.
+// parameter, and is not the same as [WithInsecureAuth], which allows Basic
+// and Bearer authentication over plain http.
 func WithInsecure() Option { return func(o *Options) { o.InsecureSkipVerify = true } }
 
 // WithTLSConfig sets TLSConfig. It has no URL parameter.
@@ -293,6 +303,10 @@ func WithMaxRangeBytes(n int64) Option { return func(o *Options) { o.MaxRangeByt
 // negative disables it. URL parameter: readahead.
 func WithReadAhead(n int64) Option { return func(o *Options) { o.ReadAheadBytes = n } }
 
+// WithMaxReadFile sets MaxReadFile, the largest file ReadFile accepts. URL
+// parameter: maxreadfile.
+func WithMaxReadFile(n int64) Option { return func(o *Options) { o.MaxReadFile = n } }
+
 // WithMaxRedirects sets MaxRedirects. URL parameter: maxredirects.
 func WithMaxRedirects(n int) Option { return func(o *Options) { o.MaxRedirects = n } }
 
@@ -338,6 +352,7 @@ func (o *Options) resolved() (settings, error) {
 		{"MaxConnsPerHost", s.MaxConnsPerHost < 0},
 		{"MaxInFlight", s.MaxInFlight < 0},
 		{"MaxRangeBytes", s.MaxRangeBytes < 0},
+		{"MaxReadFile", s.MaxReadFile < 0},
 		{"MaxRedirects", s.MaxRedirects < 0},
 	}
 	for _, c := range checks {
@@ -357,6 +372,7 @@ func (o *Options) resolved() (settings, error) {
 	setInt(&s.MaxConnsPerHost, DefaultMaxConnsPerHost)
 	setInt(&s.MaxInFlight, DefaultMaxInFlight)
 	setInt64(&s.MaxRangeBytes, DefaultMaxRangeBytes)
+	setInt64(&s.MaxReadFile, DefaultMaxReadFile)
 	if s.ReadAheadBytes == 0 {
 		s.ReadAheadBytes = DefaultReadAheadBytes
 	}

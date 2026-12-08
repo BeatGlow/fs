@@ -190,7 +190,8 @@ func (c *Client) CloseIdleConnections() {
 
 // Do sends req and returns the final response. It follows redirects itself,
 // keeping the method and body on 301, 302, 307 and 308 and switching to GET
-// on 303 for GET and HEAD (a 303 for another method is returned as is). It
+// on 303 for GET (HEAD stays HEAD; a 303 for another method is returned as
+// is). It
 // retries idempotent methods after a connection reset before the response
 // headers and after 429, 502, 503 and 504, honouring Retry-After within the
 // retry budget. It answers 401 challenges when Config.Auth is set. A request
@@ -270,7 +271,12 @@ func (c *Client) run(ctx context.Context, req *http.Request, hasBody bool) (*htt
 		}
 		c.log.Debug("httpx: redirect", "status", status, "from", u.Redacted(), "to", next.Redacted())
 		if status == http.StatusSeeOther {
-			method, st.withBody = http.MethodGet, false
+			// RFC 9110 §15.4.4: a 303 turns the follow-up into GET, except
+			// that HEAD stays HEAD so the caller still gets no body.
+			if method != http.MethodHead {
+				method = http.MethodGet
+			}
+			st.withBody = false
 		}
 		u = next
 	}
@@ -347,10 +353,17 @@ func sameOrigin(a, b *url.URL) bool { return originKey(a) == originKey(b) }
 // sameHostUpgrade reports an http to https move on the same host name, which
 // servers commonly send. It is not a downgrade, so it is allowed without
 // Config.AllowCrossOrigin; credentials are looked up for the new origin.
+//
+// The ports must be the default pair (80 to 443) or equal. Another service
+// on the same host, say http://host:8080 to https://host:8443, is another
+// origin: it may belong to someone else and must not get credentials.
 func sameHostUpgrade(from, to *url.URL) bool {
-	fh, _ := hostPort(from)
-	th, _ := hostPort(to)
-	return from.Scheme == "http" && to.Scheme == "https" && fh == th
+	fh, fp := hostPort(from)
+	th, tp := hostPort(to)
+	if from.Scheme != "http" || to.Scheme != "https" || fh != th {
+		return false
+	}
+	return (fp == "80" && tp == "443") || fp == tp
 }
 
 // sendState is what stays fixed across the sends of one request hop.
@@ -439,7 +452,7 @@ func (c *Client) send(st *sendState) (*http.Response, error) {
 			continue
 		}
 		if used != nil && resp.StatusCode != http.StatusUnauthorized {
-			c.auth.confirm(origin, used)
+			c.auth.confirm(origin, used, resp.StatusCode/100 == 2)
 		}
 		if delay, ok := c.retryableStatus(st, resp, tries); ok {
 			_ = resp.Body.Close()

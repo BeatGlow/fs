@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -146,4 +148,20 @@ func (l *limitedBody) Read(p []byte) (int, error) {
 		l.err = err
 	}
 	return k, err
+}
+
+// InsecureTLSMessage is the text of the warning WarnInsecureTLS logs.
+const InsecureTLSMessage = "TLS certificate verification is disabled"
+
+// WarnInsecureTLS logs the warning that a file system skips verification of
+// the server's TLS certificate. The callers (the http and webdav packages)
+// log it once per file system, so both packages word it the same. u is the
+// server URL; the log gets it redacted. A nil log discards the message.
+func WarnInsecureTLS(log *slog.Logger, u *url.URL) {
+	if log == nil {
+		return
+	}
+	c := *u
+	c.User, c.RawQuery, c.Fragment = nil, "", ""
+	log.Warn(InsecureTLSMessage, "url", c.Redacted())
 }

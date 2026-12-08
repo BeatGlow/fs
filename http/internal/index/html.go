@@ -42,6 +42,10 @@ func (f Flavor) String() string {
 const (
 	maxTokenBytes = 1 << 20
 	maxTailBytes  = 512
+
+	// maxRecordsFactor bounds the link records kept before region choice
+	// and deduplication, as a multiple of Limits.MaxEntries.
+	maxRecordsFactor = 2
 )
 
 // ParseHTML reads an HTML listing for the directory whose decoded URL path is
@@ -76,6 +80,7 @@ type htmlParser struct {
 	lim     Limits
 
 	records []htmlRecord
+	err     error // first fatal problem found outside run's return paths
 
 	// Region tracking: a region is a <pre> or <table> at depth zero.
 	regionID    int
@@ -107,7 +112,7 @@ func (p *htmlParser) run(z *html.Tokenizer) error {
 			err := z.Err()
 			if errors.Is(err, io.EOF) {
 				p.flush()
-				return nil
+				return p.err
 			}
 			if errors.Is(err, ErrTooLarge) {
 				return ErrTooLarge
@@ -126,6 +131,9 @@ func (p *htmlParser) run(z *html.Tokenizer) error {
 			p.end(string(name))
 		case html.TextToken:
 			p.text(string(z.Text()))
+		}
+		if p.err != nil {
+			return p.err
 		}
 	}
 }
@@ -269,6 +277,12 @@ func (p *htmlParser) flush() {
 		}
 	}
 	p.tail.Reset()
+	// Records are filtered by region and deduplicated only in finish, so a
+	// page of repeated links would otherwise grow this slice without bound.
+	if len(p.records) >= maxRecordsFactor*p.lim.MaxEntries {
+		p.err = ErrTooManyEntries
+		return
+	}
 	p.records = append(p.records, htmlRecord{entry: e, region: p.region})
 }
 

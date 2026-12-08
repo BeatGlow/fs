@@ -184,7 +184,7 @@ func TestApacheAuth(t *testing.T) {
 				attempts = append(attempts, r.Attempt)
 				return pfs.Credentials{Username: "test", Password: "test"}, nil
 			})
-			f := dial(t, env, &webdav.Options{Credentials: prov, AllowInsecureBasic: true})
+			f := dial(t, env, &webdav.Options{Credentials: prov, AllowInsecureAuth: true})
 			for i := 0; i < 3; i++ {
 				if b, err := f.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
 					t.Fatalf("ReadFile = %q %v", b, err)
@@ -194,7 +194,7 @@ func TestApacheAuth(t *testing.T) {
 				t.Errorf("attempts = %v, want [1]", attempts)
 			}
 			bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "wrong"})
-			_, err := webdav.Dial(context.Background(), serverURL(t, env), use(&webdav.Options{Credentials: bad, AllowInsecureBasic: true}))
+			_, err := webdav.Dial(context.Background(), serverURL(t, env), use(&webdav.Options{Credentials: bad, AllowInsecureAuth: true}))
 			if !errors.Is(err, fs.ErrPermission) {
 				t.Errorf("wrong password: %v", err)
 			}

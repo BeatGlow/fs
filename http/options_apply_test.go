@@ -1,11 +1,14 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	iofs "io/fs"
 	"log/slog"
 	nethttp "net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -86,19 +89,19 @@ func TestOptions_CredentialsAndLoggerOptions(t *testing.T) {
 	good := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
 	// http.WithCredentials works with Dial and with fs.Open, and beats
 	// fs.WithCredentials whichever of the two is given first.
-	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureBasic()); err != nil {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureAuth()); err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
 	bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "no"})
-	if _, err := pfs.Open(t.Context(), srv.URL+"/", pfs.WithCredentials(bad), http.WithCredentials(good), http.WithInsecureBasic()); err != nil {
+	if _, err := pfs.Open(t.Context(), srv.URL+"/", pfs.WithCredentials(bad), http.WithCredentials(good), http.WithInsecureAuth()); err != nil {
 		t.Fatalf("Open with later http.WithCredentials: %v", err)
 	}
-	if _, err := pfs.Open(t.Context(), srv.URL+"/", http.WithCredentials(bad), pfs.WithCredentials(good), http.WithInsecureBasic()); err == nil {
+	if _, err := pfs.Open(t.Context(), srv.URL+"/", http.WithCredentials(bad), pfs.WithCredentials(good), http.WithInsecureAuth()); err == nil {
 		t.Fatal("fs.WithCredentials given later must not override http.WithCredentials")
 	}
 	var logged atomic.Int32
 	h := slog.New(countHandler{&logged})
-	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureBasic(), http.WithLogger(h)); err != nil {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureAuth(), http.WithLogger(h)); err != nil {
 		t.Fatal(err)
 	}
 	if logged.Load() == 0 {
@@ -168,5 +171,37 @@ func TestInsecureNotSettableFromURL(t *testing.T) {
 		if !errors.Is(err, urlopt.ErrUnknown) {
 			t.Errorf("Open(%q) err = %v, want unknown parameter", q, err)
 		}
+	}
+}
+
+// TestInsecureWarningText: the warning has the same text as the webdav
+// package's and carries the redacted URL, without the password, once per FS.
+func TestInsecureWarningText(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.NewTLS(tree(), idxtest.Options{})
+	t.Cleanup(srv.Close)
+	var log bytes.Buffer
+	l := slog.New(slog.NewTextHandler(&log, nil))
+	u := strings.Replace(srv.URL, "https://", "https://user:hunter2@", 1) + "/"
+	f, err := http.Dial(t.Context(), u, http.WithInsecure(), http.WithLogger(l))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := f.Sub("docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iofs.ReadDir(sub, "."); err != nil {
+		t.Fatal(err)
+	}
+	out := log.String()
+	if n := strings.Count(out, `msg="TLS certificate verification is disabled"`); n != 1 {
+		t.Errorf("warnings = %d, want 1: %s", n, out)
+	}
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "url="+srv.URL+"/") {
+		t.Errorf("want a WARN with url=%s/: %s", srv.URL, out)
+	}
+	if strings.Contains(out, "hunter2") {
+		t.Errorf("password in log: %s", out)
 	}
 }

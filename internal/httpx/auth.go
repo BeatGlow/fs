@@ -13,9 +13,22 @@ import (
 	"personal/fs"
 )
 
-// maxCredentialAttempts is how often the credentials provider is called for
-// one origin and realm before the client gives up.
-const maxCredentialAttempts = 3
+// Limits on what a server can make the client ask the user for.
+const (
+	// maxCredentialAttempts is how often the credentials provider is called
+	// for one origin and realm, since the last success, before the client
+	// gives up.
+	maxCredentialAttempts = 3
+
+	// maxProviderCallsPerOrigin is how often the provider is called for one
+	// origin in the lifetime of the client, all realms together.
+	maxProviderCallsPerOrigin = 16
+
+	// maxRealmsPerOrigin is how many realms the client answers for one
+	// origin. A server that invents a new realm per request would
+	// otherwise get a fresh set of attempts for each.
+	maxRealmsPerOrigin = 8
+)
 
 // authError is a sentinel authentication failure. It also matches
 // fs.ErrPermission.
@@ -38,8 +51,8 @@ var (
 
 // Auth handles 401 challenges (RFC 9110 §11): Bearer through a hook, Digest
 // (RFC 7616: MD5, SHA-256, SHA-512/256, -sess, qop=auth) and Basic
-// (RFC 7617, TLS only unless AllowInsecureBasic). The order of preference is
-// Bearer, Digest, Basic. Credentials are cached per origin and realm.
+// (RFC 7617). Basic and Bearer travel over TLS only unless AllowInsecureAuth.
+// The order of preference is Bearer, Digest, Basic. Credentials are cached per origin and realm.
 type Auth struct {
 	// Kind is the file system kind, passed to Credentials as
 	// fs.CredentialRequest.Kind.
@@ -56,8 +69,9 @@ type Auth struct {
 	// can refresh. Nil: Bearer is not available.
 	Bearer func(ctx context.Context) (string, error)
 
-	// AllowInsecureBasic permits Basic over plain http. Default false.
-	AllowInsecureBasic bool
+	// AllowInsecureAuth permits Basic and Bearer over plain http. Default
+	// false. Digest is always allowed.
+	AllowInsecureAuth bool
 }
 
 // session is the authentication state for one origin and realm. Fields other
@@ -76,12 +90,20 @@ type session struct {
 type originAuth struct {
 	sessions map[string]*session // by realm
 	last     *session            // preemptive choice: last confirmed
-	attempts map[string]int      // provider calls by realm
+	attempts map[string]int      // provider calls by realm since the last success
+	calls    int                 // provider calls, never reset
+
+	// gates serialise provider and hook calls per realm. A gate is a
+	// channel with room for one token, so waiting for it can honour ctx.
+	gates map[string]chan struct{}
 }
 
+// authState holds the sessions. mu guards the fields of authState, originAuth
+// and session and is never held while a user callback (the credentials
+// provider or the Bearer hook) runs, or while waiting for a gate.
 type authState struct {
 	cfg     Auth
-	mu      sync.Mutex // also serialises provider and hook calls
+	mu      sync.Mutex
 	origins map[string]*originAuth
 }
 
@@ -92,7 +114,7 @@ func newAuthState(a *Auth) *authState {
 func (a *authState) origin(key string) *originAuth {
 	oa := a.origins[key]
 	if oa == nil {
-		oa = &originAuth{sessions: map[string]*session{}, attempts: map[string]int{}}
+		oa = &originAuth{sessions: map[string]*session{}, attempts: map[string]int{}, gates: map[string]chan struct{}{}}
 		a.origins[key] = oa
 	}
 	return oa
@@ -135,36 +157,46 @@ func (a *authState) useLocked(s *session, r *http.Request) *session {
 	return s
 }
 
-// confirm records that a request using s was not rejected.
-func (a *authState) confirm(origin string, s *session) {
+// confirm records that a request using s was not rejected, so later requests
+// to the origin send it preemptively. Only a success (2xx) resets the attempt
+// count of the realm: a redirect, a 403 or a 5xx says nothing about the
+// credentials and must not give a hostile server fresh attempts.
+func (a *authState) confirm(origin string, s *session, success bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	oa := a.origin(origin)
+	if success {
+		oa.attempts[s.realm] = 0
+	}
 	if s.confirmed {
 		return
 	}
 	s.confirmed = true
-	oa := a.origin(origin)
 	oa.last = s
-	oa.attempts[s.realm] = 0
 }
 
-// respond handles a 401 for request r, which carried session used (nil when
-// it carried none), and returns the session the retry must use. userHint is
-// the user name from the request URL.
-func (a *authState) respond(ctx context.Context, origin string, r *http.Request, userHint string, h http.Header, used *session) (*session, error) {
-	chs := parseChallenges(h.Values("Www-Authenticate"))
-	if len(chs) == 0 {
-		return nil, fmt.Errorf("%w: 401 without a challenge", ErrAuthUnsupported)
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	oa := a.origin(origin)
+// plan is the scheme respond picked for a challenge.
+type plan struct {
+	scheme string // "bearer", "digest" or "basic"
+	realm  string
+	digest *digestChallenge
+}
 
+// choose picks the scheme to answer, preferring Bearer, Digest, Basic. Basic
+// and Bearer are skipped over plain http unless AllowInsecureAuth is set.
+func (a *authState) choose(r *http.Request, chs []challenge) (plan, error) {
+	insecure := r.URL.Scheme != "https" && !a.cfg.AllowInsecureAuth
+	refused := false
 	if a.cfg.Bearer != nil {
 		for _, c := range chs {
-			if c.scheme == "bearer" {
-				return a.respondBearer(ctx, oa, c.params["realm"], used)
+			if c.scheme != "bearer" {
+				continue
 			}
+			if insecure {
+				refused = true // a token never goes over plain http; try Digest
+				break
+			}
+			return plan{scheme: "bearer", realm: c.params["realm"]}, nil
 		}
 	}
 	var digest *digestChallenge
@@ -182,16 +214,66 @@ func (a *authState) respond(ctx context.Context, origin string, r *http.Request,
 			}
 		}
 	}
-	insecureBasic := basic != nil && r.URL.Scheme != "https" && !a.cfg.AllowInsecureBasic
+	refused = refused || (basic != nil && insecure)
 	switch {
 	case digest != nil:
-		return a.respondPassword(ctx, oa, r, userHint, "digest", digest.realm, digest, used)
-	case basic != nil && !insecureBasic:
-		return a.respondPassword(ctx, oa, r, userHint, "basic", basic.params["realm"], nil, used)
-	case insecureBasic:
-		return nil, fmt.Errorf("%w: Basic over plain http needs AllowInsecureBasic (server offers %s)", ErrAuthUnsupported, offered(chs))
+		return plan{scheme: "digest", realm: digest.realm, digest: digest}, nil
+	case basic != nil && !insecure:
+		return plan{scheme: "basic", realm: basic.params["realm"]}, nil
+	case refused:
+		return plan{}, fmt.Errorf("%w: Basic and Bearer over plain http need AllowInsecureAuth (server offers %s)", ErrAuthUnsupported, offered(chs))
 	}
-	return nil, fmt.Errorf("%w: server offers %s", ErrAuthUnsupported, offered(chs))
+	return plan{}, fmt.Errorf("%w: server offers %s", ErrAuthUnsupported, offered(chs))
+}
+
+// respond handles a 401 for request r, which carried session used (nil when
+// it carried none), and returns the session the retry must use. userHint is
+// the user name from the request URL.
+//
+// Calls to the credentials provider and the Bearer hook for one origin and
+// realm run one at a time. A request that has to wait gives up when ctx ends,
+// and one that waited re-checks whether the request ahead of it already
+// renewed the session.
+func (a *authState) respond(ctx context.Context, origin string, r *http.Request, userHint string, h http.Header, used *session) (*session, error) {
+	chs := parseChallenges(h.Values("Www-Authenticate"))
+	if len(chs) == 0 {
+		return nil, fmt.Errorf("%w: 401 without a challenge", ErrAuthUnsupported)
+	}
+	pl, err := a.choose(r, chs)
+	if err != nil {
+		return nil, err
+	}
+	gate, err := a.gate(origin, pl.realm)
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-gate }()
+	if pl.scheme == "bearer" {
+		return a.respondBearer(ctx, origin, pl.realm, used)
+	}
+	return a.respondPassword(ctx, origin, r, userHint, pl, used)
+}
+
+// gate returns the gate of the realm, failing when the origin would have more
+// than maxRealmsPerOrigin realms.
+func (a *authState) gate(origin, realm string) (chan struct{}, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	oa := a.origin(origin)
+	g := oa.gates[realm]
+	if g == nil {
+		if len(oa.gates) >= maxRealmsPerOrigin {
+			return nil, fmt.Errorf("%w: server uses more than %d realms", ErrAuthFailed, maxRealmsPerOrigin)
+		}
+		g = make(chan struct{}, 1)
+		oa.gates[realm] = g
+	}
+	return g, nil
 }
 
 func offered(chs []challenge) string {
@@ -204,12 +286,19 @@ func offered(chs []challenge) string {
 	return strings.Join(names, ", ")
 }
 
-func (a *authState) respondBearer(ctx context.Context, oa *originAuth, realm string, used *session) (*session, error) {
+// respondBearer runs with the realm's gate held and mu free.
+func (a *authState) respondBearer(ctx context.Context, origin, realm string, used *session) (*session, error) {
+	a.mu.Lock()
+	oa := a.origin(origin)
 	cur := oa.sessions[realm]
+	var reject bool
 	if cur != nil && cur != used && cur.scheme == "bearer" {
+		a.mu.Unlock()
 		return cur, nil // renewed while this request was in flight
 	}
-	if used != nil && used.scheme == "bearer" && !used.confirmed {
+	reject = used != nil && used.scheme == "bearer" && !used.confirmed
+	a.mu.Unlock()
+	if reject {
 		return nil, fmt.Errorf("%w: bearer token rejected", ErrAuthFailed)
 	}
 	tok, err := a.cfg.Bearer(ctx)
@@ -220,36 +309,54 @@ func (a *authState) respondBearer(ctx context.Context, oa *originAuth, realm str
 		return nil, fmt.Errorf("%w: empty bearer token", ErrAuthFailed)
 	}
 	s := &session{scheme: "bearer", realm: realm, token: tok}
+	a.mu.Lock()
 	oa.sessions[realm] = s
+	a.mu.Unlock()
 	return s, nil
 }
 
-func (a *authState) respondPassword(ctx context.Context, oa *originAuth, r *http.Request, userHint, scheme, realm string, d *digestChallenge, used *session) (*session, error) {
+// respondPassword runs with the realm's gate held and mu free.
+func (a *authState) respondPassword(ctx context.Context, origin string, r *http.Request, userHint string, pl plan, used *session) (*session, error) {
+	realm := pl.realm
+	a.mu.Lock()
+	oa := a.origin(origin)
 	cur := oa.sessions[realm]
-	if cur != nil && cur != used && cur.scheme == scheme {
+	if cur != nil && cur != used && cur.scheme == pl.scheme {
+		a.mu.Unlock()
 		return cur, nil // renewed while this request was in flight
 	}
-	if d != nil && d.stale && used != nil && used == cur && used.scheme == "digest" {
+	if d := pl.digest; d != nil && d.stale && used != nil && used == cur && used.scheme == "digest" {
 		s := &session{scheme: "digest", realm: realm, creds: used.creds, dig: *d, confirmed: used.confirmed}
 		oa.sessions[realm] = s
 		if s.confirmed {
 			oa.last = s
 		}
+		a.mu.Unlock()
 		return s, nil
 	}
 	if a.cfg.Credentials == nil {
+		a.mu.Unlock()
 		return nil, fmt.Errorf("%w: no credentials configured: %w", ErrAuthFailed, fs.ErrNoCredentials)
 	}
 	if oa.attempts[realm] >= maxCredentialAttempts {
+		a.mu.Unlock()
 		return nil, fmt.Errorf("%w: credentials rejected after %d attempts", ErrAuthFailed, maxCredentialAttempts)
 	}
+	if oa.calls >= maxProviderCallsPerOrigin {
+		a.mu.Unlock()
+		return nil, fmt.Errorf("%w: credentials requested %d times for this server", ErrAuthFailed, maxProviderCallsPerOrigin)
+	}
 	oa.attempts[realm]++
+	oa.calls++
+	attempt := oa.attempts[realm]
+	a.mu.Unlock()
+
 	creds, err := a.cfg.Credentials.Credentials(ctx, fs.CredentialRequest{
 		Kind:     a.cfg.Kind,
 		Host:     r.URL.Host,
 		Realm:    realm,
 		Username: userHint,
-		Attempt:  oa.attempts[realm],
+		Attempt:  attempt,
 	})
 	if err != nil {
 		if errors.Is(err, fs.ErrNoCredentials) {
@@ -257,13 +364,15 @@ func (a *authState) respondPassword(ctx context.Context, oa *originAuth, r *http
 		}
 		return nil, fmt.Errorf("%w: credentials: %w", ErrAuthFailed, err)
 	}
-	s := &session{scheme: scheme, realm: realm, creds: creds}
-	if d != nil {
-		s.dig = *d
+	s := &session{scheme: pl.scheme, realm: realm, creds: creds}
+	if pl.digest != nil {
+		s.dig = *pl.digest
 	}
+	a.mu.Lock()
 	oa.sessions[realm] = s
 	if oa.last != nil && oa.last.realm == realm {
 		oa.last = nil // the old confirmed session is stale
 	}
+	a.mu.Unlock()
 	return s, nil
 }

@@ -19,7 +19,8 @@ const maxXMLDepth = 4
 // and <other>name</other> children. mtime is ISO 8601 (RFC 3339).
 func ParseXML(r io.Reader, lim Limits) ([]Entry, error) {
 	lim = lim.resolved()
-	dec := xml.NewDecoder(&limitReader{r: r, n: lim.MaxBytes})
+	lr := &limitReader{r: r, n: lim.MaxBytes, maxTok: lim.MaxTokenBytes}
+	dec := xml.NewDecoder(lr)
 	c := newCollector(lim)
 	depth := 0
 	sawRoot := false
@@ -34,8 +35,12 @@ func ParseXML(r io.Reader, lim Limits) ([]Entry, error) {
 			if errors.Is(err, ErrTooLarge) {
 				return nil, ErrTooLarge
 			}
+			if errors.Is(err, errTokenTooLarge) {
+				return nil, fmt.Errorf("%w: xml token over %d bytes", ErrTooLarge, lim.MaxTokenBytes)
+			}
 			return nil, fmt.Errorf("%w: xml: %w", ErrMalformed, err)
 		}
+		lr.mark = dec.InputOffset()
 		switch t := tok.(type) {
 		case xml.StartElement:
 			depth++

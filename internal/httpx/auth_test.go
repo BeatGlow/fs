@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"personal/fs"
 )
@@ -76,13 +78,13 @@ func TestBasicOverHTTP(t *testing.T) {
 	srv := basicServer(t, false, &ch)
 	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p")}})
 	_, _, err := do(t, c, newReq(t, "GET", srv.URL, ""))
-	if !errors.Is(err, ErrAuthUnsupported) || !strings.Contains(err.Error(), "AllowInsecureBasic") {
-		t.Errorf("err = %v, want ErrAuthUnsupported naming AllowInsecureBasic", err)
+	if !errors.Is(err, ErrAuthUnsupported) || !strings.Contains(err.Error(), "AllowInsecureAuth") {
+		t.Errorf("err = %v, want ErrAuthUnsupported naming AllowInsecureAuth", err)
 	}
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Error("ErrAuthUnsupported should match fs.ErrPermission")
 	}
-	c = newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureBasic: true}})
+	c = newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}})
 	if status, body, err := do(t, c, newReq(t, "GET", srv.URL, "")); err != nil || status != 200 || body != "secret" {
 		t.Errorf("insecure allowed: status %d, body %q, err %v", status, body, err)
 	}
@@ -108,7 +110,7 @@ func TestCredentialAttempts(t *testing.T) {
 		attempts = append(attempts, req.Attempt)
 		return fs.Credentials{Username: "u", Password: "wrong"}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
 	_, _, err := do(t, c, newReq(t, "GET", srv.URL, ""))
 	if !errors.Is(err, ErrAuthFailed) || !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("err = %v", err)
@@ -137,7 +139,7 @@ func TestCredentialsAttemptAfterSuccessResets(t *testing.T) {
 		attempts = append(attempts, req.Attempt)
 		return fs.Credentials{Username: "u", Password: req.Realm[:0] + pass.Load().(string)}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
 	if status, _, err := do(t, c, newReq(t, "GET", srv.URL, "")); err != nil || status != 200 {
 		t.Fatal(status, err)
 	}
@@ -154,7 +156,7 @@ func TestStaticCredentialsWrongPassword(t *testing.T) {
 	t.Parallel()
 	var ch atomic.Int32
 	srv := basicServer(t, false, &ch)
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: fs.StaticCredentials(fs.Credentials{Username: "u", Password: "bad"}), AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: fs.StaticCredentials(fs.Credentials{Username: "u", Password: "bad"}), AllowInsecureAuth: true}})
 	_, _, err := do(t, c, newReq(t, "GET", srv.URL, ""))
 	if !errors.Is(err, ErrAuthFailed) || !errors.Is(err, fs.ErrNoCredentials) {
 		t.Errorf("err = %v", err)
@@ -174,8 +176,8 @@ func TestProviderErrors(t *testing.T) {
 		auth *Auth
 		want error
 	}{
-		{"provider error", &Auth{Credentials: fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) { return fs.Credentials{}, boom }), AllowInsecureBasic: true}, boom},
-		{"no provider", &Auth{AllowInsecureBasic: true}, fs.ErrNoCredentials},
+		{"provider error", &Auth{Credentials: fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) { return fs.Credentials{}, boom }), AllowInsecureAuth: true}, boom},
+		{"no provider", &Auth{AllowInsecureAuth: true}, fs.ErrNoCredentials},
 	}
 	for _, tc := range tests {
 		c := newTestClient(t, Config{Auth: tc.auth})
@@ -367,7 +369,7 @@ func TestDigestPreferredOverBasic(t *testing.T) {
 		ds.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("Mufasa", "Circle of Life"), AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("Mufasa", "Circle of Life"), AllowInsecureAuth: true}})
 	if status, _, err := do(t, c, newReq(t, "GET", srv.URL, "")); err != nil || status != 200 || sawBasic.Load() {
 		t.Errorf("status %d, basic used %v, err %v", status, sawBasic.Load(), err)
 	}
@@ -391,7 +393,7 @@ func TestBearer(t *testing.T) {
 	defer srv.Close()
 	var n atomic.Int32
 	hook := func(context.Context) (string, error) { return fmt.Sprintf("t%d", n.Add(1)), nil }
-	c := newTestClient(t, Config{Auth: &Auth{Bearer: hook, Credentials: staticCreds("u", "p"), AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Bearer: hook, Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}})
 	get := func() int {
 		status, _, err := do(t, c, newReq(t, "GET", srv.URL, ""))
 		if err != nil {
@@ -427,7 +429,7 @@ func TestBearerRejectedWhenFresh(t *testing.T) {
 		{"empty token", func(context.Context) (string, error) { return "", nil }, ErrAuthFailed},
 	}
 	for _, tc := range tests {
-		c := newTestClient(t, Config{Auth: &Auth{Bearer: tc.hook}})
+		c := newTestClient(t, Config{Auth: &Auth{Bearer: tc.hook, AllowInsecureAuth: true}})
 		if _, _, err := do(t, c, newReq(t, "GET", srv.URL, "")); !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v", tc.name, err)
 		}
@@ -446,7 +448,7 @@ func TestConcurrentChallengesAskOnce(t *testing.T) {
 		calls.Add(1)
 		return fs.Credentials{Username: "u", Password: "p"}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -473,7 +475,7 @@ func TestAuthKeyedPerOrigin(t *testing.T) {
 		hosts = append(hosts, r.Host)
 		return fs.Credentials{Username: "u", Password: "p"}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
 	for _, s := range []*httptest.Server{a, b, a, b} {
 		if status, _, err := do(t, c, newReq(t, "GET", s.URL, "")); err != nil || status != 200 {
 			t.Fatal(status, err)
@@ -502,11 +504,266 @@ func TestRedirectKeepsAuthSameOrigin(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureBasic: true}})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}})
 	if status, _, err := do(t, c, newReq(t, "PROPFIND", srv.URL+"/old", "<x/>")); err != nil || status != 200 {
 		t.Fatal(status, err)
 	}
 	if want := "/old auth=false|/old auth=true|/new auth=true"; strings.Join(got, "|") != want {
 		t.Errorf("requests = %q, want %q", strings.Join(got, "|"), want)
 	}
+}
+
+// TestBearerRefusedOverPlainHTTP is the M1 regression: a Bearer token must
+// not go over plain http unless AllowInsecureAuth is set.
+func TestBearerRefusedOverPlainHTTP(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		allow   bool
+		wantErr bool
+	}{
+		{"refused", false, true},
+		{"allowed", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var leaked atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+					leaked.Add(1)
+					return
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer realm="api"`)
+				w.WriteHeader(401)
+			}))
+			t.Cleanup(srv.Close)
+			var hooked atomic.Int32
+			hook := func(context.Context) (string, error) { hooked.Add(1); return "tok", nil }
+			c := newTestClient(t, Config{Auth: &Auth{Bearer: hook, AllowInsecureAuth: tc.allow}})
+			resp, err := c.Do(t.Context(), newReq(t, "GET", srv.URL+"/", ""))
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if tc.wantErr {
+				if !errors.Is(err, ErrAuthUnsupported) || !strings.Contains(err.Error(), "AllowInsecureAuth") {
+					t.Fatalf("err = %v, want ErrAuthUnsupported naming AllowInsecureAuth", err)
+				}
+				if leaked.Load() != 0 || hooked.Load() != 0 {
+					t.Errorf("token leaked %d times, hook called %d times", leaked.Load(), hooked.Load())
+				}
+				return
+			}
+			if err != nil || leaked.Load() != 1 {
+				t.Fatalf("err = %v, token sends = %d, want nil and 1", err, leaked.Load())
+			}
+		})
+	}
+}
+
+// challengeServer answers 401 with a Basic challenge for realm(n), n being
+// the 1-based request number, until the request carries Authorization; then
+// it answers status.
+func challengeServer(t *testing.T, status int, realm func(n int) string) *httptest.Server {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k := int(n.Add(1))
+		if r.Header.Get("Authorization") == "" || status == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Basic realm=%q", realm(k)))
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestAuthWaiterHonoursContext is the L1 regression: while one request sits in
+// a slow credentials provider, a second one with a short deadline fails with
+// its own context error instead of waiting for the provider.
+func TestAuthWaiterHonoursContext(t *testing.T) {
+	t.Parallel()
+	srv := challengeServer(t, http.StatusOK, func(int) string { return "files" })
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	prov := fs.CredentialsFunc(func(ctx context.Context, _ fs.CredentialRequest) (fs.Credentials, error) {
+		once.Do(func() { close(entered) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return fs.Credentials{Username: "u", Password: "p"}, nil
+	})
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
+
+	first := make(chan error, 1)
+	go func() {
+		resp, err := c.Do(context.Background(), newReq(t, "GET", srv.URL+"/a", ""))
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		first <- err
+	}()
+	<-entered
+	defer func() {
+		close(release)
+		if err := <-first; err != nil {
+			t.Errorf("first request: %v", err)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	second := make(chan error, 1)
+	go func() {
+		resp, err := c.Do(ctx, newReq(t, "GET", srv.URL+"/b", ""))
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("second request: %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("second request still waiting for the slow provider after its context expired")
+	}
+}
+
+// TestAuthApplyDoesNotWaitForProvider: the mutex is free while a callback
+// runs, so preemptive credentials for an origin are never held up.
+func TestAuthApplyDoesNotWaitForProvider(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		close(entered)
+		<-release
+		return fs.Credentials{Username: "u", Password: "p"}, nil
+	})
+	a := newAuthState(&Auth{Credentials: prov, AllowInsecureAuth: true})
+	req := newReq(t, "GET", "http://example.test/", "")
+	done := make(chan error, 1)
+	go func() {
+		h := http.Header{"Www-Authenticate": {`Basic realm="r"`}}
+		_, err := a.respond(t.Context(), "http://example.test:80", req, "", h, nil)
+		done <- err
+	}()
+	<-entered
+	applied := make(chan struct{})
+	go func() {
+		a.apply("http://example.test:80", newReq(t, "GET", "http://example.test/", ""))
+		close(applied)
+	}()
+	select {
+	case <-applied:
+	case <-time.After(3 * time.Second):
+		t.Error("apply blocked behind the credentials provider")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Errorf("respond: %v", err)
+	}
+}
+
+// TestAuthRealmCap is the L4 regression for realms: a server that names a new
+// realm on every challenge gets at most maxRealmsPerOrigin provider calls.
+func TestAuthRealmCap(t *testing.T) {
+	t.Parallel()
+	srv := challengeServer(t, http.StatusUnauthorized, func(n int) string { return fmt.Sprintf("realm-%d", n) })
+	var calls atomic.Int32
+	prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		calls.Add(1)
+		return fs.Credentials{Username: "u", Password: "p"}, nil
+	})
+	// Each request answers a few challenges (maxAuthRound), so several
+	// requests are needed to reach the cap.
+	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
+	var last error
+	for range 20 {
+		resp, err := c.Do(t.Context(), newReq(t, "GET", srv.URL+"/", ""))
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		last = err
+	}
+	if !errors.Is(last, ErrAuthFailed) {
+		t.Errorf("last error = %v, want ErrAuthFailed", last)
+	}
+	if n := calls.Load(); n > maxRealmsPerOrigin {
+		t.Errorf("provider called %d times, want at most %d", n, maxRealmsPerOrigin)
+	}
+}
+
+// TestAuthProviderCallsPerOriginCap: successes reset the per-realm attempts
+// but not the total for the origin.
+func TestAuthProviderCallsPerOriginCap(t *testing.T) {
+	t.Parallel()
+	var calls int
+	prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		calls++
+		return fs.Credentials{Username: "u", Password: "p"}, nil
+	})
+	a := newAuthState(&Auth{Credentials: prov, AllowInsecureAuth: true})
+	const origin = "http://example.test:80"
+	req := newReq(t, "GET", "http://example.test/", "")
+	h := http.Header{"Www-Authenticate": {`Basic realm="r"`}}
+	var used *session
+	var err error
+	for range 40 {
+		var s *session
+		if s, err = a.respond(t.Context(), origin, req, "", h, used); err != nil {
+			break
+		}
+		a.confirm(origin, s, true)
+		used = s
+	}
+	if !errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("error after %d calls = %v, want ErrAuthFailed", calls, err)
+	}
+	if calls != maxProviderCallsPerOrigin {
+		t.Errorf("provider calls = %d, want %d", calls, maxProviderCallsPerOrigin)
+	}
+}
+
+// TestAuthAttemptsSurviveNon2xx: a 403 (or a redirect) after credentials were
+// sent confirms the session for preemptive use but does not reset the
+// attempt count; only a 2xx does.
+func TestAuthAttemptsSurviveNon2xx(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status       int
+		wantAttempts int
+	}{
+		{http.StatusForbidden, 1},
+		{http.StatusOK, 0},
+	} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			t.Parallel()
+			srv := challengeServer(t, tc.status, func(int) string { return "files" })
+			c := newTestClient(t, Config{Auth: &Auth{Credentials: staticCreds("u", "p"), AllowInsecureAuth: true}})
+			resp, err := c.Do(t.Context(), newReq(t, "GET", srv.URL+"/", ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			c.auth.mu.Lock()
+			got := c.auth.origin(originKey(mustURL(t, srv.URL))).attempts["files"]
+			c.auth.mu.Unlock()
+			if got != tc.wantAttempts {
+				t.Errorf("attempts after %d = %d, want %d", tc.status, got, tc.wantAttempts)
+			}
+		})
+	}
+}
+
+func mustURL(t *testing.T, s string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
