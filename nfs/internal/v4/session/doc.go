@@ -25,6 +25,19 @@
 // NFS4ERR_CONN_NOT_BOUND_TO_SESSION create a new session (and a new client
 // ID when the server forgot the old one) and repeat the request.
 //
+// # Reconnecting
+//
+// A [Caller] error that wraps [ErrConnLost], with [Config.Reconnect] set,
+// replaces the connection (once for all concurrent requests), binds it with
+// BIND_CONN_TO_SESSION and repeats the request on the same slot and
+// sequence ID. The server runs it, or answers from its reply cache, so a
+// request that was cut off is never run twice. Replies to READ, READ_PLUS
+// and READDIR are too big to cache; if the server ran such a request, it
+// answers NFS4ERR_RETRY_UNCACHED_REP and the request is sent again as a new
+// one, which is safe for reads. If the server lost the session, a new one
+// takes its place. EXCHANGE_ID and CREATE_SESSION wait out NFS4ERR_GRACE
+// and NFS4ERR_DELAY within Config.RetryTimeout, as a restarted server asks.
+//
 // # Lease
 //
 // Once [Session.SetLease] is called, a goroutine owned by the session sends

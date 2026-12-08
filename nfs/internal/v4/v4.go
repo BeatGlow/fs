@@ -11,6 +11,22 @@
 // renews the lease while the client is idle. On 4.2, Read uses READ_PLUS
 // and falls back to READ when the server answers NFS4ERR_NOTSUPP.
 //
+// # State and recovery
+//
+// [Client.Open] opens files with OPEN and reads with the open stateid; on
+// 4.0 it needs the directory and name the handle came from (LOOKUP and
+// READDIR record them), else the file reads statelessly. On 4.0 the client
+// sets up a client ID with SETCLIENTID and sends RENEW when idle for a
+// third of the lease. When the server loses open state (a new client ID, an
+// expired lease, a restart), the next read of a file opens it again, if its
+// change attribute is unchanged; otherwise reads fail with [ErrStateLost],
+// which also wraps [io/fs.ErrClosed].
+//
+// A broken connection is replaced with a new one, with backoff within the
+// retry budget. On 4.0 the request is sent again as it was; on 4.1 and
+// later the session binds the new connection and repeats the request on
+// the same slot.
+//
 // A server that rejects the minor version makes Dial return an error that
 // wraps [proto.ErrVersionUnsupported].
 //
@@ -77,7 +93,7 @@ type Client struct {
 	cfg     proto.Config
 	version string
 	minor   uint32
-	rpc     *sunrpc.Client
+	tp      *transport
 	sess    *session.Session // nil for 4.0
 
 	root       proto.Entry
@@ -86,7 +102,23 @@ type Client struct {
 	chunk      int    // names per LOOKUP compound
 	lease      time.Duration
 	noReadPlus atomic.Bool // the server answered NFS4ERR_NOTSUPP to READ_PLUS
-	closeOnce  sync.Once
+
+	closed    atomic.Bool
+	closeOnce sync.Once
+	lastUse   atomic.Int64 // unix nanoseconds of the last request
+	epoch     atomic.Uint64
+	ownerBase string
+	ownerSeq  atomic.Uint64
+	names     nameCache
+
+	cmu sync.Mutex    // serializes replacing the 4.0 client ID
+	cid atomic.Uint64 // 4.0 client ID
+
+	omu   sync.Mutex
+	opens map[*openFile]struct{}
+
+	bg     sync.WaitGroup // 4.0 renewal goroutine
+	bgStop context.CancelFunc
 }
 
 var _ proto.Backend = (*Client)(nil)
@@ -110,16 +142,17 @@ func Dial(ctx context.Context, cfg proto.Config, version string) (proto.Backend,
 	if !strings.HasPrefix(cfg.Export, "/") {
 		return nil, fmt.Errorf("v4: export %q is not an absolute path", cfg.Export)
 	}
-	conn, err := dialConn(ctx, cfg)
+	tp, err := newTransport(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	rpcCfg, err := rpcConfig(cfg)
+	owner, err := newOwnerBase()
 	if err != nil {
-		_ = conn.Close()
+		tp.close()
 		return nil, err
 	}
-	c := &Client{cfg: cfg, version: version, minor: minor, chunk: lookupChunk, rpc: sunrpc.NewClient(conn, rpcCfg)}
+	c := &Client{cfg: cfg, version: version, minor: minor, chunk: lookupChunk, tp: tp, ownerBase: owner}
+	c.touch()
 	if err := c.mount(ctx); err != nil {
 		// The context may be the reason for the failure; tear down on our own.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), max(cfg.CallTimeout, time.Second))
@@ -175,7 +208,7 @@ func rpcConfig(cfg proto.Config) (sunrpc.Config, error) {
 // mount pings the server, walks to the export and reads its limits.
 func (c *Client) mount(ctx context.Context) error {
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
-		return c.rpc.Call(ctx, nfs4.NFSPROC4_NULL, nil, nil)
+		return c.tp.null(ctx)
 	})
 	if err != nil {
 		return c.rpcError("NULL", err)
@@ -233,6 +266,17 @@ func (c *Client) mount(ctx context.Context) error {
 	if c.sess != nil {
 		c.sess.SetLease(c.lease)
 	}
+	if c.minor == 0 {
+		if err := c.establish40(ctx); err != nil {
+			return err
+		}
+		if c.lease > 0 {
+			var bctx context.Context
+			bctx, c.bgStop = context.WithCancel(context.Background())
+			c.bg.Add(1)
+			go c.renewLoop(bctx, max(c.lease/3, minRenewInterval))
+		}
+	}
 	return nil
 }
 
@@ -277,18 +321,30 @@ func (c *Client) Lease() time.Duration { return c.lease }
 // Root implements [proto.Backend].
 func (c *Client) Root(context.Context) (proto.Entry, error) { return c.root, nil }
 
-// Close implements [proto.Backend]. On 4.1 and 4.2 it first destroys the
-// session and client ID on the server, within ctx and the call timeout. It
-// then closes the connection and is safe to call more than once. Failures
-// to tell the server are not reported: the connection is gone either way.
+// Close implements [proto.Backend]. It stops lease renewal, closes the open
+// files, and on 4.1 and 4.2 destroys the session and client ID, all within
+// ctx and the call timeout. It then closes the connection and is safe to
+// call more than once. Failures to tell the server are not reported: the
+// connection is gone either way.
 func (c *Client) Close(ctx context.Context) error {
 	c.closeOnce.Do(func() {
+		if c.bgStop != nil {
+			c.bgStop()
+			c.bg.Wait()
+		}
+		if c.cfg.CallTimeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 4*c.cfg.CallTimeout)
+			defer cancel()
+		}
+		c.closeFiles(ctx)
+		c.closed.Store(true)
 		if c.sess != nil {
 			if err := c.sess.Close(ctx); err != nil && c.cfg.Logger != nil {
 				c.cfg.Logger.Debug("nfs: closing session", "err", err)
 			}
 		}
-		_ = c.rpc.Close()
+		c.tp.close()
 	})
 	return nil
 }

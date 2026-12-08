@@ -33,7 +33,7 @@ func TestDialNegotiatesHighestServerVersion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			srv := nfstest.NewServer(t, root, &nfstest.Options{MinorVersions: tt.minors, MaxRead: 1 << 20})
-			fsys, err := nfs.Dial(t.Context(), srv.Addr(), "/export", &nfs.Options{Versions: tt.versions})
+			fsys, err := nfs.Dial(t.Context(), srv.Addr(), "/export", nfs.WithVersions(tt.versions...))
 			if tt.wantErr {
 				if err == nil {
 					_ = fsys.Close()
@@ -64,7 +64,7 @@ func TestCloseDestroysSession(t *testing.T) {
 		t.Run(v, func(t *testing.T) {
 			t.Parallel()
 			srv := nfstest.NewServer(t, fstest.MapFS{"a": {Data: []byte("a")}}, nil)
-			fsys, err := nfs.Dial(t.Context(), srv.Addr(), "/export", &nfs.Options{Versions: []string{v}})
+			fsys, err := nfs.Dial(t.Context(), srv.Addr(), "/export", nfs.WithVersions(v))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +85,7 @@ func TestManyFSInstancesGetDistinctClients(t *testing.T) {
 	t.Parallel()
 	srv := nfstest.NewServer(t, fstest.MapFS{"a": {Data: []byte("a")}}, nil)
 	for i := range 3 {
-		fsys, err := nfs.Dial(t.Context(), srv.Addr(), "/export", &nfs.Options{Versions: []string{"4.1"}})
+		fsys, err := nfs.Dial(t.Context(), srv.Addr(), "/export", nfs.WithVersions("4.1"))
 		if err != nil {
 			t.Fatal(err)
 		}

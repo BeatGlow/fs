@@ -19,9 +19,8 @@ var ErrUnsupportedAuth = errors.New("v4: server requires an unsupported authenti
 // startSession sets up the client ID and session for 4.1 and later.
 func (c *Client) startSession(ctx context.Context) error {
 	cfg := session.Config{
-		Caller: session.CallerFunc(func(ctx context.Context, cp *nfs4.Compound) (*nfs4.Result, error) {
-			return nfs4.Call(ctx, c.rpc, cp)
-		}),
+		Caller:          session.CallerFunc(c.callOnce),
+		Reconnect:       c.tp.reconnect,
 		Minor:           c.minor,
 		MaxSlots:        c.cfg.MaxInFlight,
 		MaxRequestSize:  c.cfg.MaxRecordSize,
@@ -61,10 +60,16 @@ func (c *Client) recoveryHooks() session.Hooks {
 		}
 	}
 	return session.Hooks{
-		StateRevoked:     func(flags uint32) { log("nfs: server revoked state", "flags", fmt.Sprintf("%#x", flags)) },
-		SessionReplaced:  func() { log("nfs: session replaced") },
-		ClientIDReplaced: func() { log("nfs: client ID replaced; open state is lost") },
-		RecoveryFailed:   func(err error) { log("nfs: session recovery failed", "err", err) },
+		StateRevoked: func(flags uint32) {
+			c.epoch.Add(1) // open files open again on their next read
+			log("nfs: server revoked state", "flags", fmt.Sprintf("%#x", flags))
+		},
+		SessionReplaced: func() { log("nfs: session replaced") },
+		ClientIDReplaced: func() {
+			c.epoch.Add(1)
+			log("nfs: client ID replaced; open files open again on their next read")
+		},
+		RecoveryFailed: func(err error) { log("nfs: session recovery failed", "err", err) },
 	}
 }
 

@@ -126,17 +126,44 @@ func status(op nfs4.NfsOpnum4, st nfs4.Nfsstat4) nfs4.NfsResop4 {
 		r.Opreaddir = &nfs4.READDIR4res{Status: st}
 	case nfs4.OP_READLINK:
 		r.Opreadlink = &nfs4.READLINK4res{Status: st}
+	case nfs4.OP_SETCLIENTID:
+		r.Opsetclientid = &nfs4.SETCLIENTID4res{Status: st}
+	case nfs4.OP_SETCLIENTID_CONFIRM:
+		r.OpsetclientidConfirm = &nfs4.SETCLIENTIDCONFIRM4res{Status: st}
+	case nfs4.OP_RENEW:
+		r.Oprenew = &nfs4.RENEW4res{Status: st}
+	case nfs4.OP_OPEN:
+		r.Opopen = &nfs4.OPEN4res{Status: st}
+	case nfs4.OP_OPEN_CONFIRM:
+		r.OpopenConfirm = &nfs4.OPENCONFIRM4res{Status: st}
+	case nfs4.OP_CLOSE:
+		r.Opclose = &nfs4.CLOSE4res{Status: st}
 	}
 	return r
 }
 
+// clientState answers the client ID operations. They are not counted and
+// never delayed, so tests of retries see only the compounds they send.
+func clientState(args *nfs4.COMPOUND4args) *nfs4.COMPOUND4res {
+	op := args.Argarray[0].Argop
+	r := status(op, nfs4.NFS4_OK)
+	if op == nfs4.OP_SETCLIENTID {
+		r.Opsetclientid.Resok4 = &nfs4.SETCLIENTID4resok{Clientid: 7, SetclientidConfirm: nfs4.Verifier4{1}}
+	}
+	return &nfs4.COMPOUND4res{Resarray: []nfs4.NfsResop4{r}}
+}
+
 func (f *fakeFS) handle(args *nfs4.COMPOUND4args) *nfs4.COMPOUND4res {
-	f.calls.Add(1)
 	res := &nfs4.COMPOUND4res{}
 	if args.Minorversion != 0 {
 		res.Status = nfs4.NFS4ERR_MINOR_VERS_MISMATCH
 		return res
 	}
+	switch args.Argarray[0].Argop {
+	case nfs4.OP_SETCLIENTID, nfs4.OP_SETCLIENTID_CONFIRM, nfs4.OP_RENEW:
+		return clientState(args)
+	}
+	f.calls.Add(1)
 	if f.delays.Add(-1) >= 0 {
 		res.Status = nfs4.NFS4ERR_DELAY
 		res.Resarray = []nfs4.NfsResop4{status(args.Argarray[0].Argop, nfs4.NFS4ERR_DELAY)}
@@ -207,6 +234,23 @@ func (f *fakeFS) handle(args *nfs4.COMPOUND4args) *nfs4.COMPOUND4res {
 			end := min(off+min(int(a.Opread.Count), int(f.maxRead)), len(d)) //nolint:gosec // test
 			r := status(op, nfs4.NFS4_OK)
 			r.Opread.Resok4 = &nfs4.READ4resok{Data: []byte(d[off:end]), Eof: end == len(d)}
+			res.Resarray = append(res.Resarray, r)
+		case nfs4.OP_OPEN:
+			next := strings.TrimPrefix(cur+"/"+string(a.Opopen.Claim.File), "/")
+			if n, ok := f.nodes[next]; !ok || n.typ != nfs4.NF4REG {
+				return fail(op, nfs4.NFS4ERR_NOENT)
+			}
+			cur = next
+			r := status(op, nfs4.NFS4_OK)
+			r.Opopen.Resok4 = &nfs4.OPEN4resok{Stateid: nfs4.Stateid4{Seqid: 1, Other: [12]byte{1}}, Rflags: nfs4.OPEN4_RESULT_CONFIRM}
+			res.Resarray = append(res.Resarray, r)
+		case nfs4.OP_OPEN_CONFIRM:
+			r := status(op, nfs4.NFS4_OK)
+			r.OpopenConfirm.Resok4 = &nfs4.OPENCONFIRM4resok{Stateid: nfs4.Stateid4{Seqid: 2, Other: [12]byte{1}}}
+			res.Resarray = append(res.Resarray, r)
+		case nfs4.OP_CLOSE:
+			r := status(op, nfs4.NFS4_OK)
+			r.Opclose.OpenStateid = &nfs4.Stateid4{Seqid: 3, Other: [12]byte{1}}
 			res.Resarray = append(res.Resarray, r)
 		case nfs4.OP_READLINK:
 			if f.nodes[cur].typ != nfs4.NF4LNK {

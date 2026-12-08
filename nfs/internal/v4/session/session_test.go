@@ -683,10 +683,14 @@ func TestUnknownOutcomeIsProbed(t *testing.T) {
 	f.grant = 1
 	f.lose = func(n int) bool { return n == 2 } // executed at the server, reply lost
 	s := create(t, f, nil)
-	if _, err := s.Do(t.Context(), putRoot()); !errors.Is(err, errLost) {
+	// A READ reply is never cached, so the probe finds nothing to replay.
+	withRead := func() *nfs4.Compound { return putRoot().Read(nfs4.Stateid4{}, 0, 1) }
+	if _, err := s.Do(t.Context(), withRead()); !errors.Is(err, errLost) {
 		t.Fatalf("first Do error = %v, want the transport error", err)
 	}
-	mustDo(t, s)
+	if _, err := s.Do(t.Context(), withRead()); err != nil {
+		t.Fatal(err)
+	}
 	// RECLAIM_COMPLETE 1, lost request 2, probe 2 (answered as a retry of an
 	// uncached reply), real request 3.
 	var seqs []uint32

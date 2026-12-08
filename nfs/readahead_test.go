@@ -95,7 +95,7 @@ func TestReadAheadSequential(t *testing.T) {
 func TestReadAheadDisabled(t *testing.T) {
 	t.Parallel()
 	f, data := bigFake()
-	fsys, err := Dial(t.Context(), "h", "/export", &Options{ReadAhead: -1, dialBackend: dialFake(f, "4.0")})
+	fsys, err := dialOptions(t.Context(), "h", "/export", &Options{ReadAhead: -1, dialBackend: dialFake(f, "4.0")})
 	if err != nil {
 		t.Fatal(err)
 	}

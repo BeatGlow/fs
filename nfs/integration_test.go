@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -39,16 +40,10 @@ func server(t *testing.T) (addr, export string) {
 var versions = []string{"4.2", "4.1", "4.0"}
 
 // mount dials the test server with exactly version v.
-func mount(t *testing.T, v string, opts *nfs.Options) *nfs.FS {
+func mount(t *testing.T, v string, opts ...nfs.Option) *nfs.FS {
 	t.Helper()
 	addr, export := server(t)
-	o := nfs.Options{}
-	if opts != nil {
-		o = *opts
-	}
-	o.Versions = []string{v}
-	opts = &o
-	fsys, err := nfs.Dial(t.Context(), addr, export, opts)
+	fsys, err := nfs.Dial(t.Context(), addr, export, append(opts, nfs.WithVersions(v))...)
 	if err == nil && fsys.Version() != v {
 		t.Fatalf("negotiated %s, want %s", fsys.Version(), v)
 	}
@@ -60,7 +55,7 @@ func mount(t *testing.T, v string, opts *nfs.Options) *nfs.FS {
 }
 
 func testReadFile(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	tests := []struct{ name, want string }{
 		{"hello.txt", "hello, world\n"},
 		{"dir/a.txt", "a\n"},
@@ -78,7 +73,7 @@ func testReadFile(t *testing.T, v string) {
 }
 
 func testStat(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	tests := []struct {
 		name  string
 		size  int64
@@ -115,7 +110,7 @@ func testStat(t *testing.T, v string) {
 }
 
 func testReadDirPaging(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	ents, err := fsys.ReadDir("many")
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +167,7 @@ func testReadDirPaging(t *testing.T, v string) {
 }
 
 func testSymlinks(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	if got, err := fsys.ReadFile("link"); err != nil || string(got) != "hello, world\n" {
 		t.Errorf("link = %q, %v", got, err)
 	}
@@ -202,7 +197,7 @@ func bigHash(t *testing.T, fsys *nfs.FS) string {
 }
 
 func testBigFileCopy(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	want := bigHash(t, fsys)
 	f, err := fsys.Open("big.bin")
 	if err != nil {
@@ -228,7 +223,7 @@ func testBigFileCopy(t *testing.T, v string) {
 }
 
 func testBigFileReadAt(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	f, err := fsys.Open("big.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -258,7 +253,7 @@ func testBigFileReadAt(t *testing.T, v string) {
 }
 
 func testConcurrentReads(t *testing.T, v string) {
-	fsys := mount(t, v, &nfs.Options{MaxInFlight: 8, MaxOpenFiles: 16})
+	fsys := mount(t, v, nfs.WithLimits(16, 8))
 	want := bigHash(t, fsys)
 	var wg sync.WaitGroup
 	errs := make(chan error, 100)
@@ -299,7 +294,7 @@ func testConcurrentReads(t *testing.T, v string) {
 }
 
 func testFSTest(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	// The root holds symlinks (one dangling on purpose), which fstest cannot
 	// verify because Open follows them while ReadDir does not. Check the
 	// subtrees instead.
@@ -349,7 +344,7 @@ func testRegistry(t *testing.T, v string) {
 }
 
 func testClose(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	f, err := fsys.Open("hello.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -369,7 +364,7 @@ func testClose(t *testing.T, v string) {
 }
 
 func testErrors(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	var pe *fs.PathError
 	var ne *nfs.Error
 	_, err := fsys.Open("dir/missing")
@@ -379,7 +374,7 @@ func testErrors(t *testing.T, v string) {
 	if _, err := fsys.Open("hello.txt/x"); err == nil {
 		t.Error("opening below a file succeeded")
 	}
-	if _, err := nfs.Dial(t.Context(), os.Getenv("NFS_TEST_ADDR"), "/no/such/export", &nfs.Options{Versions: []string{v}}); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := nfs.Dial(t.Context(), os.Getenv("NFS_TEST_ADDR"), "/no/such/export", nfs.WithVersions(v)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Dial(bad export) error = %v", err)
 	}
 }
@@ -419,7 +414,7 @@ func TestIntegration(t *testing.T) {
 func TestIntegrationVersion(t *testing.T) {
 	for _, v := range versions {
 		t.Run(v, func(t *testing.T) {
-			fsys := mount(t, v, nil)
+			fsys := mount(t, v)
 			if fsys.Version() != v || fsys.Type() != "nfs" {
 				t.Errorf("Version = %q, Type = %q", fsys.Version(), fsys.Type())
 			}
@@ -431,7 +426,7 @@ func TestIntegrationVersion(t *testing.T) {
 // the newest version the server offers.
 func TestIntegrationDefaultVersions(t *testing.T) {
 	addr, export := server(t)
-	fsys, err := nfs.Dial(t.Context(), addr, export, &nfs.Options{})
+	fsys, err := nfs.Dial(t.Context(), addr, export)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +440,7 @@ func TestIntegrationDefaultVersions(t *testing.T) {
 }
 
 func testTailRead(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	f, err := fsys.Open("big.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -462,7 +457,7 @@ func testTailRead(t *testing.T, v string) {
 }
 
 func testIdentityInfo(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	fi, err := fsys.Stat("hello.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +485,7 @@ func testIdentityInfo(t *testing.T, v string) {
 }
 
 func testCancelMidRead(t *testing.T, v string) {
-	fsys := mount(t, v, nil)
+	fsys := mount(t, v)
 	f, err := fsys.OpenContext(t.Context(), "big.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -517,7 +512,7 @@ func testCancelMidRead(t *testing.T, v string) {
 }
 
 func testSequentialReadWithReadAhead(t *testing.T, v string) {
-	fsys := mount(t, v, &nfs.Options{ReadAhead: 4, MaxReadSize: 64 << 10})
+	fsys := mount(t, v, nfs.WithReadAhead(4), nfs.WithSizes(64<<10, 0))
 	want := bigHash(t, fsys)
 	f, err := fsys.Open("big.bin")
 	if err != nil {
@@ -542,7 +537,7 @@ func testSequentialReadWithReadAhead(t *testing.T, v string) {
 }
 
 func testThroughputSanity(t *testing.T, v string) {
-	fsys := mount(t, v, &nfs.Options{MaxReadSize: 64 << 10, MaxInFlight: 8})
+	fsys := mount(t, v, nfs.WithSizes(64<<10, 0), nfs.WithLimits(0, 8))
 	f, err := fsys.Open("big.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -577,10 +572,8 @@ func TestIntegrationLeaseRenewal(t *testing.T) {
 		t.Run(v, func(t *testing.T) {
 			t.Parallel()
 			var logs syncWriter
-			fsys, err := nfs.Dial(t.Context(), addr, export, &nfs.Options{
-				Versions: []string{v},
-				Logger:   slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
-			})
+			fsys, err := nfs.Dial(t.Context(), addr, export, nfs.WithVersions(v),
+				nfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -615,4 +608,69 @@ func (w *syncWriter) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.b.String()
+}
+
+// TestIntegrationServerRestart restarts the Ganesha container in the middle
+// of a read and checks that the read goes on and the data is intact. It
+// needs docker and a container named fs-ganesha, so it only runs when
+// NFS_TEST_RESTART=1. The restart takes about a grace period (90s).
+func TestIntegrationServerRestart(t *testing.T) {
+	if os.Getenv("NFS_TEST_RESTART") != "1" {
+		t.Skip("set NFS_TEST_RESTART=1 to restart the Ganesha container")
+	}
+	addr, export := server(t)
+	for _, v := range versions {
+		t.Run(v, func(t *testing.T) {
+			var logs syncWriter
+			fsys, err := nfs.Dial(t.Context(), addr, export, nfs.WithVersions(v),
+				nfs.WithTimeouts(0, 0, 4*time.Minute),
+				nfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fsys.Close() //nolint:errcheck // test
+			want := bigHash(t, fsys)
+			f, err := fsys.Open("big.bin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close() //nolint:errcheck // test
+			h := sha256.New()
+			if _, err := io.CopyN(h, f, 2<<20); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("docker", "restart", "fs-ganesha").CombinedOutput(); err != nil { //nolint:gosec // fixed arguments
+				t.Fatalf("docker restart: %v: %s", err, out)
+			}
+			if _, err := io.Copy(h, f); err != nil {
+				t.Fatalf("read after the restart: %v\nlogs:\n%s", err, logs.String())
+			}
+			if got := hex.EncodeToString(h.Sum(nil)); got != want {
+				t.Errorf("sha256 = %s, want %s", got, want)
+			}
+			t.Logf("client log during the restart:\n%s", logs.String())
+			if b, err := fsys.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
+				t.Errorf("ReadFile after the restart = %q, %v", b, err)
+			}
+		})
+	}
+}
+
+// waitServing waits until the server answers a mount, which takes a while
+// after a restart: the published port accepts connections before Ganesha
+// listens.
+func waitServing(t *testing.T, addr, export string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		fsys, err := nfs.Dial(t.Context(), addr, export, nfs.WithVersions("4.0"))
+		if err == nil {
+			_ = fsys.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not come back: %v", err)
+		}
+		time.Sleep(time.Second)
+	}
 }

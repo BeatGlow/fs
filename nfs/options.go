@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	pfs "personal/fs"
 	"personal/fs/internal/sunrpc"
 	"personal/fs/nfs/internal/proto"
 )
@@ -230,5 +231,81 @@ func (o *Options) config(addr, export string) proto.Config {
 		MaxRecordSize: uint32(o.MaxRecordSize), //nolint:gosec // range checked in resolved
 		Dialer:        o.Dialer,
 		Logger:        o.Logger,
+	}
+}
+
+// Option sets one or more fields of [Options]. Pass options to [Dial] or,
+// as [io/fs.OpenOption]-style values, to the file system registry's Open
+// together with an nfs:// URL. Precedence: defaults, then URL query
+// parameters, then options in the order given.
+type Option func(*Options)
+
+// ApplyOpen implements [pfs.OpenOption]: it hands the option to the nfs
+// opener. Open fails with [pfs.ErrOptionKind] for a URL of another kind.
+func (o Option) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "nfs") }
+
+var _ pfs.OpenOption = Option(nil)
+
+// WithVersions sets [Options.Versions], the protocol versions to try, most
+// preferred first. URL parameter: vers.
+func WithVersions(versions ...string) Option {
+	return func(o *Options) { o.Versions = slices.Clone(versions) }
+}
+
+// WithIdentity sets [Options.UID], [Options.GID] and [Options.GIDs], the
+// AUTH_SYS identity. URL parameters: uid, gid, gids.
+func WithIdentity(uid, gid uint32, gids ...uint32) Option {
+	return func(o *Options) {
+		o.UID, o.GID, o.GIDs = uid, gid, slices.Clone(gids)
+	}
+}
+
+// WithAnonymous sets [Options.Anonymous]: AUTH_NONE instead of AUTH_SYS.
+// URL parameter: anonymous.
+func WithAnonymous() Option { return func(o *Options) { o.Anonymous = true } }
+
+// WithTimeouts sets [Options.DialTimeout], [Options.CallTimeout] and
+// [Options.RetryTimeout]. A zero value selects the default. URL
+// parameters: dialtimeout, timeout, retrytimeout.
+func WithTimeouts(dial, call, retry time.Duration) Option {
+	return func(o *Options) { o.DialTimeout, o.CallTimeout, o.RetryTimeout = dial, call, retry }
+}
+
+// WithLimits sets [Options.MaxOpenFiles] and [Options.MaxInFlight]. A zero
+// value selects the default. URL parameters: maxopen, maxinflight.
+func WithLimits(maxOpenFiles, maxInFlight int) Option {
+	return func(o *Options) { o.MaxOpenFiles, o.MaxInFlight = maxOpenFiles, maxInFlight }
+}
+
+// WithSizes sets [Options.MaxReadSize] and [Options.MaxRecordSize], in
+// bytes. A zero value selects the default. URL parameters: rsize,
+// maxrecord.
+func WithSizes(maxRead, maxRecord int) Option {
+	return func(o *Options) { o.MaxReadSize, o.MaxRecordSize = maxRead, maxRecord }
+}
+
+// WithReadAhead sets [Options.ReadAhead], the chunks prefetched after
+// sequential reads: zero selects the default, a negative value disables
+// read-ahead. URL parameter: readahead.
+func WithReadAhead(n int) Option { return func(o *Options) { o.ReadAhead = n } }
+
+// WithDialer sets [Options.Dialer], the function that connects to the
+// server. It has no URL parameter.
+func WithDialer(d func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
+	return func(o *Options) { o.Dialer = d }
+}
+
+// WithLogger sets [Options.Logger]. It has no URL parameter.
+func WithLogger(l *slog.Logger) Option { return func(o *Options) { o.Logger = l } }
+
+// withBackend replaces the backend dialer in tests.
+func withBackend(d backendDialer) Option { return func(o *Options) { o.dialBackend = d } }
+
+// apply sets o from opts in order. Nil options are skipped.
+func (o *Options) apply(opts []Option) {
+	for _, f := range opts {
+		if f != nil {
+			f(o)
+		}
 	}
 }

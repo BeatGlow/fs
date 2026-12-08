@@ -90,6 +90,7 @@ func (c *Client) lookupChunk(ctx context.Context, dir proto.Handle, names []stri
 		return nil, err
 	}
 	var out []proto.Entry
+	parent := dir
 	for i, name := range names {
 		base := 1 + 3*i
 		if err := res.OpStatus(base, nfs4.OP_LOOKUP); err != nil {
@@ -108,6 +109,8 @@ func (c *Client) lookupChunk(ctx context.Context, dir proto.Handle, names []stri
 			return out, fmt.Errorf("v4: lookup %q: %w", name, err)
 		}
 		out = append(out, proto.Entry{Name: name, Handle: fh, Attr: toAttr(a)})
+		c.names.put(parent, name, fh)
+		parent = fh
 	}
 	if err := res.OpStatus(0, nfs4.OP_PUTFH); err != nil {
 		return nil, c.statusError(err, "")
@@ -157,6 +160,7 @@ func (c *Client) ReadDir(ctx context.Context, dir proto.Handle, cookie uint64, v
 		de := proto.DirEntry{Name: name, Cookie: uint64(e.Cookie)}
 		if a.Has(nfs4.FATTR4_FILEHANDLE) {
 			de.Handle = a.Filehandle
+			c.names.put(dir, name, de.Handle)
 		}
 		if a.Has(nfs4.FATTR4_TYPE) && a.RdattrError == nfs4.NFS4_OK {
 			at := toAttr(a)
@@ -183,20 +187,25 @@ func (c *Client) ReadLink(ctx context.Context, h proto.Handle) (string, error) {
 // Read implements [proto.Backend] with the anonymous stateid. It asks for at
 // most [Client.MaxRead] bytes; the server may return less.
 func (c *Client) Read(ctx context.Context, h proto.Handle, off uint64, n uint32) ([]byte, bool, error) {
+	return c.readWith(ctx, h, anonymous, off, n)
+}
+
+// readWith reads with the stateid st.
+func (c *Client) readWith(ctx context.Context, h proto.Handle, st nfs4.Stateid4, off uint64, n uint32) ([]byte, bool, error) {
 	n = min(n, c.maxRead)
 	// An empty READ_PLUS answer is checked against READ: some servers
 	// answer a stateless READ_PLUS with an empty data segment and EOF for
 	// a file that has content.
 	verify := false
 	if c.minor >= 2 && n > 0 && !c.noReadPlus.Load() {
-		if data, eof, ok, err := c.readPlus(ctx, h, off, n); ok {
+		if data, eof, ok, err := c.readPlus(ctx, h, st, off, n); ok {
 			if err != nil || len(data) > 0 {
 				return data, eof, err
 			}
 			verify = true
 		}
 	}
-	res, err := c.do(ctx, new(nfs4.Compound).PutFH(h).Read(anonymous, off, n))
+	res, err := c.do(ctx, new(nfs4.Compound).PutFH(h).Read(st, off, n))
 	if err != nil {
 		return nil, false, err
 	}
@@ -214,19 +223,6 @@ func (c *Client) Read(ctx context.Context, h proto.Handle, off uint64, n uint32)
 		}
 	}
 	return data, eof, nil
-}
-
-// Open implements [proto.Backend].
-//
-// TODO(v4-open): the returned file reads statelessly with the anonymous
-// stateid. Servers may refuse that for files with conflicting open state or
-// when the export needs share reservations. The real design is OPEN (with
-// SETCLIENTID/CONFIRM in 4.0, SEQUENCE in 4.1+) at Open, READ with the open
-// stateid, CLOSE at Close, bounded by Config.MaxOpenFiles, and the lease
-// renewed by a timer owned by the Client. Only then does Close have work to
-// do.
-func (c *Client) Open(_ context.Context, h proto.Handle) (proto.OpenFile, error) {
-	return &statelessFile{c: c, h: h}, nil
 }
 
 type statelessFile struct {
