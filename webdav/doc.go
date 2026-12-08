@@ -1,0 +1,40 @@
+// Package webdav is a read-only WebDAV client that implements the file
+// system interfaces of personal/fs.
+//
+// [Dial] connects to a collection on a WebDAV server and returns an [*FS]
+// that serves names relative to it. The package registers the kinds "webdav"
+// (HTTP) and "webdavs" (HTTPS), so after importing it
+// fs.Open(ctx, "webdavs://host/dav/music/") works. Only OPTIONS, PROPFIND,
+// HEAD and GET are ever sent.
+//
+// # Paths
+//
+// Names follow [io/fs.ValidPath]. The client percent-encodes each segment
+// once when it builds a request URL, and it never fetches a URL the server
+// supplies, such as an href or a Location header, without checking it first.
+//
+// # Reading
+//
+// Open does not download anything. The first read sends a GET with a Range
+// header, and every read carries If-Range with the validator seen at Open (a
+// strong ETag, else Last-Modified). If the file changed in between, reads
+// fail with an error that matches [ErrChanged] and [io/fs.ErrInvalid].
+//
+// # Errors
+//
+// Failures are [*io/fs.PathError] values. A server status is reported as an
+// [*Error] that matches [io/fs.ErrNotExist] (404, 410), [io/fs.ErrPermission]
+// (401, 403) or [errors.ErrUnsupported] (405, 501).
+//
+// # URLs
+//
+// The registered opener accepts
+//
+//	webdavs://host[:port]/path/?retrytimeout=30s&maxconns=4
+//
+// Each [Options] field with a url tag has a query parameter of that name.
+// Unknown and repeated parameters are errors. A password in the URL is used
+// as a static credential when the caller passes no credentials provider.
+// Settings that could weaken security (TLS configuration, insecure Basic,
+// proxy) are not available from a URL.
+package webdav
