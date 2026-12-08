@@ -1,24 +1,23 @@
 // Package fs provides a read-only file system abstraction that extends
 // io/fs.FS with Type discovery and context-aware operations.
 //
-// The package supports a flexible hierarchy of filesystem implementations:
-//   - io/fs.FS-compatible filesystems with a Type() string method for runtime identification
-//   - Union: combines multiple filesystems with a fixed priority order
-//   - Mount: creates a filesystem tree with different implementations at different paths
-//   - OpenRoot and Root: convenient helpers for opening and querying filesystems
-//   - Memory: an in-memory filesystem implementation
-//   - Wrappers: idiomatic io/fs function wrappers (Sub, ReadFile, etc.)
+// The package provides these file systems and helpers:
+//   - Any io/fs.FS can be adapted with Wrap, which adds a Type string.
+//   - Union overlays several file systems in priority order.
+//   - Mount attaches a file system at a path inside another one.
+//   - OpenRoot and Root open a directory without letting names escape it.
+//   - Memory is an in-memory file system.
+//   - Sub, ReadFile, Stat and similar functions mirror io/fs.
 //
-// A global registry allows registering and opening filesystems by kind string:
+// A global registry opens file systems by URI scheme:
 //
-//	// Built-in kinds: "file" (os.DirFS) and "memory" (Memory)
-//	fs, err := fs.Open(ctx, "file:///srv/data")  // os.DirFS("/srv/data")
+//	// Built-in kinds: "file" (Root) and "memory" (Memory)
+//	fsys, err := fs.Open(ctx, "file:///srv/data")
 //
-// Third-party filesystems can register new kinds:
+// Other packages register new kinds, for example an NFS client:
 //
-//	// E.g., an NFS filesystem implementation registers itself
-//	fs.Register("nfs", func(ctx context.Context, uri string) (fs.FS, error) {
-//		return NewNFSFS(uri)
+//	fs.Register("nfs", func(ctx context.Context, u *url.URL) (fs.FS, error) {
+//		return dialNFS(ctx, u)
 //	})
 //	nfs, err := fs.Open(ctx, "nfs://server/export")
 //
