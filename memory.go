@@ -90,7 +90,7 @@ func NewMemoryFromFiles(files map[string]*MemoryFile) *Memory {
 		}
 		if old, ok := nodes[name]; ok {
 			// Created implicitly as a parent earlier (sorted order makes
-			// this only possible for directories) — explicit entry wins.
+			// this only possible for directories); the explicit entry wins.
 			if !n.isDir() || !old.isDir() {
 				panic(fmt.Sprintf("fs: NewMemory: conflicting entry %q", name))
 			}
