@@ -222,3 +222,12 @@ func use(o *webdav.Options) webdav.Option {
 	c := *o
 	return func(d *webdav.Options) { *d = c }
 }
+
+// Apache mod_dav does not implement sync-collection, so Changes must report
+// that and leave the caller to list.
+func TestApacheChangesUnsupported(t *testing.T) {
+	f := dial(t, "WEBDAV_TEST_URL", nil)
+	if _, err := f.Changes(context.Background(), ".", ""); !errors.Is(err, webdav.ErrSyncUnsupported) {
+		t.Errorf("err = %v, want ErrSyncUnsupported", err)
+	}
+}

@@ -29,6 +29,9 @@ type core struct {
 	cancel context.CancelFunc
 	once   sync.Once
 	closed atomic.Bool
+
+	syncMu      sync.Mutex
+	syncSupport map[string]bool // collection URL -> advertises sync-collection
 }
 
 // FS is a read-only view of a WebDAV collection. It is safe for concurrent
