@@ -1,0 +1,565 @@
+package httpx
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+const (
+	defaultTimeout      = 10 * time.Second
+	defaultHeaderWait   = 30 * time.Second
+	defaultStall        = 30 * time.Second
+	defaultRetryTimeout = time.Minute
+	defaultUserAgent    = "personal/fs"
+
+	maxAttempts  = 8 // sends per request, retries included
+	maxAuthRound = 4 // 401 round trips per request
+	backoffBase  = 100 * time.Millisecond
+	backoffMax   = 5 * time.Second
+)
+
+// Config builds a Client. Zero values mean the defaults noted on each field.
+type Config struct {
+	// TLSConfig is used for https. Default nil: system roots, TLS 1.2 or
+	// newer. A TLSConfig without a MinVersion gets TLS 1.2.
+	TLSConfig *tls.Config
+
+	// Proxy chooses a proxy per request. Default http.ProxyFromEnvironment.
+	Proxy func(*http.Request) (*url.URL, error)
+
+	// Transport replaces the transport built from the fields below, which
+	// are then ignored (except the limits and timers implemented by the
+	// Client itself). Default nil.
+	Transport http.RoundTripper
+
+	// DialTimeout bounds connection setup. Default 10s.
+	DialTimeout time.Duration
+
+	// TLSHandshakeTimeout bounds the TLS handshake. Default 10s.
+	TLSHandshakeTimeout time.Duration
+
+	// ResponseHeaderTimeout bounds the wait for response headers. Default 30s.
+	ResponseHeaderTimeout time.Duration
+
+	// StallTimeout fails a response body read that receives no bytes for
+	// this long, with ErrStalled. The timer runs only while a Read is
+	// waiting, so a body the caller isn't reading doesn't time out.
+	// Default 30s; negative disables it.
+	StallTimeout time.Duration
+
+	// RetryTimeout is the total budget for retries of one request. Default
+	// 1m; negative disables retries.
+	RetryTimeout time.Duration
+
+	// MaxConnsPerHost caps connections per host. Default 8.
+	MaxConnsPerHost int
+
+	// MaxInFlight caps concurrent requests, from the call to Do until the
+	// response headers arrive. Default 16.
+	MaxInFlight int
+
+	// MaxRedirects caps the redirects followed per request. Default 5;
+	// negative follows none.
+	MaxRedirects int
+
+	// AllowCrossOrigin follows redirects to another host. No credentials
+	// are sent to it. Default false.
+	AllowCrossOrigin bool
+
+	// UserAgent is sent on requests that have none. Default "personal/fs".
+	UserAgent string
+
+	// Auth handles 401 challenges. Nil: no authentication; a 401 is
+	// returned to the caller.
+	Auth *Auth
+
+	// Logger receives retry and redirect messages. Default nil (discard).
+	// URLs in messages are redacted and credentials never appear.
+	Logger *slog.Logger
+}
+
+// Client sends HTTP requests with the policy described in Config. It is safe
+// for concurrent use.
+type Client struct {
+	rt           http.RoundTripper
+	sem          chan struct{}
+	auth         *authState
+	log          *slog.Logger
+	stall        time.Duration
+	retryBudget  time.Duration // zero: retries disabled
+	maxRedirects int
+	crossOrigin  bool
+	userAgent    string
+}
+
+// New returns a Client for cfg.
+func New(cfg Config) (*Client, error) {
+	c := &Client{
+		rt:           cfg.Transport,
+		stall:        orDefault(cfg.StallTimeout, defaultStall),
+		retryBudget:  orDefault(cfg.RetryTimeout, defaultRetryTimeout),
+		maxRedirects: orDefaultInt(cfg.MaxRedirects, 5),
+		crossOrigin:  cfg.AllowCrossOrigin,
+		userAgent:    cfg.UserAgent,
+		log:          cfg.Logger,
+	}
+	if c.userAgent == "" {
+		c.userAgent = defaultUserAgent
+	}
+	if c.log == nil {
+		c.log = slog.New(slog.DiscardHandler)
+	}
+	c.sem = make(chan struct{}, max(orDefaultInt(cfg.MaxInFlight, 16), 1))
+	if cfg.Auth != nil {
+		c.auth = newAuthState(cfg.Auth)
+	}
+	if c.rt == nil {
+		c.rt = newTransport(cfg)
+	}
+	return c, nil
+}
+
+// orDefault returns def for zero, and 0 for a negative d ("disabled").
+func orDefault(d, def time.Duration) time.Duration {
+	switch {
+	case d == 0:
+		return def
+	case d < 0:
+		return 0
+	}
+	return d
+}
+
+// orDefaultInt returns def for zero and -1 stays negative.
+func orDefaultInt(n, def int) int {
+	if n == 0 {
+		return def
+	}
+	return n
+}
+
+func newTransport(cfg Config) *http.Transport {
+	tlsCfg := cfg.TLSConfig.Clone()
+	if tlsCfg == nil {
+		tlsCfg = &tls.Config{}
+	}
+	if tlsCfg.MinVersion == 0 {
+		tlsCfg.MinVersion = tls.VersionTLS12
+	}
+	proxy := cfg.Proxy
+	if proxy == nil {
+		proxy = http.ProxyFromEnvironment
+	}
+	conns := orDefaultInt(cfg.MaxConnsPerHost, 8)
+	dialer := &net.Dialer{Timeout: orDefault(cfg.DialTimeout, defaultTimeout), KeepAlive: 30 * time.Second}
+	return &http.Transport{
+		Proxy:                 proxy,
+		DialContext:           dialer.DialContext,
+		TLSClientConfig:       tlsCfg,
+		TLSHandshakeTimeout:   orDefault(cfg.TLSHandshakeTimeout, defaultTimeout),
+		ResponseHeaderTimeout: orDefault(cfg.ResponseHeaderTimeout, defaultHeaderWait),
+		MaxConnsPerHost:       conns,
+		MaxIdleConnsPerHost:   conns,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		ForceAttemptHTTP2:     true,
+		// Offsets in range requests address file bytes, so never let the
+		// transport negotiate a content coding on its own.
+		DisableCompression: true,
+	}
+}
+
+// CloseIdleConnections closes idle connections of the underlying transport.
+func (c *Client) CloseIdleConnections() {
+	if t, ok := c.rt.(interface{ CloseIdleConnections() }); ok {
+		t.CloseIdleConnections()
+	}
+}
+
+// Do sends req and returns the final response. It follows redirects itself,
+// keeping the method and body on 301, 302, 307 and 308 and switching to GET
+// on 303 for GET and HEAD (a 303 for another method is returned as is). It
+// retries idempotent methods after a connection reset before the response
+// headers and after 429, 502, 503 and 504, honouring Retry-After within the
+// retry budget. It answers 401 challenges when Config.Auth is set. A request
+// with a body needs GetBody, which Do uses for every send; Do closes
+// req.Body. The caller closes the response body.
+//
+// A non-2xx status is not an error; see StatusError.
+func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	hasBody := req.Body != nil && req.Body != http.NoBody
+	if hasBody {
+		_ = req.Body.Close()
+		if req.GetBody == nil {
+			return nil, errors.New("httpx: request with a body needs GetBody")
+		}
+	}
+	select {
+	case c.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	resp, err := c.run(rctx, req, hasBody)
+	<-c.sem
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &stallBody{rc: resp.Body, cancel: cancel, d: c.stall}
+	return resp, nil
+}
+
+func (c *Client) run(ctx context.Context, req *http.Request, hasBody bool) (*http.Response, error) {
+	method := req.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	var deadline time.Time
+	if c.retryBudget > 0 {
+		deadline = time.Now().Add(c.retryBudget)
+	}
+	hint := ""
+	if req.URL.User != nil {
+		hint = req.URL.User.Username()
+	}
+	u := stripUser(req.URL)
+	hdr := req.Header.Clone()
+	if hdr == nil {
+		hdr = http.Header{}
+	}
+	if hdr.Get("User-Agent") == "" {
+		hdr.Set("User-Agent", c.userAgent)
+	}
+	st := &sendState{ctx: ctx, orig: req, hint: hint, deadline: deadline, withBody: hasBody}
+	for hops := 0; ; hops++ {
+		st.method, st.u, st.hdr = method, u, hdr
+		resp, err := c.send(st)
+		if err != nil {
+			return nil, err
+		}
+		next, status := redirectTarget(resp, method, u)
+		if next == nil {
+			return resp, nil
+		}
+		_ = resp.Body.Close()
+		if hops >= c.maxRedirects {
+			return nil, fmt.Errorf("%w: more than %d redirects from %s", ErrRedirect, max(c.maxRedirects, 0), u.Redacted())
+		}
+		if err := c.checkRedirect(u, next); err != nil {
+			return nil, err
+		}
+		if !sameOrigin(u, next) && !sameHostUpgrade(u, next) {
+			st.noAuth = true
+			hdr.Del("Authorization")
+		}
+		c.log.Debug("httpx: redirect", "status", status, "from", u.Redacted(), "to", next.Redacted())
+		if status == http.StatusSeeOther {
+			method, st.withBody = http.MethodGet, false
+		}
+		u = next
+	}
+}
+
+// redirectTarget returns the URL resp redirects to, or nil when resp is not
+// a redirect this client follows.
+func redirectTarget(resp *http.Response, method string, from *url.URL) (*url.URL, int) {
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	case http.StatusSeeOther:
+		if method != http.MethodGet && method != http.MethodHead {
+			return nil, 0
+		}
+	default:
+		return nil, 0
+	}
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return nil, 0
+	}
+	next, err := from.Parse(loc)
+	if err != nil {
+		// Reported by the caller as a refused redirect would lose the
+		// reason, so keep the response: the caller sees the 3xx status.
+		return nil, 0
+	}
+	return stripUser(next), resp.StatusCode
+}
+
+func (c *Client) checkRedirect(from, to *url.URL) error {
+	if to.Scheme != "http" && to.Scheme != "https" {
+		return fmt.Errorf("%w: scheme %q", ErrRedirect, to.Scheme)
+	}
+	if from.Scheme == "https" && to.Scheme == "http" {
+		return fmt.Errorf("%w: downgrade from https to http (%s)", ErrRedirect, from.Redacted())
+	}
+	if sameOrigin(from, to) || sameHostUpgrade(from, to) || c.crossOrigin {
+		return nil
+	}
+	return fmt.Errorf("%w: cross-origin target %s", ErrRedirect, to.Redacted())
+}
+
+func stripUser(u *url.URL) *url.URL {
+	c := *u
+	c.User = nil
+	c.Fragment, c.RawFragment = "", ""
+	return &c
+}
+
+func defaultPort(scheme string) string {
+	if scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+func hostPort(u *url.URL) (host, port string) {
+	port = u.Port()
+	if port == "" {
+		port = defaultPort(u.Scheme)
+	}
+	return strings.ToLower(u.Hostname()), port
+}
+
+// originKey identifies an origin: scheme, host and port.
+func originKey(u *url.URL) string {
+	h, p := hostPort(u)
+	return u.Scheme + "://" + net.JoinHostPort(h, p)
+}
+
+func sameOrigin(a, b *url.URL) bool { return originKey(a) == originKey(b) }
+
+// sameHostUpgrade reports an http to https move on the same host name, which
+// servers commonly send. It is not a downgrade, so it is allowed without
+// Config.AllowCrossOrigin; credentials are looked up for the new origin.
+func sameHostUpgrade(from, to *url.URL) bool {
+	fh, _ := hostPort(from)
+	th, _ := hostPort(to)
+	return from.Scheme == "http" && to.Scheme == "https" && fh == th
+}
+
+// sendState is what stays fixed across the sends of one request hop.
+type sendState struct {
+	ctx      context.Context
+	orig     *http.Request
+	method   string
+	u        *url.URL
+	hdr      http.Header
+	hint     string
+	deadline time.Time
+	withBody bool
+	noAuth   bool
+}
+
+func (c *Client) newRequest(st *sendState) (*http.Request, error) {
+	r := &http.Request{
+		Method:     st.method,
+		URL:        st.u,
+		Proto:      "HTTP/1.1",
+		ProtoMajor: 1,
+		ProtoMinor: 1,
+		Header:     st.hdr.Clone(),
+		Host:       st.u.Host,
+	}
+	r = r.WithContext(st.ctx)
+	if st.withBody {
+		b, err := st.orig.GetBody()
+		if err != nil {
+			return nil, fmt.Errorf("httpx: request body: %w", err)
+		}
+		r.Body = b
+		r.ContentLength = st.orig.ContentLength
+		r.GetBody = st.orig.GetBody
+	}
+	return r, nil
+}
+
+// send performs one request hop: it adds credentials, answers 401
+// challenges and retries transient failures. A redirect response is
+// returned as is.
+func (c *Client) send(st *sendState) (*http.Response, error) {
+	origin := originKey(st.u)
+	authOn := c.auth != nil && !st.noAuth
+	var forced *session
+	tries, authRounds := 0, 0
+	for {
+		r, err := c.newRequest(st)
+		if err != nil {
+			return nil, err
+		}
+		var used *session
+		if authOn {
+			if forced != nil {
+				used = c.auth.use(forced, r)
+			} else {
+				used = c.auth.apply(origin, r)
+			}
+		}
+		resp, err := c.rt.RoundTrip(r)
+		if err != nil {
+			if st.ctx.Err() != nil {
+				return nil, fmt.Errorf("%s %s: %w", st.method, st.u.Redacted(), context.Cause(st.ctx))
+			}
+			if c.retryableError(st, err, tries) {
+				if werr := c.backoff(st, tries, 0, err.Error()); werr != nil {
+					return nil, werr
+				}
+				tries++
+				continue
+			}
+			return nil, fmt.Errorf("%s %s: %w", st.method, st.u.Redacted(), err)
+		}
+		if resp.StatusCode == http.StatusUnauthorized && authOn {
+			if authRounds >= maxAuthRound {
+				_ = resp.Body.Close()
+				return nil, fmt.Errorf("%w: %s %s", ErrAuthFailed, st.method, st.u.Redacted())
+			}
+			next, aerr := c.auth.respond(st.ctx, origin, r, st.hint, resp.Header, used)
+			_ = resp.Body.Close()
+			if aerr != nil {
+				return nil, fmt.Errorf("%s %s: %w", st.method, st.u.Redacted(), aerr)
+			}
+			forced = next
+			authRounds++
+			continue
+		}
+		if used != nil && resp.StatusCode != http.StatusUnauthorized {
+			c.auth.confirm(origin, used)
+		}
+		if delay, ok := c.retryableStatus(st, resp, tries); ok {
+			_ = resp.Body.Close()
+			if werr := c.backoff(st, tries, delay, resp.Status); werr != nil {
+				return nil, werr
+			}
+			tries++
+			continue
+		}
+		return resp, nil
+	}
+}
+
+func idempotent(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, "PROPFIND", "REPORT":
+		return true
+	}
+	return false
+}
+
+func (c *Client) retryAllowed(st *sendState, tries int) bool {
+	return !st.deadline.IsZero() && tries+1 < maxAttempts && idempotent(st.method) && time.Now().Before(st.deadline)
+}
+
+// retryableError reports whether err looks like a connection reset before
+// response headers.
+func (c *Client) retryableError(st *sendState, err error, tries int) bool {
+	if !c.retryAllowed(st, tries) {
+		return false
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED)
+}
+
+// retryableStatus reports whether resp asks for a retry and how long to wait
+// first (zero: use the backoff). A Retry-After beyond the budget is not
+// retried.
+func (c *Client) retryableStatus(st *sendState, resp *http.Response, tries int) (time.Duration, bool) {
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	default:
+		return 0, false
+	}
+	if !c.retryAllowed(st, tries) {
+		return 0, false
+	}
+	d, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+	if ok && time.Now().Add(d).After(st.deadline) {
+		return 0, false
+	}
+	return d, true
+}
+
+// parseRetryAfter parses delay-seconds or an HTTP-date (RFC 9110 §10.2.3).
+func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := parseNonNegative(v); err == nil {
+		if secs > int64(24*time.Hour/time.Second) {
+			secs = int64(24 * time.Hour / time.Second)
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	t, err := ParseHTTPDate(v)
+	if err != nil {
+		return 0, false
+	}
+	return max(t.Sub(now), 0), true
+}
+
+// backoff waits before retry number tries+1: delay when positive, else an
+// exponential backoff with jitter. It fails when ctx ends first.
+func (c *Client) backoff(st *sendState, tries int, delay time.Duration, why string) error {
+	if delay <= 0 {
+		d := min(backoffBase<<uint(min(tries, 10)), backoffMax)
+		delay = d/2 + rand.N(d/2+1) //nolint:gosec // jitter, not a secret
+		if rem := time.Until(st.deadline); delay > rem {
+			delay = max(rem, 0)
+		}
+	}
+	c.log.Debug("httpx: retry", "url", st.u.Redacted(), "after", delay, "why", why, "attempt", tries+1)
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-st.ctx.Done():
+		return fmt.Errorf("%s %s: %w", st.method, st.u.Redacted(), context.Cause(st.ctx))
+	}
+}
+
+// stallBody fails reads that wait longer than d for data, by cancelling the
+// request. The timer runs only during a Read.
+type stallBody struct {
+	rc      io.ReadCloser
+	cancel  context.CancelFunc
+	d       time.Duration
+	stalled atomic.Bool
+}
+
+func (s *stallBody) Read(p []byte) (int, error) {
+	if s.d > 0 {
+		t := time.AfterFunc(s.d, func() {
+			s.stalled.Store(true)
+			s.cancel()
+		})
+		defer t.Stop()
+	}
+	n, err := s.rc.Read(p)
+	if err != nil && s.stalled.Load() && !errors.Is(err, io.EOF) {
+		err = fmt.Errorf("%w for %v: %w", ErrStalled, s.d, err)
+	}
+	return n, err
+}
+
+func (s *stallBody) Close() error {
+	err := s.rc.Close()
+	s.cancel()
+	return err
+}
