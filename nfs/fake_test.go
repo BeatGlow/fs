@@ -179,14 +179,18 @@ func (f *fakeBackend) ReadLink(_ context.Context, h proto.Handle) (string, error
 	return n.target, nil
 }
 
-func (f *fakeBackend) Read(_ context.Context, h proto.Handle, off uint64, n uint32) ([]byte, bool, error) {
+func (f *fakeBackend) Read(ctx context.Context, h proto.Handle, off uint64, n uint32) ([]byte, bool, error) {
 	f.mu.Lock()
 	f.reads++
 	err := f.failRead
 	gate := f.readGate
 	f.mu.Unlock()
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
 	}
 	if err != nil {
 		return nil, false, err
