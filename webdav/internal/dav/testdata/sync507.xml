@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/home/cyrusdaboo/file1.txt</D:href>
+    <D:propstat>
+      <D:prop><D:getetag>"1"</D:getetag></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/home/cyrusdaboo/</D:href>
+    <D:status>HTTP/1.1 507 Insufficient Storage</D:status>
+    <D:error><D:number-of-matches-within-limits/></D:error>
+    <D:responsedescription>Only 1 of 3 results returned</D:responsedescription>
+  </D:response>
+  <D:sync-token>http://example.com/ns/sync/1239</D:sync-token>
+</D:multistatus>
