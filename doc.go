@@ -20,4 +20,20 @@
 //		return NewNFSFS(uri)
 //	})
 //	nfs, err := fs.Open(ctx, "nfs://server/export")
+//
+// # Network use
+//
+// Network file systems implement three optional contracts that help long
+// scans and media playback:
+//
+//   - Cancellation: every FS and File method has a Context variant
+//     (OpenContext, ReadContext, ...); a nil context means no cancellation.
+//   - Incremental indexing: FileInfo values (including DirEntry.Info, which
+//     costs no extra round trip on network file systems) may implement
+//     IdentityInfo; FileID and Version give a stable identity and a change
+//     token.
+//   - Efficient reads: regular files returned by the file systems in this
+//     module implement io.ReaderAt and io.Seeker, so players can seek and
+//     read small ranges (tags at the start or end of a file) without
+//     reading the whole file.
 package fs

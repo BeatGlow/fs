@@ -38,8 +38,20 @@ func WithFSType(fi FileInfo, kind string) TypedFileInfo {
 	if tfi, ok := fi.(TypedFileInfo); ok && tfi.FSType() == kind {
 		return tfi
 	}
+	if ifi, ok := fi.(IdentityInfo); ok {
+		return typedIdentityInfo{typedFileInfo: typedFileInfo{FileInfo: fi, kind: kind}, id: ifi}
+	}
 	return typedFileInfo{FileInfo: fi, kind: kind}
 }
+
+// typedIdentityInfo keeps the IdentityInfo methods visible after tagging.
+type typedIdentityInfo struct {
+	typedFileInfo
+	id IdentityInfo
+}
+
+func (t typedIdentityInfo) FileID() string  { return t.id.FileID() }
+func (t typedIdentityInfo) Version() string { return t.id.Version() }
 
 type typedFileInfo struct {
 	FileInfo
