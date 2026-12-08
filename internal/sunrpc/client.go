@@ -10,6 +10,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"personal/fs/internal/xdr"
 )
@@ -214,8 +215,9 @@ func (c *Client) acquire(ctx context.Context, sem chan struct{}) error {
 // Call blocks while [Config.MaxInFlight] calls are outstanding, and waits for
 // the reply, ctx or the client's death, whichever comes first. If ctx ends
 // first, Call returns ctx.Err() and the late reply is dropped; the client
-// stays usable. A request write already in progress is not interrupted by
-// ctx (only by [Client.Close] or a connection error).
+// stays usable. If ctx ends while the request is being written, the record
+// may be half sent, so Call returns an error wrapping ctx.Err() and the
+// client is dead from then on, as it is after any write error.
 //
 // Errors: [*AcceptError] and [*RejectError] describe a call the server did
 // not execute. [ErrTrailingData] or an xdr error means the results did not
@@ -291,18 +293,34 @@ func (c *Client) encodeCall(xid, proc uint32, args xdr.Marshaler) ([]byte, error
 	return e.Bytes(), nil
 }
 
-// send writes one record. A failed or interrupted write may leave a partial
-// record on the wire, so any write error kills the client.
+// send writes one record. ctx interrupts a blocked write by moving the write
+// deadline to now. A failed or interrupted write may leave a partial record
+// on the wire, so any write error kills the client.
 func (c *Client) send(ctx context.Context, rec []byte) error {
 	if err := c.acquire(ctx, c.writeSem); err != nil {
 		return err
 	}
 	defer func() { <-c.writeSem }()
-	if err := writeRecord(c.conn, rec, int(c.cfg.MaxFragmentSize)); err != nil {
-		c.fail(fmt.Errorf("sunrpc: write: %w", err))
-		return c.dead()
+	fired := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(fired)
+		_ = c.conn.SetWriteDeadline(time.Now()) // an error means the conn is closed already
+	})
+	err := writeRecord(c.conn, rec, int(c.cfg.MaxFragmentSize))
+	if !stop() {
+		<-fired // the deadline is set; never leave it behind for the next write
+		if err == nil {
+			_ = c.conn.SetWriteDeadline(time.Time{})
+		}
 	}
-	return nil
+	if err == nil {
+		return nil
+	}
+	c.fail(fmt.Errorf("sunrpc: write: %w", err))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("sunrpc: write interrupted: %w", ctxErr)
+	}
+	return c.dead()
 }
 
 func decodeResults(r result, res xdr.Unmarshaler, limits xdr.Limits) error {
