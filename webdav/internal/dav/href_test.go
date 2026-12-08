@@ -71,12 +71,13 @@ func TestResolve(t *testing.T) {
 		{name: "outside prefix lookalike", base: "http://h/d/music/", href: "/d/musicbox/a", wantFail: true},
 		{name: "outside parent", base: "http://h/d/music/", href: "/d/", wantFail: true},
 		{name: "outside root", base: "http://h/d/music/", href: "/", wantFail: true},
-		{name: "other host", base: "http://h/d/", href: "http://evil/d/a", wantFail: true},
-		{name: "other port", base: "http://h/d/", href: "http://h:81/d/a", wantFail: true},
-		{name: "other scheme", base: "http://h/d/", href: "https://h/d/a", wantFail: true},
-		{name: "network path other host", base: "http://h/d/", href: "//evil/d/a", wantFail: true},
+		{name: "other host", base: "http://h/d/", href: "http://evil/d/a", want: Ref{"a", false}},
+		{name: "other port", base: "http://h/d/", href: "http://h:81/d/a", want: Ref{"a", false}},
+		{name: "other scheme", base: "http://h/d/", href: "https://h/d/a", want: Ref{"a", false}},
+		{name: "other host outside base", base: "http://h/d/", href: "http://evil/other/a", wantFail: true},
+		{name: "network path other host", base: "http://h/d/", href: "//evil/d/a", want: Ref{"a", false}},
 		{name: "mailto", base: "http://h/d/", href: "mailto:a@b", wantFail: true},
-		{name: "ftp", base: "http://h/d/", href: "ftp://h/d/a", wantFail: true},
+		{name: "ftp scheme ignored", base: "http://h/d/", href: "ftp://h/d/a", want: Ref{"a", false}},
 		{name: "userinfo", base: "http://h/d/", href: "http://user@h/d/a", wantFail: true},
 		{name: "query", base: "http://h/d/", href: "/d/a?x=1", wantFail: true},
 		{name: "empty query", base: "http://h/d/", href: "/d/a?", wantFail: true},
@@ -98,19 +99,6 @@ func TestResolve(t *testing.T) {
 				t.Errorf("Resolve(%q) = %+v, %v; want %+v", tc.href, got, err, tc.want)
 			}
 		})
-	}
-}
-
-func TestResolveIgnoreOrigin(t *testing.T) {
-	t.Parallel()
-	b := mustBase(t, "http://public.example/d/")
-	b.IgnoreOrigin = true
-	got, err := b.Resolve("http://internal:8080/d/a")
-	if err != nil || got.Name != "a" {
-		t.Errorf("Resolve with IgnoreOrigin = %+v, %v; want name a", got, err)
-	}
-	if _, err := b.Resolve("http://internal/other/a"); !errors.Is(err, ErrBadHref) {
-		t.Errorf("Resolve outside base with IgnoreOrigin error = %v, want ErrBadHref", err)
 	}
 }
 

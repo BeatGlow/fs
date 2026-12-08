@@ -16,22 +16,14 @@ var ErrBadHref = errors.New("dav: invalid href")
 // names relative to that URL. Create it with [NewBase]. It is immutable
 // after construction and safe for concurrent use.
 type Base struct {
-	ref    *url.URL
-	scheme string
-	host   string
-	path   string // decoded, without trailing slash; "" for the root
-
-	// IgnoreOrigin accepts absolute hrefs with another scheme or host. Set it
-	// only behind reverse proxies that report internal names. The path rules
-	// still apply, and no request is ever sent to an href.
-	IgnoreOrigin bool
+	ref  *url.URL
+	path string // decoded, without trailing slash; "" for the root
 }
 
 // NewBase returns a Base for the request URL u, which must be an absolute
 // http or https URL with a clean path.
 func NewBase(u *url.URL) (*Base, error) {
-	scheme, host, err := origin(u)
-	if err != nil {
+	if err := checkOrigin(u); err != nil {
 		return nil, fmt.Errorf("dav: base URL: %w", err)
 	}
 	if err := checkPath(u.Path, false); err != nil {
@@ -40,10 +32,8 @@ func NewBase(u *url.URL) (*Base, error) {
 	ref := *u
 	ref.User, ref.RawQuery, ref.Fragment, ref.ForceQuery = nil, "", "", false
 	return &Base{
-		ref:    &ref,
-		scheme: scheme,
-		host:   host,
-		path:   strings.TrimSuffix(u.Path, "/"),
+		ref:  &ref,
+		path: strings.TrimSuffix(u.Path, "/"),
 	}, nil
 }
 
@@ -61,7 +51,8 @@ type Ref struct {
 // Resolve resolves href against the request URL and validates it:
 //   - it is a relative or absolute http(s) reference without userinfo, query
 //     or fragment;
-//   - it names the same origin (unless IgnoreOrigin);
+//   - its scheme and host are ignored, because reverse proxies report
+//     internal names; hrefs are never fetched, so only the path counts;
 //   - after one percent-decoding no segment is ".", ".." or empty, none
 //     contains "/" (including %2F), NUL or another control character;
 //   - the path equals the base path or lies below it.
@@ -93,15 +84,6 @@ func (b *Base) Resolve(href string) (Ref, error) {
 		return bad("%v", err)
 	}
 	res := b.ref.ResolveReference(u)
-	if !b.IgnoreOrigin {
-		scheme, host, err := origin(res)
-		if err != nil {
-			return bad("%v", err)
-		}
-		if scheme != b.scheme || host != b.host {
-			return bad("different origin %s://%s", scheme, host)
-		}
-	}
 	p := res.Path
 	dir := strings.HasSuffix(p, "/")
 	p = strings.TrimSuffix(p, "/")
@@ -149,20 +131,13 @@ func checkPath(p string, relativeOK bool) error {
 	return nil
 }
 
-// origin returns the lower-case scheme and host with the default port
-// removed.
-func origin(u *url.URL) (scheme, host string, err error) {
-	scheme = strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return "", "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+// checkOrigin requires an http or https URL with a host.
+func checkOrigin(u *url.URL) error {
+	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+		return fmt.Errorf("unsupported scheme %q", u.Scheme)
 	}
-	host = strings.ToLower(u.Hostname())
-	if host == "" {
-		return "", "", errors.New("missing host")
+	if u.Hostname() == "" {
+		return errors.New("missing host")
 	}
-	port := u.Port()
-	if port == "" || (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
-		return scheme, host, nil
-	}
-	return scheme, host + ":" + port, nil
+	return nil
 }

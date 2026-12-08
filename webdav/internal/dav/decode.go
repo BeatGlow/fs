@@ -127,9 +127,9 @@ func (r *Response) Removed() bool { return r.Status == 404 && len(r.Propstats) =
 // sync report (RFC 6578 §3.6). The report's sync token is still usable.
 func (r *Response) Truncated() bool { return r.Status == 507 }
 
-// Decoder reads a multistatus body one response at a time. Memory use is
-// bounded by the largest single response, not by the whole body. A Decoder is
-// not safe for concurrent use.
+// Decoder reads a multistatus body one response at a time, so memory use
+// follows the largest single response. A Decoder is not safe for concurrent
+// use.
 type Decoder struct {
 	xd        *xml.Decoder
 	cfg       Config

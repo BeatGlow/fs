@@ -85,8 +85,7 @@ type Props struct {
 	ContentType    string
 	HasContentType bool
 
-	// DisplayName is displayname. Entry names come from the href, not from
-	// this value.
+	// DisplayName is displayname. Take entry names from the href instead.
 	DisplayName    string
 	HasDisplayName bool
 
