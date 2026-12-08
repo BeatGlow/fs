@@ -1,77 +1,77 @@
-# Go Style for `personal/fs`
+# Go style for `personal/fs`
 
-> Condensed extract of the Google Go Style Guide, tailored for AI coding agents
-> working on this repo. Source: <https://google.github.io/styleguide/go/>
-> (overview, `guide`, `decisions`, `best-practices`), licensed
+> Condensed extract of the Google Go Style Guide, for AI coding agents working
+> on this repo. Source: <https://google.github.io/styleguide/go/> (overview,
+> `guide`, `decisions`, `best-practices`), licensed
 > [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/). Condensed extract,
-> retrieved 2026-12-08. Written in our own words; consult the original for
-> rationale and edge cases.
+> retrieved 2026-12-08, checked against the source text. Written in our own
+> words; read the original for rationale and edge cases.
+>
+> Sections 1 to 10 follow the Google guide. Rules that come from this repo
+> are in section 11, "Repo additions (not from the Google guide)", which also
+> lists where the repo deliberately differs from the guide.
 
-**Project constraints that sharpen the rules below** (see `AGENTS.md`):
+Project constraints (see `AGENTS.md`):
 
-- Go 1.27 library module `personal/fs`; **stdlib only** (no `cmp`, `testify`, etc.).
-- Pure Go, no cgo, no `plugin`/`purego`.
-- Read-only: `FS` = `io/fs.FS` + `Type() string`. No write APIs.
-- Library code: **no panics on bad input, no `os.Exit`/`log.Fatal`, no global
-  mutable state beyond registries.**
-- `make check` before committing.
-
-## Contents
-
-1. Principles
-2. Formatting & imports
-3. Naming
-4. Comments & docs
-5. Errors
-6. API design
-7. Concurrency
-8. Testing
-9. Miscellaneous
-10. Checklist for reviewers
-
----
+- Go 1.27 library module `personal/fs`. The standard library is preferred;
+  `golang.org/x/...` packages are allowed when they earn their place.
+- Pure Go, no cgo, no `plugin`/`purego`. The module builds with `CGO_ENABLED=0`.
+- Read-only: `FS` is `io/fs.FS` plus `Type() string`. No write APIs.
+- Run `make check` before committing.
 
 ## 1. Principles
 
-Readable code wins. In priority order: **clarity** (a reader can tell what the
-code does and why), **simplicity** (the least mechanism that does the job),
-**concision** (high signal-to-noise; no ceremony), **maintainability** (easy
-to change correctly; no hidden coupling), **consistency** (match the
-surrounding package and the standard library). When rules conflict, the
-earlier one wins. Optimise for the reader, not the writer; code is read far
-more than written. Prefer boring, obvious constructs over clever ones. If you
-need a comment to explain *what* a line does, rename or restructure first.
+Readable code has five attributes, in order of importance: clarity (the purpose
+and rationale are clear), simplicity (the simplest way that works), concision
+(high signal-to-noise), maintainability (easy to change correctly) and
+consistency (looks like the surrounding code). Consistency breaks ties but
+never overrides the others.
 
----
+- Write for the reader. Code that is easy to read beats code that is easy to
+  write.
+- Names and structure show what the code does. Comments say why (a language
+  nuance, a protocol quirk). Don't restate the code in comments.
+- Least mechanism: prefer a core construct (slice, map, channel, loop,
+  struct), then the standard library, then a new dependency. A
+  `map[string]bool` is enough for a set.
+- Complexity is fine when deliberate, documented and tested. Unusual code
+  should say why it is unusual.
+- If a check looks like a common idiom but differs subtly (`err == nil`), add a
+  short comment to boost the signal.
+- Keep dependencies, and reliance on undocumented behaviour, low.
+- Where the guide is silent, match nearby code. Local style never justifies
+  line-length limits or assertion-based test libraries.
 
-## 2. Formatting & imports
+## 2. Formatting and imports
 
 ### Formatting
 
-- All code is `gofmt`/`goimports` clean. No exceptions, no manual alignment.
-- No fixed line-length limit. Don't wrap code just to hit a column; refactor
-  instead when a line is hard to read (extract a local variable, shorten
-  names). Don't split a line just because it is long, and don't split
-  function signatures arbitrarily.
-- Keep a function signature on one line when reasonable. If it must wrap,
-  put one parameter per line and keep the closing `)` aligned with `func`.
-- Composite literals: use **field names** for structs from other packages
-  (and generally anywhere the struct has more than ~2 fields). Omit repeated
-  type names inside slice/map literals (`[]Point{{1, 2}, {3, 4}}`). Matching
-  braces go on the same indentation level as their opener.
-- Omit zero-value fields in literals when that makes the literal clearer;
-  keep them when explicitness matters (e.g. a table of cases).
-- Prefer `var s []T` (nil slice) over `s := []T{}` unless you need non-nil
-  (e.g. JSON `[]`). Don't make API behaviour depend on nil vs. empty; callers
-  use `len(s) == 0`.
-- Keep conditionals simple: no `else` after `return`; no deeply nested ifs.
-  Don't use `switch` fall-through tricks; a redundant `break` at the end of a
-  case is noise, but `break` inside `for`+`switch` needs a label to exit the
-  loop.
+- Code is `gofmt` clean; use `goimports` for imports.
+- No fixed line length. If a line feels too long, refactor (extract a local)
+  instead of splitting it. Don't break a line before an indentation change or
+  to fit a long string or URL.
+- Keep a function signature on one line. Shorten long argument lists with an
+  option struct or by splitting the function. Don't comment individual
+  arguments inline.
+- Don't break calls by length alone; group arguments semantically if you must.
+  Don't break an `if` condition (extract booleans), and keep `case` lists on
+  one line.
+- Put the variable on the left: `result == "foo"`.
+- Literals: use field names for struct types from other packages (and for
+  structs with many fields). The closing brace aligns with the line that opens
+  it. Omit repeated type names in slice and map literals (`gofmt -s`). Omit
+  zero-value fields when that highlights what matters, but name the zero value
+  when it is the point of a test case.
+- Declare empty slices as nil (`var s []string`). Never make an API depend on
+  nil versus empty; callers check `len(s) == 0`.
+- A `break` at the end of a `switch` case is redundant. Exiting an enclosing
+  `for` from a `switch` needs a labelled `break`.
 
 ### Imports
 
-Group in this order, separated by blank lines (goimports enforces it):
+Groups, in order, separated by blank lines: standard library; other packages
+(this module and `golang.org/x/...`); protobuf imports (not used here);
+side-effect imports.
 
 ```go
 import (
@@ -79,524 +79,417 @@ import (
 	"fmt"
 	"io/fs"
 
+	"golang.org/x/sync/errgroup"
+
 	"personal/fs/internal/xdr"
 )
 ```
 
-1. Standard library.
-2. Everything else (this project: `personal/fs/...`). Since there are no
-   third-party deps, a single second group is enough.
-
-Rules:
-
-- **No dot imports** (`import . "pkg"`) anywhere except, rarely, tests that
-  cannot otherwise avoid an import cycle. Not in library code.
-- **No blank imports** (`import _ "pkg"`) outside `package main` and tests.
-  Library packages must not hide side effects behind blank imports.
-  *Exception for this repo:* backend packages that register themselves via
-  `init()` are imported blank **only by the binary/test that wants them**,
-  never by the registry package itself.
-- **Rename imports only to avoid a collision** or when the package name is
-  unhelpful. Renamed names are lowercase, no underscores, and consistent
-  across the repo (e.g. `nfsv4 "personal/fs/nfs/v4"` if needed, not `v4`
-  in one file and `nfs4` in another).
-- Don't alias to shorten; fix the package name instead.
-- Don't import a package under a name that shadows a local variable you
-  need; rename the variable.
-
----
+- Rename only on a collision (rename the most local import) or to replace an
+  uninformative name (`util`, `v1`). Prefer fixing the package name. Renames
+  follow package-name rules and should be the same in every file.
+- If a package name collides with a local variable you want (`url`) and you
+  still need the package, rename the import with a `pkg` suffix (`urlpkg`).
+- Blank imports (`import _ "..."`) only in `package main` and tests. Avoid them
+  in libraries. `embed` for `//go:embed` is an exception.
+- No dot imports.
 
 ## 3. Naming
 
-General: names describe *what* not *how*; avoid repeating information the
-context already carries. Use `MixedCaps`/`mixedCaps`, never underscores or
-`ALL_CAPS`/`kConstant`. (Only test function names and generated code may use
-underscores, e.g. `TestReadDir_NotFound`.)
+Names should not feel repetitive at the call site, should use their context,
+and should not repeat what is already clear. Use `MixedCaps`, never underscores
+or `MAX_LENGTH`. Underscores are allowed in `Test`, `Benchmark` and `Example`
+names in `_test.go` files, and in packages only generated code imports.
 
 ### Packages
 
-- Lowercase, single word, no underscores or mixedCaps: `registry`, `union`,
-  `mount`, `xdr`.
-- **No `util`, `common`, `helpers`, `misc`, `base`, `types`, `shared`.** Name
-  the package for what it provides (`xdr`, `rpc`, `pathutil` is borderline;
-  prefer a specific noun).
-- **No stutter.** Callers write `registry.Open`, not `registry.RegistryOpen`;
-  `mount.Table`, not `mount.MountTable`. Likewise a function named after the
-  package it returns from (`nfs.NewNFSClient`) should be `nfs.NewClient`.
-- Don't make package names so generic they force renaming at import sites
-  (`fs`, `errors`, `url` collide with stdlib; our module's `fs` root package
-  is the one exception because it *is* the abstraction; import stdlib as
-  `iofs "io/fs"` only if a collision is unavoidable).
-- Avoid package names callers commonly use as variable names (`buffer`,
-  `count`, `user`).
+- Concise, lowercase letters and digits: `registry`, `union`, `xdr`. Keep
+  multi-word names unbroken (`tabwriter`).
+- Avoid `util`, `utility`, `common`, `helper`, `model`, `testhelper`. Name the
+  package for what it provides, and imagine the call site:
+  `spannertest.NewDatabaseFromFile(...)`, not `test.NewDatabaseFromFile(...)`.
+- Avoid names likely to be shadowed by common locals (`usercount`, not `count`).
+- `_test` suffix is allowed for black-box test packages.
+- Package size: keep types callers use together in one package; split distinct
+  concepts. There is no "one type, one file" rule. Files should be focused,
+  neither thousands of lines nor tiny.
 
 ### Receivers
 
-- 1–2 letters, abbreviation of the type, **same name on every method** of
-  that type. `func (c *Client) ...`, `func (u *Union) ...`, never `this`,
-  `self`, or `client` in one method and `c` in another.
-- Omit the name if the method doesn't use the receiver (`func (*Client) Type() string`).
+One or two letters, an abbreviation of the type, the same on every method. Never
+`this` or `self`. Omit the name if unused.
 
-### Initialisms and acronyms
-
-Keep the same case throughout the word: all caps when exported or at the
-start of a name, all lower when unexported at the start.
-
-| Prefer | Avoid |
-|---|---|
-| `ID`, `userID`, `fileID` | `Id`, `userId` |
-| `URL`, `parseURL` | `Url`, `parseUrl` |
-| `NFS`, `nfsClient`, `NFSv4` (version suffix stays as written) | `Nfs` |
-| `RPC`, `rpcConn`, `xdrDecoder`, `XDRReader` | `Rpc`, `XdrReader` |
-| `HTTP`, `TCP`, `UID`, `GID`, `FH` (file handle) | `Http`, `Tcp` |
-
-Multi-initialism names stay consistent: `NFSRPCError`, `readXDRString`.
-Mixed forms like `iOS`/`gRPC` follow the original product style when the
-leading letter's case is dictated by export status (`gRPCConn` unexported,
-`GRPCConn` exported).
-
-### Getters and setters
-
-- **No `Get` prefix.** `Name()`, not `GetName()`. If the method does real
-  work or can fail, use a verb that says so: `Fetch`, `Lookup`, `Compute`,
-  `Read`.
-- Setters, when they exist at all (rare here: the library is read-only and
-  prefers immutable values), use `SetName`.
-- Boolean-returning methods read as questions: `IsDir`, `HasPrefix`.
-
-### Variable names
-
-Length is proportional to scope and inversely proportional to how often it
-is used.
-
-- Tiny scope (loop, 1–5 lines): `i`, `n`, `b`, `r`, `w`, `f`, `fi`.
-- Larger scope: descriptive: `handle`, `entries`, `mountTable`.
-- Don't encode the type (`nameString`, `userSlice`, `errErr`) unless two
-  variables of the same concept with different types coexist
-  (`limitStr`, `limit`).
-- Don't repeat the package/function context: inside package `mount`, a
-  variable `mountPoint` is fine but a function `mount.MountPoint()` stutters.
-- Single-letter conventions: `err`, `ctx`, `ok`, `t`/`b`/`m`/`f` for
-  testing types, `p` for a path/slice of bytes depending on convention
-  (`io.Reader.Read(p []byte)`), `fsys` for an `fs.FS` (matches stdlib; avoids
-  shadowing the package alias).
-- Don't use names that shadow built-ins or imported packages (`len`, `new`,
-  `copy`, `error`, `path`, `url`, `fs`).
+```go
+func (t Tray) ...           // not: func (tray Tray)
+func (ri *ResearchInfo) ... // not: func (info *ResearchInfo)
+```
 
 ### Constants
 
-- `MixedCaps`, never `ALL_CAPS` or `kFoo`. Name by role, not value:
-  `MaxNameLen`, not `Value255`. Enumerations from a protocol:
-  `OpOpen`, `StatusOK`, with a shared prefix, not bare `Open`.
-- Protocol-defined numeric constants should carry the spec name converted to
-  MixedCaps (`NFS4ERRStale` → `ErrStale`; document the spec name in the
-  comment).
-- Typed constants + `iota` for enums; give the type a `String()` method if it
-  will be printed or logged.
+`MixedCaps`, named for role, not value: `MaxPacketSize`, not `Twelve` or
+`MAX_PACKET_SIZE`. No `k` prefix.
 
-### Functions and methods
+### Initialisms
 
-- Don't repeat the receiver/package/return type in the name: `fsys.Open`,
-  not `fsys.OpenFile` unless it differs; `Union.Add`, not `Union.AddLayer`
-  when unambiguous.
-- Functions that return something are nouns (`Lookup`, `Mounts`); functions
-  that do something are verbs (`Register`, `Close`). Don't prefix with
-  `Do`/`Handle`/`Process` unless it's accurate.
-- Constructors: `NewX` returns `*X`/`X`; if the package has a single main
-  type, `New`.
-- Functions that differ only by input type may add a suffix
-  (`ParseBytes`, `ParseString`), but prefer one function if generics or
-  `io.Reader` can express it.
-- Don't name functions after their implementation (`ReadWithBufio`).
+Keep one case within an initialism: `URL` or `url`, never `Url`; `ID`, never
+`Id`. In names with several initialisms, each keeps its own case: `XMLAPI`
+exported, `xmlAPI` unexported. An initialism with a lowercase letter (`DDoS`,
+`iOS`, `gRPC`) is written as in prose unless the first letter must change for
+export, and then the whole initialism takes one case (`GRPC`, `ddos`).
 
-### Test names
+| English | Exported | Unexported | Wrong |
+|---|---|---|---|
+| ID | `ID` | `id` | `Id` |
+| URL | `URL` | `url` | `Url` |
+| NFS RPC | `NFSRPC` | `nfsRPC` | `NfsRpc` |
+| XDR | `XDR` | `xdr` | `Xdr` |
 
-- `TestFuncName`, `TestType_Method`, `TestType_Method_Condition`
-  (underscores allowed here). Subtest names: short, lowercase-ish,
-  describing the input/scenario (`"empty path"`, `"not found"`).
-- Helper packages for test doubles: `fstest`-style; name doubles after
-  behaviour (`failingFS`, `slowReader`), not `mock`/`fake` alone.
+### Getters
 
----
+No `Get` prefix: `Counts`, not `GetCounts` (unless the concept is "get", as in
+HTTP GET). If the call is costly or can block or fail, use a verb that says so,
+such as `Compute` or `Fetch`.
 
-## 4. Comments & docs
+### Variable names
+
+Length grows with scope and shrinks with use count. Rough scopes: small 1 to 7
+lines, medium 8 to 15, large 15 to 25. Guidelines, not rules.
+
+- Single words (`count`, `options`) are a good start; add a word only to
+  disambiguate (`userCount`, `projectCount`).
+- Don't drop letters to save typing (`Sandbox`, not `Sbx`).
+- Omit type words (`users`, not `userSlice`; `userCount`, not `numUsers`),
+  except when two forms coexist (`limitRaw`, `limit`).
+- Omit words the context supplies: in a `UserCount` method, `count` is enough.
+- Name a local for what it holds here, not where it came from.
+- Single letters suit receivers, loop indices (`i`, `x`, `y`) and familiar
+  types: `r` for `io.Reader`, `w` for `io.Writer`.
+- Don't name a variable like a standard package (`url`, `path`) outside tiny
+  scopes; the package becomes unusable below it.
+
+### Function and method names
+
+- Don't repeat what the call site shows: the package (`yamlconfig.Parse`, not
+  `ParseYAMLConfig`), the receiver (`c.WriteTo`, not `c.WriteConfigTo`),
+  parameter names, or input and output types. Add detail only to disambiguate
+  (`WriteTextTo`, `WriteBinaryTo`).
+- A package with one type named after it uses `New` (`widget.New`, not
+  `widget.NewWidget`).
+- Functions that return something get noun names; functions that do something
+  get verb names.
+- Functions differing only by type put the type last (`ParseInt`,
+  `ParseInt64`); the primary version may omit it.
+- Test double packages append `test` (`creditcardtest`). One double is `Stub`;
+  several are named for behaviour (`AlwaysCharges`, `AlwaysDeclines`).
+
+## 4. Comments and docs
 
 ### Doc comments
 
-- **Every exported name has a doc comment.** It is a full sentence that
-  **begins with the name** and ends with a period:
+- Every exported top-level name has a doc comment, as does any unexported type
+  or function with non-obvious behaviour. It is a full sentence that begins with
+  the name (an article may precede it) and ends with a period. Follow the same
+  convention for unexported names so exporting later is a rename.
 
   ```go
-  // Open returns the named file, or an error satisfying errors.Is(err, fs.ErrNotExist)
-  // if it does not exist.
-  func (u *Union) Open(name string) (fs.File, error)
+  // Encode writes the JSON encoding of req to w.
+  func Encode(w io.Writer, req *Request) { ... }
   ```
 
-- Say what the thing *does or means*, not what its signature already says.
-  Document the non-obvious: ownership, zero value, nil handling, which errors
-  are returned, whether it is safe for concurrent use, whether it blocks,
-  what the caller must close.
-- Unexported declarations: comment when behaviour isn't obvious; same style.
-- Comment the **why** (constraint, protocol quirk, spec section, workaround)
-  rather than the what. Cite RFC sections for protocol behaviour:
-  `// RFC 7530 §16.2.4: servers may return NFS4ERR_DELAY; retry with backoff.`
-- Don't restate the code in prose; delete comments that rot.
-- Struct fields: comment those whose meaning/units/invariants aren't obvious.
-- Don't leave commented-out code; use version control. `TODO(name): ...` with
-  an owner or issue.
+- Say what the signature doesn't: what is error-prone or non-obvious, and why.
+  You needn't list every parameter or field.
+- Document the errors and sentinels returned (and whether an error type comes
+  back as a pointer), cleanup the caller owes (`Close`, `Stop`), and
+  concurrency.
+- Context: cancellation interrupting the function is implied, and returning
+  `ctx.Err()` needs no mention. Document anything else (a different error,
+  another way to stop, expectations about the context's lifetime or values).
+- Concurrency: read-only operations are assumed safe for concurrent use,
+  mutating ones are not. Document the exceptions: a read that mutates
+  internally, an API with its own synchronization, an interface whose
+  implementations must be safe.
+- Interface docs are the user manual: document the type for a single-method
+  interface, each method for a larger one.
+- Struct fields may use short end-of-line fragments. Prefer a runnable
+  `Example*` function over code in a comment.
+- Wrap comment lines so they read without editor wrapping (80 or 100 columns
+  are common), consistently within a file. Don't break a URL.
 
 ### Package comments
 
-- Exactly one per package: directly above `package x`, no blank line, begins
-  `// Package x ...`. Put it in `doc.go` if long.
-- For `main` packages: `// The foo command ...` or `// Binary foo ...`.
-- State purpose, main entry points, and concurrency/stability guarantees.
-
-### Deprecation
-
-```go
-// Deprecated: Use NewClient instead.
-func Dial(...) 
-```
-
-The paragraph must start with `Deprecated:` on its own line. Say what to use
-instead.
-
-### Godoc formatting
-
-- Blank line separates paragraphs. Indent a block by one tab/space for a
-  code block. Lists: `-` or `1.` markers, indented.
-- Headings: a line starting `# Title` surrounded by blank lines.
-- Links: `[Name]` doc links (`[io/fs.FS]`, `[Client.Close]`) or
-  `[text]: URL` definitions. Don't put raw HTML.
-- Keep comment lines ≲80 columns for readability (soft; not enforced).
-- Runnable examples go in `Example*` test functions (they appear in godoc and
-  are verified by `go test`).
+- One per package, directly above `package`, no blank line:
+  `// Package math provides basic constants and mathematical functions.`
+- Use `doc.go` for long docs or when no file is the obvious home.
+- For `main`, name the binary first: `// The foo command ...`.
+- Maintainer comments for a whole file go after the imports, outside godoc.
+- Godoc formatting: a blank comment line separates paragraphs; indent by two
+  spaces for verbatim text (lists, tables, code); a lone capitalized line with
+  no punctuation except parentheses and commas, followed by a paragraph, is a
+  heading. Preview the rendered docs.
 
 ### Named results
 
-Use named results only to document meaning of same-typed values
-(`(lo, hi int)`) or when a deferred closure must modify them (e.g. to wrap an
-error). Never just to enable naked `return` in a long function.
-
----
+Name results when two or more have the same type (`(left, right *Node, err
+error)`) or when the name tells the caller what to do (`(ctx Context, cancel
+func())`). Don't name them just to avoid declaring a variable, to repeat the
+type, or to enable naked returns. It is fine when a deferred closure must change
+them. Naked returns are acceptable only in small functions.
 
 ## 5. Errors
 
-### Basics
+### Returning errors
 
-- Return `error` as the **last** result. Never return a pointer to a concrete
-  error type as `error` (typed-nil trap).
-- Error strings: **lowercase first letter, no trailing punctuation**, no
-  newline; they get embedded in longer messages
-  (`"nfs: lookup %q: %w"`). Exception: proper nouns/initialisms.
-  Messages describe the failure, not `"failed to ..."` boilerplate repeated at
-  every layer (`"open %q: %w"`, not `"failed to open %q: %w"`).
-- Don't prefix with the package name redundantly if the caller will already
-  wrap with context; do include a short `op` prefix when constructing a leaf
-  error in a protocol layer (`"xdr: short buffer"`).
+- `error` is the last result; nil means success. After an error, treat other
+  results as unspecified unless documented.
+- Exported functions return the `error` interface, never a concrete type: a nil
+  concrete pointer inside an interface is a non-nil error.
+- A function taking a `context.Context` should usually return an `error`, so
+  callers can tell if the context was cancelled.
+- Error strings are not capitalized (unless starting with an exported name,
+  proper noun or acronym) and don't end in punctuation, since they are
+  embedded in longer messages: `fmt.Errorf("something bad happened")`.
 
-### Wrapping
+### Adding information
 
-- Use `fmt.Errorf("context: %w", err)` when callers **should** be able to
-  `errors.Is/As` the underlying error. Using `%w` makes the wrapped error
-  part of your API contract: document it, and keep it stable.
-- Use `%v` when you want to **hide** the cause (translating across an
-  abstraction boundary, avoiding leaking an internal/protocol-specific
-  type), or when the cause is not meaningful to callers.
-- Put `%w` at the **end**: `"read %q: %w"`.
-- Add context the underlying error does *not* already have. Don't wrap with
-  the function name if the callee's error already includes the path.
-  `*fs.PathError` already contains op+path: don't add them again.
-- For `fs.FS` implementations, return `*fs.PathError` with `Op`, `Path`, and
-  `Err` set to a standard sentinel (`fs.ErrNotExist`, `fs.ErrPermission`,
-  `fs.ErrInvalid`, `fs.ErrExist`), mapping protocol statuses to those
-  sentinels so `errors.Is(err, fs.ErrNotExist)` works for callers.
+- Don't repeat what the underlying error says. `os` errors include the path,
+  so `"load settings: %v"`, not `"could not open settings.txt: %v"`.
+- Say which action failed, without stop words ("failed to", "unable to"),
+  which build chains like `failed to X: failed to Y: error`.
+- If an annotation adds nothing (`fmt.Errorf("failed: %v", err)`), return `err`.
 
-```go
-// Good
-return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+### `%v` versus `%w`
 
-// Bad: loses the standard sentinel, stuttering text, unusable with errors.Is
-return nil, errors.New("Failed to open file: not found.")
-```
+- `%v` embeds the text and drops the structure. Use it for plain annotation, for
+  logs and display, and at system boundaries (RPC, IPC, storage) where you
+  translate errors into a canonical space and hide the original.
+- `%w` keeps the cause in the chain for `errors.Is` and `errors.As`. Use it to add
+  context while preserving the cause, or when you document and test the
+  underlying errors you expose. It makes the wrapped error part of your contract.
+- Put `%w` at the end (`"read config: %w"`) so the text mirrors the chain.
+  Exception: a sentinel that categorizes the failure may go first
+  (`"%w: find database: %v"`) so the category is prominent.
 
-### Sentinel vs. typed errors
+### Structured errors
 
-- **Sentinels** (`var ErrX = errors.New("...")`) for conditions callers branch
-  on and that carry no extra data. Export only if callers need them;
-  document when they're returned. Compare with `errors.Is`, never `==` on
-  wrapped errors, never by string matching.
-- **Typed errors** (`type StatusError struct{ Code uint32; ... }`) when
-  callers need structured data (e.g. the NFS status code). Implement
-  `Error() string`, and `Unwrap()`/`Is()` if mapping to sentinels. Callers use
-  `errors.As`. Return as `error`, with a pointer or value receiver
-  consistently.
-- Don't create an error type just to attach a message.
-- Don't export both a sentinel and a type for the same condition.
+- If callers must tell conditions apart, give the error structure. Never match
+  on strings.
+- The simplest form is a sentinel (`var ErrDuplicate = errors.New("duplicate")`).
+  Compare with `==` if never wrapped, `errors.Is` if wrapped.
+- Use a struct when callers need data, as `os.PathError` does with `Path`.
+  Document whether it is returned by pointer, since a value doesn't match a
+  pointer in `errors.Is`/`errors.As`.
+- Document significant sentinels and types on the functions that return them,
+  and package-wide conventions in the package comment.
 
-```go
-var nfsErr *StatusError
-if errors.As(err, &nfsErr) && nfsErr.Code == StatusStale { ... }
-```
+### Handling errors
 
-### Handling
+- Decide deliberately: handle it, return it, or (exceptionally) `log.Fatal` or
+  panic. Discard with `_` only when safe, and say why in a comment
+  (`n, _ := b.Write(p) // never returns a non-nil error`).
+- If you return an error, usually don't also log it. Log messages should say what
+  went wrong and avoid PII. Reserve error level for actionable messages.
+- Ignoring errors can be right when orchestrating related operations where only
+  the first matters; `errgroup` fits.
+- Indent error flow: handle the error first and return; keep the normal path at
+  the left margin; no `else` after a returning `if`.
 
-- **Handle an error exactly once**: return it (possibly wrapped), *or* log it,
-  *or* degrade gracefully. **Don't log and return**: this duplicates noise
-  up the stack. Library code generally doesn't log at all; if a logger is
-  needed, accept `*slog.Logger` via options.
-- Never discard errors silently. If ignoring is correct, say why
-  (`_ = f.Close() // read-only; nothing to flush`), and prefer
-  `defer` patterns that surface close errors when it matters.
-- **Indent error flow**: handle the error first and return; keep the
-  happy path at the left margin. No `else` after a returning `if err != nil`.
+  ```go
+  x, err := f()
+  if err != nil {
+  	return err
+  }
+  // use x
+  ```
 
-```go
-// Good
-v, err := read()
-if err != nil {
-	return err
-}
-use(v)
-
-// Bad
-if v, err := read(); err == nil {
-	use(v)
-} else {
-	return err
-}
-```
-
-  (If `v` is needed beyond the `if`, don't use the `if v, err := ...` form.)
-
-- **Avoid in-band errors** (`-1`, `""`, `nil` meaning failure). Return an
-  extra `error` or `ok bool`.
+  If `x` lives beyond a few lines, don't use `if x, err := f(); err != nil { }
+  else { }`.
+- Avoid in-band errors (`-1`, `""`, `nil`). Return `ok bool` or `error`, which
+  also stops `Parse(Lookup(key))` from compiling.
+- `errors.New("foo")` and `fmt.Errorf("foo")` are interchangeable for fixed text.
 
 ### Panics
 
-- Library code **never panics on bad input** (malformed server replies,
-  truncated XDR, bad paths, nil args from callers where an error is
-  feasible). A decoder fed garbage returns an error.
-- Panic is acceptable only for **programmer errors/impossible states** that
-  can't be triggered by external input (e.g. unreachable `default` in an
-  exhaustive switch on an internal enum, registering the same backend name
-  twice in `init`, mirroring `database/sql.Register`). Document it.
-- `init`-time `Must*` helpers may panic; runtime functions must not (see §9).
-- Never `os.Exit`/`log.Fatal` in library packages; only in `main`.
-- If you `recover`, do it at a clear boundary (e.g. a goroutine entry) and
-  convert to an error; never swallow.
-
----
+- Don't panic for normal errors. Libraries return errors.
+- The standard library panics on API misuse and invariants that tests should
+  catch (as `reflect` does). That is acceptable for impossible states.
+- An internal panic (parsers, deeply nested helpers) is acceptable only with a
+  matching `recover` that converts it to a returned error at the public API
+  boundary. Never let it cross a package boundary, and re-panic anything you
+  didn't raise.
+- Resist recovering panics to avoid crashes; it can spread corrupted state.
+- In `init` and `Must` functions a panic may replace fatal logging.
 
 ## 6. API design
 
-### Surface area
+### Argument lists
 
-- Keep exported API **small**. Anything exported is a promise. Prefer
-  unexported helpers; use `internal/` for shared-but-private packages.
-- **Don't export something just so tests can reach it.** Test through the
-  public API, or put tests in the same package (`package x`) to touch
-  unexported names, or use an `export_test.go` shim.
-- Don't add functions that are one-line wrappers or only used once, unless
-  they carry a name that clarifies intent.
-- **No write operations** (project rule). Don't add `Create`, `Write`,
-  `Remove`, or `Rename` methods or interfaces.
+- Don't let signatures grow long. Consider splitting a configurable function
+  into several that share an unexported implementation. Otherwise use an option
+  struct or variadic options, picking whichever makes calls read best.
+- Option struct (last parameter): self-documenting calls, defaults omitted,
+  shareable, per-field docs, grows without breaking callers. Prefer it when
+  every caller sets some options, many set many, or several functions share
+  them. Export it only if the function is exported. A `Context` never goes in it.
+
+  ```go
+  storage.EnableReplication(ctx, storage.ReplicationOptions{
+  	Config:         config,
+  	PrimaryRegions: []string{"us-east1"},
+  })
+  ```
+
+- Variadic options (`...Option`, closures over an unexported config): prefer
+  when most callers need none, options are rare, many, take arguments, can fail
+  or need long docs, or other packages may define options. They need much more
+  code, so use them only when the benefits outweigh it. Options take parameters,
+  not presence (`FailFast(enable bool)`, not `EnableFailFast()`), apply in order
+  with the last winning, and document defaults.
+- Pass values, not pointers to `string`, `int` or interface values. Large
+  structs, or small ones likely to grow, may use pointers.
+
+### Context
+
+- `context.Context` is the first parameter, named `ctx`. Exceptions: HTTP
+  handlers and streams (the context comes from the request or stream), test
+  functions (use `t.Context()`), and entry points like `main` and `init`
+  (`context.Background()`).
+- Take the context from your caller. Creating `context.Background()` mid-chain is
+  rare, and library code shouldn't.
+- Don't add a `Context` member to a struct; add a parameter to each method that
+  needs one. The only exception is a method that must match an interface you
+  don't control.
+- No custom context types, and no other interface in place of `context.Context`.
+- Sharing one context across calls is fine.
+- In tests, prefer `t.Context()` to `context.Background()`. It is cancelled
+  before `t.Cleanup` functions run, so use `context.Background()` or
+  `context.WithoutCancel` in cleanup. Test helpers take `ctx` first, then `t`.
 
 ### Interfaces
 
-- **Define interfaces at the consumer**, not the producer. The producer
-  returns a concrete type; the consumer declares the small interface it needs
-  (`io/fs` itself: `fs.FS`, `fs.ReadDirFS`, `fs.StatFS` are consumer-side
-  optional extensions).
-- **Return concrete types** (`*Client`, `*Union`), accept interfaces
-  (`fs.FS`, `io.Reader`). Exception: factories that select an implementation
-  at runtime (the registry returns the `FS` interface by design).
-- Keep interfaces tiny (1–3 methods). Don't define an interface before there
-  are at least two implementations or a real test need.
-- Don't export interface types whose only implementation is in the same
-  package.
-- Optional capabilities: use the `io/fs` pattern, small extra interfaces
-  detected via type assertion (`if rd, ok := fsys.(fs.ReadDirFS); ok`), with a
-  documented fallback helper (`fs.ReadDir`).
-- Compile-time assertions are fine and encouraged:
-  `var _ fs.FS = (*Client)(nil)`.
+- Don't create an interface before a real need exists, and don't define
+  "service" or "repository" interfaces because the pattern has a name. Real
+  needs: several implementations handled by one piece of logic; breaking an
+  import cycle (often a sign of badly split packages); hiding a large API when a
+  function needs one or two methods.
+- Keep them small, and unexported when used only inside the package.
+- The consumer defines the interface, with only the methods it uses. The
+  producer exports one only when it is the product, a shared protocol like
+  `io.Writer`.
+- Accept interfaces, return concrete types. Returning an interface is fine for
+  `error`, to limit a dangerous API surface, and for factories that pick an
+  implementation at runtime. Don't encapsulate without a reason.
+- Don't export test doubles or back doors for tests; test through the real
+  implementation's public API. If you need a double, put it in a dedicated
+  package. Prefer real transports in integration tests.
+- Document the contract, edge cases and expected errors.
 
-### Zero values
+### Receivers and copying
 
-Make the zero value useful where practical: `var mu sync.Mutex`,
-`var b strings.Builder`, a `Table` that works empty. If a type needs
-construction, say so in the doc and provide `New...`.
+- Pointer receiver when: the method mutates the receiver; the struct has a
+  `sync.Mutex` or other uncopyable field; it is large; it holds pointers to
+  mutable data; or you're unsure how it will grow.
+- Value receiver for: unmodified slices, maps, funcs, channels, built-in types,
+  and small plain structs without mutable fields or pointers (`time.Time`).
+- When in doubt, use a pointer. Prefer all-pointer or all-value methods per type.
+  Correctness beats speed; profile before arguing about performance.
+- Don't copy a `T` whose methods are on `*T` (`sync.Mutex`, `bytes.Buffer`).
+  Value receivers and by-value arguments hide copies, so take and return
+  pointers for such types. Check the godoc for whether copying is safe.
 
-### Parameters: options
+### Declarations
 
-- ≤ 3–4 simple params: plain arguments.
-- Several optional settings: an **option struct** passed by value (or
-  pointer if large), whose zero value means "defaults":
-
-  ```go
-  type Options struct {
-  	Timeout   time.Duration // zero means 30s
-  	UID, GID  uint32
-  	Logger    *slog.Logger  // nil disables logging
-  }
-  func Dial(ctx context.Context, addr string, opts Options) (*Client, error)
-  ```
-
-  Prefer this when options are mostly static, when you want grouping, or
-  for simple, discoverable APIs. Must not be mutated after passing.
-- **Variadic functional options** (`...Option`) when options are truly
-  optional, numerous, may grow over time, need validation/defaults
-  computed at construction, or would otherwise force callers to pass `nil`
-  or `Options{}` everywhere:
-
-  ```go
-  type Option func(*config)
-  func WithTimeout(d time.Duration) Option { return func(c *config) { c.timeout = d } }
-  ```
-
-  Options are cheap, named `WithX`, documented, and applied in order. Don't
-  mix both styles in one constructor.
-- Avoid boolean parameters at call sites (`Open(name, true, false)`); use
-  named constants, option fields, or separate functions.
-- Don't use `interface{}`/`any` for params when a real type works.
-
-### `context.Context`
-
-- First parameter, named `ctx`, for any operation that does I/O, blocks, or
-  can be cancelled: `func (c *Client) ReadFile(ctx context.Context, ...)`.
-- **Never store a `Context` in a struct** (it is request-scoped). Exceptions:
-  a type whose methods are inherently tied to one operation's lifetime
-  (like `http.Request`) or where an interface you must satisfy has no context
-  parameter. In this repo, `io/fs` methods (`Open`, `Read`, `ReadDir`) take
-  no context; for NFS I/O, take the context at construction/dial for
-  connection lifetime *or* offer ctx-aware variants (`OpenContext`) and
-  document which is which, so that cancellation behaviour is not
-  surprising.
-- Don't create custom context types; don't pass a nil context (use
-  `context.TODO()` when unsure, `context.Background()` at roots in `main`
-  and tests).
-- Don't put optional params in context values; use explicit parameters.
-- Document when a function ignores cancellation or when `ctx` only governs
-  setup.
-
-### Receiver type: pointer vs. value
-
-- **Pointer** if the method mutates the receiver, the struct contains
-  `sync.Mutex`/atomics/anything that must not be copied, the struct is
-  large, or other methods on the type use pointers (be consistent: all
-  methods pointer, or all value).
-- **Value** for small immutable types (`time.Time`-like), maps, funcs,
-  channels, and slices that are not resliced/appended in the method.
-- When in doubt, use a pointer.
-- Don't mix receiver kinds on one type; it breaks method sets and confuses
-  readers.
-
-### Copying
-
-- Don't copy values of types with internal pointers/state that shares
-  ownership (`bytes.Buffer`, `strings.Builder`, `sync.Mutex`,
-  `sync.WaitGroup`, `atomic.*`, structs embedding them). `go vet` copylocks
-  catches many. Pass and store as pointers.
-- Defensive-copy slices/maps at API boundaries when callers could mutate
-  them afterward (constructor takes `[]FS` → copy it) and when returning
-  internal state (`Mounts()` returns a copy).
-- Beware aliasing in `append` results: `append(a[:i], ...)` mutates `a`'s
-  backing array; clone with `slices.Clone` when needed.
+- Use the zero value for an empty value ready for later use (`var coords
+  Point`). A `mu sync.Mutex` field can be a value, which means the containing
+  type is passed by pointer.
+- `:=` for non-zero initialization (`i := 42`); composite literals when you know
+  the elements; `new(T)` and `&T{}` are both fine for a pointer to a zero value.
+- Maps must be initialized before writing; reading a nil map is fine.
+- `var i int` versus `i := 0`, and `&File{}` versus `new(File)`, are not
+  disputes: either is fine.
 
 ### Generics
 
-- Use generics only when they remove real duplication of algorithmic code
-  over multiple types (`slices`, `maps`-style helpers, typed registries).
-  **Don't** use them to avoid writing an interface, to make "flexible"
-  APIs speculatively, or to wrap a single concrete type.
-- Prefer the stdlib generic helpers (`slices`, `maps`, `cmp.Compare` is
-  stdlib too and is allowed; it's third-party `cmp` such as `go-cmp` that
-  is not).
-- Keep constraint lists minimal; use `any`/`comparable`/`cmp.Ordered` where
-  suffices. Don't expose generic types in the public API unless the
-  abstraction truly needs them.
+- Allowed where they meet real requirements; be wary of premature use. Often
+  slices, maps and interfaces do the job.
+- Don't use them just because an algorithm or data structure ignores element
+  type. With one instantiation, write it for that type; adding polymorphism
+  later is easy.
+- Don't invent DSLs or error-handling frameworks with them. Document exported
+  generic APIs and add runnable examples.
+- If several types share a useful interface, model that. Prefer generics to `any`
+  plus heavy type switching.
 
-### Misc API rules
+### Global state
 
-- Return concrete slices/maps rather than channels for finite results; avoid
-  channels in APIs unless streaming/cancellation is the point (`iter.Seq` /
-  `iter.Seq2` is the modern alternative for iteration; prefer it to returning
-  channels).
-- Pass small values by value; don't pass pointers to `string`, `int`,
-  interfaces, or small structs "for performance".
-- Don't return both a nil value and nil error unless documented.
-- Don't depend on unspecified behaviour such as map iteration order; sort
-  when output must be deterministic (directory listings: `fs.ReadDir`
-  semantics are sorted by filename).
-
----
+- Libraries shouldn't force clients onto APIs that rely on global state or
+  export package variables that change behaviour for everyone. Let clients
+  create instances and pass them as explicit dependencies.
+- Risky forms: top-level variables, global service locators, registries for
+  callbacks, singleton clients.
+- Unsafe when: independent functions or tests interact through the state, users
+  want to swap it for a test double, or users must think about ordering
+  (`init`, flag parsing).
+- Safe when: the state is logically constant, the package is observably
+  stateless (a cache callers can't detect), nothing leaks outside the program, or
+  no predictable behaviour is expected. `image.RegisterFormat` is the guide's
+  example of a safe registry.
+- A default instance for convenience is acceptable but not recommended: also
+  offer instance construction, make the package-level API a thin proxy for it
+  (`http.Handle` and `DefaultServeMux`), use it only from binaries, document and
+  enforce its invariants, and provide a reset.
+- A global `Register` that panics or calls `log.Fatal` can't suit every program
+  stage. Libraries should return errors.
+- Define flags only in `package main`; libraries take arguments or struct
+  fields, and importing one must not add flags.
+- Initialization errors propagate to `main`, which exits with an actionable
+  message, not a stack trace.
 
 ## 7. Concurrency
 
-- **Make goroutine lifetimes explicit.** Whoever starts a goroutine must
-  know how/when it exits; the exit must be tied to a `context`, a closed
-  channel, `Close()`, or a `WaitGroup`. **No fire-and-forget.** Goroutines
-  that outlive their function must be documented and stoppable.
-- Leaked goroutines also leak the memory and connections they reference and
-  keep the program from terminating cleanly. Tests should be able to verify
-  there are none (e.g. NFS client `Close()` must stop its reader/keepalive
-  loops and wait for them).
+- Make goroutine lifetimes obvious: when you start one, make clear when or
+  whether it exits. Blocked sends and receives leak goroutines; sending on a
+  closed channel panics; goroutines that outlive their purpose cause races,
+  unpredictable memory use and untestable code.
+- Keep synchronization within a function's scope and factor logic into
+  synchronous functions. If it is still unclear, document when and why the
+  goroutines exit. A `context.Context` is the conventional mechanism; a
+  `sync.WaitGroup`, signal channel or condition variable also works if the end
+  is evident.
 
   ```go
-  func (c *Client) start() {
-  	c.wg.Add(1)
-  	go func() {
-  		defer c.wg.Done()
-  		c.readLoop(c.done) // returns when c.done closes
-  	}()
+  func (w *Worker) Run(ctx context.Context) error {
+  	var wg sync.WaitGroup
+  	for item := range w.q {
+  		wg.Add(1)
+  		go func() {
+  			defer wg.Done()
+  			process(ctx, item) // returns at the latest when ctx is cancelled
+  		}()
+  	}
+  	wg.Wait() // no goroutine outlives this function
+  	return nil
   }
-  func (c *Client) Close() error { close(c.done); c.wg.Wait(); return c.conn.Close() }
   ```
 
-  With Go 1.25+ you may use `wg.Go(func(){...})`.
-- **Prefer synchronous functions**: return results directly; let the caller
-  add concurrency if it wants. Easier to test, reason about, and compose.
-  Don't spawn goroutines in a library function unless concurrency is its
-  point.
-- **Document thread-safety.** State whether a type is safe for concurrent
-  use. Convention: read-only operations are assumed safe for concurrent use;
-  mutating ones are not, unless documented. For this repo: document it
-  explicitly on every exported type (e.g. "A Union is safe for concurrent use
-  by multiple goroutines.").
-- Protect shared state with `sync.Mutex`/`RWMutex` and keep the mutex next to
-  the data it guards, unexported field, with a comment; `defer mu.Unlock()`
-  right after `Lock()` unless the critical section is tiny and
-  panic-free. Don't hold locks across I/O, callbacks, or channel operations.
-  Don't copy mutexes. Don't export mutex fields.
-- Use `sync.Once`/`sync.OnceValue(s)` for lazy one-time init; `atomic.Int64`
-  etc. for simple counters/flags; `sync.Map` only for the specific
-  disjoint-keys/append-mostly cases.
-- **Channels**: specify direction in signatures (`<-chan T`, `chan<- T`);
-  only the sender closes; never close from the receiver side; a nil channel
-  blocks forever (useful in `select`, dangerous otherwise). Prefer
-  unbuffered or size-1 unless you can justify the buffer size.
-- Use `errgroup`-like patterns by hand (stdlib only): collect first error,
-  cancel context, wait for all.
-- Always plumb `ctx` into blocking calls and `select` on `ctx.Done()`.
-- Don't call `t.Fatal`/`t.FailNow` from non-test goroutines; use `t.Error`
-  and signal via channel (see §8).
-- Run `go test -race`; it is part of `make check`.
-
----
+  Bad: `go process(item)` with no way to know when it ends.
+- Prefer synchronous functions: they return results directly and finish callbacks
+  and channel work first. They localize goroutines, are easier to test, and
+  callers can add concurrency, whereas removing it is hard.
+- Specify channel direction (`values <-chan int`). The compiler catches misuse
+  and the type conveys ownership.
+- Document thread safety where unclear (section 4). `errgroup` suits operations
+  that fail or cancel together.
+- Don't call `t.Fatal` from goroutines other than the test's (section 8).
 
 ## 8. Testing
 
-Stdlib `testing` only. **No assertion libraries**, no `assert.Equal`, no
-`require`, no `cmp`/`go-cmp`, no gomock. Write plain `if` + `t.Errorf`.
+Use the standard `testing` package. The guide permits no assertion libraries and
+no third-party test frameworks. A failure should be diagnosable without reading
+the test: cause, inputs, actual result, expected result.
 
 ### Failure messages
 
-The message must let someone diagnose without reading the test. Format:
-
-```
-FuncName(input) = got, want want
-```
+The conventional form is `YourFunc(input) = got, want want`.
 
 ```go
 got, err := Parse(in)
@@ -608,48 +501,40 @@ if got != want {
 }
 ```
 
-- Name the **function** and its **input** in the message.
-- **Got before want**, always, as above (`got`, then `want`).
-- Print the **actual** input, not the loop index. Use `%q` for strings/bytes
-  that may contain whitespace/empty.
-- For structs/slices, compare the whole value and print both, or a diff.
-  Stdlib comparison:
-  - `==` for comparable types.
-  - `reflect.DeepEqual(got, want)` for structures (beware nil vs. empty
-    slice/map and unexported-field subtleties).
-  - `slices.Equal`, `maps.Equal` for slices/maps of comparable elems.
-  - `bytes.Equal` for `[]byte`.
-  - `errors.Is`/`errors.As` for errors.
-- Hand-written diffs when `DeepEqual` fails and output must be readable:
+- Name the function, even though the test name seems to say it. Include short
+  inputs; for large ones, give the case a description and print it.
+- Got before want, and say "got" and "want", not "actual" and "expected".
+- `%q` for strings that may be empty or contain control characters; `%+v` for
+  small structs.
+- Never identify a row by index, and don't rely on the subtest name for the
+  input.
+- Setup failures need less detail. Complex interactions should say which call
+  failed ("second call to Do(%q)").
+- Compare whole values against an expected value rather than field by field,
+  unless irrelevant fields obscure the test. Multiple return values can be
+  compared one at a time.
+- Compare stable results. Don't compare another package's formatted output
+  (serialized JSON bytes); compare the parsed content.
+- Test error semantics, not text: `errors.Is`, `errors.As`, or just `err != nil`.
+  Checking that a message mentions a parameter name is acceptable.
+- For large values, print a diff, say which side is which (`(-want +got)`), and
+  start it on a new line.
 
-  ```go
-  if !reflect.DeepEqual(got, want) {
-  	t.Errorf("List(%q) =\n%#v\nwant\n%#v", dir, got, want)
-  }
-  ```
+### Keep going
 
-  For large values, `strings.Join` of formatted lines, or a small helper
-  that reports first differing index/field, is better than `%#v` dumps.
-- Compare **stable**, semantically meaningful results; don't compare
-  serialised output or error strings that may change. Test error semantics:
-  `errors.Is(err, fs.ErrNotExist)`, not `err.Error() == "..."`.
-- When a failure doesn't need the rest of the test, **use `t.Fatalf`**; else
-  **keep going with `t.Errorf`** so one run reveals all problems.
-
-### `t.Error` vs. `t.Fatal`
-
-- `t.Fatal` when continuing would panic, be meaningless, or hide the cause:
-  setup failures, an unexpected error from a call whose result you use next.
-- `t.Error` for independent checks, especially inside table loops, so all
-  rows report.
-- **Never call `t.Fatal`/`FailNow` from a goroutine other than the test's.**
-  Use `t.Error` there and return; signal the main test goroutine.
-- In table subtests (`t.Run`), `t.Fatal` ends just that subtest, which is
-  fine.
+- Tests keep going after a failure so one run shows everything: `t.Error` for
+  each mismatch.
+- `t.Fatal` when continuing would be meaningless or misleading: failed setup, or
+  a value you need next is wrong.
+- In a table test without subtests, use `t.Error` and `continue` for a row
+  failure. Inside `t.Run`, `t.Fatal` ends only that subtest.
+- Never call `t.Fatal`/`t.FailNow` from another goroutine; use `t.Error` and
+  return. `t.Parallel` doesn't make `t.Fatal` unsafe.
 
 ### Table-driven tests
 
-Use when many cases share the same logic and differ only in data:
+Use them when many cases share logic: comparing output to an expected value, or
+checking that outputs satisfy the same invariants.
 
 ```go
 tests := []struct {
@@ -669,226 +554,193 @@ for _, tc := range tests {
 }
 ```
 
-- Use field names in the literal; name every case.
-- Loop var capture is per-iteration since Go 1.22; no `tc := tc` needed.
-- **When not to:** cases need different setup/assertions/conditionals in the
-  loop body (`if tc.wantErr { ... } else { ... }` branching is a smell);
-  split into separate test functions or subtests instead. Don't build a
-  mini-DSL of flags (`skipX`, `mode int`) inside the table.
-- Keep the table readable: if rows get huge, put data in `testdata/`
-  files.
-- Don't share mutable fixtures between rows unless reset.
+- Use field names, especially for big tables and adjacent same-typed fields.
+- Cases needing different logic go in separate test functions. A simple extra
+  such as `wantErr bool` is acceptable if it adds no conditional flow, but it tends
+  to grow. Avoid rows whose values select behaviour (a field choosing a fake
+  versus a real dependency).
+- Same setup, different logic: skip the table and call a shared helper. One table
+  for outputs and one for errors combine well.
+- One input needs neither a table nor subtests.
 
 ### Subtests
 
-- `t.Run(name, ...)`. Names: short, human-readable, unique, no spaces
-  needed (they're rewritten to underscores), no slashes. Describe the
-  scenario ("not found", "empty dir"), not the index.
-- Use subtests for independent scenarios and when you need per-case
-  `-run` filtering or parallelism. Don't use them for a single case.
-- `t.Parallel()` only when cases are truly independent and the code under
-  test is safe.
+- Use `t.Run` for cleanup or parallelism control and for filtering by name; they
+  are never mandatory.
+- Don't chain unrelated subtests as "run-on tests". Steps that share state belong
+  in one body without `t.Run`. Subtests must not depend on each other, since
+  `-run` can run one alone.
+- Names read like function identifiers: short and easy to type. Spaces become
+  underscores and non-printing characters are escaped, so avoid them. Avoid
+  slashes, which clash with filters. Put long descriptions in a separate field.
 
 ### Helpers
 
-- Mark helpers `t.Helper()` as the first line so failures point at the
-  caller.
-- Helpers that **set up** state may call `t.Fatalf`; helpers that **check**
-  should *return* a value/error or only call `t.Errorf`; the test decides
-  whether to continue. **No generic `assertEqual`-style helpers**; they
-  obscure the failing function/input and are what this project avoids.
-  A helper that *builds* a value (`newTestFS(t)`) is fine.
-- Use `t.Cleanup(func(){...})` for teardown instead of `defer` in helpers;
-  `t.TempDir()` for files, `t.Setenv` for env, `t.Context()` (Go 1.24+) for a
-  context tied to the test.
-- Test doubles live in the test file or an `internal/...test` package; keep
-  them minimal and named by behaviour. Prefer **real implementations**
-  (`testing/fstest.MapFS`, in-memory fakes, a local fake NFS server speaking
-  real XDR over a real `net.Pipe`/loopback) to mocks; use real transports for
-  protocol code.
-- Validate FS implementations with `testing/fstest.TestFS`.
-
-### Package-level state in tests
-
-- Tests must not leave global state altered. Registries: register test
-  backends under unique names, or provide an unexported reset hook and
-  restore with `t.Cleanup`. Don't rely on test order or `init()` side effects
-  across tests.
-- Don't use `TestMain` unless truly needed (expensive one-time setup shared
-  by the whole package); keep setup scoped to the tests that need it.
-
-### Golden files
-
-- Store under `testdata/` (ignored by the go tool). Name after the case.
-- Provide an `-update` flag (`var update = flag.Bool("update", false, ...)`)
-  to regenerate, review the diff in code review, and keep outputs
-  deterministic (sorted, no timestamps).
-- Use for large textual/binary expectations (XDR byte captures, wire
-  traces); don't use them for small values that fit in a literal.
-
-### Other
-
-- **Example tests**: `func ExampleFoo()` with `// Output:` are documentation
-  and tests; add one for each primary entry point.
-- Fuzz parsers (`FuzzDecode...`): XDR/RPC decoders must never panic on
-  arbitrary input, and the fuzz seed corpus lives in `testdata/fuzz`.
-- External test package (`package x_test`) for black-box/public-API tests
-  (also avoids import cycles); same package for white-box.
-- Test the behaviour, not the implementation. Test error paths.
-- Separate "leave testing to the Test function": validation logic goes in
-  the test body, not in the code under test or in helper "framework"
-  packages that call `testing.T` from library code.
-
----
+- A helper does setup or cleanup; its failures mean the environment is broken.
+  Call `t.Helper()` first, so failures point at the caller. A helper that can't
+  fail needs no `t`.
+- Helpers fail with `t.Fatalf` and a message saying where and why. A `must`
+  prefix is conventional. `t.Cleanup` works inside helpers.
+- Assertion helpers are not idiomatic. Leave the failing to the Test function.
+  Don't create "assertion libraries"; they stop early or hide detail, and
+  fragment style. Inline the check, put it in a table loop, or have a validation
+  function return an error or value that the test turns into a message.
+- Scope setup to the tests that need it, not `init`. Use `sync.Once` for
+  expensive setup used by some tests that needs no teardown, and `TestMain` as a
+  last resort. Tests should be hermetic and reset any global state they change.
+- For user implementations of your interfaces, an acceptance test lives in a
+  package named for yours plus `test` (like `fstest.TestFS` for `fs.FS`). It takes
+  the implementation, and either fails fast or aggregates failures. It doesn't
+  call `t.Fatal` unless setup fails.
+- Same-package tests reach unexported names. Use `package foo_test` for
+  black-box and integration tests and to avoid import cycles.
 
 ## 9. Miscellaneous
 
-### Strings
-
-- `+` for a few simple pieces: `"nfs://" + host`.
-- `fmt.Sprintf` when formatting with verbs.
-- `strings.Builder` (zero value usable) when assembling in a loop; don't
-  concatenate in a loop with `+=`. Use `strings.Join` for lists.
-- Constant strings: use raw back-quoted literals for multi-line; use
-  `const` rather than `var` for fixed strings.
-- Use **`%q`** to print strings in errors/logs where emptiness or special
-  characters matter: `fmt.Errorf("invalid path %q", p)`. Not `'%s'`.
-- Use `strings.Cut`, `strings.CutPrefix`, `strings.EqualFold` over manual
-  index slicing; `path` (not `path/filepath`) for `io/fs` names; `io/fs`
-  paths are slash-separated, unrooted, validated with `fs.ValidPath`.
-
-### Declarations
-
-- `:=` for non-zero initialisation; `var x T` for zero values
-  (`var buf bytes.Buffer`, `var n int`).
-- Composite literal over `new`/`make` for non-empty values; `&T{}` over
-  `new(T)` when setting fields.
-- **Size hints**: `make([]T, 0, n)` / `make(map[K]V, n)` when `n` is known and
-  the data is non-trivially large. Don't guess; incorrect hints waste memory
-  or hide bugs. Never use `make([]T, n)` followed by `append`.
-- Prefer `any` over `interface{}`.
-- Don't over-use type aliases; use them only for migration or to present an
-  alternate name.
-
-### Functions
-
-- Avoid **naked returns** in functions longer than a few lines; return
-  values explicitly. With named results used for docs, still return
-  explicitly.
-- Keep functions short and focused; extract when a block deserves a name.
-- Don't use `else` after `return`/`continue`/`break`; flatten with early
-  exits.
-- Avoid deep nesting; prefer guard clauses.
-- `switch` over long `if/else if` chains; no `break` at the end of cases
-  (use a labelled break for loops).
-- Prefer `for range n` (Go 1.22) and `for i := range slice` forms; `min`/`max`
-  and `clear` builtins where they fit.
-
-### Shadowing
-
-- Shadowing `err` in a nested scope is common but dangerous if it hides an
-  outer variable you intended to assign. Don't shadow named results,
-  packages, or built-ins. When an `if err := f(); err != nil` is used, make
-  sure the outer `err` isn't expected to be set. If confusing, use `=`
-  instead of `:=`, or rename.
-
-### Must-functions
-
-- `MustX` helpers (panic on error) are **only for init-time / package-level
-  variable initialisation** where a failure is a programming bug and the
-  program cannot proceed (`var re = regexp.MustCompile(...)`). They must not
-  be used with runtime or user-supplied input and must not be called from
-  library request paths. Tests may use them via `t.Fatal`-based helpers
-  instead.
-
-### `init()` and global state
-
-- **Global mutable state is banned**, except registries (e.g. the backend
-  registry): append-only, guarded by a mutex, populated at `init()` time,
-  documented, with duplicate registration being a panic (programmer error)
-  as in `database/sql`.
-- Registry design: `Register(name string, factory Factory)` panics on empty
-  name, nil factory, or duplicates; lookups are read-locked; provide a
-  `Registered() []string` that returns a sorted copy. Prefer an explicit
-  `Registry` value that can be instantiated in tests, plus a package-level
-  default instance for convenience.
-- `init()` is acceptable **only** for registration and trivial setup that
-  cannot fail or do I/O. No network, filesystem, env reading, flag parsing,
-  goroutines, or heavy computation in `init()`.
-- Don't use package-level `var` for configuration, caches, clients, or
-  loggers; pass dependencies explicitly (struct fields, options).
-- Package-level `var` that's effectively constant (sentinel errors,
-  compiled regexes, lookup tables) is fine if never mutated.
-- Litmus test for any package-level state: could two independent users of the
-  library in the same process interfere? If yes, remove it.
-
-### Other
-
-- Avoid `reflect`, `unsafe`, and clever generics unless there is a measured
-  or structural need; comment why.
-- `log` package: not in library code. Use returned errors.
-- Flags (`flag`) are defined only in `main`; library code takes parameters.
-- Random numbers for anything security-relevant (`crypto/rand`, e.g. RPC
-  XIDs are *not* security-sensitive but auth nonces are) vs. `math/rand/v2`.
-- Don't use `time.Sleep` for synchronisation; use channels/conditions and
-  `time.Timer`/`context.WithTimeout`. Always `Stop()` timers you no longer
-  need.
-- Close what you open: `defer f.Close()` right after a successful open; close
-  `io.ReadCloser`s even on error paths.
-- Be careful with `defer` in loops (runs at function exit); wrap the body in
-  a function.
-
----
+- Strings: `+` for a few pieces, `fmt.Sprintf` when formatting, `strings.Builder`
+  to build piecemeal (repeated `+` or `Sprintf` is quadratic). Writing to an
+  `io.Writer`? Use `fmt.Fprintf`, not a temporary `Sprintf`. Use backticks for
+  constant multi-line strings.
+- Prefer `%q` to `"%s"` or `'%s'`; it makes empty strings and control characters
+  visible.
+- Don't use `math/rand` for keys, even throwaway ones; use `crypto/rand`.
+- Size hints (`make([]T, 0, n)`): only when the size is known or measured. Most
+  code needs none, and over-allocating wastes memory.
+- Prefer `any` to `interface{}`. Type aliases are rare, mainly for migrations.
+- Shadowing: `:=` in a new scope creates a new variable (a `ctx` shortened inside
+  an `if` is ignored after it); use `=` to assign the outer one. Reusing a name
+  at the same scope ("stomping") is fine when the old value is no longer needed.
+- `MustXYZ` helpers stop the program on failure. Call them only at startup or to
+  initialize package-level variables (`regexp.MustCompile`). Not on user input
+  or in request paths, and not where ordinary error handling is possible. In
+  tests, a `must` helper marked `t.Helper` that calls `t.Fatal` is fine.
 
 ## 10. Checklist for reviewers
 
-Use this when writing or reviewing a change.
+1. `gofmt`/`goimports` clean; `make check` passes.
+2. Names: specific lowercase packages, no stutter, right initialisms, no `Get`,
+   short consistent receivers, constants named for role.
+3. Imports grouped; no dot imports; blank imports only in `main` and tests.
+4. Exported names have doc comments starting with the name; one package comment;
+   comments say why.
+5. Error strings lowercase and unpunctuated, no "failed to", no redundant context.
+6. Errors are handled or returned once, not logged and returned.
+7. `%w` only when the cause is documented API (at the end unless a sentinel);
+   callers use `errors.Is`/`errors.As`, never strings.
+8. Error flow is indented; no in-band errors.
+9. No panics for bad input; panics only for impossible states or `init`/`Must`.
+10. Option struct or variadic options chosen deliberately; no `Context` in option
+    structs.
+11. `ctx` first, never stored in a struct, no custom context types.
+12. Interfaces serve a real need, are small, consumer-defined; functions return
+    concrete types.
+13. Receivers consistent; nothing with a mutex or `bytes.Buffer` is copied.
+14. No client-configured package state; any default instance is a thin proxy with
+    an instance API and a reset.
+15. Every goroutine has an obvious exit; synchronous functions preferred;
+    channels have direction.
+16. Tests use plain `if` with `t.Errorf`/`t.Fatalf`; no assertion helpers.
+17. Messages read `Func(input) = got, want want`, got first, actual input printed.
+18. Tests keep going; `t.Fatal` for setup; none from other goroutines.
+19. Table tests have named cases and field names, no per-row logic; subtests are
+    independent with filter-friendly names.
+20. Helpers call `t.Helper()` first and use `t.Cleanup`; no comparing unstable
+    output or error text.
+21. Simplicity: could a core construct or a standard function replace new
+    machinery?
+22. Section 11 rules hold: read-only API, pure Go, `*fs.PathError` with standard
+    sentinels, registry rules, fuzzed decoders, `fstest.TestFS`.
 
-1. `gofmt`/`goimports` clean; `make check` passes (vet, golangci-lint, `-race`).
-2. Pure Go: no `import "C"`, no `purego`/`plugin`; builds with `CGO_ENABLED=0`.
-3. Stdlib only; no new third-party dependency (and no `testify`/`go-cmp`).
-4. No write operations added to `FS` or any interface.
-5. Imports grouped (stdlib, then module), no dot imports, no blank imports
-   outside `main`/tests, renames only for collisions.
-6. Package names: lowercase, specific, no `util`/`common`/`helpers`, no stutter
-   (`registry.Open`, not `registry.RegistryOpen`).
-7. Initialisms cased correctly (`ID`, `URL`, `NFS`, `RPC`, `XDR`); no `Get`
-   prefix on getters; receivers short and consistent.
-8. Every exported identifier has a doc comment starting with its name; every
-   package has one package comment.
-9. Comments explain *why* (and cite spec sections) rather than restate code; no
-   commented-out code.
-10. Error strings lowercase, no trailing punctuation; wrapped with `%w` only
-    when the cause is meant to be part of the API, `%v` otherwise.
-11. Standard sentinels (`fs.ErrNotExist`, etc.) reachable through
-    `errors.Is`; `*fs.PathError` used for FS methods; no string matching on
-    errors.
-12. Errors handled once: no log-and-return, none silently dropped, error flow
-    indented (happy path unindented), no in-band error values.
-13. No panics, `os.Exit`, `log.Fatal` reachable from external input; panics only
-    for documented programmer errors / init-time registration.
-14. Exported surface minimal; nothing exported solely for tests; interfaces
-    small and defined by the consumer; constructors return concrete types.
-15. `context.Context` is the first parameter where I/O or blocking occurs, is
-    never stored in a struct (unless documented exception), never `nil`.
-16. Option struct vs. functional options chosen deliberately; zero values
-    useful; no boolean flag parameters at call sites.
-17. Pointer/value receivers consistent per type; no copied mutexes or
-    `sync` types; defensive copies at boundaries.
-18. Every goroutine has a documented, tested exit path; no fire-and-forget;
-    thread-safety documented on exported types; locks not held across I/O.
-19. No global mutable state besides registries; `init()` only registers; no
-    I/O in `init()`; registries are mutex-guarded with duplicate detection.
-20. Tests use plain `if` + `t.Errorf`/`t.Fatalf` with messages of the form
-    `Func(input) = got, want want` (got before want); no assertion helpers.
-21. Table tests have named cases and field names, and no branching logic that
-    should be separate tests; `t.Helper()` and `t.Cleanup()` used in helpers;
-    `t.Fatal` never called from other goroutines.
-22. Parsers/decoders have fuzz or malformed-input tests proving they return
-    errors instead of panicking; FS implementations pass `fstest.TestFS`.
-23. Tests don't leak package-level state (registry entries restored in
-    `t.Cleanup`); golden files live in `testdata/` with an `-update` flag.
-24. Strings built with `strings.Builder`/`Join`, not `+=` in loops; `%q` used
-    for user-visible strings in errors; no naked returns in long functions.
-25. Simplicity check: could this be shorter, more obvious, or use an existing
-    stdlib function instead of new machinery?
+## 11. Repo additions (not from the Google guide)
+
+These come from this repo's needs, Go conventions outside the guide, or newer Go
+releases. The guide's text does not contain them.
+
+### Dependencies and tests
+
+- The standard library is preferred. `golang.org/x/...` is allowed. Any other
+  third-party dependency needs a clear reason.
+- Deliberate deviation: the guide recommends go-cmp (`cmp.Equal`, `cmp.Diff`) and
+  discourages `reflect.DeepEqual`. This repo doesn't depend on go-cmp, so compare
+  with `==`, `slices.Equal`, `maps.Equal`, `bytes.Equal`, `errors.Is` and
+  `errors.As`. Use `reflect.DeepEqual` only for structures with no better option,
+  and mind its problems (it sees unexported fields; nil and empty differ). When
+  output must be readable, write the diff by hand, and say which side is which:
+
+  ```go
+  if !reflect.DeepEqual(got, want) {
+  	t.Errorf("List(%q) =\n%#v\nwant\n%#v", dir, got, want)
+  }
+  ```
+
+  For large values, print one line per element, or write a helper that returns the
+  first differing index or field.
+- Prefer real components to mocks. For NFS, run a local fake server over
+  `net.Pipe` or loopback that speaks real XDR.
+- Validate every `fs.FS` implementation with `testing/fstest.TestFS`.
+- Fuzz the XDR and RPC decoders (`FuzzDecode...`, corpus in `testdata/fuzz`). A
+  decoder fed arbitrary bytes returns an error and never panics.
+- Golden files live in `testdata/`, regenerate with an `-update` flag, and stay
+  deterministic (sorted, no timestamps). Use them only for large expectations such
+  as wire captures.
+- Use `t.TempDir`, `t.Setenv`, `t.Cleanup` and `t.Context()` (Go 1.24). Register
+  test backends under unique names and restore registry state in `t.Cleanup`.
+
+### Library behaviour
+
+- No panics on bad input: malformed server replies, truncated XDR, bad paths and
+  nil arguments return errors.
+- No `os.Exit`, `log.Fatal` or `log.Fatalf` in library packages. Libraries
+  generally don't log; if one must, accept a `*slog.Logger` through its options.
+- No global mutable state beyond registries. `init()` is limited to registration
+  and trivial setup: no I/O, environment or flag reading, or goroutines.
+- Registry design, in line with the guide's default-instance advice: a `Registry`
+  type with `New()` that tests can instantiate, plus a package-level default that
+  is a thin proxy for it. `Register` panics on an empty name, nil factory or
+  duplicate name (as `database/sql` does), since those are programmer errors at
+  init time. Lookups are safe for concurrent use, and a listing returns a sorted
+  copy.
+- Blank-import a backend only from the binary or test that wants it, never from
+  the registry package.
+- Document concurrency on every exported type ("A Union is safe for concurrent
+  use by multiple goroutines").
+- Keep version suffixes as written in names (`NFSv4Client`).
+
+### FS and NFS conventions
+
+- `fs.FS` methods return `*fs.PathError` with `Op`, `Path` and `Err`. Map
+  protocol statuses to the standard sentinels (`fs.ErrNotExist`,
+  `fs.ErrPermission`, `fs.ErrInvalid`, `fs.ErrExist`) so
+  `errors.Is(err, fs.ErrNotExist)` works. `*fs.PathError` already carries the
+  operation and path, so don't repeat them when wrapping.
+- Keep protocol detail (the NFS status code) in a typed error that unwraps to the
+  standard sentinel, and have callers use `errors.As`:
+
+  ```go
+  var nfsErr *StatusError
+  if errors.As(err, &nfsErr) && nfsErr.Code == StatusStale { ... }
+  ```
+
+- Name protocol constants in MixedCaps with the spec name in the comment
+  (`ErrStale` for `NFS4ERR_STALE`), with a shared prefix for groups (`OpOpen`,
+  `StatusOK`). Give printed enum types a `String` method.
+- Cite the RFC section for protocol behaviour, for example
+  `// RFC 7530 §16.2.4: servers may return NFS4ERR_DELAY; retry with backoff.`
+- Optional capabilities follow `io/fs`: small extra interfaces found by type
+  assertion (`fsys.(fs.ReadDirFS)`) with a fallback helper (`fs.ReadDir`). Add
+  compile-time checks such as `var _ fs.FS = (*Client)(nil)`.
+- `io/fs` methods take no context. For NFS I/O, take the context when dialing, for
+  connection lifetime, or offer context-aware variants (`OpenContext`), and
+  document which governs cancellation.
+- `Close` on a client stops its reader and keepalive goroutines and waits for them.
+- Paths use `path` (not `path/filepath`), are slash-separated, and are checked
+  with `fs.ValidPath`.
+
+### Newer Go features
+
+- `wg.Go(func() { ... })` (Go 1.25) instead of `Add`/`Done` pairs.
+- `for range n`, `min`, `max`, `clear`, `slices`, `maps`, and `iter.Seq`/
+  `iter.Seq2` instead of returning channels for iteration.
+- `sync.OnceValue` and `atomic.Int64` for lazy init and counters.
+- Loop variables are per-iteration since Go 1.22: no `tc := tc` copies.
+- Never `time.Sleep` to synchronize; stop timers you no longer need.
