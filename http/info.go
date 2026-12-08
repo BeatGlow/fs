@@ -1,7 +1,9 @@
 package http
 
 import (
+	"context"
 	"strconv"
+	"sync"
 	"time"
 
 	pfs "personal/fs"
@@ -99,4 +101,45 @@ func infoFromEntry(e index.Entry, kind index.Kind) *fileInfo {
 		fi.attr.LastModified = e.ModTime
 	}
 	return fi
+}
+
+// lazyEntry is a directory entry whose size the listing did not give. Info
+// asks the server with one HEAD, once, when Options.StatMissing is set.
+type lazyEntry struct {
+	fsys   *FS
+	path   string // io/fs path below the FS root, for Stat
+	listed *fileInfo
+
+	mu       sync.Mutex
+	resolved *fileInfo
+}
+
+var _ pfs.DirEntry = (*lazyEntry)(nil)
+
+func (e *lazyEntry) Name() string       { return e.listed.name }
+func (e *lazyEntry) IsDir() bool        { return false }
+func (e *lazyEntry) Type() pfs.FileMode { return e.listed.mode.Type() }
+
+// Info returns the entry's file info, fetching it on the first call.
+func (e *lazyEntry) Info() (pfs.FileInfo, error) { return e.InfoContext(noCtx) }
+
+// InfoContext is Info under ctx. A failed fetch is not cached, so a later
+// call tries again. If the name has turned into a directory or vanished, the
+// error says so.
+func (e *lazyEntry) InfoContext(ctx context.Context) (pfs.FileInfo, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.resolved != nil {
+		return e.resolved, nil
+	}
+	fi, err := e.fsys.StatContext(ctx, e.path)
+	if err != nil {
+		return nil, err
+	}
+	rf, ok := fi.(*fileInfo)
+	if !ok || rf.IsDir() {
+		return nil, &pfs.PathError{Op: "stat", Path: e.path, Err: pfs.ErrInvalid}
+	}
+	e.resolved = rf
+	return rf, nil
 }

@@ -1,12 +1,12 @@
 // Package http reads a web server's directory listing as a read-only file
 // system. A URL that ends in "/" is a directory, found by parsing the
-// listing the server produces; any other URL is a file, read with plain GET
-// and Range requests.
+// listing the server produces. Any other URL is a file, read with GET and
+// Range requests.
 //
 // No standard defines a listing. The package understands nginx
 // (autoindex_format json, xml and html), Apache mod_autoindex, lighttpd
 // mod_dirlisting and, as a fallback, any HTML page of links to children of the
-// directory. The parsers are best-effort. A server that hides entries, sorts
+// directory. The parsers are best-effort: a server that hides entries, sorts
 // them oddly or truncates the page looks like a smaller directory.
 //
 // The package is named http and imports net/http as nethttp.
@@ -17,25 +17,33 @@
 //
 //	fsys, err := fs.Open(ctx, "https://mirror.example.org/pub/?format=json&tz=Europe/Amsterdam")
 //
-// The query parameters are the url tags of [Options]. The URL path is the
-// directory to serve. [Dial] takes the same URL without parameters and an
-// *Options.
+// The query parameters are the url tags of [Options], and the URL path is the
+// directory to serve. [Dial] takes the same URL without parameters, plus an
+// *Options. Passwords belong in an fs.CredentialsProvider (fs.WithCredentials),
+// which is called only when the server asks for a login.
 //
-// # Limits of what a listing says
+// # What a listing does not say
 //
 //   - HTML listings carry times at minute precision and without a zone;
 //     [Options.HTMLTimeZone] names the zone. Sizes in HTML may be rounded
-//     ("1.2K"); [Attr.SizeExact] says which. Opening a file or calling Stat
-//     on it gives the exact values from the server's headers.
-//   - A directory has no size, no modification time, no change token and no
-//     file ID. Files have no
-//     file ID, no permissions and no symlink information.
-//   - Entries a server calls "other" (nginx) are hidden.
+//     ("1.2K"), and some pages show none; [Attr.SizeExact] says whether a size
+//     can be trusted. Stat and Open give exact values from the server's
+//     headers. [Options.StatMissing] makes DirEntry.Info fetch them, at the
+//     cost of one HEAD request per file.
+//   - A directory has no size, modification time, change token or file ID.
+//     Files have no file ID, permissions or symlink information.
+//   - Entries that nginx calls "other" are hidden.
 //   - Names that are not valid UTF-8, contain a slash or NUL, or exceed 1 KiB
 //     are dropped.
 //
-// File content is fetched with Range requests. The ETag, or else
-// Last-Modified, seen when the file was opened guards every later read, so a
-// file that changes mid-read fails with [ErrChanged] instead of returning a
-// mix of versions.
+// # Reading
+//
+// File content comes from Range requests. The ETag, or else Last-Modified,
+// seen when the file was opened guards every later read, so a file that
+// changes mid-read fails with [ErrChanged] instead of returning a mix of
+// versions. A server that ignores Range can serve reads in the first
+// megabyte; beyond that reads fail with [ErrRangeUnsupported].
+//
+// Redirects stay on the same origin and never downgrade https to http.
+// Listings are read under [Options.MaxListingBytes] and [Options.MaxEntries].
 package http
