@@ -134,6 +134,10 @@ type Session struct {
 
 	recMu     sync.Mutex // serializes recovery and reconnects
 	connEpoch atomic.Uint64
+	// bindDone counts the BIND_CONN_TO_SESSION calls that succeeded. A
+	// request that finds its connection unbound while a bind is under way
+	// can tell, by this count, that the bind has finished since.
+	bindDone atomic.Uint64
 
 	closed    atomic.Bool
 	stop      <-chan struct{}
@@ -681,7 +685,7 @@ func (s *Session) attempt(ctx context.Context, g *generation, cp *nfs4.Compound,
 	replay := false
 	reconnects := 0
 	for {
-		epoch := s.connEpoch.Load()
+		epoch, binds := s.connEpoch.Load(), s.bindDone.Load()
 		res, st, err := s.send(ctx, g, sl, cp, cache)
 		if err != nil {
 			if replace, ok, rerr := s.lostConn(ctx, g, err, epoch, &reconnects); ok {
@@ -741,7 +745,10 @@ func (s *Session) attempt(ctx context.Context, g *generation, cp *nfs4.Compound,
 			}
 			g.seq.SetTarget(int(sl.ID))
 			return res, retryNow, nil
-		case nfs4.NFS4ERR_BADSESSION, nfs4.NFS4ERR_DEADSESSION, nfs4.NFS4ERR_CONN_NOT_BOUND_TO_SESSION:
+		case nfs4.NFS4ERR_CONN_NOT_BOUND_TO_SESSION:
+			g.seq.Release(sl, Keep)
+			return res, s.afterNotBound(binds), nil
+		case nfs4.NFS4ERR_BADSESSION, nfs4.NFS4ERR_DEADSESSION:
 			g.seq.Release(sl, Keep)
 			return res, recreate, nil
 		default:
@@ -749,6 +756,22 @@ func (s *Session) attempt(ctx context.Context, g *generation, cp *nfs4.Compound,
 			return res, done, nil
 		}
 	}
+}
+
+// afterNotBound decides what to do with NFS4ERR_CONN_NOT_BOUND_TO_SESSION for
+// a request sent when bindDone was binds. Right after a reconnect the new
+// connection is unbound until BIND_CONN_TO_SESSION succeeds, and a request
+// that runs in that window gets this status although the session is fine.
+// So wait for a reconnect in progress to finish, and if a bind succeeded
+// since the request was sent, send the request again. If none did, the
+// server really dropped the binding or the session, and it is replaced.
+func (s *Session) afterNotBound(binds uint64) next {
+	s.recMu.Lock()
+	s.recMu.Unlock() //nolint:staticcheck // waiting for the holder is the point
+	if s.bindDone.Load() != binds {
+		return retryNow
+	}
+	return recreate
 }
 
 // maxReconnects bounds how often one request replaces the connection.
@@ -822,6 +845,7 @@ func (s *Session) reconnect(ctx context.Context, g *generation, epoch uint64) (r
 		}
 		return false, fmt.Errorf("session: BIND_CONN_TO_SESSION: %w", err)
 	}
+	s.bindDone.Add(1)
 	return false, nil
 }
 
@@ -834,7 +858,7 @@ func (s *Session) probe(ctx context.Context, g *generation, sl Slot, deadline *t
 	backoff := initialBackoff
 	reconnects := 0
 	for {
-		epoch := s.connEpoch.Load()
+		epoch, binds := s.connEpoch.Load(), s.bindDone.Load()
 		res, st, err := s.send(ctx, g, sl, new(nfs4.Compound), false)
 		if err != nil {
 			if replace, ok, rerr := s.lostConn(ctx, g, err, epoch, &reconnects); ok && rerr == nil {
@@ -866,7 +890,10 @@ func (s *Session) probe(ctx context.Context, g *generation, sl Slot, deadline *t
 				return nil, done, err
 			}
 			backoff = min(backoff*2, maxBackoff)
-		case nfs4.NFS4ERR_BADSESSION, nfs4.NFS4ERR_DEADSESSION, nfs4.NFS4ERR_CONN_NOT_BOUND_TO_SESSION:
+		case nfs4.NFS4ERR_CONN_NOT_BOUND_TO_SESSION:
+			g.seq.Release(sl, Keep)
+			return res, s.afterNotBound(binds), nil
+		case nfs4.NFS4ERR_BADSESSION, nfs4.NFS4ERR_DEADSESSION:
 			g.seq.Release(sl, Keep)
 			return res, recreate, nil
 		default:
