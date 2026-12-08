@@ -40,6 +40,7 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzCompoundReply -fuzztime 30s ./nfs/internal/nfs4
 	go test -run '^$$' -fuzz FuzzDecodeAttrs -fuzztime 30s ./nfs/internal/nfs4
 	go test -run '^$$' -fuzz FuzzReplyDecode -fuzztime 30s ./internal/sunrpc
+	go test -run '^$$' -fuzz FuzzDecode -fuzztime 30s ./internal/urlopt
 
 .PHONY: check
 check: fmt-check pure-go vet lint test race

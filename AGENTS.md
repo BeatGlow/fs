@@ -30,6 +30,28 @@ protocol folders link to them instead of keeping copies.
 All Go code follows [`docs/go-style.md`](docs/go-style.md), an extract of the Google Go Style
 Guide. Read it before writing or reviewing Go code.
 
+## Go rules
+
+- **No `unsafe`.** Ever, in library or test code.
+- **Avoid reflection.** Prefer generics, interfaces, code generation (as `internal/xdrgen` does)
+  or plain code. The one exception is `internal/urlopt`, which must read struct tags; it runs
+  once per `fs.Open`, never on a read path. Tests may use `reflect.DeepEqual` when `==` and
+  `slices.Equal` don't fit. `depguard` enforces both rules.
+
+## Protocol options
+
+Every protocol package (`nfs`, later `smb`, `sftp`, ...) exposes a single `Options` struct and
+follows the same conventions:
+
+- URL query parameters map to fields with `url:"name"` struct tags and are parsed by
+  `internal/urlopt` (`urlopt.Decode`). Fields that can't come from a URL (dialers, loggers,
+  credential providers) have no tag. Unknown or repeated parameters are errors.
+- Every field has a doc comment that states its meaning, unit, default and limits, and its
+  query parameter name.
+- Fields are separated by a blank line, one field per declaration (no `UID, GID uint32`).
+- Defaults are applied in one place (an unexported `resolved()`-style method), after decoding.
+- Durations use `time.Duration` (URL form `30s`), sizes are plain integers in bytes.
+
 ## Package layout
 
 - Reusable building blocks that are not NFS-specific go in `internal/` (e.g. `internal/xdr`,
