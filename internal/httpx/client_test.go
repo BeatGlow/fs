@@ -124,7 +124,7 @@ func TestRedirects(t *testing.T) {
 		{"307 REPORT", 307, "REPORT", "<r/>", "REPORT", "<r/>"},
 		{"308 PROPFIND", 308, "PROPFIND", "<x/>", "PROPFIND", "<x/>"},
 		{"303 GET", 303, "GET", "", "GET", ""},
-		{"303 HEAD", 303, "HEAD", "", "GET", ""},
+		{"303 HEAD", 303, "HEAD", "", "HEAD", ""},
 		{"301 GET", 301, "GET", "", "GET", ""},
 	}
 	for _, tc := range tests {
