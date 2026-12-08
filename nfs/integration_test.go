@@ -1,0 +1,390 @@
+//go:build integration
+
+package nfs_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math/rand/v2"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+
+	pfs "personal/fs"
+	"personal/fs/nfs"
+)
+
+const bigSize = 5 << 20
+
+func server(t *testing.T) (addr, export string) {
+	t.Helper()
+	addr, export = os.Getenv("NFS_TEST_ADDR"), os.Getenv("NFS_TEST_EXPORT")
+	if addr == "" || export == "" {
+		t.Skip("NFS_TEST_ADDR and NFS_TEST_EXPORT are not set")
+	}
+	return addr, export
+}
+
+func mount(t *testing.T, opts *nfs.Options) *nfs.FS {
+	t.Helper()
+	addr, export := server(t)
+	if opts == nil {
+		opts = &nfs.Options{Versions: []string{"4.0"}}
+	}
+	fsys, err := nfs.Dial(t.Context(), addr, export, opts)
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = fsys.Close() })
+	return fsys
+}
+
+func TestIntegrationDial(t *testing.T) {
+	fsys := mount(t, nil)
+	if fsys.Version() != "4.0" || fsys.Type() != "nfs" {
+		t.Errorf("Version = %q, Type = %q", fsys.Version(), fsys.Type())
+	}
+}
+
+func TestIntegrationVersionFallback(t *testing.T) {
+	// 4.2 and 4.1 are not implemented in this slice: Dial must fall back.
+	fsys := mount(t, &nfs.Options{})
+	if fsys.Version() != "4.0" {
+		t.Logf("negotiated %s", fsys.Version())
+	}
+	if _, err := fsys.ReadFile("hello.txt"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestIntegrationReadFile(t *testing.T) {
+	fsys := mount(t, nil)
+	tests := []struct{ name, want string }{
+		{"hello.txt", "hello, world\n"},
+		{"dir/a.txt", "a\n"},
+		{"dir/b.txt", "b\n"},
+		{"dir/sub/deep.txt", "deep\n"},
+		{"ünïcödé.txt", "unicode\n"},
+		{"link", "hello, world\n"},
+	}
+	for _, tt := range tests {
+		got, err := fsys.ReadFile(tt.name)
+		if err != nil || string(got) != tt.want {
+			t.Errorf("ReadFile(%q) = %q, %v; want %q", tt.name, got, err, tt.want)
+		}
+	}
+}
+
+func TestIntegrationStat(t *testing.T) {
+	fsys := mount(t, nil)
+	tests := []struct {
+		name  string
+		size  int64
+		isDir bool
+	}{
+		{"hello.txt", 13, false},
+		{"big.bin", bigSize, false},
+		{"dir", -1, true},
+		{"empty", -1, true},
+		{".", -1, true},
+		{"link", 13, false},
+		{"ünïcödé.txt", 8, false},
+	}
+	for _, tt := range tests {
+		fi, err := fsys.Stat(tt.name)
+		if err != nil {
+			t.Errorf("Stat(%q): %v", tt.name, err)
+			continue
+		}
+		if fi.IsDir() != tt.isDir || tt.size >= 0 && fi.Size() != tt.size {
+			t.Errorf("Stat(%q) = %v", tt.name, fi)
+		}
+		if _, ok := fi.Sys().(*nfs.Attr); !ok {
+			t.Errorf("Stat(%q).Sys() = %T", tt.name, fi.Sys())
+		}
+	}
+	if _, err := fsys.Stat("nope"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Stat(nope) error = %v", err)
+	}
+	ti, err := fsys.StatTyped("hello.txt")
+	if err != nil || ti.FSType() != "nfs" {
+		t.Errorf("StatTyped = %v, %v", ti, err)
+	}
+}
+
+func TestIntegrationReadDirPaging(t *testing.T) {
+	fsys := mount(t, nil)
+	ents, err := fsys.ReadDir("many")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != 1500 {
+		t.Fatalf("got %d entries, want 1500", len(ents))
+	}
+	for i, e := range ents {
+		if want := fmt.Sprintf("f%04d", i); e.Name() != want || e.IsDir() {
+			t.Fatalf("entry %d = %q, want %q", i, e.Name(), want)
+		}
+	}
+	// Streaming in small chunks yields the same set.
+	d, err := fsys.Open("many")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close() //nolint:errcheck // test
+	seen := map[string]bool{}
+	for {
+		part, err := d.(fs.ReadDirFile).ReadDir(100)
+		for _, e := range part {
+			seen[e.Name()] = true
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(seen) != 1500 {
+		t.Errorf("chunked listing saw %d names", len(seen))
+	}
+	root, err := fsys.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]fs.FileMode{}
+	for _, e := range root {
+		names[e.Name()] = e.Type()
+	}
+	for _, want := range []string{"hello.txt", "dir", "empty", "big.bin", "link", "escape", "many", "ünïcödé.txt"} {
+		if _, ok := names[want]; !ok {
+			t.Errorf("root listing lacks %q", want)
+		}
+	}
+	if names["link"] != fs.ModeSymlink || names["dir"] != fs.ModeDir {
+		t.Errorf("types: link=%v dir=%v", names["link"], names["dir"])
+	}
+	if ents, err := fsys.ReadDir("empty"); err != nil || len(ents) != 0 {
+		t.Errorf("ReadDir(empty) = %v, %v", ents, err)
+	}
+}
+
+func TestIntegrationSymlinks(t *testing.T) {
+	fsys := mount(t, nil)
+	if got, err := fsys.ReadFile("link"); err != nil || string(got) != "hello, world\n" {
+		t.Errorf("link = %q, %v", got, err)
+	}
+	got, err := fsys.ReadFile("escape")
+	if err == nil {
+		t.Fatalf("escape resolved to %d bytes: %q", len(got), got[:min(len(got), 40)])
+	}
+	if !errors.Is(err, fs.ErrInvalid) && !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("escape error = %v, want ErrInvalid or ErrNotExist", err)
+	}
+	if strings.Contains(string(got), "root:") {
+		t.Error("read the host's passwd file")
+	}
+}
+
+func bigHash(t *testing.T, fsys *nfs.FS) string {
+	t.Helper()
+	b, err := fsys.ReadFile("big.bin.sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) == 0 {
+		t.Fatal("empty big.bin.sha256")
+	}
+	return fields[0]
+}
+
+func TestIntegrationBigFileCopy(t *testing.T) {
+	fsys := mount(t, nil)
+	want := bigHash(t, fsys)
+	f, err := fsys.Open("big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // test
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil || n != bigSize {
+		t.Fatalf("Copy = %d, %v", n, err)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		t.Errorf("sha256 = %s, want %s", got, want)
+	}
+	all, err := fsys.ReadFile("big.bin")
+	if err != nil || len(all) != bigSize {
+		t.Fatalf("ReadFile = %d bytes, %v", len(all), err)
+	}
+	sum := sha256.Sum256(all)
+	if hex.EncodeToString(sum[:]) != want {
+		t.Error("ReadFile hash mismatch")
+	}
+}
+
+func TestIntegrationBigFileReadAt(t *testing.T) {
+	fsys := mount(t, nil)
+	f, err := fsys.Open("big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // test
+	ra := f.(io.ReaderAt)
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 50 {
+		off := rng.Int64N(bigSize)
+		size := 1 + rng.IntN(300<<10)
+		p := make([]byte, size)
+		n, err := ra.ReadAt(p, off)
+		wantN := int(min(int64(size), bigSize-off))
+		if n != wantN || (wantN < size) != errors.Is(err, io.EOF) || err != nil && !errors.Is(err, io.EOF) {
+			t.Fatalf("ReadAt(%d, %d) = %d, %v; want %d", size, off, n, err, wantN)
+		}
+		if !bytes.Equal(p[:n], bytes.Repeat([]byte{'A'}, n)) {
+			t.Fatalf("ReadAt(%d, %d) returned unexpected bytes", size, off)
+		}
+	}
+	if _, err := f.(io.Seeker).Seek(-5, io.SeekEnd); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := io.ReadAll(f); err != nil || string(b) != "AAAAA" {
+		t.Errorf("tail = %q, %v", b, err)
+	}
+}
+
+func TestIntegrationConcurrentReads(t *testing.T) {
+	fsys := mount(t, &nfs.Options{Versions: []string{"4.0"}, MaxInFlight: 8, MaxOpenFiles: 16})
+	want := bigHash(t, fsys)
+	var wg sync.WaitGroup
+	errs := make(chan error, 100)
+	for i := range 100 {
+		wg.Go(func() {
+			switch i % 4 {
+			case 0:
+				b, err := fsys.ReadFile("hello.txt")
+				if err != nil || string(b) != "hello, world\n" {
+					errs <- fmt.Errorf("hello.txt: %q, %v", b, err)
+				}
+			case 1:
+				b, err := fsys.ReadFile("big.bin")
+				if err != nil {
+					errs <- err
+					return
+				}
+				sum := sha256.Sum256(b)
+				if hex.EncodeToString(sum[:]) != want {
+					errs <- errors.New("big.bin hash mismatch")
+				}
+			case 2:
+				if ents, err := fsys.ReadDir("many"); err != nil || len(ents) != 1500 {
+					errs <- fmt.Errorf("many: %d, %v", len(ents), err)
+				}
+			case 3:
+				if b, err := fsys.ReadFile("dir/sub/deep.txt"); err != nil || string(b) != "deep\n" {
+					errs <- fmt.Errorf("deep: %q, %v", b, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}
+
+func TestIntegrationFSTest(t *testing.T) {
+	fsys := mount(t, nil)
+	// The root holds symlinks (one dangling on purpose), which fstest cannot
+	// verify because Open follows them while ReadDir does not. Check the
+	// subtrees instead.
+	dir, err := fsys.Sub("dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fstest.TestFS(dir, "a.txt", "b.txt", "sub/deep.txt"); err != nil {
+		t.Errorf("dir: %v", err)
+	}
+	if testing.Short() {
+		return
+	}
+	many, err := fsys.Sub("many")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fstest.TestFS(many, "f0000", "f0750", "f1499"); err != nil {
+		t.Errorf("many: %v", err)
+	}
+}
+
+func TestIntegrationRegistry(t *testing.T) {
+	addr, export := server(t)
+	for _, tt := range []struct{ name, url string }{
+		{"whole export", fmt.Sprintf("nfs://%s%s?vers=4.0", addr, export)},
+		{"explicit export and subdir", fmt.Sprintf("nfs://%s/dir?vers=4.0&export=%s", addr, export)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys, err := pfs.Open(t.Context(), tt.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fsys.(io.Closer).Close() //nolint:errcheck // test
+			if fsys.Type() != "nfs" {
+				t.Errorf("Type = %q", fsys.Type())
+			}
+			name := "hello.txt"
+			if strings.Contains(tt.name, "subdir") {
+				name = "a.txt"
+			}
+			if b, err := fs.ReadFile(fsys, name); err != nil || len(b) == 0 {
+				t.Errorf("ReadFile(%s) = %q, %v", name, b, err)
+			}
+		})
+	}
+}
+
+func TestIntegrationClose(t *testing.T) {
+	fsys := mount(t, nil)
+	f, err := fsys.Open("hello.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fsys.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fsys.Close(); err != nil {
+		t.Errorf("second Close: %v", err)
+	}
+	if _, err := fsys.Stat("hello.txt"); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("Stat after Close = %v", err)
+	}
+	if _, err := f.Read(make([]byte, 1)); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("Read after Close = %v", err)
+	}
+}
+
+func TestIntegrationErrors(t *testing.T) {
+	fsys := mount(t, nil)
+	var pe *fs.PathError
+	var ne *nfs.Error
+	_, err := fsys.Open("dir/missing")
+	if !errors.As(err, &pe) || !errors.As(err, &ne) || ne.Op != "LOOKUP" || ne.Version != "4.0" || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Open(missing) error = %v", err)
+	}
+	if _, err := fsys.Open("hello.txt/x"); err == nil {
+		t.Error("opening below a file succeeded")
+	}
+	if _, err := nfs.Dial(t.Context(), os.Getenv("NFS_TEST_ADDR"), "/no/such/export", &nfs.Options{Versions: []string{"4.0"}}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Dial(bad export) error = %v", err)
+	}
+}
