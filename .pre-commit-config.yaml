@@ -29,13 +29,6 @@ repos:
         pass_filenames: false
         types: [go]
 
-      - id: go-test
-        name: go-test
-        entry: go test ./...
-        language: system
-        pass_filenames: false
-        types: [go]
-
       - id: go-test-race
         name: go-test-race
         entry: go test -race ./...
