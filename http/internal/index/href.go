@@ -29,6 +29,9 @@ func CleanHref(href, dirPath string) (name string, dir, ok bool) {
 			return "", false, false
 		}
 	}
+	if name, dir, ok, handled := cleanSimpleHref(href); handled {
+		return name, dir, ok
+	}
 	segs := strings.Split(href, "/")
 	for i, s := range segs {
 		d, err := url.PathUnescape(s)
@@ -72,4 +75,28 @@ func CleanHref(href, dirPath string) (name string, dir, ok bool) {
 		return "", false, false
 	}
 	return name, dir, true
+}
+
+// cleanSimpleHref handles the common href "name" or "name/": a single path
+// segment, no colon. It gives the same answer as the general path in
+// CleanHref and allocates only when the name has escapes. handled is false
+// for any other form.
+func cleanSimpleHref(href string) (name string, dir, ok, handled bool) {
+	seg := href
+	for i := 0; i < len(href); i++ {
+		switch href[i] {
+		case ':':
+			return "", false, false, false
+		case '/':
+			if i != len(href)-1 || i == 0 {
+				return "", false, false, false
+			}
+			seg, dir = href[:i], true
+		}
+	}
+	name, err := url.PathUnescape(seg)
+	if err != nil || name == "" || name == "." || name == ".." || strings.IndexByte(name, 0) >= 0 || strings.IndexByte(name, '/') >= 0 {
+		return "", false, false, true
+	}
+	return name, dir, true, true
 }

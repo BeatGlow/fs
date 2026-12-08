@@ -1,12 +1,15 @@
 package index
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 )
@@ -96,12 +99,14 @@ type htmlParser struct {
 	sawPre   bool
 	sawTable bool
 
-	inTDClass string
+	inTDClassN bool // the current cell has class="n"
 
 	// Current link.
 	inAnchor bool
-	cur      *Entry
-	tail     strings.Builder
+	hasCur   bool
+	cur      Entry
+	tail     []byte
+	words    [][]byte // scratch for parseTail
 }
 
 func (p *htmlParser) run(z *html.Tokenizer) error {
@@ -123,14 +128,12 @@ func (p *htmlParser) run(z *html.Tokenizer) error {
 			return fmt.Errorf("%w: html: %w", ErrMalformed, err)
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, hasAttr := z.TagName()
-			if err := p.start(string(name), z, hasAttr); err != nil {
-				return err
-			}
+			p.start(name, z, hasAttr)
 		case html.EndTagToken:
 			name, _ := z.TagName()
-			p.end(string(name))
+			p.end(name)
 		case html.TextToken:
-			p.text(string(z.Text()))
+			p.textToken(z)
 		}
 		if p.err != nil {
 			return p.err
@@ -138,88 +141,115 @@ func (p *htmlParser) run(z *html.Tokenizer) error {
 	}
 }
 
-func attrs(z *html.Tokenizer, has bool) map[string]string {
+// tagAttrs holds the attributes the parser reads. The first occurrence of an
+// attribute wins. Only href is kept as a string.
+type tagAttrs struct {
+	href    string
+	hasHref bool
+	indexID bool // id="indexlist"
+	classN  bool // class="n"
+	altIcon bool // alt="[...]"
+}
+
+// readAttrs reads the attributes of a start tag that the parser uses, without
+// building a map.
+func readAttrs(z *html.Tokenizer, has bool) (a tagAttrs) {
 	if !has {
-		return nil
+		return a
 	}
-	m := map[string]string{}
+	var seenID, seenClass, seenAlt bool
 	for {
 		k, v, more := z.TagAttr()
-		if _, dup := m[string(k)]; !dup {
-			m[string(k)] = string(v)
+		switch string(k) {
+		case "href":
+			if !a.hasHref {
+				a.href, a.hasHref = string(v), true
+			}
+		case "id":
+			if !seenID {
+				seenID, a.indexID = true, string(v) == "indexlist"
+			}
+		case "class":
+			if !seenClass {
+				seenClass, a.classN = true, string(v) == "n"
+			}
+		case "alt":
+			if !seenAlt {
+				seenAlt = true
+				a.altIcon = len(v) >= 2 && v[0] == '[' && v[len(v)-1] == ']'
+			}
 		}
 		if !more {
-			return m
+			return a
 		}
 	}
 }
 
-func (p *htmlParser) start(tag string, z *html.Tokenizer, hasAttr bool) error {
-	a := attrs(z, hasAttr)
-	switch tag {
+func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
+	switch string(tag) {
 	case "title":
 		p.inTitle = true
 	case "pre", "table":
+		a := readAttrs(z, hasAttr)
 		p.flush()
 		if p.region == 0 {
 			p.regionID++
 			p.region = p.regionID
 		}
 		p.regionDepth++
-		if tag == "pre" {
+		if string(tag) == "pre" {
 			p.inPre, p.sawPre = true, true
 		} else {
 			p.sawTable = true
-			if a["id"] == "indexlist" {
+			if a.indexID {
 				p.sawIndex = true
 			}
 		}
 	case "tr":
 		p.flush()
 	case "td", "th":
-		p.inTDClass = a["class"]
+		p.inTDClassN = readAttrs(z, hasAttr).classN
 	case "img":
-		if alt := a["alt"]; strings.HasPrefix(alt, "[") && strings.HasSuffix(alt, "]") {
+		if readAttrs(z, hasAttr).altIcon {
 			p.sawImg = true
 		}
 	case "a":
+		a := readAttrs(z, hasAttr)
 		p.flush()
-		href, ok := a["href"]
-		if !ok {
-			return nil
+		if !a.hasHref {
+			return
 		}
+		href := a.href
 		if strings.HasPrefix(href, "?C=") { // Apache column-sort link
 			p.sawIndex = true
 		}
 		name, dir, good := CleanHref(href, p.dirPath)
 		if !good || !validName(name, p.lim.MaxNameLen) {
-			return nil
+			return
 		}
-		if p.inTDClass == "n" {
+		if p.inTDClassN {
 			p.sawLight = true
 		}
-		p.cur = &Entry{Name: name, Dir: dir}
+		p.cur, p.hasCur = Entry{Name: name, Dir: dir}, true
 		p.inAnchor = true
-		p.tail.Reset()
+		p.tail = p.tail[:0]
 	}
-	return nil
 }
 
-func (p *htmlParser) end(tag string) {
-	switch tag {
+func (p *htmlParser) end(tag []byte) {
+	switch string(tag) {
 	case "title":
 		p.inTitle = false
 	case "a":
 		// The tail starts after the anchor; text inside it is the link text.
 		p.inAnchor = false
 	case "tr", "td", "th":
-		if tag == "tr" {
+		if string(tag) == "tr" {
 			p.flush()
+		} else {
+			p.tail = append(p.tail, ' ')
 		}
-		if tag != "tr" {
-			p.tail.WriteByte(' ')
-		}
-		p.inTDClass = ""
+		p.inTDClassN = false
 	case "pre", "table":
 		p.flush()
 		if p.regionDepth > 0 {
@@ -228,47 +258,63 @@ func (p *htmlParser) end(tag string) {
 				p.region = 0
 			}
 		}
-		if tag == "pre" {
+		if string(tag) == "pre" {
 			p.inPre = false
 		}
 	}
 }
 
-func (p *htmlParser) text(s string) {
+// textToken handles a text token. Text outside the title and a link tail is
+// never decoded.
+func (p *htmlParser) textToken(z *html.Tokenizer) {
 	if p.inTitle {
 		if p.title.Len() < 256 {
-			p.title.WriteString(s)
+			p.title.Write(z.Text())
 		}
 		return
 	}
-	if p.cur == nil || p.inAnchor {
+	if !p.hasCur || p.inAnchor {
 		return
 	}
+	// Raw is the text itself unless it holds a character reference, a
+	// carriage return or a NUL; only then is Text needed.
+	b := z.Raw()
+	for _, c := range b {
+		if c == '&' || c == '\r' || c == 0 {
+			b = z.Text()
+			break
+		}
+	}
 	if p.inPre {
-		if i := strings.IndexByte(s, '\n'); i >= 0 {
-			p.addTail(s[:i])
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			p.addTail(b[:i])
 			p.flush()
 			return
 		}
 	}
-	p.addTail(s)
+	p.addTail(b)
 }
 
-func (p *htmlParser) addTail(s string) {
-	if p.tail.Len() < maxTailBytes {
-		p.tail.WriteString(s)
-		p.tail.WriteByte(' ')
+func (p *htmlParser) addTail(b []byte) {
+	if len(p.tail) < maxTailBytes {
+		p.tail = append(p.tail, b...)
+		p.tail = append(p.tail, ' ')
 	}
 }
 
 // flush finishes the current link, reading time and size from its tail.
 func (p *htmlParser) flush() {
-	if p.cur == nil {
+	if !p.hasCur {
 		return
 	}
-	e := *p.cur
-	p.cur = nil
-	if t, size, exact, ok := parseTail(p.tail.String(), p.loc); ok {
+	e := p.cur
+	p.cur, p.hasCur = Entry{}, false
+	var ok bool
+	var t time.Time
+	var size int64
+	var exact bool
+	t, size, exact, ok = p.parseTail()
+	if ok {
 		if !t.IsZero() {
 			e.ModTime, e.ModTimeKnown = t, true
 		}
@@ -276,7 +322,7 @@ func (p *htmlParser) flush() {
 			e.Size, e.SizeExact = size, exact
 		}
 	}
-	p.tail.Reset()
+	p.tail = p.tail[:0]
 	// Records are filtered by region and deduplicated only in finish, so a
 	// page of repeated links would otherwise grow this slice without bound.
 	if len(p.records) >= maxRecordsFactor*p.lim.MaxEntries {
@@ -322,40 +368,23 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 	return c.out, f, nil
 }
 
-var timeLayouts = []struct {
-	layout string
-	words  int
-}{
-	{"02-Jan-2006 15:04", 2},    // nginx
-	{"2006-01-02 15:04", 2},     // Apache
-	{"2006-Jan-02 15:04:05", 2}, // lighttpd
-	{"2006-01-02 15:04:05", 2},  // seconds variants
-	{"2006-01-02T15:04:05Z", 1}, // generic ISO 8601
-	{"2006-01-02T15:04:05Z07:00", 1},
-}
-
 // parseTail finds a time and a size in the text that follows a link. ok is
 // false when neither is found. size is -1 when absent or "-".
-func parseTail(tail string, loc *time.Location) (t time.Time, size int64, exact, ok bool) {
-	words := strings.Fields(tail)
+func (p *htmlParser) parseTail() (t time.Time, size int64, exact, ok bool) {
+	words := splitWords(p.words[:0], p.tail)
+	p.words = words[:0]
 	size = -1
 	rest := words
+search:
 	for i := range words {
-		for _, l := range timeLayouts {
-			if i+l.words > len(words) {
-				continue
-			}
-			s := strings.Join(words[i:i+l.words], " ")
-			if tm, err := time.ParseInLocation(l.layout, s, loc); err == nil {
-				t, ok = tm.UTC(), true
-				rest = words[i+l.words:]
-				goto sizes
-			}
+		if tm, n, found := parseTimeAt(words[i:], p.loc); found {
+			t, ok = tm, true
+			rest = words[i+n:]
+			break search
 		}
 	}
-sizes:
 	if len(rest) > 0 {
-		if rest[0] == "-" {
+		if string(rest[0]) == "-" {
 			return t, -1, false, ok
 		}
 		if n, ex, good := parseSize(rest[0]); good {
@@ -365,9 +394,184 @@ sizes:
 	return t, size, false, ok
 }
 
+// splitWords splits b around white space as strings.Fields does, appending
+// the words to dst.
+func splitWords(dst [][]byte, b []byte) [][]byte {
+	start := -1
+	for i := 0; i < len(b); {
+		c := b[i]
+		w := 1
+		var space bool
+		if c < utf8.RuneSelf {
+			space = asciiSpace[c]
+		} else {
+			var r rune
+			r, w = utf8.DecodeRune(b[i:])
+			space = unicode.IsSpace(r)
+		}
+		if space {
+			if start >= 0 {
+				dst = append(dst, b[start:i])
+				start = -1
+			}
+		} else if start < 0 {
+			start = i
+		}
+		i += w
+	}
+	if start >= 0 {
+		dst = append(dst, b[start:])
+	}
+	return dst
+}
+
+var asciiSpace = [utf8.RuneSelf]bool{'\t': true, '\n': true, '\v': true, '\f': true, '\r': true, ' ': true}
+
+// twoWordLayouts are the date layouts made of a date word and a clock word.
+var twoWordLayouts = [...]string{
+	"02-Jan-2006 15:04",    // nginx
+	"2006-01-02 15:04",     // Apache
+	"2006-Jan-02 15:04:05", // lighttpd
+	"2006-01-02 15:04:05",  // seconds variants
+}
+
+// isoLayouts are the one-word ISO 8601 layouts.
+var isoLayouts = [...]string{"2006-01-02T15:04:05Z", "2006-01-02T15:04:05Z07:00"}
+
+// parseTimeAt reads a time from the front of words and returns the number of
+// words it used. It accepts the layouts in twoWordLayouts and isoLayouts, with
+// the strictness of time.ParseInLocation. A hand-written reader takes the
+// plain forms; a word shaped like a date that it rejects goes to
+// time.ParseInLocation, so the two never disagree.
+func parseTimeAt(words [][]byte, loc *time.Location) (time.Time, int, bool) {
+	w := words[0]
+	if len(w) >= 20 && w[4] == '-' && w[10] == 'T' {
+		s := string(w)
+		for _, layout := range isoLayouts {
+			if tm, err := time.ParseInLocation(layout, s, loc); err == nil {
+				return tm.UTC(), 1, true
+			}
+		}
+		return time.Time{}, 0, false
+	}
+	if len(words) < 2 {
+		return time.Time{}, 0, false
+	}
+	switch {
+	case len(w) == 11 && w[2] == '-', len(w) == 11 && w[4] == '-', len(w) == 10 && w[4] == '-' && w[7] == '-':
+	default:
+		return time.Time{}, 0, false
+	}
+	if tm, ok := fastTime(w, words[1], loc); ok {
+		return tm, 2, true
+	}
+	s := string(w) + " " + string(words[1])
+	for _, layout := range twoWordLayouts {
+		if tm, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return tm.UTC(), 2, true
+		}
+	}
+	return time.Time{}, 0, false
+}
+
+// fastTime reads the plain forms of the two-word layouts: date word d and
+// clock word c, with no fractional seconds. It reports ok=false for anything
+// else, including valid inputs it does not handle.
+func fastTime(d, c []byte, loc *time.Location) (time.Time, bool) {
+	var year, month, day int
+	var ok1, ok2, ok3 bool
+	secs := 0 // 0: no seconds, 1: seconds optional, 2: seconds required
+	switch {
+	case len(d) == 11 && d[2] == '-' && d[6] == '-': // 02-Jan-2006
+		day, ok1 = digits(d[0:2])
+		month, ok2 = monthAt(d[3:6])
+		year, ok3 = digits(d[7:11])
+	case len(d) == 11 && d[4] == '-' && d[8] == '-': // 2006-Jan-02
+		year, ok1 = digits(d[0:4])
+		month, ok2 = monthAt(d[5:8])
+		day, ok3 = digits(d[9:11])
+		secs = 2
+	case len(d) == 10: // 2006-01-02
+		secs = 1
+		year, ok1 = digits(d[0:4])
+		month, ok2 = digits(d[5:7])
+		day, ok3 = digits(d[8:10])
+	default:
+		return time.Time{}, false
+	}
+	if !ok1 || !ok2 || !ok3 || month < 1 || month > 12 || day < 1 || day > daysIn(month, year) {
+		return time.Time{}, false
+	}
+	// Clock: H:MM or HH:MM, then optionally :SS.
+	var hh, mm, ss int
+	i := 1
+	if len(c) > 1 && c[1] != ':' {
+		i = 2
+	}
+	if len(c) < i+3 || c[i] != ':' {
+		return time.Time{}, false
+	}
+	var ok bool
+	if hh, ok = digits(c[:i]); !ok || hh > 23 {
+		return time.Time{}, false
+	}
+	if mm, ok = digits(c[i+1 : i+3]); !ok || mm > 59 {
+		return time.Time{}, false
+	}
+	switch rest := c[i+3:]; {
+	case len(rest) == 0 && secs < 2:
+	case len(rest) == 3 && rest[0] == ':' && secs > 0:
+		if ss, ok = digits(rest[1:]); !ok || ss > 59 {
+			return time.Time{}, false
+		}
+	default:
+		return time.Time{}, false
+	}
+	return time.Date(year, time.Month(month), day, hh, mm, ss, 0, loc).UTC(), true
+}
+
+// digits reads b as a decimal number made only of ASCII digits.
+func digits(b []byte) (int, bool) {
+	n := 0
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, len(b) > 0
+}
+
+// monthAt reads a three-letter English month name, ignoring case.
+func monthAt(b []byte) (int, bool) {
+	if len(b) != 3 {
+		return 0, false
+	}
+	k := string([]byte{b[0] | 0x20, b[1] | 0x20, b[2] | 0x20})
+	for i, name := range [...]string{"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"} {
+		if k == name {
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
+
+func daysIn(month, year int) int {
+	switch month {
+	case 2:
+		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+			return 29
+		}
+		return 28
+	case 4, 6, 9, 11:
+		return 30
+	}
+	return 31
+}
+
 // parseSize reads "1234", "12K", "1.5M" and so on. Rounded sizes are not exact.
-func parseSize(w string) (n int64, exact, ok bool) {
-	if v, err := strconv.ParseInt(w, 10, 64); err == nil && v >= 0 {
+func parseSize(w []byte) (n int64, exact, ok bool) {
+	if v, err := strconv.ParseInt(string(w), 10, 64); err == nil && v >= 0 {
 		return v, true, true
 	}
 	if len(w) < 2 {
@@ -390,7 +594,7 @@ func parseSize(w string) (n int64, exact, ok bool) {
 	default:
 		return 0, false, false
 	}
-	f, err := strconv.ParseFloat(w[:len(w)-1], 64)
+	f, err := strconv.ParseFloat(string(w[:len(w)-1]), 64)
 	if err != nil || f < 0 || f > 1<<12 {
 		return 0, false, false
 	}
