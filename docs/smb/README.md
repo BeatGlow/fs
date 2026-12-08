@@ -3,8 +3,9 @@
 Reference material for a pure-Go, read-only, unprivileged SMB 2/3 client for
 `personal/fs`. Two kinds of sources:
 
-- **IETF RFCs** in `rfc/`, plain text from <https://www.rfc-editor.org/>,
-  redistributable under the IETF Trust license, committed.
+- **IETF RFCs**: SMB-only ones in `rfc/`, shared ones at the top of `docs/` (see
+  [`../README.md`](../README.md)) or in `../nfs/rpc/`. Plain text from
+  <https://www.rfc-editor.org/>, redistributable under the IETF Trust license, committed.
 - **Microsoft Open Specifications** in `ms/`, PDFs from learn.microsoft.com's
   "Published Version" links. They are **not committed**; see [Licensing](#licensing).
   Run `scripts/fetch-smb-specs.sh` to download them and verify the SHA-256 in
@@ -33,16 +34,18 @@ Landing pages: `https://learn.microsoft.com/en-us/openspecs/windows_protocols/<s
 Dated URLs for MS-SRVS and MS-DFSC return an unreadable IRM-protected stub, so the
 script fetches the undated URL for those two (the content is the 2024-09-16 release).
 
-## `rfc/`: IETF RFCs
+## RFCs
+
+Only RFC 3610 lives in `rfc/`; the rest are shared references.
 
 | RFC | Title | Pri | Notes |
 |---|---|---|---|
-| [4178](rfc/rfc4178.txt) | The Simple and Protected GSS-API Negotiation Mechanism (SPNEGO) | P1 | NegTokenInit/NegTokenResp ASN.1 (DER), read and written by hand. |
-| [2743](rfc/rfc2743.txt) | GSS-API Version 2, Update 1 | P2 | Initial context token framing (`0x60` + OID) used by SPNEGO. Kerberos only. |
-| [4121](rfc/rfc4121.txt) | Kerberos V5 GSS-API Mechanism: Version 2 | P3 | Kerberos is out of scope for the first release. |
-| [4493](rfc/rfc4493.txt) | The AES-CMAC Algorithm | P1 | SMB 3.x signing. Not in the Go standard library or `x/crypto`. We write it over `crypto/aes`. |
+| [4178](../rfc4178.txt) | The Simple and Protected GSS-API Negotiation Mechanism (SPNEGO) | P1 | NegTokenInit/NegTokenResp ASN.1 (DER), read and written by hand. |
+| [2743](../nfs/rpc/rfc2743.txt) | GSS-API Version 2, Update 1 | P2 | Initial context token framing (`0x60` + OID) used by SPNEGO. Kerberos only. |
+| [4121](../nfs/rpc/rfc4121.txt) | Kerberos V5 GSS-API Mechanism: Version 2 | P3 | Kerberos is out of scope for the first release. |
+| [4493](../rfc4493.txt) | The AES-CMAC Algorithm | P1 | SMB 3.x signing. Not in the Go standard library or `x/crypto`. We write it over `crypto/aes`. |
 | [3610](rfc/rfc3610.txt) | Counter with CBC-MAC (CCM) | P1 | SMB 3.x AES-CCM encryption. Not in the standard library or `x/crypto`; we write it over `crypto/aes`. |
-| [2104](rfc/rfc2104.txt) | HMAC | P1 | SMB 2.x signing (HMAC-SHA256), NTLMv2 (HMAC-MD5), KDF PRF. `crypto/hmac`. |
+| [2104](../rfc2104.txt) | HMAC | P1 | SMB 2.x signing (HMAC-SHA256), NTLMv2 (HMAC-MD5), KDF PRF. `crypto/hmac`. |
 
 ## Links only (not copied)
 
