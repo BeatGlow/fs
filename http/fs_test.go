@@ -778,3 +778,107 @@ func TestStat_DirectoryRedirectToOtherOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStatMissing(t *testing.T) {
+	t.Parallel()
+	entry := func(t *testing.T, ents []pfs.DirEntry, name string) pfs.DirEntry {
+		t.Helper()
+		for _, e := range ents {
+			if e.Name() == name {
+				return e
+			}
+		}
+		t.Fatalf("no entry %q", name)
+		return nil
+	}
+	t.Run("off by default", func(t *testing.T) {
+		t.Parallel()
+		f, srv := dial(t, idxtest.Options{Flavor: idxtest.Generic}, nil)
+		ents, err := f.ReadDir(".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, err := entry(t, ents, "a b.txt").Info()
+		if err != nil || fi.Size() != 0 || fi.Sys().(*http.Attr).SizeExact {
+			t.Fatalf("Info = %v, %v", fi, err)
+		}
+		if n := srv.Count("HEAD"); n != 0 {
+			t.Errorf("%d HEAD requests", n)
+		}
+	})
+	t.Run("lazy, once, cached", func(t *testing.T) {
+		t.Parallel()
+		f, srv := dial(t, idxtest.Options{Flavor: idxtest.Generic}, &http.Options{StatMissing: true})
+		ents, err := f.ReadDir(".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := srv.Count("HEAD"); n != 0 {
+			t.Fatalf("ReadDir made %d HEAD requests", n)
+		}
+		e := entry(t, ents, "a b.txt")
+		for range 3 {
+			fi, err := e.Info()
+			if err != nil || fi.Size() != 12 || !fi.Sys().(*http.Attr).SizeExact || fi.Sys().(*http.Attr).ETag == "" {
+				t.Fatalf("Info = %v, %v", fi, err)
+			}
+		}
+		if n := srv.Count("HEAD /a%20b.txt"); n != 1 {
+			t.Errorf("%d HEADs for the file, want 1", n)
+		}
+		// Directories and untouched files cost nothing.
+		if !entry(t, ents, "docs").IsDir() {
+			t.Error("docs is not a directory")
+		}
+		if _, err := entry(t, ents, "docs").Info(); err != nil {
+			t.Fatal(err)
+		}
+		if n := srv.Count("HEAD"); n != 1 {
+			t.Errorf("%d HEAD requests in total, want 1", n)
+		}
+	})
+	t.Run("context and retry after failure", func(t *testing.T) {
+		t.Parallel()
+		var fail atomic.Bool
+		fail.Store(true)
+		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.Method == nethttp.MethodHead && r.URL.Path == "/zero.txt" && fail.Load() {
+				nethttp.Error(w, "gone", nethttp.StatusForbidden)
+				return true
+			}
+			return false
+		}}, &http.Options{StatMissing: true})
+		ents, err := f.ReadDir(".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := entry(t, ents, "zero.txt")
+		lazy := e.(interface {
+			InfoContext(context.Context) (pfs.FileInfo, error)
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := lazy.InfoContext(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled InfoContext = %v", err)
+		}
+		if _, err := e.Info(); !errors.Is(err, iofs.ErrPermission) {
+			t.Errorf("Info = %v, want ErrPermission", err)
+		}
+		fail.Store(false)
+		if fi, err := e.Info(); err != nil || fi.Size() != 0 || !fi.Sys().(*http.Attr).SizeExact {
+			t.Errorf("retry Info = %v, %v", fi, err)
+		}
+	})
+}
+
+func TestReadAheadCapped(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.New(tree(), idxtest.Options{})
+	t.Cleanup(srv.Close)
+	if _, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{ReadAheadBytes: 1 << 40}); !errors.Is(err, iofs.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+	if _, err := pfs.Open(t.Context(), srv.URL+"/?readahead=1099511627776"); !errors.Is(err, iofs.ErrInvalid) {
+		t.Fatalf("Open err = %v, want ErrInvalid", err)
+	}
+}

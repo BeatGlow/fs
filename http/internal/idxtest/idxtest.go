@@ -57,6 +57,10 @@ type Options struct {
 	// "text/plain" to exercise body sniffing. Empty uses the flavor's type.
 	ListingContentType string
 
+	// Digest, if set, makes every request require HTTP Digest authentication
+	// (RFC 7616, MD5, qop=auth) with these credentials.
+	Digest *Digest
+
 	// Intercept runs before normal handling. If it returns true it has
 	// written the response and the request is not served further.
 	Intercept func(w http.ResponseWriter, r *http.Request) bool
@@ -102,6 +106,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, r.Method+" "+r.URL.RequestURI())
 	s.mu.Unlock()
+	if s.opts.Digest != nil && !s.opts.Digest.check(w, r) {
+		return
+	}
 	if s.opts.Intercept != nil && s.opts.Intercept(w, r) {
 		return
 	}

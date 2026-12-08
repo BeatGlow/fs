@@ -387,7 +387,12 @@ func (f *FS) listDir(ctx context.Context, name string) ([]pfs.DirEntry, error) {
 		if e.Other {
 			continue
 		}
-		out = append(out, infoFromEntry(e, l.kind))
+		fi := infoFromEntry(e, l.kind)
+		if f.set.StatMissing && !e.Dir && !e.SizeExact {
+			out = append(out, &lazyEntry{fsys: f, path: path.Join(name, e.Name), listed: fi})
+			continue
+		}
+		out = append(out, fi)
 	}
 	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return out, nil

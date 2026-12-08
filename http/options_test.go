@@ -68,6 +68,7 @@ func TestOptions_Invalid(t *testing.T) {
 		{"max range", Options{MaxRangeBytes: -1}},
 		{"redirects", Options{MaxRedirects: -1}},
 		{"zone", Options{HTMLTimeZone: "Not/AZone"}},
+		{"read ahead too large", Options{ReadAheadBytes: 1 << 40}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,7 +118,7 @@ func TestOptions_URLTags(t *testing.T) {
 		Format: FormatXML, MaxListingBytes: 1 << 20, MaxEntries: 10, ProbeJSONQuery: true, HTMLTimeZone: "UTC",
 		DialTimeout: time.Second, TLSHandshakeTimeout: 2 * time.Second, ResponseHeaderTimeout: 3 * time.Second,
 		StallTimeout: 4 * time.Second, RetryTimeout: 5 * time.Second, MaxConnsPerHost: 2, MaxInFlight: 3,
-		MaxRangeBytes: 4096, ReadAheadBytes: 8192, MaxRedirects: 1, UserAgent: "x",
+		MaxRangeBytes: 4096, ReadAheadBytes: 8192, MaxRedirects: 1, UserAgent: "x", StatMissing: true,
 	}
 	q, err := urlopt.Encode(in)
 	if err != nil {
