@@ -1,0 +1,78 @@
+package index_test
+
+import (
+	"strings"
+	"testing"
+
+	"personal/fs/http/internal/index"
+)
+
+var fuzzLimits = index.Limits{MaxBytes: 1 << 20, MaxEntries: 1000, MaxNameLen: 256}
+
+func checkEntries(t *testing.T, es []index.Entry) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, e := range es {
+		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.ContainsAny(e.Name, "/\x00") {
+			t.Fatalf("unsafe name %q", e.Name)
+		}
+		if seen[e.Name] {
+			t.Fatalf("duplicate %q", e.Name)
+		}
+		seen[e.Name] = true
+		if e.Size < 0 {
+			t.Fatalf("negative size for %q", e.Name)
+		}
+	}
+	if len(es) > fuzzLimits.MaxEntries {
+		t.Fatalf("%d entries exceed the limit", len(es))
+	}
+}
+
+func FuzzParseJSON(f *testing.F) {
+	for _, s := range []string{fixture(f, "nginx.json"), fixture(f, "empty.json"), `[{"name":"a","size":1e400}]`, `[{`} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		es, err := index.ParseJSON(strings.NewReader(in), fuzzLimits)
+		if err == nil {
+			checkEntries(t, es)
+		}
+	})
+}
+
+func FuzzParseXML(f *testing.F) {
+	for _, s := range []string{fixture(f, "nginx.xml"), `<list/>`, `<a><file>x`} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		es, err := index.ParseXML(strings.NewReader(in), fuzzLimits)
+		if err == nil {
+			checkEntries(t, es)
+		}
+	})
+}
+
+func FuzzParseHTML(f *testing.F) {
+	for _, n := range []string{"nginx.html", "nginx_rounded.html", "apache_table.html", "apache_pre.html", "lighttpd.html", "generic.html", "spa.html"} {
+		f.Add(fixture(f, n))
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		es, _, err := index.ParseHTML(strings.NewReader(in), "/pub/", nil, fuzzLimits)
+		if err == nil {
+			checkEntries(t, es)
+		}
+	})
+}
+
+func FuzzName(f *testing.F) {
+	for _, s := range []string{"a", "../", "a%2Fb", "/pub/x", "?x", "a:b", "%00", "./a/"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, href string) {
+		name, _, ok := index.CleanHref(href, "/pub/")
+		if ok && (name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00")) {
+			t.Fatalf("CleanHref(%q) = %q", href, name)
+		}
+	})
+}

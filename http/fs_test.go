@@ -1,0 +1,747 @@
+package http_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	iofs "io/fs"
+	nethttp "net/http"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	pfs "personal/fs"
+	"personal/fs/http"
+	"personal/fs/http/internal/idxtest"
+)
+
+const bigSize = 70_000
+
+var mod = time.Date(2024, 1, 3, 10, 1, 0, 0, time.UTC)
+
+func content(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i*7 + i/251)
+	}
+	return b
+}
+
+func tree() fstest.MapFS {
+	return fstest.MapFS{
+		"docs/readme.txt":    {Data: []byte("hello"), ModTime: mod},
+		"docs/deep/er/x.bin": {Data: content(10), ModTime: mod},
+		"a b.txt":            {Data: []byte("twelve bytes"), ModTime: mod},
+		"résumé & co #1.pdf": {Data: []byte("x"), ModTime: mod},
+		"q?x#y+z%41.txt":     {Data: []byte("odd"), ModTime: mod},
+		"c:d.txt":            {Data: []byte("colon"), ModTime: mod},
+		"big.bin":            {Data: content(bigSize), ModTime: mod},
+		"empty/.keep":        {Data: nil, ModTime: mod},
+		"zero.txt":           {Data: nil, ModTime: mod},
+	}
+}
+
+func dial(t *testing.T, opts idxtest.Options, o *http.Options) (*http.FS, *idxtest.Server) {
+	t.Helper()
+	return dialTree(t, tree(), opts, o)
+}
+
+func dialTree(t *testing.T, fsys fstest.MapFS, opts idxtest.Options, o *http.Options) (*http.FS, *idxtest.Server) {
+	t.Helper()
+	srv := idxtest.New(fsys, opts)
+	t.Cleanup(srv.Close)
+	f, err := http.Dial(t.Context(), srv.URL+"/", o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f, srv
+}
+
+var flavors = []struct {
+	name string
+	f    idxtest.Flavor
+}{
+	{"nginx json", idxtest.NginxJSON}, {"nginx xml", idxtest.NginxXML},
+	{"nginx html", idxtest.NginxHTML}, {"nginx html rounded", idxtest.NginxHTMLRounded},
+	{"apache table", idxtest.ApacheTable}, {"apache pre", idxtest.ApachePre},
+	{"lighttpd", idxtest.Lighttpd}, {"generic", idxtest.Generic},
+}
+
+func TestReadDir_AllFlavors(t *testing.T) {
+	t.Parallel()
+	want := []string{"a b.txt", "big.bin", "c:d.txt", "docs", "empty", "q?x#y+z%41.txt", "résumé & co #1.pdf", "zero.txt"}
+	for _, tc := range flavors {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, _ := dial(t, idxtest.Options{Flavor: tc.f}, nil)
+			ents, err := f.ReadDir(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range ents {
+				got = append(got, e.Name())
+				if e.IsDir() != (e.Name() == "docs" || e.Name() == "empty") {
+					t.Errorf("%s: IsDir = %v", e.Name(), e.IsDir())
+				}
+			}
+			if !equalStrings(got, want) {
+				t.Fatalf("names = %q, want %q", got, want)
+			}
+			sub, err := f.ReadDir("docs/deep")
+			if err != nil || len(sub) != 1 || sub[0].Name() != "er" {
+				t.Fatalf("ReadDir(docs/deep) = %v, %v", sub, err)
+			}
+		})
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestFSTest(t *testing.T) {
+	t.Parallel()
+	// Flavors whose listings carry exact sizes and times; rounded HTML and
+	// Apache (minute-precision, rounded sizes) cannot match Stat.
+	for _, tc := range flavors[:3] {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			small := tree()
+			delete(small, "big.bin") // TestFS makes many requests; keep it light
+			f, _ := dialTree(t, small, idxtest.Options{Flavor: tc.f}, nil)
+			if err := fstest.TestFS(f, "a b.txt", "docs/readme.txt", "docs/deep/er/x.bin", "c:d.txt", "q?x#y+z%41.txt", "résumé & co #1.pdf", "zero.txt", "empty"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestStat(t *testing.T) {
+	t.Parallel()
+	f, srv := dial(t, idxtest.Options{}, nil)
+	tests := []struct {
+		name    string
+		wantErr error
+		dir     bool
+		size    int64
+	}{
+		{name: ".", dir: true},
+		{name: "docs", dir: true},
+		{name: "docs/deep/er", dir: true},
+		{name: "a b.txt", size: 12},
+		{name: "docs/readme.txt", size: 5},
+		{name: "zero.txt"},
+		{name: "nope", wantErr: iofs.ErrNotExist},
+		{name: "docs/nope.txt", wantErr: iofs.ErrNotExist},
+		{name: "../x", wantErr: iofs.ErrInvalid},
+		{name: "/abs", wantErr: iofs.ErrInvalid},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fi, err := f.Stat(tc.name)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				var pe *iofs.PathError
+				if !errors.As(err, &pe) {
+					t.Errorf("err %T is not a *PathError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.IsDir() != tc.dir || fi.Size() != tc.size {
+				t.Errorf("IsDir=%v Size=%d, want %v %d", fi.IsDir(), fi.Size(), tc.dir, tc.size)
+			}
+			if !tc.dir && !fi.ModTime().Equal(mod) {
+				t.Errorf("ModTime = %v, want %v", fi.ModTime(), mod)
+			}
+			if tc.dir && fi.Mode() != pfs.ModeDir|0o555 {
+				t.Errorf("Mode = %v", fi.Mode())
+			}
+		})
+	}
+	if n := srv.Count("HEAD"); n == 0 {
+		t.Error("Stat made no HEAD requests")
+	}
+}
+
+func TestStat_IdentityAndAttr(t *testing.T) {
+	t.Parallel()
+	f, _ := dial(t, idxtest.Options{}, nil)
+	fi, err := f.Stat("a b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ok := fi.(pfs.IdentityInfo)
+	if !ok {
+		t.Fatal("FileInfo does not implement IdentityInfo")
+	}
+	if id.FileID() != "" || id.Version() == "" || id.Version()[0] != '"' {
+		t.Errorf("FileID=%q Version=%q", id.FileID(), id.Version())
+	}
+	a, ok := fi.Sys().(*http.Attr)
+	if !ok || !a.SizeExact || a.ETag != id.Version() || a.Format != http.FormatAuto {
+		t.Errorf("Attr = %+v", fi.Sys())
+	}
+	tfi, err := pfs.StatTyped(f, "a b.txt")
+	if err != nil || tfi.FSType() != "http" {
+		t.Errorf("StatTyped = %v, %v", tfi, err)
+	}
+
+	// Without ETag the version comes from Last-Modified and size.
+	g, _ := dial(t, idxtest.Options{NoETag: true}, nil)
+	gi, err := g.Stat("a b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := pfs.Version(gi); v == "" || gi.(pfs.IdentityInfo).Version() == "" {
+		t.Errorf("Version = %q", v)
+	}
+	// Entries from a listing keep their Attr.Format.
+	ents, err := f.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ents[0].(pfs.FileInfo).Sys().(*http.Attr).Format; got != http.FormatJSON {
+		t.Errorf("entry Format = %v, want json", got)
+	}
+}
+
+func TestOpen_ReadAtSeekRead(t *testing.T) {
+	t.Parallel()
+	for _, ignore := range []bool{false, true} {
+		name := "range"
+		if ignore {
+			name = "ignore range"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _ := dial(t, idxtest.Options{IgnoreRange: ignore}, &http.Options{MaxRangeBytes: 64 << 10, ReadAheadBytes: 4096})
+			h, err := f.Open("big.bin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = h.Close() }()
+			want := content(bigSize)
+			if !ignore {
+				// Sequential read, via the read-ahead buffer.
+				got, err := io.ReadAll(h)
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("ReadAll: %d bytes, err %v", len(got), err)
+				}
+			}
+			ra := h.(io.ReaderAt)
+			p := make([]byte, 30_000)
+			n, err := ra.ReadAt(p, 0)
+			if err != nil || n != len(p) || !bytes.Equal(p, want[:30_000]) {
+				t.Fatalf("ReadAt(0): %d, %v", n, err)
+			}
+			if ignore {
+				if _, err := ra.ReadAt(p[:10], 5); !errors.Is(err, http.ErrRangeUnsupported) {
+					t.Fatalf("ReadAt(5) = %v, want ErrRangeUnsupported", err)
+				}
+				return
+			}
+			n, err = ra.ReadAt(p, 60_000)
+			if n != 10_000 || !errors.Is(err, io.EOF) || !bytes.Equal(p[:n], want[60_000:]) {
+				t.Fatalf("ReadAt(tail) = %d, %v", n, err)
+			}
+			if n, err := ra.ReadAt(p, bigSize); n != 0 || !errors.Is(err, io.EOF) {
+				t.Fatalf("ReadAt(end) = %d, %v", n, err)
+			}
+			sk := h.(io.Seeker)
+			if pos, err := sk.Seek(-10, io.SeekEnd); err != nil || pos != bigSize-10 {
+				t.Fatalf("Seek = %d, %v", pos, err)
+			}
+			tail, err := io.ReadAll(h)
+			if err != nil || !bytes.Equal(tail, want[bigSize-10:]) {
+				t.Fatalf("tail = %d, %v", len(tail), err)
+			}
+			if _, err := sk.Seek(-1, io.SeekStart); !errors.Is(err, iofs.ErrInvalid) {
+				t.Errorf("Seek(-1) = %v", err)
+			}
+			if _, err := sk.Seek(0, 9); !errors.Is(err, iofs.ErrInvalid) {
+				t.Errorf("Seek(whence 9) = %v", err)
+			}
+		})
+	}
+}
+
+func TestFile_ConcurrentReadAt(t *testing.T) {
+	t.Parallel()
+	f, _ := dial(t, idxtest.Options{}, &http.Options{MaxRangeBytes: 1000})
+	h, err := f.OpenContext(t.Context(), "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Close() }()
+	want := content(bigSize)
+	var wg sync.WaitGroup
+	var bad atomic.Int32
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p := make([]byte, 5000)
+			off := int64(i * 3000)
+			n, err := h.ReadAtContext(t.Context(), p, off)
+			if err != nil || n != len(p) || !bytes.Equal(p, want[off:off+5000]) {
+				bad.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if bad.Load() != 0 {
+		t.Fatalf("%d concurrent reads failed", bad.Load())
+	}
+}
+
+func TestFile_ChangedWhileReading(t *testing.T) {
+	t.Parallel()
+	var changed atomic.Bool
+	f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if r.Method == nethttp.MethodGet && r.Header.Get("Range") != "" && changed.Load() {
+			nethttp.Error(w, "changed", nethttp.StatusPreconditionFailed)
+			return true
+		}
+		return false
+	}}, nil)
+	h, err := f.Open("a b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Close() }()
+	changed.Store(true)
+	if _, err := h.(io.ReaderAt).ReadAt(make([]byte, 4), 0); !errors.Is(err, http.ErrChanged) {
+		t.Fatalf("err = %v, want ErrChanged", err)
+	}
+}
+
+func TestOpen_DirectoryFile(t *testing.T) {
+	t.Parallel()
+	f, _ := dial(t, idxtest.Options{}, nil)
+	h, err := f.OpenContext(t.Context(), "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.ReadContext(t.Context(), make([]byte, 1)); !errors.Is(err, iofs.ErrInvalid) {
+		t.Errorf("Read on dir = %v", err)
+	}
+	if _, err := h.ReadAtContext(t.Context(), make([]byte, 1), 0); !errors.Is(err, iofs.ErrInvalid) {
+		t.Errorf("ReadAt on dir = %v", err)
+	}
+	if _, err := h.SeekContext(t.Context(), 0, 0); !errors.Is(err, iofs.ErrInvalid) {
+		t.Errorf("Seek on dir = %v", err)
+	}
+	first, err := h.ReadDirContext(t.Context(), 1)
+	if err != nil || len(first) != 1 || first[0].Name() != "deep" {
+		t.Fatalf("ReadDir(1) = %v, %v", first, err)
+	}
+	rest, err := h.ReadDirContext(t.Context(), 5)
+	if err != nil || len(rest) != 1 || rest[0].Name() != "readme.txt" {
+		t.Fatalf("ReadDir(5) = %v, %v", rest, err)
+	}
+	if _, err := h.ReadDirContext(t.Context(), 1); !errors.Is(err, io.EOF) {
+		t.Errorf("ReadDir at end = %v, want EOF", err)
+	}
+	all, err := h.ReadDirContext(t.Context(), -1)
+	if err != nil || len(all) != 0 {
+		t.Errorf("ReadDir(-1) at end = %v, %v", all, err)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Close(); !errors.Is(err, iofs.ErrClosed) {
+		t.Errorf("second Close = %v", err)
+	}
+	if _, err := h.ReadDirContext(t.Context(), 1); !errors.Is(err, iofs.ErrClosed) {
+		t.Errorf("ReadDir after Close = %v", err)
+	}
+
+	file, err := f.OpenContext(t.Context(), "a b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.ReadDirContext(t.Context(), 1); !errors.Is(err, iofs.ErrInvalid) {
+		t.Errorf("ReadDir on file = %v", err)
+	}
+	_ = file.Close()
+	if _, err := file.Stat(); !errors.Is(err, iofs.ErrClosed) {
+		t.Errorf("Stat after Close = %v", err)
+	}
+	if _, err := file.ReadContext(t.Context(), make([]byte, 1)); !errors.Is(err, iofs.ErrClosed) {
+		t.Errorf("Read after Close = %v", err)
+	}
+}
+
+func TestReadFile(t *testing.T) {
+	t.Parallel()
+	f, _ := dial(t, idxtest.Options{}, &http.Options{MaxRangeBytes: 30_000})
+	got, err := f.ReadFile("big.bin")
+	if err != nil || !bytes.Equal(got, content(bigSize)) {
+		t.Fatalf("ReadFile: %d bytes, %v", len(got), err)
+	}
+	got, err = f.ReadFile("zero.txt")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("ReadFile(zero) = %q, %v", got, err)
+	}
+	if _, err := f.ReadFile("nope"); !errors.Is(err, iofs.ErrNotExist) {
+		t.Fatalf("ReadFile(nope) = %v", err)
+	}
+	if _, err := f.ReadFile("docs"); err == nil {
+		t.Fatal("ReadFile on a directory succeeded")
+	}
+}
+
+func TestSub(t *testing.T) {
+	t.Parallel()
+	f, _ := dial(t, idxtest.Options{}, nil)
+	sub, err := f.Sub("docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := iofs.ReadFile(sub, "readme.txt")
+	if err != nil || string(b) != "hello" {
+		t.Fatalf("ReadFile = %q, %v", b, err)
+	}
+	ents, err := iofs.ReadDir(sub, ".")
+	if err != nil || len(ents) != 2 {
+		t.Fatalf("ReadDir = %v, %v", ents, err)
+	}
+	if _, err := f.Sub("../x"); !errors.Is(err, iofs.ErrInvalid) {
+		t.Errorf("Sub(../x) = %v", err)
+	}
+	if same, err := f.Sub("."); err != nil || same.(*http.FS).Type() != "http" {
+		t.Errorf("Sub(.) = %v, %v", same, err)
+	}
+	if err := sub.(*http.FS).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Stat("a b.txt"); err != nil {
+		t.Errorf("closing a Sub view closed the parent: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Stat("a b.txt"); !errors.Is(err, iofs.ErrClosed) {
+		t.Errorf("Stat after Close = %v", err)
+	}
+	if _, err := sub.(*http.FS).ReadDir("."); !errors.Is(err, iofs.ErrClosed) {
+		t.Errorf("view after Close = %v", err)
+	}
+}
+
+func TestContextCancelled(t *testing.T) {
+	t.Parallel()
+	f, srv := dial(t, idxtest.Options{}, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	before := len(srv.Requests())
+	if _, err := f.StatContext(ctx, "a b.txt"); !errors.Is(err, context.Canceled) {
+		t.Errorf("StatContext = %v", err)
+	}
+	if _, err := f.ReadDirContext(ctx, "."); !errors.Is(err, context.Canceled) {
+		t.Errorf("ReadDirContext = %v", err)
+	}
+	if _, err := f.OpenContext(ctx, "a b.txt"); !errors.Is(err, context.Canceled) {
+		t.Errorf("OpenContext = %v", err)
+	}
+	if _, err := f.ReadFileContext(ctx, "a b.txt"); !errors.Is(err, context.Canceled) {
+		t.Errorf("ReadFileContext = %v", err)
+	}
+	if got := len(srv.Requests()); got != before {
+		t.Errorf("cancelled calls sent %d requests", got-before)
+	}
+	h, err := f.OpenContext(t.Context(), "a b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.ReadAtContext(ctx, make([]byte, 1), 0); !errors.Is(err, context.Canceled) {
+		t.Errorf("ReadAtContext = %v", err)
+	}
+	if _, err := h.SeekContext(ctx, 0, 0); !errors.Is(err, context.Canceled) {
+		t.Errorf("SeekContext = %v", err)
+	}
+
+	// A context cancelled in flight interrupts the request.
+	block := make(chan struct{})
+	slow, _ := dial(t, idxtest.Options{Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if r.Method == nethttp.MethodGet && r.URL.Path == "/docs/" {
+			select {
+			case <-block:
+			case <-r.Context().Done():
+			}
+			return true
+		}
+		return false
+	}}, nil)
+	ctx2, cancel2 := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel2()
+	defer close(block)
+	if _, err := slow.ReadDirContext(ctx2, "docs"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("in-flight ReadDirContext = %v", err)
+	}
+}
+
+func TestRegistry(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.New(tree(), idxtest.Options{Flavor: idxtest.NginxHTML})
+	t.Cleanup(srv.Close)
+	fsys, err := pfs.Open(t.Context(), srv.URL+"/docs?format=html&tz=UTC&maxentries=50")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fsys.Type() != "http" {
+		t.Errorf("Type = %q", fsys.Type())
+	}
+	b, err := fsys.ReadFileContext(t.Context(), "readme.txt")
+	if err != nil || string(b) != "hello" {
+		t.Fatalf("ReadFile = %q, %v", b, err)
+	}
+	for _, uri := range []string{srv.URL + "/?bogus=1", srv.URL + "/?format=yaml", srv.URL + "/?tz=Mars/Base", srv.URL + "/?maxentries=-1"} {
+		if _, err := pfs.Open(t.Context(), uri); err == nil {
+			t.Errorf("Open(%q) succeeded", uri)
+		}
+	}
+	kinds := pfs.Kinds()
+	var have int
+	for _, k := range kinds {
+		if k == "http" || k == "https" {
+			have++
+		}
+	}
+	if have != 2 {
+		t.Errorf("Kinds = %v, want http and https", kinds)
+	}
+}
+
+func TestDial_Errors(t *testing.T) {
+	t.Parallel()
+	denied := idxtest.New(tree(), idxtest.Options{Flavor: idxtest.NoListing})
+	t.Cleanup(denied.Close)
+	spa := idxtest.New(tree(), idxtest.Options{Intercept: func(w nethttp.ResponseWriter, _ *nethttp.Request) bool {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<html><head><title>app</title></head><body><div id=root></div></body></html>`)
+		return true
+	}})
+	t.Cleanup(spa.Close)
+	plain := idxtest.New(tree(), idxtest.Options{})
+	t.Cleanup(plain.Close)
+	tests := []struct {
+		name string
+		url  string
+		opts *http.Options
+		want error
+	}{
+		{"scheme", "ftp://h/", nil, iofs.ErrInvalid},
+		{"no host", "http:///x/", nil, iofs.ErrInvalid},
+		{"query", plain.URL + "/?format=json", nil, iofs.ErrInvalid},
+		{"bad options", plain.URL + "/", &http.Options{MaxEntries: -1}, iofs.ErrInvalid},
+		{"listing disabled", denied.URL + "/", nil, iofs.ErrPermission},
+		{"not found", plain.URL + "/nope/", nil, iofs.ErrNotExist},
+		{"a file", plain.URL + "/a%20b.txt", nil, http.ErrNotListing},
+		{"spa", spa.URL + "/", nil, http.ErrNotListing},
+		{"too many entries", plain.URL + "/", &http.Options{MaxEntries: 2}, http.ErrTooManyEntries},
+		{"listing too large", plain.URL + "/", &http.Options{MaxListingBytes: 20}, http.ErrListingTooLarge},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := http.Dial(t.Context(), tc.url, tc.opts)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	// A directory URL without the slash is accepted through the redirect.
+	if f, err := http.Dial(t.Context(), plain.URL+"/docs", nil); err != nil {
+		t.Errorf("Dial without slash: %v", err)
+	} else if ents, err := f.ReadDir("."); err != nil || len(ents) != 2 {
+		t.Errorf("ReadDir = %v, %v", ents, err)
+	}
+}
+
+func TestListing_Negotiation(t *testing.T) {
+	t.Parallel()
+	t.Run("accept header", func(t *testing.T) {
+		t.Parallel()
+		var accept atomic.Value
+		f, _ := dial(t, idxtest.Options{Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.Method == nethttp.MethodGet && r.URL.Path == "/docs/" {
+				accept.Store(r.Header.Get("Accept"))
+			}
+			return false
+		}}, nil)
+		if _, err := f.ReadDir("docs"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := accept.Load().(string); got != "application/json, text/xml;q=0.9, text/html;q=0.8" {
+			t.Errorf("Accept = %q", got)
+		}
+	})
+	t.Run("text/plain is sniffed", func(t *testing.T) {
+		t.Parallel()
+		for _, fl := range []idxtest.Flavor{idxtest.NginxJSON, idxtest.NginxXML, idxtest.NginxHTML} {
+			f, _ := dial(t, idxtest.Options{Flavor: fl, ListingContentType: "text/plain"}, nil)
+			if ents, err := f.ReadDir("docs"); err != nil || len(ents) != 2 {
+				t.Errorf("flavor %d: %v, %v", fl, ents, err)
+			}
+		}
+	})
+	t.Run("forced format", func(t *testing.T) {
+		t.Parallel()
+		f, _ := dial(t, idxtest.Options{Flavor: idxtest.NginxXML}, &http.Options{Format: http.FormatXML})
+		if _, err := f.ReadDir("docs"); err != nil {
+			t.Fatal(err)
+		}
+		g, _ := dial(t, idxtest.Options{Flavor: idxtest.NginxJSON}, &http.Options{Format: http.FormatJSON})
+		if _, err := g.ReadDir("docs"); err != nil {
+			t.Fatal(err)
+		}
+		srv := idxtest.New(tree(), idxtest.Options{Flavor: idxtest.NginxXML})
+		t.Cleanup(srv.Close)
+		if _, err := http.Dial(t.Context(), srv.URL+"/", &http.Options{Format: http.FormatJSON}); err == nil {
+			t.Error("forcing json on an xml server succeeded")
+		}
+	})
+	t.Run("probe json query", func(t *testing.T) {
+		t.Parallel()
+		var probed atomic.Int32
+		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Lighttpd, Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.URL.RawQuery == "json" {
+				probed.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `[{"name":"only-json","type":"file","size":3,"mtime":1704276000}]`)
+				return true
+			}
+			return false
+		}}, &http.Options{ProbeJSONQuery: true})
+		ents, err := f.ReadDir("docs")
+		if err != nil || len(ents) != 1 || ents[0].Name() != "only-json" {
+			t.Fatalf("ReadDir = %v, %v", ents, err)
+		}
+		if probed.Load() == 0 {
+			t.Error("no ?json request was made")
+		}
+	})
+	t.Run("other entries hidden", func(t *testing.T) {
+		t.Parallel()
+		f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.Method == nethttp.MethodGet && r.URL.Path == "/docs/" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `[{"name":"pipe","type":"other"},{"name":"f","type":"file","size":1}]`)
+				return true
+			}
+			return false
+		}}, nil)
+		ents, err := f.ReadDir("docs")
+		if err != nil || len(ents) != 1 || ents[0].Name() != "f" {
+			t.Fatalf("ReadDir = %v, %v", ents, err)
+		}
+	})
+}
+
+func TestStat_ServerQuirks(t *testing.T) {
+	t.Parallel()
+	t.Run("HEAD not allowed", func(t *testing.T) {
+		t.Parallel()
+		f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.Method == nethttp.MethodHead && r.URL.Path != "/" {
+				nethttp.Error(w, "no", nethttp.StatusMethodNotAllowed)
+				return true
+			}
+			return false
+		}}, nil)
+		fi, err := f.Stat("big.bin")
+		if err != nil || fi.Size() != bigSize {
+			t.Fatalf("Stat = %v, %v", fi, err)
+		}
+		di, err := f.Stat("docs")
+		if err != nil || !di.IsDir() {
+			t.Fatalf("Stat(docs) = %v, %v", di, err)
+		}
+		if _, err := f.Stat("nope"); !errors.Is(err, iofs.ErrNotExist) {
+			t.Fatalf("Stat(nope) = %v", err)
+		}
+	})
+	t.Run("server ignores Range on the size probe", func(t *testing.T) {
+		t.Parallel()
+		f, _ := dial(t, idxtest.Options{IgnoreRange: true, Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.Method == nethttp.MethodHead && r.URL.Path != "/" {
+				nethttp.Error(w, "no", nethttp.StatusNotImplemented)
+				return true
+			}
+			return false
+		}}, nil)
+		fi, err := f.Stat("a b.txt")
+		if err != nil || fi.Size() != 12 {
+			t.Fatalf("Stat = %v, %v", fi, err)
+		}
+	})
+	t.Run("html file next to listing-like response", func(t *testing.T) {
+		t.Parallel()
+		// A server answering 200 text/html for a name, and 404 for name/,
+		// serves a file.
+		f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.URL.Path == "/page.html" {
+				w.Header().Set("Content-Type", "text/html")
+				w.Header().Set("Content-Length", "7")
+				return true
+			}
+			return false
+		}}, nil)
+		fi, err := f.Stat("page.html")
+		if err != nil || fi.IsDir() || fi.Size() != 7 {
+			t.Fatalf("Stat = %v, %v", fi, err)
+		}
+	})
+	t.Run("forbidden", func(t *testing.T) {
+		t.Parallel()
+		f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.URL.Path == "/secret" {
+				nethttp.Error(w, "no", nethttp.StatusForbidden)
+				return true
+			}
+			return false
+		}}, nil)
+		if _, err := f.Stat("secret"); !errors.Is(err, iofs.ErrPermission) {
+			t.Fatalf("Stat = %v", err)
+		}
+		var he *http.Error
+		_, err := f.Stat("secret")
+		if !errors.As(err, &he) || he.Status != 403 {
+			t.Fatalf("errors.As(*http.Error) failed: %v", err)
+		}
+	})
+}
+
+func TestReaderAdapter(t *testing.T) {
+	t.Parallel()
+	f, _ := dial(t, idxtest.Options{}, nil)
+	h, err := f.OpenContext(t.Context(), "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Close() }()
+	var buf bytes.Buffer
+	n, err := io.Copy(&buf, pfs.NewReader(t.Context(), h))
+	if err != nil || n != bigSize || !bytes.Equal(buf.Bytes(), content(bigSize)) {
+		t.Fatalf("Copy = %d, %v", n, err)
+	}
+}

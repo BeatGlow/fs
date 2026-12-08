@@ -1,0 +1,149 @@
+package httpx
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ParseHTTPDate parses an HTTP date in any of the three formats RFC 9110
+// §5.6.7 requires a recipient to accept: IMF-fixdate, RFC 850 and asctime.
+// The result is in UTC.
+func ParseHTTPDate(s string) (time.Time, error) {
+	t, err := http.ParseTime(strings.TrimSpace(s))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("httpx: bad HTTP date %q: %w", s, err)
+	}
+	return t.UTC(), nil
+}
+
+// ParseETag parses an entity-tag (RFC 9110 §8.8.3). tag is the quoted
+// opaque-tag without the weak prefix, for example `"abc"`, so it can be sent
+// back in If-Range or If-Match unchanged. ok is false when s is not a valid
+// entity-tag.
+func ParseETag(s string) (tag string, weak bool, ok bool) {
+	s = strings.TrimSpace(s)
+	if rest, found := strings.CutPrefix(s, "W/"); found {
+		weak = true
+		s = rest
+	}
+	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
+		return "", false, false
+	}
+	for i := 1; i < len(s)-1; i++ {
+		c := s[i]
+		// etagc = %x21 / %x23-7E / obs-text
+		if c == 0x21 || (c >= 0x23 && c <= 0x7e) || c >= 0x80 {
+			continue
+		}
+		return "", false, false
+	}
+	return s, weak, true
+}
+
+// ParseContentRange parses a Content-Range header value for the bytes unit
+// (RFC 9110 §14.4). first and last are the inclusive byte positions and size
+// is the complete length, or -1 when the server doesn't know it ("bytes
+// 0-9/*"). The unsatisfied form "bytes */100" gives first = last = -1.
+func ParseContentRange(s string) (first, last, size int64, err error) {
+	bad := func() (int64, int64, int64, error) {
+		return 0, 0, 0, fmt.Errorf("httpx: bad Content-Range %q", s)
+	}
+	unit, rest, ok := strings.Cut(strings.TrimSpace(s), " ")
+	if !ok || !strings.EqualFold(unit, "bytes") {
+		return bad()
+	}
+	rng, sz, ok := strings.Cut(strings.TrimSpace(rest), "/")
+	if !ok {
+		return bad()
+	}
+	size = -1
+	if sz != "*" {
+		if size, err = parseNonNegative(sz); err != nil {
+			return bad()
+		}
+	}
+	if rng == "*" {
+		if size < 0 {
+			return bad()
+		}
+		return -1, -1, size, nil
+	}
+	a, b, ok := strings.Cut(rng, "-")
+	if !ok {
+		return bad()
+	}
+	if first, err = parseNonNegative(a); err != nil {
+		return bad()
+	}
+	if last, err = parseNonNegative(b); err != nil {
+		return bad()
+	}
+	if last < first || (size >= 0 && last >= size) {
+		return bad()
+	}
+	return first, last, size, nil
+}
+
+// parseNonNegative parses a string of decimal digits.
+func parseNonNegative(s string) (int64, error) {
+	if s == "" {
+		return 0, errors.New("empty number")
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, errors.New("not a number")
+		}
+	}
+	return strconv.ParseInt(s, 10, 64)
+}
+
+// LimitBody returns a reader that reads at most n bytes from r and fails
+// with ErrTooLarge when r holds more. A negative n is treated as zero.
+func LimitBody(r io.Reader, n int64) io.Reader {
+	return &limitedBody{r: r, n: max(n, 0)}
+}
+
+type limitedBody struct {
+	r   io.Reader
+	n   int64 // bytes still allowed
+	err error // sticky
+}
+
+func (l *limitedBody) Read(p []byte) (int, error) {
+	if l.err != nil {
+		return 0, l.err
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if l.n == 0 {
+		// Probe for one more byte to tell a body of exactly n bytes from a
+		// longer one.
+		var b [1]byte
+		for {
+			k, err := l.r.Read(b[:])
+			if k > 0 {
+				l.err = ErrTooLarge
+				return 0, l.err
+			}
+			if err != nil {
+				l.err = err
+				return 0, err
+			}
+		}
+	}
+	if int64(len(p)) > l.n {
+		p = p[:l.n]
+	}
+	k, err := l.r.Read(p)
+	l.n -= int64(k)
+	if err != nil {
+		l.err = err
+	}
+	return k, err
+}

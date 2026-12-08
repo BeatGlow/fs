@@ -11,7 +11,8 @@ RUN mkdir -p /etc/ganesha
 
 COPY ganesha.conf /etc/ganesha/ganesha.conf
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY testtree.sh /testtree.sh
+RUN chmod +x /entrypoint.sh /testtree.sh
 
 EXPOSE 2049/tcp
 

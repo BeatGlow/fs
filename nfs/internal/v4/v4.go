@@ -1,9 +1,18 @@
 // Package v4 implements [proto.Backend] for NFSv4.
 //
-// This slice speaks minor version 0 only. NFSv4.0 needs no session: reads
-// use the anonymous stateid, so the client sets up no client ID and runs no
-// lease renewal. Versions "4.1" and "4.2" fail with
-// [proto.ErrVersionUnsupported] until session support lands.
+// # Minor versions
+//
+// NFSv4.0 needs no session: reads use the anonymous stateid, so the client
+// sets up no client ID and runs no lease renewal.
+//
+// NFSv4.1 and 4.2 run over a session (package session): Dial exchanges a
+// client ID, creates a session without a back channel and sends
+// RECLAIM_COMPLETE. Every compound then carries SEQUENCE, and a goroutine
+// renews the lease while the client is idle. On 4.2, Read uses READ_PLUS
+// and falls back to READ when the server answers NFS4ERR_NOTSUPP.
+//
+// A server that rejects the minor version makes Dial return an error that
+// wraps [proto.ErrVersionUnsupported].
 //
 // Every call runs under the configured per-call timeout. A server answer of
 // NFS4ERR_DELAY or NFS4ERR_GRACE is retried with exponential backoff and
@@ -18,11 +27,13 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"personal/fs/internal/sunrpc"
 	"personal/fs/nfs/internal/nfs4"
 	"personal/fs/nfs/internal/proto"
+	"personal/fs/nfs/internal/v4/session"
 )
 
 const (
@@ -67,12 +78,15 @@ type Client struct {
 	version string
 	minor   uint32
 	rpc     *sunrpc.Client
+	sess    *session.Session // nil for 4.0
 
-	root      proto.Entry
-	maxRead   uint32
-	maxDir    uint32 // largest READDIR reply
-	lease     time.Duration
-	closeOnce sync.Once
+	root       proto.Entry
+	maxRead    uint32
+	maxDir     uint32 // largest READDIR reply
+	chunk      int    // names per LOOKUP compound
+	lease      time.Duration
+	noReadPlus atomic.Bool // the server answered NFS4ERR_NOTSUPP to READ_PLUS
+	closeOnce  sync.Once
 }
 
 var _ proto.Backend = (*Client)(nil)
@@ -81,13 +95,15 @@ var _ proto.Backend = (*Client)(nil)
 // given minor version ("4.0", "4.1" or "4.2").
 //
 // Dial wraps [proto.ErrVersionUnsupported] when the server does not offer
-// the version. Versions this package does not implement yet do the same
-// without contacting the server.
+// the version.
 func Dial(ctx context.Context, cfg proto.Config, version string) (proto.Backend, error) {
+	var minor uint32
 	switch version {
 	case "4.0":
-	case "4.1", "4.2":
-		return nil, fmt.Errorf("v4: NFS %s not implemented yet: %w", version, proto.ErrVersionUnsupported)
+	case "4.1":
+		minor = 1
+	case "4.2":
+		minor = 2
 	default:
 		return nil, fmt.Errorf("v4: unknown version %q", version)
 	}
@@ -103,9 +119,12 @@ func Dial(ctx context.Context, cfg proto.Config, version string) (proto.Backend,
 		_ = conn.Close()
 		return nil, err
 	}
-	c := &Client{cfg: cfg, version: version, rpc: sunrpc.NewClient(conn, rpcCfg)}
+	c := &Client{cfg: cfg, version: version, minor: minor, chunk: lookupChunk, rpc: sunrpc.NewClient(conn, rpcCfg)}
 	if err := c.mount(ctx); err != nil {
-		_ = c.rpc.Close()
+		// The context may be the reason for the failure; tear down on our own.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), max(cfg.CallTimeout, time.Second))
+		defer cancel()
+		_ = c.Close(cctx)
 		return nil, err
 	}
 	return c, nil
@@ -161,6 +180,11 @@ func (c *Client) mount(ctx context.Context) error {
 	if err != nil {
 		return c.rpcError("NULL", err)
 	}
+	if c.minor > 0 {
+		if err := c.startSession(ctx); err != nil {
+			return err
+		}
+	}
 	cp := new(nfs4.Compound).PutRootFH()
 	var names []string
 	for _, n := range strings.Split(c.cfg.Export, "/") {
@@ -180,6 +204,9 @@ func (c *Client) mount(ctx context.Context) error {
 		var oe *nfs4.OpError
 		if errors.As(err, &oe) && oe.Index >= 1 && oe.Index <= len(names) {
 			name = names[oe.Index-1]
+		}
+		if oe != nil && oe.Status == nfs4.NFS4ERR_WRONGSEC {
+			return c.wrongSec(ctx, names, oe.Index)
 		}
 		return c.statusError(err, name)
 	}
@@ -203,6 +230,9 @@ func (c *Client) mount(ctx context.Context) error {
 	c.root = proto.Entry{Handle: fh, Attr: attr}
 	c.lease = time.Duration(a.LeaseTime) * time.Second
 	c.setLimits(a.MaxRead)
+	if c.sess != nil {
+		c.sess.SetLease(c.lease)
+	}
 	return nil
 }
 
@@ -210,6 +240,9 @@ func (c *Client) setLimits(serverMax uint64) {
 	record := uint64(c.cfg.MaxRecordSize)
 	if record == 0 {
 		record = sunrpc.DefaultMaxRecordSize
+	}
+	if c.sess != nil {
+		record = min(record, uint64(c.sess.MaxResponseSize()))
 	}
 	budget := uint32(max(record, 2*headroom) - headroom) //nolint:gosec // record is a uint32 value
 	c.maxDir = budget
@@ -244,9 +277,18 @@ func (c *Client) Lease() time.Duration { return c.lease }
 // Root implements [proto.Backend].
 func (c *Client) Root(context.Context) (proto.Entry, error) { return c.root, nil }
 
-// Close implements [proto.Backend]. It closes the connection and is safe to
-// call more than once.
-func (c *Client) Close(context.Context) error {
-	c.closeOnce.Do(func() { _ = c.rpc.Close() })
+// Close implements [proto.Backend]. On 4.1 and 4.2 it first destroys the
+// session and client ID on the server, within ctx and the call timeout. It
+// then closes the connection and is safe to call more than once. Failures
+// to tell the server are not reported: the connection is gone either way.
+func (c *Client) Close(ctx context.Context) error {
+	c.closeOnce.Do(func() {
+		if c.sess != nil {
+			if err := c.sess.Close(ctx); err != nil && c.cfg.Logger != nil {
+				c.cfg.Logger.Debug("nfs: closing session", "err", err)
+			}
+		}
+		_ = c.rpc.Close()
+	})
 	return nil
 }
