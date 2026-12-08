@@ -39,6 +39,7 @@ Agents writing Go code in this repo must load and follow these skills:
 |---|---|
 | **Required** | `go-coding`, `go-test-quality`, `go-test-table-driven`, `go-error-handling`, `go-concurrency-review`, `go-context`, `go-defensive-coding` (all server input is untrusted), `go-naming`, `go-documentation`, `go-interface-design` |
 | **Optional** (use when relevant) | `go-security-audit` (decoders, limits), `go-performance-review`, `go-code-review`, `go-architecture-review`, `go-project-layout`, `go-observability`, `go-modernize`, `go-dependency-audit`, `go-troubleshooting`, `go-data-structures`, `security-review` |
+| **Required for prose** | `humanizer`: run it over every Markdown document and every Go doc comment/package doc you write or substantially change, before committing |
 | Not applicable | `go-api-design`, `go-grpc`, `go-graphql`, `go-openapi`, `go-database`, `go-cli`, `go-binary-size`, `go-build-release` |
 
 ## Testing
