@@ -84,8 +84,8 @@ func TestOptions_CredentialsAndLoggerOptions(t *testing.T) {
 	t.Parallel()
 	srv := basicServer(t)
 	good := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
-	// http.WithCredentials works with Dial and with fs.Open, and overrides
-	// fs.WithCredentials when it comes later.
+	// http.WithCredentials works with Dial and with fs.Open, and beats
+	// fs.WithCredentials whichever of the two is given first.
 	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureBasic()); err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestOptions_CredentialsAndLoggerOptions(t *testing.T) {
 		t.Fatalf("Open with later http.WithCredentials: %v", err)
 	}
 	if _, err := pfs.Open(t.Context(), srv.URL+"/", http.WithCredentials(bad), pfs.WithCredentials(good), http.WithInsecureBasic()); err == nil {
-		t.Fatal("fs.WithCredentials should not override an http.WithCredentials given earlier")
+		t.Fatal("fs.WithCredentials given later must not override http.WithCredentials")
 	}
 	var logged atomic.Int32
 	h := slog.New(countHandler{&logged})

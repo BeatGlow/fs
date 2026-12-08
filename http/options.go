@@ -166,8 +166,9 @@ type Options struct {
 // the kinds "http" and "https"; fs.Open rejects it for any other kind with
 // fs.ErrOptionKind.
 //
-// With fs.Open, fs.WithCredentials and fs.WithLogger are equivalent to
-// [WithCredentials] and [WithLogger]; an http option given later wins.
+// With fs.Open, [WithCredentials] and [WithLogger] take precedence over
+// fs.WithCredentials and fs.WithLogger regardless of order, because the opener
+// copies the fs values first and applies the http options after them.
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
@@ -183,14 +184,15 @@ func (o *Options) apply(opts []Option) {
 }
 
 // WithCredentials sets Credentials, the provider called when the server asks
-// for a login. It has no URL parameter, and with fs.Open it is equivalent to
-// fs.WithCredentials.
+// for a login. It has no URL parameter. With fs.Open it takes precedence over
+// fs.WithCredentials regardless of order.
 func WithCredentials(p pfs.CredentialsProvider) Option {
 	return func(o *Options) { o.Credentials = p }
 }
 
 // WithLogger sets Logger, which receives debug messages. It has no URL
-// parameter, and with fs.Open it is equivalent to fs.WithLogger.
+// parameter. With fs.Open it takes precedence over fs.WithLogger regardless
+// of order.
 func WithLogger(l *slog.Logger) Option { return func(o *Options) { o.Logger = l } }
 
 // WithFormat sets Format, the listing format. URL parameter: format.
