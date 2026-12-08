@@ -29,11 +29,12 @@ linters:
               desc: "loading shared objects is not allowed (see AGENTS.md)"
             - pkg: "plugin"
               desc: "loading shared objects is not allowed (see AGENTS.md)"
-        stdlib-only:
+        allowed-deps:
           list-mode: strict
           allow:
             - $gostd
             - personal/fs
+            - golang.org/x
 
   exclusions:
     generated: lax

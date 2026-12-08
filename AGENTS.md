@@ -29,7 +29,7 @@ Guide. Read it before writing or reviewing Go code.
   `internal/xdrgen`, `internal/sunrpc`).
 - NFS-specific code that is not public API goes in `nfs/internal/*`.
 - The public API of `personal/fs/nfs` stays small: `Dial`, `Options`, `FS`, `File`, `Error`.
-- The module is standard-library only (enforced by `depguard`).
+- Dependencies are limited to the standard library and `golang.org/x/...` (enforced by `depguard`). Prefer the standard library.
 
 ## Skills
 
@@ -43,7 +43,7 @@ Agents writing Go code in this repo must load and follow these skills:
 
 ## Testing
 
-- Table-driven tests with `t.Parallel()`; stdlib only (no assertion libraries).
+- Table-driven tests with `t.Parallel()`; no assertion libraries.
 - Concurrency-sensitive code is tested under `-race`; timing and goroutine-leak tests use
   `testing/synctest`.
 - Decoders of untrusted input have fuzz tests.
