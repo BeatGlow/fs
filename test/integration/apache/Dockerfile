@@ -10,7 +10,9 @@ COPY testtree.sh /testtree.sh
 RUN chmod +x /entrypoint.sh /testtree.sh
 
 RUN htpasswd -cb /usr/local/apache2/conf/basic.passwd test test
-RUN htdigest -c /usr/local/apache2/conf/digest.passwd "WebDAV Digest Auth" test
+# htdigest only reads the password interactively, so write the entry directly:
+# user:realm:MD5(user:realm:password)
+RUN printf 'test:WebDAV Digest Auth:%s\n' "$(printf 'test:WebDAV Digest Auth:test' | md5sum | cut -d' ' -f1)" > /usr/local/apache2/conf/digest.passwd
 
 EXPOSE 80
 

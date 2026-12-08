@@ -52,6 +52,7 @@ hooks:
 .PHONY: integration-up
 integration-up:
 	docker build -t personal/fs-nfs-ganesha:latest test/integration/ganesha
+	docker rm -f fs-ganesha >/dev/null 2>&1 || true
 	docker volume rm fs-ganesha-export 2>/dev/null || true
 	docker volume create fs-ganesha-export
 	docker run -d --privileged --name fs-ganesha -p 127.0.0.1:20490:2049/tcp -v fs-ganesha-export:/export personal/fs-nfs-ganesha:latest
@@ -84,10 +85,11 @@ integration: integration-up
 .PHONY: webdav-up
 webdav-up:
 	docker build -t personal/fs-apache-webdav:latest test/integration/apache
+	docker rm -f fs-apache >/dev/null 2>&1 || true
 	docker run -d --name fs-apache -p 127.0.0.1:20080:80 personal/fs-apache-webdav:latest
 	@echo "Waiting for Apache to be ready..."
 	@for i in {1..60}; do \
-		if curl -sf http://127.0.0.1:20080/dav/ >/dev/null 2>&1; then \
+		if curl -s -o /dev/null -X PROPFIND -H 'Depth: 0' http://127.0.0.1:20080/dav/; then \
 			echo "Apache is ready!"; \
 			exit 0; \
 		fi; \
@@ -105,6 +107,7 @@ webdav-down:
 .PHONY: http-up
 http-up:
 	docker build -t personal/fs-nginx-http:latest test/integration/nginx
+	docker rm -f fs-nginx >/dev/null 2>&1 || true
 	docker run -d --name fs-nginx -p 127.0.0.1:20081:80 personal/fs-nginx-http:latest
 	@echo "Waiting for nginx to be ready..."
 	@for i in {1..60}; do \
