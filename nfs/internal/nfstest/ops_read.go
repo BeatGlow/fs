@@ -237,12 +237,13 @@ func (c *cctx) opReadDir(a *nfs4.READDIR4args) (nfs4.NfsResop4, nfs4.Nfsstat4) {
 			}
 			fa = rdattrError(st)
 		}
-		e := &nfs4.Entry4{Cookie: nfs4.NfsCookie4(i + 3), Name: nfs4.Component4(kids[i].name), Attrs: fa}
+		name := c.s.faults.dirEntryName(kids[i].name)
+		e := &nfs4.Entry4{Cookie: nfs4.NfsCookie4(i + 3), Name: nfs4.Component4(name), Attrs: fa}
 		var enc xdr.Encoder
 		if err := e.MarshalXDR(&enc); err != nil {
 			return failDir(nfs4.NFS4ERR_SERVERFAULT)
 		}
-		dsize := 8 + 4 + len(kids[i].name) + (4-len(kids[i].name)%4)%4
+		dsize := 8 + 4 + len(name) + (4-len(name)%4)%4
 		if n > 0 && (enc.Len() > room || dsize > dirRoom) {
 			break
 		}
