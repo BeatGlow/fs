@@ -61,6 +61,9 @@ follows the same conventions:
   `fs.Open`. Openers apply `cfg.ProtocolOptions(kind)` after `urlopt.Decode` and before `resolved()`.
   `fs.Open` rejects an option meant for another kind (`fs.ErrOptionKind`).
 - Package `Dial`/`New` functions accept the same `...Option` values.
+- All of a package's options live in its `options.go`: the `Options` struct, the `Option` type,
+  every `With*` function, defaults (`resolved()`) and option validation. The root `fs` package
+  keeps `OpenConfig`, `OpenOption`, `WithCredentials` and `WithLogger` in `options.go`.
 
 ## Package layout
 
