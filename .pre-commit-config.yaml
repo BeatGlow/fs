@@ -1,0 +1,44 @@
+repos:
+  - repo: local
+    hooks:
+      - id: goimports-check
+        name: goimports-check
+        entry: scripts/goimports-check.sh
+        language: system
+        pass_filenames: false
+        types: [go]
+
+      - id: pure-go
+        name: pure-go
+        entry: scripts/check-pure-go.sh
+        language: system
+        pass_filenames: false
+        types: [go]
+
+      - id: go-vet
+        name: go-vet
+        entry: go vet ./...
+        language: system
+        pass_filenames: false
+        types: [go]
+
+      - id: golangci-lint
+        name: golangci-lint
+        entry: golangci-lint run ./...
+        language: system
+        pass_filenames: false
+        types: [go]
+
+      - id: go-test
+        name: go-test
+        entry: go test ./...
+        language: system
+        pass_filenames: false
+        types: [go]
+
+      - id: go-test-race
+        name: go-test-race
+        entry: go test -race ./...
+        language: system
+        pass_filenames: false
+        types: [go]

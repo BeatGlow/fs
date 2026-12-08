@@ -1,0 +1,39 @@
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - ineffassign
+    - unused
+    - revive
+    - gocritic
+    - errorlint
+    - misspell
+    - unconvert
+    - depguard
+  settings:
+    depguard:
+      rules:
+        pure-go:
+          list-mode: lax
+          deny:
+            - pkg: "C"
+              desc: "cgo is not allowed (see AGENTS.md)"
+            - pkg: "github.com/ebitengine/purego"
+              desc: "loading shared objects is not allowed (see AGENTS.md)"
+            - pkg: "plugin"
+              desc: "loading shared objects is not allowed (see AGENTS.md)"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - personal/fs

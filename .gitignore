@@ -1,0 +1,12 @@
+# Coverage
+*.coverprofile
+coverage.out
+*.test
+
+# IDE
+.idea/
+.vscode/
+.DS_Store
+
+# Build
+*.out
