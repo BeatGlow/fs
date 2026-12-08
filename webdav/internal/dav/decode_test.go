@@ -585,3 +585,47 @@ func TestPropName(t *testing.T) {
 		t.Errorf("String() = %q", got)
 	}
 }
+
+// endlessAttrs yields head, then the attribute text a="" forever, and counts
+// the bytes it handed out.
+type endlessAttrs struct {
+	head string
+	sent int64
+}
+
+func (e *endlessAttrs) Read(p []byte) (int, error) {
+	const attr = `a="" `
+	n := 0
+	if e.sent < int64(len(e.head)) {
+		n = copy(p, e.head[e.sent:])
+	}
+	for ; n < len(p); n++ {
+		p[n] = attr[(e.sent+int64(n)-int64(len(e.head)))%int64(len(attr))]
+	}
+	e.sent += int64(n)
+	return n, nil
+}
+
+// TestDecodeGiantStartTag is the M2 regression: one start tag with millions
+// of attributes must fail after about MaxToken bytes, not after MaxBytes.
+func TestDecodeGiantStartTag(t *testing.T) {
+	t.Parallel()
+	const maxTok = 64 << 10
+	src := &endlessAttrs{head: `<D:multistatus xmlns:D="DAV:" `}
+	d := NewDecoder(src, Config{MaxToken: maxTok})
+	_, err := d.Next()
+	if !errors.Is(err, ErrTokenTooLarge) || !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTokenTooLarge (an ErrTooLarge)", err)
+	}
+	if src.sent > 4*maxTok {
+		t.Errorf("read %d bytes before failing, want about %d", src.sent, maxTok)
+	}
+}
+
+func TestDecodeTokenLimitDoesNotHitNormalDocs(t *testing.T) {
+	t.Parallel()
+	body := readFixture(t, "apache.xml")
+	if _, err := decodeAll(NewDecoder(bytes.NewReader(body), Config{MaxToken: 4096})); err != nil {
+		t.Fatalf("fixture with MaxToken 4096: %v", err)
+	}
+}

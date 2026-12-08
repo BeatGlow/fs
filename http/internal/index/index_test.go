@@ -383,3 +383,37 @@ func TestRealServerFixtures(t *testing.T) {
 			f("hello.txt", 13, true), f("link", 13, true), d("many"), f("ünïcödé.txt", 8, true)})
 	})
 }
+
+// attrFlood yields head, then a=\"\" attributes forever, counting the bytes.
+type attrFlood struct {
+	head string
+	sent int64
+}
+
+func (f *attrFlood) Read(p []byte) (int, error) {
+	const attr = `a="" `
+	n := 0
+	if f.sent < int64(len(f.head)) {
+		n = copy(p, f.head[f.sent:])
+	}
+	for ; n < len(p); n++ {
+		p[n] = attr[(f.sent+int64(n)-int64(len(f.head)))%int64(len(attr))]
+	}
+	f.sent += int64(n)
+	return n, nil
+}
+
+// TestParseXML_GiantStartTag is the M2 regression: one start tag with
+// millions of attributes fails after about MaxTokenBytes, not MaxBytes.
+func TestParseXML_GiantStartTag(t *testing.T) {
+	t.Parallel()
+	const maxTok = 64 << 10
+	src := &attrFlood{head: "<list "}
+	_, err := index.ParseXML(src, index.Limits{MaxTokenBytes: maxTok})
+	if !errors.Is(err, index.ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+	if src.sent > 4*maxTok {
+		t.Errorf("read %d bytes before failing, want about %d", src.sent, maxTok)
+	}
+}

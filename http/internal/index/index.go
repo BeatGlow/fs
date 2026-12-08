@@ -58,6 +58,10 @@ type Limits struct {
 	// MaxNameLen caps the length of a name in bytes. Longer names are
 	// dropped. Default 1024.
 	MaxNameLen int
+
+	// MaxTokenBytes caps the bytes of one XML token, such as a start tag
+	// with its attributes. Only ParseXML uses it. Default 1 MiB.
+	MaxTokenBytes int64
 }
 
 // Default limits.
@@ -65,6 +69,8 @@ const (
 	DefaultMaxBytes   = 16 << 20
 	DefaultMaxEntries = 100000
 	DefaultMaxNameLen = 1024
+
+	DefaultMaxTokenBytes = 1 << 20
 )
 
 func (l Limits) resolved() Limits {
@@ -76,6 +82,9 @@ func (l Limits) resolved() Limits {
 	}
 	if l.MaxNameLen <= 0 {
 		l.MaxNameLen = DefaultMaxNameLen
+	}
+	if l.MaxTokenBytes <= 0 {
+		l.MaxTokenBytes = DefaultMaxTokenBytes
 	}
 	return l
 }
@@ -145,21 +154,41 @@ func Detect(contentType string, head []byte) Kind {
 	return KindUnknown
 }
 
-// limitReader returns ErrTooLarge once more than n bytes were read.
+// errTokenTooLarge is limitReader's error for an oversized XML token. It is
+// reported as ErrTooLarge.
+var errTokenTooLarge = errors.New("index: xml token too large")
+
+// limitReader returns ErrTooLarge once more than n bytes were read. When
+// maxTok is positive it also fails with errTokenTooLarge once more than
+// maxTok bytes were read past mark, the decoder's input offset after its last
+// token; the decoder reads at most one buffer ahead of that offset.
 type limitReader struct {
-	r io.Reader
-	n int64 // bytes still allowed
+	r      io.Reader
+	n      int64 // bytes still allowed
+	read   int64
+	mark   int64
+	maxTok int64
 }
 
 func (l *limitReader) Read(p []byte) (int, error) {
 	if l.n < 0 {
 		return 0, ErrTooLarge
 	}
+	if l.maxTok > 0 {
+		room := l.maxTok - (l.read - l.mark)
+		if room < 0 {
+			return 0, errTokenTooLarge
+		}
+		if int64(len(p)) > room+1 {
+			p = p[:room+1]
+		}
+	}
 	// Allow one byte beyond the limit so that overrun is detectable.
 	if int64(len(p)) > l.n+1 {
 		p = p[:l.n+1]
 	}
 	n, err := l.r.Read(p)
+	l.read += int64(n)
 	l.n -= int64(n)
 	if l.n < 0 {
 		return n, ErrTooLarge

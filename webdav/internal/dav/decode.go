@@ -14,6 +14,10 @@ var (
 	// ErrTooLarge means the body exceeded [Config.MaxBytes].
 	ErrTooLarge = errors.New("dav: response body too large")
 
+	// ErrTokenTooLarge means one XML token (typically a start tag with huge
+	// attribute lists) exceeded [Config.MaxToken]. It matches ErrTooLarge.
+	ErrTokenTooLarge = fmt.Errorf("%w: one XML token", ErrTooLarge)
+
 	// ErrTooManyResponses means the multistatus held more than
 	// [Config.MaxResponses] response elements.
 	ErrTooManyResponses = errors.New("dav: too many response elements")
@@ -38,6 +42,7 @@ const (
 	DefaultMaxResponses = 200000
 	DefaultMaxDepth     = 32
 	DefaultMaxField     = 16 << 10
+	DefaultMaxToken     = 1 << 20
 )
 
 // Config sets decoder limits. A zero field means its default.
@@ -54,6 +59,12 @@ type Config struct {
 	// MaxField caps the length in bytes of any text value (href, status,
 	// property text). Default 16 KiB.
 	MaxField int
+
+	// MaxToken caps the bytes of one XML token: a start tag with its
+	// attributes, a text run, a comment. Without it a single tag with
+	// millions of attributes makes the standard decoder allocate many times
+	// the input size. Default 1 MiB.
+	MaxToken int64
 
 	// Extra lists non-core properties whose text is captured in
 	// [Props.Extra]. Nested elements inside them are skipped.
@@ -72,6 +83,9 @@ func (c Config) resolved() Config {
 	}
 	if c.MaxField <= 0 {
 		c.MaxField = DefaultMaxField
+	}
+	if c.MaxToken <= 0 {
+		c.MaxToken = DefaultMaxToken
 	}
 	return c
 }
@@ -132,6 +146,7 @@ func (r *Response) Truncated() bool { return r.Status == 507 }
 // use.
 type Decoder struct {
 	xd        *xml.Decoder
+	lr        *limitReader
 	cfg       Config
 	extra     map[PropName]bool
 	depth     int
@@ -149,7 +164,8 @@ func NewDecoder(r io.Reader, cfg Config) *Decoder {
 	for _, n := range cfg.Extra {
 		d.extra[n] = true
 	}
-	d.xd = xml.NewDecoder(&limitReader{r: r, left: cfg.MaxBytes})
+	d.lr = &limitReader{r: r, left: cfg.MaxBytes, maxTok: cfg.MaxToken}
+	d.xd = xml.NewDecoder(d.lr)
 	d.xd.CharsetReader = func(label string, _ io.Reader) (io.Reader, error) {
 		return nil, fmt.Errorf("%w: unsupported encoding %q", ErrMalformed, clip(label))
 	}
@@ -258,6 +274,7 @@ func (d *Decoder) token() (xml.Token, error) {
 		if err != nil {
 			return nil, d.wrap(err)
 		}
+		d.lr.mark = d.xd.InputOffset()
 		switch t := t.(type) {
 		case xml.StartElement:
 			d.depth++
@@ -279,6 +296,8 @@ func (d *Decoder) token() (xml.Token, error) {
 func (d *Decoder) wrap(err error) error {
 	var se *xml.SyntaxError
 	switch {
+	case errors.Is(err, ErrTokenTooLarge):
+		return fmt.Errorf("%w (limit %d bytes)", ErrTokenTooLarge, d.cfg.MaxToken)
 	case errors.Is(err, ErrTooLarge):
 		return fmt.Errorf("%w (limit %d bytes)", ErrTooLarge, d.cfg.MaxBytes)
 	case errors.Is(err, io.EOF):
@@ -580,20 +599,36 @@ func ReadError(r io.Reader, cfg Config) ([]PropName, error) {
 	return d.conditions()
 }
 
-// limitReader fails with ErrTooLarge once more than left bytes are read.
+// limitReader fails with ErrTooLarge once more than left bytes are read, and
+// with ErrTokenTooLarge once more than maxTok bytes were read past mark, the
+// input offset after the last token the decoder returned. The decoder reads
+// at most one buffer ahead, so the effective limit is maxTok plus a few KiB.
 type limitReader struct {
-	r    io.Reader
-	left int64
+	r      io.Reader
+	left   int64
+	read   int64
+	mark   int64 // set by the decoder's owner after every token
+	maxTok int64
 }
 
 func (l *limitReader) Read(p []byte) (int, error) {
 	if l.left < 0 {
 		return 0, ErrTooLarge
 	}
+	if l.maxTok > 0 {
+		room := l.maxTok - (l.read - l.mark)
+		if room < 0 {
+			return 0, ErrTokenTooLarge
+		}
+		if int64(len(p)) > room+1 {
+			p = p[:room+1]
+		}
+	}
 	if int64(len(p)) > l.left+1 {
 		p = p[:l.left+1]
 	}
 	n, err := l.r.Read(p)
+	l.read += int64(n)
 	l.left -= int64(n)
 	if l.left < 0 {
 		return n + int(l.left), ErrTooLarge
