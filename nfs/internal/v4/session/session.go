@@ -447,6 +447,14 @@ const revokedFlags = nfs4.SEQ4_STATUS_EXPIRED_ALL_STATE_REVOKED |
 	nfs4.SEQ4_STATUS_LEASE_MOVED |
 	nfs4.SEQ4_STATUS_RESTART_RECLAIM_NEEDED
 
+// expectedFlags are reported by every server for a session without a back
+// channel.
+const expectedFlags = nfs4.SEQ4_STATUS_CB_PATH_DOWN |
+	nfs4.SEQ4_STATUS_CB_PATH_DOWN_SESSION |
+	nfs4.SEQ4_STATUS_BACKCHANNEL_FAULT |
+	nfs4.SEQ4_STATUS_CB_GSS_CONTEXTS_EXPIRING |
+	nfs4.SEQ4_STATUS_CB_GSS_CONTEXTS_EXPIRED
+
 // applyReply adopts the slot target and status flags of a SEQUENCE reply.
 func (s *Session) applyReply(g *generation, ok *nfs4.SEQUENCE4resok) {
 	g.seq.SetTarget(int(min(uint64(ok.TargetHighestSlotid)+1, uint64(g.seq.Size())))) //nolint:gosec // Size is positive
@@ -455,7 +463,14 @@ func (s *Session) applyReply(g *generation, ok *nfs4.SEQUENCE4resok) {
 		if flags == 0 {
 			s.log.Debug("nfs: SEQUENCE status flags cleared")
 		} else {
-			s.log.Warn("nfs: SEQUENCE status flags", "flags", fmt.Sprintf("%#x", flags), "set", flagNames(flags))
+			// The client has no back channel, so servers always report
+			// the callback path as down; that is not worth a warning.
+			level := slog.LevelWarn
+			if flags&^expectedFlags == 0 {
+				level = slog.LevelDebug
+			}
+			s.log.Log(context.Background(), level, "nfs: SEQUENCE status flags",
+				"flags", fmt.Sprintf("%#x", flags), "set", flagNames(flags))
 		}
 	}
 	if rev := flags & revokedFlags; rev != 0 {

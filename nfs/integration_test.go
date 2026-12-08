@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"strings"
@@ -561,4 +562,57 @@ func testThroughputSanity(t *testing.T, v string) {
 	if rate < 5 {
 		t.Errorf("throughput %.1f MiB/s is below the sanity floor of 5 MiB/s", rate)
 	}
+}
+
+// TestIntegrationLeaseRenewal idles for longer than Ganesha's default
+// 60 second lease. Without renewal the server drops the client, and the
+// client logs that it had to build a new session. With renewal it logs
+// nothing and the mount just works.
+func TestIntegrationLeaseRenewal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("idles for more than a lease period")
+	}
+	addr, export := server(t)
+	for _, v := range []string{"4.2", "4.1"} {
+		t.Run(v, func(t *testing.T) {
+			t.Parallel()
+			var logs syncWriter
+			fsys, err := nfs.Dial(t.Context(), addr, export, &nfs.Options{
+				Versions: []string{v},
+				Logger:   slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fsys.Close() //nolint:errcheck // test
+			if _, err := fsys.ReadFile("hello.txt"); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(75 * time.Second)
+			b, err := fsys.ReadFile("hello.txt")
+			if err != nil || string(b) != "hello, world\n" {
+				t.Fatalf("ReadFile after idling = %q, %v", b, err)
+			}
+			if s := logs.String(); strings.Contains(s, "session lost") || strings.Contains(s, "client ID") {
+				t.Errorf("the session was lost while idle, so the lease was not renewed:\n%s", s)
+			}
+		})
+	}
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+func (w *syncWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
 }
