@@ -142,3 +142,33 @@ func TestOpenM1NoSecretInErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalPathL3 checks the Windows file URI path rules on every platform.
+func TestLocalPathL3(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, goos, in, want string
+		wantErr              bool
+	}{
+		{"unix", "linux", "/var/data", "/var/data", false},
+		{"empty", "linux", "", "", true},
+		{"drive", "windows", "/C:/dir/sub", `C:\dir\sub`, false},
+		{"drive root", "windows", "/c:/", `c:\`, false},
+		{"unc slashes", "windows", "//host/share/x", "", true},
+		{"unc backslashes", "windows", `\\host\share`, "", true},
+		{"mixed unc", "windows", `/\host\share`, "", true},
+		{"bare drive", "windows", "/C:", "", true},
+		{"drive relative", "windows", "/C:dir", "", true},
+		{"no drive", "windows", "/dir/sub", "", true},
+		{"ads", "windows", "/C:/dir:stream", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := localPath(tt.goos, tt.in)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("localPath(%q, %q) = %q, %v; want %q, err=%v", tt.goos, tt.in, got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}

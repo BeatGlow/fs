@@ -66,7 +66,11 @@ func (f notDir) ReadDirContext(ctx context.Context, _ int) ([]DirEntry, error) {
 }
 
 // defaultChunk is the read size of Reader.WriteTo.
-const defaultChunk = 32 << 10
+const (
+	defaultChunk = 32 << 10
+	minChunk     = 4 << 10
+	maxChunk     = 16 << 20
+)
 
 // Reader binds a context to a File so that it can be used where an io.Reader,
 // io.ReaderAt, io.Seeker or io.WriterTo is expected. Every call goes to the
@@ -90,12 +94,13 @@ var (
 
 // NewReader returns a Reader that reads f using ctx. A nil ctx means no
 // cancellation. WriteTo reads in chunks of 32 KiB, or of f's
-// PreferredReadSize if f has such a method that returns a positive size.
+// PreferredReadSize if f has such a method that returns a positive size,
+// clamped to between 4 KiB and 16 MiB.
 func NewReader(ctx context.Context, f File) *Reader {
 	size := defaultChunk
 	if p, ok := f.(interface{ PreferredReadSize() int }); ok {
 		if n := p.PreferredReadSize(); n > 0 {
-			size = n
+			size = min(max(n, minChunk), maxChunk)
 		}
 	}
 	return &Reader{ctx: orBackground(ctx), f: f, size: size}
