@@ -44,6 +44,7 @@ const (
 var (
 	errEscape   = fmt.Errorf("%w: symbolic link leaves the file system root", fs.ErrInvalid)
 	errTooMany  = fmt.Errorf("%w: too many symbolic links", fs.ErrInvalid)
+	errBigFile  = fmt.Errorf("%w: file larger than the read limit", fs.ErrInvalid)
 	errLongLink = fmt.Errorf("%w: symbolic link target too long", fs.ErrInvalid)
 	errLongWalk = fmt.Errorf("%w: path too long after expanding symbolic links", fs.ErrInvalid)
 	errNotDir   = fmt.Errorf("%w: not a directory", fs.ErrInvalid)
@@ -452,7 +453,7 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	// Whole-file reads try the stateless path first: no OPEN, no CLOSE and
 	// no open-file slot. A server that refuses the anonymous stateid gets
 	// the stateful path.
-	data, err := readAll(ctx, anonReader{b: f.c.b, h: r.entry.Handle}, r.entry.Attr.Size, int(f.c.b.MaxRead()))
+	data, err := readAll(ctx, anonReader{b: f.c.b, h: r.entry.Handle}, r.entry.Attr.Size, int(f.c.b.MaxRead()), f.c.opts.MaxReadFile)
 	if err == nil {
 		return data, nil
 	}
@@ -468,7 +469,7 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		return nil, f.c.pathError("readfile", name, err)
 	}
 	defer of.Close(context.Background()) //nolint:errcheck // read-only, nothing to flush
-	data, err = readAll(ctx, of, r.entry.Attr.Size, int(f.c.b.MaxRead()))
+	data, err = readAll(ctx, of, r.entry.Attr.Size, int(f.c.b.MaxRead()), f.c.opts.MaxReadFile)
 	if err != nil {
 		return nil, f.c.pathError("readfile", name, err)
 	}
@@ -512,17 +513,39 @@ func refusedAnonymous(err error) bool {
 	return !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrInvalid)
 }
 
+// readFileSlack is how far past the size reported by the server readAll goes
+// before it gives up, for a file that grows while it is read.
+const readFileSlack = 1 << 20
+
+// readLimit returns the most bytes readAll accepts for a file the server
+// reported as size bytes long, given the Options.MaxReadFile cap.
+func readLimit(size uint64, maxFile int) int {
+	if size >= uint64(maxFile) { //nolint:gosec // maxFile is positive after resolved
+		return maxFile
+	}
+	return int(min(size+readFileSlack, uint64(maxFile))) //nolint:gosec // below maxFile, an int
+}
+
 // readAll reads of to the end. size is only a hint: it comes from the
-// server, so the buffer grows with the data that arrives.
-func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk int) ([]byte, error) {
+// server, so the buffer grows with the data that arrives, and a file that
+// yields more than size plus [readFileSlack] bytes, or more than maxFile,
+// fails with [errBigFile].
+func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk, maxFile int) ([]byte, error) {
 	chunk = max(chunk, 4096)
-	buf := make([]byte, 0, int(min(size, 1<<20))+1) //nolint:gosec // bounded by 1<<20
+	limit := readLimit(size, maxFile)
+	buf := make([]byte, 0, min(limit, 1<<20)+1)
 	for {
-		buf = slices.Grow(buf, chunk)
-		n, eof, err := of.ReadAt(ctx, buf[len(buf):len(buf)+chunk], int64(len(buf)))
+		// Ask for one byte more than the limit is worth: seeing it is the proof
+		// that the file is too big, and nothing larger is ever buffered.
+		want := min(chunk, limit+1-len(buf))
+		buf = slices.Grow(buf, want)
+		n, eof, err := of.ReadAt(ctx, buf[len(buf):len(buf)+want], int64(len(buf)))
 		buf = buf[:len(buf)+n]
 		if err != nil {
 			return nil, err
+		}
+		if len(buf) > limit {
+			return nil, errBigFile
 		}
 		if eof {
 			return buf, nil

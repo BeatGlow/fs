@@ -32,6 +32,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 			Options{DialTimeout: time.Second, CallTimeout: 2 * time.Second, RetryTimeout: 3 * time.Second}},
 		{"limits", WithLimits(5, 6), Options{MaxOpenFiles: 5, MaxInFlight: 6}},
 		{"sizes", WithSizes(7, 8), Options{MaxReadSize: 7, MaxRecordSize: 8}},
+		{"max read file", WithMaxReadFile(9), Options{MaxReadFile: 9}},
 		{"read-ahead", WithReadAhead(-1), Options{ReadAhead: -1}},
 		{"dialer", WithDialer(dialer), Options{Dialer: dialer}},
 		{"logger", WithLogger(logger), Options{Logger: logger}},
@@ -45,7 +46,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 				got.UID != tt.want.UID || got.GID != tt.want.GID || got.Anonymous != tt.want.Anonymous ||
 				got.DialTimeout != tt.want.DialTimeout || got.CallTimeout != tt.want.CallTimeout || got.RetryTimeout != tt.want.RetryTimeout ||
 				got.MaxOpenFiles != tt.want.MaxOpenFiles || got.MaxInFlight != tt.want.MaxInFlight ||
-				got.MaxReadSize != tt.want.MaxReadSize || got.MaxRecordSize != tt.want.MaxRecordSize ||
+				got.MaxReadSize != tt.want.MaxReadSize || got.MaxReadFile != tt.want.MaxReadFile || got.MaxRecordSize != tt.want.MaxRecordSize ||
 				got.ReadAhead != tt.want.ReadAhead || (got.Dialer == nil) != (tt.want.Dialer == nil) || got.Logger != tt.want.Logger {
 				t.Errorf("options = %+v, want %+v", got, tt.want)
 			}

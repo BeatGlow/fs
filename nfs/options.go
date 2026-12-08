@@ -24,6 +24,7 @@ const (
 	DefaultMaxOpenFiles = 64
 	DefaultMaxInFlight  = 16
 	DefaultMaxReadSize  = 1 << 20
+	DefaultMaxReadFile  = 1 << 30
 )
 
 // defaultVersions is the order in which [Dial] tries protocol versions.
@@ -88,6 +89,14 @@ type Options struct {
 	// 1 MiB plus 64 KiB. Query parameter: maxrecord.
 	MaxRecordSize int `url:"maxrecord"`
 
+	// MaxReadFile caps the bytes [FS.ReadFile] returns, in bytes. A file
+	// that yields more fails with an error wrapping [io/fs.ErrInvalid]
+	// instead of growing the buffer without limit; read such a file with
+	// Open. ReadFile also stops 1 MiB past the size the server reported
+	// for the file. Default: 1073741824 (1 GiB). Query parameter:
+	// maxreadfile.
+	MaxReadFile int `url:"maxreadfile"`
+
 	// ReadAhead is the number of MaxReadSize-sized chunks prefetched after
 	// sequential reads of a file. Zero selects the default of 2; a
 	// negative value disables read-ahead. At most 64. Query parameter:
@@ -149,6 +158,7 @@ func (o *Options) resolved() (Options, error) {
 		{"MaxInFlight", &r.MaxInFlight, DefaultMaxInFlight},
 		{"MaxReadSize", &r.MaxReadSize, DefaultMaxReadSize},
 		{"MaxRecordSize", &r.MaxRecordSize, sunrpc.DefaultMaxRecordSize},
+		{"MaxReadFile", &r.MaxReadFile, DefaultMaxReadFile},
 	} {
 		if *n.v < 0 {
 			return r, fmt.Errorf("nfs: Options.%s is negative", n.name)
@@ -288,6 +298,10 @@ func WithLimits(maxOpenFiles, maxInFlight int) Option {
 func WithSizes(maxRead, maxRecord int) Option {
 	return func(o *Options) { o.MaxReadSize, o.MaxRecordSize = maxRead, maxRecord }
 }
+
+// WithMaxReadFile sets [Options.MaxReadFile], the most bytes [FS.ReadFile]
+// returns. Zero selects the default. URL parameter: maxreadfile.
+func WithMaxReadFile(n int) Option { return func(o *Options) { o.MaxReadFile = n } }
 
 // WithReadAhead sets [Options.ReadAhead], the chunks prefetched after
 // sequential reads: zero selects the default, a negative value disables
