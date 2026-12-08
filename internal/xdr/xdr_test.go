@@ -183,6 +183,87 @@ func TestDecoderCopiesOpaque(t *testing.T) {
 	}
 }
 
+func TestDecoderAliasOpaque(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		minLen    int
+		n         int
+		fixed     bool
+		wantAlias bool
+	}{
+		{name: "below threshold copies", minLen: 8, n: 7},
+		{name: "at threshold aliases", minLen: 8, n: 8, wantAlias: true},
+		{name: "above threshold aliases", minLen: 8, n: 13, wantAlias: true},
+		{name: "fixed opaque aliases", minLen: 8, n: 13, fixed: true, wantAlias: true},
+		{name: "disabled copies", minLen: 0, n: 13},
+		{name: "negative disables", minLen: -1, n: 13},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			data := bytes.Repeat([]byte{'a'}, tt.n)
+			e := xdr.NewEncoder(nil)
+			if tt.fixed {
+				e.FixedOpaque(data)
+			} else if err := e.Opaque(data, 0); err != nil {
+				t.Fatal(err)
+			}
+			in := append(e.Bytes(), 'T') // a trailing byte the result must not reach
+			d := xdr.NewDecoder(in, xdr.Limits{})
+			d.AliasOpaque(tt.minLen)
+			var got []byte
+			var err error
+			if tt.fixed {
+				got, err = d.FixedOpaque(tt.n)
+			} else {
+				got, err = d.Opaque(0)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, data) {
+				t.Fatalf("decoded %q, want %q", got, data)
+			}
+			if tt.wantAlias && cap(got) != len(got) {
+				t.Errorf("cap = %d, want %d: an append would write into the input", cap(got), len(got))
+			}
+			off := 4
+			if tt.fixed {
+				off = 0
+			}
+			in[off] = 'z'
+			if aliased := got[0] == 'z'; aliased != tt.wantAlias {
+				t.Errorf("result aliases input = %v, want %v", aliased, tt.wantAlias)
+			}
+		})
+	}
+}
+
+func TestDecoderAliasOpaqueKeepsChecks(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		in     []byte
+		limits xdr.Limits
+		want   error
+	}{
+		{"short body", []byte{0, 0, 0, 8, 1, 2}, xdr.Limits{}, xdr.ErrShortBuffer},
+		{"non-zero pad", []byte{0, 0, 0, 5, 1, 2, 3, 4, 5, 0, 1, 0}, xdr.Limits{}, xdr.ErrInvalid},
+		{"over limit", []byte{0, 0, 0, 5, 1, 2, 3, 4, 5, 0, 0, 0}, xdr.Limits{MaxOpaque: 4}, xdr.ErrTooLarge},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := xdr.NewDecoder(tt.in, tt.limits)
+			d.AliasOpaque(1)
+			if _, err := d.Opaque(0); !errors.Is(err, tt.want) {
+				t.Errorf("Opaque error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestDecoderLimitsApply(t *testing.T) {
 	t.Parallel()
 	d := xdr.NewDecoder([]byte{0, 0, 0, 3, 1, 2, 3, 0}, xdr.Limits{MaxOpaque: 2})

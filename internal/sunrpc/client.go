@@ -22,6 +22,11 @@ const (
 	DefaultMaxFragment    = 1 << 20
 	readBufferSize        = 32 << 10
 	initialRequestBufSize = 512
+
+	// aliasMinOpaque is the size from which a decoded opaque shares the reply
+	// record instead of copying out of it. Below it the copy is cheap and a
+	// small value must not pin a record of up to MaxRecordSize bytes.
+	aliasMinOpaque = 4 << 10
 )
 
 // Config configures a [Client]. Prog, Vers and Cred are sent in every call.
@@ -328,6 +333,9 @@ func decodeResults(r result, res xdr.Unmarshaler, limits xdr.Limits) error {
 		return r.err
 	}
 	d := xdr.NewDecoder(r.results, limits)
+	// The record was allocated for this reply alone and nothing else touches
+	// it, so large opaques (READ data) can alias it instead of being copied.
+	d.AliasOpaque(aliasMinOpaque)
 	if res != nil {
 		if err := res.UnmarshalXDR(d); err != nil {
 			return fmt.Errorf("sunrpc: decode results: %w", err)

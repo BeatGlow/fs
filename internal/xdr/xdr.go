@@ -141,12 +141,24 @@ type Decoder struct {
 	off    int
 	limits Limits
 	depth  int
+	alias  int // opaque values of at least this many bytes alias buf; 0 means always copy
 }
 
 // NewDecoder returns a Decoder reading buf with the given limits.
 func NewDecoder(buf []byte, limits Limits) *Decoder {
 	return &Decoder{buf: buf, limits: limits.withDefaults()}
 }
+
+// AliasOpaque makes [Decoder.Opaque] and [Decoder.FixedOpaque] return a slice
+// of the input buffer, with its capacity clipped to its length, instead of a
+// copy, for values of at least minLen bytes. Smaller values are still
+// copied, so a small result never pins a large buffer. A minLen of zero or
+// less restores copying for all values.
+//
+// Use it only when the caller owns the input buffer exclusively and neither
+// it nor anything that keeps a returned slice modifies the buffer afterwards.
+// A returned slice keeps the whole buffer alive.
+func (d *Decoder) AliasOpaque(minLen int) { d.alias = max(minLen, 0) }
 
 // Limits returns the effective limits.
 func (d *Decoder) Limits() Limits { return d.limits }
@@ -225,7 +237,7 @@ func (d *Decoder) skipPad(n int) error {
 }
 
 // FixedOpaque decodes n bytes of fixed-length opaque data plus padding.
-// The returned slice is a copy.
+// The returned slice is a copy unless [Decoder.AliasOpaque] applies.
 func (d *Decoder) FixedOpaque(n int) ([]byte, error) {
 	b, err := d.take(n)
 	if err != nil {
@@ -233,6 +245,9 @@ func (d *Decoder) FixedOpaque(n int) ([]byte, error) {
 	}
 	if err := d.skipPad(n); err != nil {
 		return nil, err
+	}
+	if d.alias > 0 && n >= d.alias {
+		return b[:n:n], nil
 	}
 	return append([]byte(nil), b...), nil
 }
@@ -256,7 +271,8 @@ func (d *Decoder) length(maxLen int) (int, error) {
 }
 
 // Opaque decodes variable-length opaque data with declared maximum maxLen
-// (0 means unbounded, still subject to Limits.MaxOpaque). The result is a copy.
+// (0 means unbounded, still subject to Limits.MaxOpaque). The result is a
+// copy unless [Decoder.AliasOpaque] applies.
 func (d *Decoder) Opaque(maxLen int) ([]byte, error) {
 	n, err := d.length(maxLen)
 	if err != nil {
