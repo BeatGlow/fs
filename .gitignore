@@ -13,3 +13,6 @@ coverage.out
 
 # Agent worktrees
 .claude/worktrees/
+
+# Microsoft Open Specifications PDFs: fetched by scripts/fetch-smb-specs.sh, not committed
+docs/smb/ms/*.pdf

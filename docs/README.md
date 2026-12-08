@@ -4,9 +4,14 @@
 |---|---|
 | [`go-style.md`](go-style.md) | Go style rules for this repo (extract of the Google Go Style Guide) |
 | [`nfs/`](nfs/) | NFS v3/v4.x, ONC RPC and XDR specifications |
+<<<<<<< HEAD
 | [`webdav/`](webdav/) | WebDAV (RFC 4918), sync-collection, quota, excluded DeltaV/SEARCH |
 | [`http/`](http/) | Notes on non-standard directory index formats (nginx, Apache, lighttpd) |
 | [`s3/`](s3/) | Source manifest for the AWS S3 and SigV4 pages (no page text, license) |
+=======
+| [`upnp/`](upnp/) | UPnP AV / DLNA MediaServer specs (links and hashes; not redistributable) |
+| [`discovery/`](discovery/) | mDNS, DNS-SD, WS-Discovery (LAN service discovery) |
+>>>>>>> main
 | `<protocol>/` | Specifications for one protocol (SMB, WebDAV, SFTP, ...) |
 
 ## Shared references
@@ -18,6 +23,7 @@ and protocol folders link to them instead of keeping copies.
 |---|---|---|
 | [`iana-service-names-port-numbers.csv`](iana-service-names-port-numbers.csv) | IANA Service Name and Transport Protocol Port Number Registry, <https://www.iana.org/assignments/service-names-port-numbers/>, retrieved 2026-12-08 | Default ports (nfs 2049, microsoft-ds 445, ssh 22, ftp 21, ftps 990, http 80, https 443, ssdp 1900, mdns 5353) and DNS-SD service names |
 | [`rfc3986.txt`](rfc3986.txt) | RFC 3986, Uniform Resource Identifier (URI): Generic Syntax | Parsing every `scheme://` URL passed to `fs.Open` |
+<<<<<<< HEAD
 | [`rfc9110.txt`](rfc9110.txt) | RFC 9110, HTTP Semantics (Internet Std, 2022; obsoletes 2818, 7230 to 7235, 7538, 7615, 7694) | Range (§14), conditional requests (§13), redirects (§15.4), auth framework (§11), HTTP-date (§5.6.7), Retry-After (§10.2.3). WebDAV, HTTP index, S3, UPnP |
 | [`rfc9111.txt`](rfc9111.txt) | RFC 9111, HTTP Caching (Internet Std, 2022) | Intermediary and cache behavior. Same users as 9110 |
 | [`rfc9112.txt`](rfc9112.txt) | RFC 9112, HTTP/1.1 (Internet Std, 2022; updated by 9931) | Wire format, chunked coding, connection reuse |
@@ -31,6 +37,20 @@ and protocol folders link to them instead of keeping copies.
 | [`rfc3629.txt`](rfc3629.txt) | RFC 3629, UTF-8 (Internet Std, 2003) | Names in every protocol |
 | [`rfc5234.txt`](rfc5234.txt) | RFC 5234, ABNF (Internet Std, 2008; updated by 7405) | Reading the grammars in the HTTP RFCs |
 | [`rfc8174.txt`](rfc8174.txt) | RFC 8174, Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words (BCP, 2017) | MUST/SHOULD interpretation |
+=======
+| [`rfc4178.txt`](rfc4178.txt) | RFC 4178, SPNEGO | GSS-API mechanism negotiation (SMB session setup; HTTP Negotiate later) |
+| [`rfc4493.txt`](rfc4493.txt) | RFC 4493, The AES-CMAC Algorithm | SMB 3.x signing; also used by Kerberos AES profiles |
+| [`rfc2104.txt`](rfc2104.txt) | RFC 2104, HMAC | SMB signing, NTLMv2, key derivation; NFS/RPCSEC_GSS and TLS-era specs cite it |
+| [`rfc3610.txt`](rfc3610.txt) | RFC 3610, Counter with CBC-MAC (CCM) | SMB 3.x AES-CCM encryption; also used by Wi-Fi and Bluetooth stacks |
+| [`rfc1034.txt`](rfc1034.txt) | RFC 1034, Domain Names: Concepts and Facilities | DNS background for SRV/mDNS and NFS (`discovery`, `nfs`) |
+| [`rfc1035.txt`](rfc1035.txt) | RFC 1035, Domain Names: Implementation and Specification | DNS message format and name compression (`discovery`, NFS) |
+| [`rfc2181.txt`](rfc2181.txt) | RFC 2181, Clarifications to the DNS Specification | RRset and TTL rules cited by RFC 6762 |
+| [`rfc2782.txt`](rfc2782.txt) | RFC 2782, DNS SRV | SRV records for DNS-SD and NFS domain roots |
+| [`rfc6335.txt`](rfc6335.txt) | RFC 6335, IANA Procedures for Service Names and Port Numbers | Service-name syntax and registry rules |
+
+GSS-API (RFC 2743), Kerberos GSS (RFC 4121) and Kerberos (RFC 4120) are shared
+but still live in [`nfs/rpc/`](nfs/rpc/); link to them there.
+>>>>>>> main
 
 Rule for new shared references: if a document applies to two or more
 protocols (IANA registries, URI, TLS, DNS, UTF-8, GSS-API, Kerberos), put it

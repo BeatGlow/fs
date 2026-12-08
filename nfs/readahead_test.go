@@ -280,3 +280,98 @@ func TestOptionsReadAhead(t *testing.T) {
 		}
 	}
 }
+
+func TestReadDirRestartsOnStaleCookie(t *testing.T) {
+	t.Parallel()
+	stale := &proto.StatusError{Version: "4.0", Op: "READDIR", Status: proto.StatusNotSame}
+	tests := []struct {
+		name    string
+		fail    func(call int) error
+		chunk   int
+		wantErr bool
+	}{
+		{"once, whole listing", func(c int) error { return failOn(c, stale, 2) }, -1, false},
+		{"once, streamed", func(c int) error { return failOn(c, stale, 2) }, 1, false},
+		{"bad cookie", func(c int) error {
+			return failOn(c, &proto.StatusError{Version: "4.0", Op: "READDIR", Status: proto.StatusBadCookie}, 2)
+		}, -1, false},
+		{"always", func(c int) error { return failOn(c, stale, 2, 3, 4, 5, 6, 7, 8, 9) }, -1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake()
+			f.pageSize = 2
+			sd := &staleDir{fakeBackend: f, fail: tt.fail}
+			fsys := mount(t, f)
+			fsys.c.b = sd
+			d, err := fsys.Open("dir")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close() //nolint:errcheck // test
+			var names []string
+			for {
+				ents, err := d.(fs.ReadDirFile).ReadDir(tt.chunk)
+				for _, e := range ents {
+					names = append(names, e.Name())
+				}
+				if tt.chunk < 0 || err != nil {
+					if tt.wantErr {
+						if !errors.Is(err, nil) && err != nil {
+							return
+						}
+						t.Fatal("no error after the restart budget")
+					}
+					if err != nil && !errors.Is(err, io.EOF) {
+						t.Fatal(err)
+					}
+					break
+				}
+			}
+			seen := map[string]bool{}
+			for _, n := range names {
+				if seen[n] {
+					t.Errorf("%q listed twice", n)
+				}
+				seen[n] = true
+			}
+			if len(names) != 5 {
+				t.Errorf("listed %v, want 5 names", names)
+			}
+		})
+	}
+}
+
+func failOn(call int, err error, on ...int) error {
+	for _, c := range on {
+		if call == c {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestSeekDropsPrefetch(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, _ := bigFake()
+		fsys := mount(t, f)
+		file, _ := fsys.Open("big")
+		buf := make([]byte, 10)
+		_, _ = file.Read(buf)
+		_, _ = file.Read(buf)
+		synctest.Wait()
+		rf := file.(*File)
+		if len(rf.ra.queue) == 0 {
+			t.Fatal("no chunks queued")
+		}
+		if _, err := file.(io.Seeker).Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		if len(rf.ra.queue) != 0 {
+			t.Error("Seek kept the prefetched chunks")
+		}
+		_ = file.Close()
+	})
+}
