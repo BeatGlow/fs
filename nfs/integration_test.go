@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"strings"
@@ -34,13 +35,23 @@ func server(t *testing.T) (addr, export string) {
 	return addr, export
 }
 
-func mount(t *testing.T, opts *nfs.Options) *nfs.FS {
+// versions are the minor versions every test runs against.
+var versions = []string{"4.2", "4.1", "4.0"}
+
+// mount dials the test server with exactly version v.
+func mount(t *testing.T, v string, opts *nfs.Options) *nfs.FS {
 	t.Helper()
 	addr, export := server(t)
-	if opts == nil {
-		opts = &nfs.Options{Versions: []string{"4.0"}}
+	o := nfs.Options{}
+	if opts != nil {
+		o = *opts
 	}
+	o.Versions = []string{v}
+	opts = &o
 	fsys, err := nfs.Dial(t.Context(), addr, export, opts)
+	if err == nil && fsys.Version() != v {
+		t.Fatalf("negotiated %s, want %s", fsys.Version(), v)
+	}
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -48,26 +59,8 @@ func mount(t *testing.T, opts *nfs.Options) *nfs.FS {
 	return fsys
 }
 
-func TestIntegrationDial(t *testing.T) {
-	fsys := mount(t, nil)
-	if fsys.Version() != "4.0" || fsys.Type() != "nfs" {
-		t.Errorf("Version = %q, Type = %q", fsys.Version(), fsys.Type())
-	}
-}
-
-func TestIntegrationVersionFallback(t *testing.T) {
-	// 4.2 and 4.1 are not implemented in this slice: Dial must fall back.
-	fsys := mount(t, &nfs.Options{})
-	if fsys.Version() != "4.0" {
-		t.Logf("negotiated %s", fsys.Version())
-	}
-	if _, err := fsys.ReadFile("hello.txt"); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestIntegrationReadFile(t *testing.T) {
-	fsys := mount(t, nil)
+func testReadFile(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	tests := []struct{ name, want string }{
 		{"hello.txt", "hello, world\n"},
 		{"dir/a.txt", "a\n"},
@@ -84,8 +77,8 @@ func TestIntegrationReadFile(t *testing.T) {
 	}
 }
 
-func TestIntegrationStat(t *testing.T) {
-	fsys := mount(t, nil)
+func testStat(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	tests := []struct {
 		name  string
 		size  int64
@@ -121,8 +114,8 @@ func TestIntegrationStat(t *testing.T) {
 	}
 }
 
-func TestIntegrationReadDirPaging(t *testing.T) {
-	fsys := mount(t, nil)
+func testReadDirPaging(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	ents, err := fsys.ReadDir("many")
 	if err != nil {
 		t.Fatal(err)
@@ -178,8 +171,8 @@ func TestIntegrationReadDirPaging(t *testing.T) {
 	}
 }
 
-func TestIntegrationSymlinks(t *testing.T) {
-	fsys := mount(t, nil)
+func testSymlinks(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	if got, err := fsys.ReadFile("link"); err != nil || string(got) != "hello, world\n" {
 		t.Errorf("link = %q, %v", got, err)
 	}
@@ -208,8 +201,8 @@ func bigHash(t *testing.T, fsys *nfs.FS) string {
 	return fields[0]
 }
 
-func TestIntegrationBigFileCopy(t *testing.T) {
-	fsys := mount(t, nil)
+func testBigFileCopy(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	want := bigHash(t, fsys)
 	f, err := fsys.Open("big.bin")
 	if err != nil {
@@ -234,8 +227,8 @@ func TestIntegrationBigFileCopy(t *testing.T) {
 	}
 }
 
-func TestIntegrationBigFileReadAt(t *testing.T) {
-	fsys := mount(t, nil)
+func testBigFileReadAt(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	f, err := fsys.Open("big.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -264,8 +257,8 @@ func TestIntegrationBigFileReadAt(t *testing.T) {
 	}
 }
 
-func TestIntegrationConcurrentReads(t *testing.T) {
-	fsys := mount(t, &nfs.Options{Versions: []string{"4.0"}, MaxInFlight: 8, MaxOpenFiles: 16})
+func testConcurrentReads(t *testing.T, v string) {
+	fsys := mount(t, v, &nfs.Options{MaxInFlight: 8, MaxOpenFiles: 16})
 	want := bigHash(t, fsys)
 	var wg sync.WaitGroup
 	errs := make(chan error, 100)
@@ -305,8 +298,8 @@ func TestIntegrationConcurrentReads(t *testing.T) {
 	}
 }
 
-func TestIntegrationFSTest(t *testing.T) {
-	fsys := mount(t, nil)
+func testFSTest(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	// The root holds symlinks (one dangling on purpose), which fstest cannot
 	// verify because Open follows them while ReadDir does not. Check the
 	// subtrees instead.
@@ -329,11 +322,11 @@ func TestIntegrationFSTest(t *testing.T) {
 	}
 }
 
-func TestIntegrationRegistry(t *testing.T) {
+func testRegistry(t *testing.T, v string) {
 	addr, export := server(t)
 	for _, tt := range []struct{ name, url string }{
-		{"whole export", fmt.Sprintf("nfs://%s%s?vers=4.0", addr, export)},
-		{"explicit export and subdir", fmt.Sprintf("nfs://%s/dir?vers=4.0&export=%s", addr, export)},
+		{"whole export", fmt.Sprintf("nfs://%s%s?vers=%s", addr, export, v)},
+		{"explicit export and subdir", fmt.Sprintf("nfs://%s/dir?vers=%s&export=%s", addr, v, export)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fsys, err := pfs.Open(t.Context(), tt.url)
@@ -355,8 +348,8 @@ func TestIntegrationRegistry(t *testing.T) {
 	}
 }
 
-func TestIntegrationClose(t *testing.T) {
-	fsys := mount(t, nil)
+func testClose(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	f, err := fsys.Open("hello.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -375,24 +368,84 @@ func TestIntegrationClose(t *testing.T) {
 	}
 }
 
-func TestIntegrationErrors(t *testing.T) {
-	fsys := mount(t, nil)
+func testErrors(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	var pe *fs.PathError
 	var ne *nfs.Error
 	_, err := fsys.Open("dir/missing")
-	if !errors.As(err, &pe) || !errors.As(err, &ne) || ne.Op != "LOOKUP" || ne.Version != "4.0" || !errors.Is(err, fs.ErrNotExist) {
+	if !errors.As(err, &pe) || !errors.As(err, &ne) || ne.Op != "LOOKUP" || ne.Version != v || !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Open(missing) error = %v", err)
 	}
 	if _, err := fsys.Open("hello.txt/x"); err == nil {
 		t.Error("opening below a file succeeded")
 	}
-	if _, err := nfs.Dial(t.Context(), os.Getenv("NFS_TEST_ADDR"), "/no/such/export", &nfs.Options{Versions: []string{"4.0"}}); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := nfs.Dial(t.Context(), os.Getenv("NFS_TEST_ADDR"), "/no/such/export", &nfs.Options{Versions: []string{v}}); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Dial(bad export) error = %v", err)
 	}
 }
 
-func TestIntegrationTailRead(t *testing.T) {
-	fsys := mount(t, nil)
+// TestIntegration runs the whole matrix once per minor version.
+func TestIntegration(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(t *testing.T, v string)
+	}{
+		{"ReadFile", testReadFile},
+		{"Stat", testStat},
+		{"ReadDirPaging", testReadDirPaging},
+		{"Symlinks", testSymlinks},
+		{"BigFileCopy", testBigFileCopy},
+		{"BigFileReadAt", testBigFileReadAt},
+		{"ConcurrentReads", testConcurrentReads},
+		{"FSTest", testFSTest},
+		{"Registry", testRegistry},
+		{"Close", testClose},
+		{"Errors", testErrors},
+		{"TailRead", testTailRead},
+		{"IdentityInfo", testIdentityInfo},
+		{"CancelMidRead", testCancelMidRead},
+		{"SequentialReadWithReadAhead", testSequentialReadWithReadAhead},
+		{"ThroughputSanity", testThroughputSanity},
+	}
+	for _, v := range versions {
+		t.Run(v, func(t *testing.T) {
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) { tt.run(t, v) })
+			}
+		})
+	}
+}
+
+func TestIntegrationVersion(t *testing.T) {
+	for _, v := range versions {
+		t.Run(v, func(t *testing.T) {
+			fsys := mount(t, v, nil)
+			if fsys.Version() != v || fsys.Type() != "nfs" {
+				t.Errorf("Version = %q, Type = %q", fsys.Version(), fsys.Type())
+			}
+		})
+	}
+}
+
+// TestIntegrationDefaultVersions checks that the default order negotiates
+// the newest version the server offers.
+func TestIntegrationDefaultVersions(t *testing.T) {
+	addr, export := server(t)
+	fsys, err := nfs.Dial(t.Context(), addr, export, &nfs.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fsys.Close() //nolint:errcheck // test
+	if fsys.Version() != "4.2" {
+		t.Errorf("default Versions negotiated %q, want 4.2", fsys.Version())
+	}
+	if b, err := fsys.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
+		t.Errorf("ReadFile = %q, %v", b, err)
+	}
+}
+
+func testTailRead(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	f, err := fsys.Open("big.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -408,8 +461,8 @@ func TestIntegrationTailRead(t *testing.T) {
 	}
 }
 
-func TestIntegrationIdentityInfo(t *testing.T) {
-	fsys := mount(t, nil)
+func testIdentityInfo(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	fi, err := fsys.Stat("hello.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -436,8 +489,8 @@ func TestIntegrationIdentityInfo(t *testing.T) {
 	}
 }
 
-func TestIntegrationCancelMidRead(t *testing.T) {
-	fsys := mount(t, nil)
+func testCancelMidRead(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
 	f, err := fsys.OpenContext(t.Context(), "big.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -463,8 +516,8 @@ func TestIntegrationCancelMidRead(t *testing.T) {
 	}
 }
 
-func TestIntegrationSequentialReadWithReadAhead(t *testing.T) {
-	fsys := mount(t, &nfs.Options{Versions: []string{"4.0"}, ReadAhead: 4, MaxReadSize: 64 << 10})
+func testSequentialReadWithReadAhead(t *testing.T, v string) {
+	fsys := mount(t, v, &nfs.Options{ReadAhead: 4, MaxReadSize: 64 << 10})
 	want := bigHash(t, fsys)
 	f, err := fsys.Open("big.bin")
 	if err != nil {
@@ -488,8 +541,8 @@ func TestIntegrationSequentialReadWithReadAhead(t *testing.T) {
 	}
 }
 
-func TestIntegrationThroughputSanity(t *testing.T) {
-	fsys := mount(t, &nfs.Options{Versions: []string{"4.0"}, MaxReadSize: 64 << 10, MaxInFlight: 8})
+func testThroughputSanity(t *testing.T, v string) {
+	fsys := mount(t, v, &nfs.Options{MaxReadSize: 64 << 10, MaxInFlight: 8})
 	f, err := fsys.Open("big.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -509,4 +562,57 @@ func TestIntegrationThroughputSanity(t *testing.T) {
 	if rate < 5 {
 		t.Errorf("throughput %.1f MiB/s is below the sanity floor of 5 MiB/s", rate)
 	}
+}
+
+// TestIntegrationLeaseRenewal idles for longer than Ganesha's default
+// 60 second lease. Without renewal the server drops the client, and the
+// client logs that it had to build a new session. With renewal it logs
+// nothing and the mount just works.
+func TestIntegrationLeaseRenewal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("idles for more than a lease period")
+	}
+	addr, export := server(t)
+	for _, v := range []string{"4.2", "4.1"} {
+		t.Run(v, func(t *testing.T) {
+			t.Parallel()
+			var logs syncWriter
+			fsys, err := nfs.Dial(t.Context(), addr, export, &nfs.Options{
+				Versions: []string{v},
+				Logger:   slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fsys.Close() //nolint:errcheck // test
+			if _, err := fsys.ReadFile("hello.txt"); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(75 * time.Second)
+			b, err := fsys.ReadFile("hello.txt")
+			if err != nil || string(b) != "hello, world\n" {
+				t.Fatalf("ReadFile after idling = %q, %v", b, err)
+			}
+			if s := logs.String(); strings.Contains(s, "session lost") || strings.Contains(s, "client ID") {
+				t.Errorf("the session was lost while idle, so the lease was not renewed:\n%s", s)
+			}
+		})
+	}
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+func (w *syncWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
 }
