@@ -61,6 +61,11 @@ The read-only client uses only `limits@openssh.com` (and optionally
 server's announced extension list may name them, and the decoder must skip
 unknown entries.
 
+## Shared references
+
+- [`../rfc3986.txt`](../rfc3986.txt): URI syntax for `sftp://` URLs.
+- [`../iana-service-names-port-numbers.csv`](../iana-service-names-port-numbers.csv): default port (ssh 22).
+
 ## Licensing
 
 - RFCs: IETF Trust license, redistributable unmodified.

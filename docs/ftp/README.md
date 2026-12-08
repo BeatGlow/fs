@@ -32,7 +32,7 @@ specific feature (TLS, IPv6, virtual hosts), **P3** = background.
 |---|---|---|---|---|
 | [4217](security/rfc4217.txt) | Securing FTP with TLS | PS, 2005 | P1 | Explicit `AUTH TLS`, `PBSZ 0`, `PROT P`; data-channel handling, session reuse. Updated by 8996. Implicit FTPS (port 990) is a deployment convention not defined here. |
 | [2577](security/rfc2577.txt) | FTP Security Considerations | Info, 1999 | P1 | Bounce attacks, passive-address validation, brute-force limits. |
-| [8996](security/rfc8996.txt) | Deprecating TLS 1.0 and TLS 1.1 | BCP, 2021 | P2 | Updates 4217: TLS 1.2 is the floor. |
+| [8996](../rfc8996.txt) | Deprecating TLS 1.0 and TLS 1.1 | BCP, 2021 | P2 | Shared reference at the top of `docs/`. Updates 4217: TLS 1.2 is the floor. |
 
 ## `registry/`
 
@@ -53,6 +53,12 @@ specific feature (TLS, IPv6, virtual hosts), **P3** = background.
   control connection's peer address. This sidesteps most passive-address
   rewriting problems.
 
+## Shared references
+
+- [`../rfc3986.txt`](../rfc3986.txt): URI syntax for `ftp://` and `ftps://` URLs.
+- [`../iana-service-names-port-numbers.csv`](../iana-service-names-port-numbers.csv): default ports (ftp 21, ftps 990).
+- [`../rfc8996.txt`](../rfc8996.txt): TLS 1.0/1.1 deprecation.
+
 ## Licensing
 
 RFCs are distributed under the IETF Trust license (older RFCs such as 959 and
@@ -68,7 +74,7 @@ domain data (IANA registries are CC0). Files are stored unmodified.
 - **RFC 6384** (FTP64, the `ALGS` command, cited by the IANA registry): NAT64 application layer gateways, out of scope.
 - **Active mode** (`PORT`, `EPRT`): we only dial out. Defined in 959 and 2428, not planned.
 - **Write commands** (`STOR`, `APPE`, `DELE`, `MKD`, `RNFR` ...): the library is read-only.
-- **General dependencies:** Telnet (854), TCP (793/9293), TLS 1.2/1.3 (5246, 8446), UTF-8 (3629), URI (3986), IPv6 (2373 and successors), ABNF (2234/4234/5234), HTTP/1.1 for HOST context (2616), SNI (6066).
+- **General dependencies:** Telnet (854), TCP (793/9293), TLS 1.2/1.3 (5246, 8446), UTF-8 (3629), URI (3986, shared copy in `docs/`), IPv6 (2373 and successors), ABNF (2234/4234/5234), HTTP/1.1 for HOST context (2616), SNI (6066).
 - **FTP drafts:** the `ftpext` working group is closed, and extensions such as `RANG`, `HASH` and `XCRC` exist only as expired drafts or vendor conventions. They are not mirrored.
 
 ## How this set was assembled
