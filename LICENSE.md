@@ -1,7 +1,7 @@
 The MIT License (MIT)
 =====================
 
-Copyright © 2026 Maze X
+Copyright © 2026 The fs package authors
 
 Permission is hereby granted, free of charge, to any person
 obtaining a copy of this software and associated documentation
