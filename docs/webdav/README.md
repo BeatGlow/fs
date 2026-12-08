@@ -5,8 +5,7 @@ Reference material for a pure-Go, read-only WebDAV client for `personal/fs`
 RFCs here are for behavior we rely on (ranges, conditional requests, redirects,
 authentication), not for reimplementation. Protocol layers above HTTP
 (WebDAV XML, sync-collection, Digest) are written clean-room from these files.
-`docs/http/` and `docs/s3/` link to the HTTP RFCs in this folder instead of
-copying them.
+The HTTP, auth and URI RFCs are shared with other protocols and live in `docs/`.
 
 All documents are plain-text RFCs downloaded from <https://www.rfc-editor.org/>
 (redistributable under the IETF Trust license). Errata for any RFC:
@@ -22,36 +21,20 @@ specific feature (Digest, sync, quota, bearer tokens), **P3** = background.
 | [4918](rfc4918.txt) | HTTP Extensions for Web Distributed Authoring and Versioning (WebDAV) | PS, 2007 | P1 | Obsoletes 2518. Updated by 5689 (MKCOL only, write side). PROPFIND (§9.1), multistatus (§13), live properties (§15), `DAV:` header classes (§10.1), Depth (§10.2). |
 | [6578](rfc6578.txt) | Collection Synchronization for WebDAV | PS, 2012 | P2 | `sync-collection` REPORT and `sync-token`. Detection is through `DAV:supported-report-set` (§3.2), not the `DAV` header. |
 | [4331](rfc4331.txt) | Quota and Size Properties for DAV Collections | PS, 2006 | P3 | `quota-used-bytes` and `quota-available-bytes`. Optional display property. |
-| [8144](rfc8144.txt) | Use of the Prefer Header Field in WebDAV | PS, 2017 | P2 | `Prefer: return=minimal` shrinks PROPFIND replies by dropping 404 propstats. Updates 7240. |
-| [7240](rfc7240.txt) | Prefer Header for HTTP | PS, 2014 | P2 | Base for 8144. Updated by 8144. |
+| [8144](rfc8144.txt) | Use of the Prefer Header Field in WebDAV | PS, 2017 | P2 | `Prefer: return=minimal` shrinks PROPFIND replies by dropping 404 propstats. Updates 7240 (in `docs/`). |
 
-## HTTP (shared with `docs/http` and `docs/s3`)
+## Shared references
 
-| RFC | Title | Status | Pri | Notes |
-|---|---|---|---|---|
-| [9110](rfc9110.txt) | HTTP Semantics | Internet Std, 2022 | P1 | Obsoletes 2818, 7230 to 7235, 7538, 7615, 7694. Range (§14), conditional requests (§13), redirects (§15.4), auth framework (§11), HTTP-date (§5.6.7), Retry-After (§10.2.3). |
-| [9111](rfc9111.txt) | HTTP Caching | Internet Std, 2022 | P3 | We bypass caches (`Cache-Control: no-cache` on listings); read for intermediary behavior. |
-| [9112](rfc9112.txt) | HTTP/1.1 | Internet Std, 2022 | P2 | Wire format, chunked coding, connection reuse. Updated by 9931. |
-| [9931](rfc9931.txt) | Security Considerations for Optimistic Protocol Transitions in HTTP/1.1 | PS, 2026 | P3 | Updates 9112 and 9298. Found while checking `updated-by`. |
-| [3986](rfc3986.txt) | URI: Generic Syntax | Internet Std, 2005 | P1 | Percent-encoding and reference resolution for `href` values. Updated by 7320, 8820 (URI design guidance, not fetched). |
-| [6265](rfc6265.txt) | HTTP State Management Mechanism | PS, 2011 | P3 | Cookies. We keep no cookie jar by default; some gateways need one. |
+These serve WebDAV, the HTTP index, S3 and other protocols, so they live in `docs/`
+(see [`../README.md`](../README.md)) and are linked from here, not copied.
 
-## Authentication
-
-| RFC | Title | Status | Pri | Notes |
-|---|---|---|---|---|
-| [7617](rfc7617.txt) | The 'Basic' HTTP Authentication Scheme | PS, 2015 | P1 | Obsoletes part of 2617. Only over TLS by default. |
-| [7616](rfc7616.txt) | HTTP Digest Access Authentication | PS, 2015 | P2 | Obsoletes part of 2617. MD5 and SHA-256, `qop=auth`, `nc` counter. We skip `auth-int`. |
-| [6750](rfc6750.txt) | OAuth 2.0 Bearer Token Usage | PS, 2012 | P2 | `Authorization: Bearer`. Updated by 8996 (TLS 1.0/1.1 deprecation) and 9700 (OAuth security BCP). Neither is fetched. |
-
-## Supporting specifications
-
-| RFC | Title | Status | Pri | Notes |
-|---|---|---|---|---|
-| [3339](rfc3339.txt) | Date and Time on the Internet: Timestamps | PS, 2002 | P3 | Format of `DAV:creationdate`. Updated by 9557 (not fetched). |
-| [3629](rfc3629.txt) | UTF-8 | Internet Std, 2003 | P3 | Names in `href` and `displayname`. |
-| [5234](rfc5234.txt) | ABNF | Internet Std, 2008 | P3 | Reading the grammar in the HTTP RFCs. Updated by 7405. |
-| [8174](rfc8174.txt) | Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words | BCP, 2017 | P3 | MUST/SHOULD interpretation. |
+| Topic | Files | Pri | What WebDAV takes from it |
+|---|---|---|---|
+| HTTP | [9110](../rfc9110.txt), [9112](../rfc9112.txt), [9111](../rfc9111.txt), [9931](../rfc9931.txt) | P1 (9110), P2 (9112), P3 | Ranges, conditional requests, redirects, auth framework, HTTP-date, Retry-After. We bypass caches. |
+| URI | [3986](../rfc3986.txt) | P1 | Percent-encoding and reference resolution for `href` values. Updated by 7320 and 8820 (not fetched). |
+| Basic, Digest, Bearer | [7617](../rfc7617.txt) (P1), [7616](../rfc7616.txt) (P2), [6750](../rfc6750.txt) (P2) | | Credentials. Digest: MD5 and SHA-256, `qop=auth`, `nc`; no `auth-int`. |
+| Prefer | [7240](../rfc7240.txt) | P2 | Base for 8144 above. |
+| Timestamps, UTF-8, ABNF, key words, cookies | [3339](../rfc3339.txt), [3629](../rfc3629.txt), [5234](../rfc5234.txt), [8174](../rfc8174.txt), [6265](../rfc6265.txt) | P3 | `DAV:creationdate`, names, reading grammars. |
 
 ## Evaluated and excluded
 
@@ -98,7 +81,7 @@ implement them.
 
 ## How this set was assembled
 
-1. Downloaded the RFCs named in the task from `https://www.rfc-editor.org/rfc/rfcNNNN.txt`
+1. Downloaded the RFCs named (shared ones went to `docs/` after the repo rule on shared references) in the task from `https://www.rfc-editor.org/rfc/rfcNNNN.txt`
    and checked each one's `obsoleted-by`, `updated-by`, `obsoletes` and `updates` in
    `https://www.rfc-editor.org/rfc/rfcNNNN.json`. That check found 9931 (updates 9112), 5689
    (updates 4918), 8144 (updates 7240), 8996 and 9700 (update 6750), 9557 (updates 3339).

@@ -8,17 +8,17 @@ servers.
 
 ## HTTP RFCs (not duplicated)
 
-The HTTP RFCs live in [`../webdav/`](../webdav/README.md). Do not copy them here.
+The HTTP RFCs are shared references and live in [`../`](../README.md). Do not copy them here.
 
 | RFC | Title | Pri | Used for |
 |---|---|---|---|
-| [9110](../webdav/rfc9110.txt) | HTTP Semantics | P1 | HEAD, GET, Range (§14), `If-Match`, ETag and `Last-Modified`, redirects (§15.4), `Retry-After`, `Accept` negotiation. |
-| [9112](../webdav/rfc9112.txt) | HTTP/1.1 | P2 | Connection reuse and chunked coding. |
-| [9111](../webdav/rfc9111.txt) | HTTP Caching | P3 | Intermediary behavior. |
-| [3986](../webdav/rfc3986.txt) | URI: Generic Syntax | P1 | Resolving and percent-decoding `href` values from HTML listings. |
-| [7617](../webdav/rfc7617.txt) | Basic authentication | P1 | Optional credentials. |
-| [7616](../webdav/rfc7616.txt) | Digest authentication | P2 | Optional credentials (shared `internal/httpx` code). |
-| [6750](../webdav/rfc6750.txt) | Bearer tokens | P2 | Optional credentials. |
+| [9110](../rfc9110.txt) | HTTP Semantics | P1 | HEAD, GET, Range (§14), `If-Match`, ETag and `Last-Modified`, redirects (§15.4), `Retry-After`, `Accept` negotiation. |
+| [9112](../rfc9112.txt) | HTTP/1.1 | P2 | Connection reuse and chunked coding. |
+| [9111](../rfc9111.txt) | HTTP Caching | P3 | Intermediary behavior. |
+| [3986](../rfc3986.txt) | URI: Generic Syntax | P1 | Resolving and percent-decoding `href` values from HTML listings. |
+| [7617](../rfc7617.txt) | Basic authentication | P1 | Optional credentials. |
+| [7616](../rfc7616.txt) | Digest authentication | P2 | Optional credentials (shared `internal/httpx` code). |
+| [6750](../rfc6750.txt) | Bearer tokens | P2 | Optional credentials. |
 
 ## HTML
 
@@ -84,6 +84,6 @@ before the parsers are finalized.
 1. Fetched the module documentation pages for nginx (autoindex, dav), Apache (mod_autoindex)
    and lighttpd (mod_dirlisting) with `curl` on 2026-12-08, hashed them, and deleted the copies
    whose license does not permit redistribution.
-2. Linked the HTTP RFCs in `../webdav/` instead of duplicating them. The RFC status and
-   `updated-by` checks are recorded in `../webdav/README.md`.
+2. Linked the HTTP RFCs in `docs/` instead of duplicating them. The RFC status and
+   `updated-by` checks are recorded in `../webdav/README.md` and `../README.md`.
 3. Recorded the HTML Living Standard as links only.

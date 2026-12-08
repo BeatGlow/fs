@@ -1,7 +1,7 @@
 # S3 API reference
 
 Reference material for a pure-Go, read-only S3 client for `personal/fs` (`s3://bucket/prefix`).
-The wire protocol is HTTP (see the RFCs in [`../webdav/`](../webdav/README.md)), signed with AWS
+The wire protocol is HTTP (see the shared RFCs in [`../`](../README.md)), signed with AWS
 Signature Version 4, which we implement from the specification with `crypto/hmac` and
 `crypto/sha256`. No AWS SDK is used or read.
 
