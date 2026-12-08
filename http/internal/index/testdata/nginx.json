@@ -1,0 +1,9 @@
+[
+{ "name":"docs", "type":"directory", "mtime":"Wed, 03 Jan 2024 10:00:00 GMT" },
+{ "name":"a b.txt", "type":"file", "mtime":"Wed, 03 Jan 2024 10:01:02 GMT", "size":12 },
+{ "name":"100%.txt", "type":"file", "mtime":"Wed, 03 Jan 2024 10:01:02 GMT", "size":0 },
+{ "name":"pipe", "type":"other", "mtime":"Wed, 03 Jan 2024 10:01:02 GMT" },
+{ "name":"..", "type":"directory", "mtime":"Wed, 03 Jan 2024 10:00:00 GMT" },
+{ "name":"x/y", "type":"file", "mtime":"Wed, 03 Jan 2024 10:00:00 GMT", "size":1 },
+{ "name":"a b.txt", "type":"file", "mtime":"Wed, 03 Jan 2024 10:00:00 GMT", "size":99 }
+]
