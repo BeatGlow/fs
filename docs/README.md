@@ -18,6 +18,7 @@ and protocol folders link to them instead of keeping copies.
 | [`rfc4178.txt`](rfc4178.txt) | RFC 4178, SPNEGO | GSS-API mechanism negotiation (SMB session setup; HTTP Negotiate later) |
 | [`rfc4493.txt`](rfc4493.txt) | RFC 4493, The AES-CMAC Algorithm | SMB 3.x signing; also used by Kerberos AES profiles |
 | [`rfc2104.txt`](rfc2104.txt) | RFC 2104, HMAC | SMB signing, NTLMv2, key derivation; NFS/RPCSEC_GSS and TLS-era specs cite it |
+| [`rfc3610.txt`](rfc3610.txt) | RFC 3610, Counter with CBC-MAC (CCM) | SMB 3.x AES-CCM encryption; also used by Wi-Fi and Bluetooth stacks |
 
 GSS-API (RFC 2743), Kerberos GSS (RFC 4121) and Kerberos (RFC 4120) are shared
 but still live in [`nfs/rpc/`](nfs/rpc/); link to them there.
