@@ -405,3 +405,28 @@ func TestRangeReaderConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestRangeReaderShortReplyCap is the L3 regression: a server that answers one
+// byte per request ends the read with ErrBadRange after a few requests.
+func TestRangeReaderShortReplyCap(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		var first, last int
+		_, _ = fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &first, &last)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, first, len(rangeData)))
+		w.WriteHeader(206)
+		_, _ = w.Write(rangeData[first : first+1])
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	r := NewRangeReader(newTestClient(t, Config{}), u, int64(len(rangeData)), Validator{})
+	n, err := r.ReadAt(make([]byte, 500), 0)
+	if !errors.Is(err, ErrBadRange) {
+		t.Fatalf("err = %v, want ErrBadRange", err)
+	}
+	if n != maxShortReplies+1 || hits.Load() != maxShortReplies+1 {
+		t.Errorf("n = %d, requests = %d, want %d of each", n, hits.Load(), maxShortReplies+1)
+	}
+}
