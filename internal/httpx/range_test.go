@@ -1,0 +1,407 @@
+package httpx
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+var rangeData = func() []byte {
+	b := make([]byte, 1000)
+	for i := range b {
+		b[i] = byte('a' + i%26)
+	}
+	return b
+}()
+
+var rangeMod = time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+
+func rangeServer(t *testing.T, h http.HandlerFunc) (*RangeReader, *httptest.Server) {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL + "/file")
+	return NewRangeReader(newTestClient(t, Config{}), u, int64(len(rangeData)), Validator{ETag: `"v1"`}), srv
+}
+
+func serveContent(etag string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", etag)
+		http.ServeContent(w, r, "f", rangeMod, bytes.NewReader(rangeData))
+	}
+}
+
+func TestRangeReaderReadAt(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		off     int64
+		n       int
+		want    []byte
+		wantErr error
+	}{
+		{"start", 0, 10, rangeData[:10], nil},
+		{"middle", 500, 100, rangeData[500:600], nil},
+		{"last byte", 999, 1, rangeData[999:], nil},
+		{"exactly to end", 900, 100, rangeData[900:], nil},
+		{"past end partial", 990, 50, rangeData[990:], io.EOF},
+		{"at end", 1000, 10, nil, io.EOF},
+		{"beyond end", 5000, 10, nil, io.EOF},
+		{"empty", 3, 0, nil, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := rangeServer(t, serveContent(`"v1"`))
+			p := make([]byte, tc.n)
+			n, err := r.ReadAt(p, tc.off)
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("err = %v, want %v", err, tc.wantErr)
+			}
+			if !bytes.Equal(p[:n], tc.want) {
+				t.Errorf("got %q, want %q", p[:n], tc.want)
+			}
+		})
+	}
+}
+
+func TestRangeReaderNegativeOffset(t *testing.T) {
+	t.Parallel()
+	r, _ := rangeServer(t, serveContent(`"v1"`))
+	if _, err := r.ReadAt(make([]byte, 1), -1); err == nil {
+		t.Error("want error")
+	}
+}
+
+func TestRangeReaderHeaders(t *testing.T) {
+	t.Parallel()
+	var got http.Header
+	var mu sync.Mutex
+	r, _ := rangeServer(t, func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		got = req.Header.Clone()
+		mu.Unlock()
+		serveContent(`"v1"`)(w, req)
+	})
+	if _, err := r.ReadAt(make([]byte, 10), 20); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Range") != "bytes=20-29" || got.Get("If-Range") != `"v1"` || got.Get("Accept-Encoding") != "identity" {
+		t.Errorf("headers = %v", got)
+	}
+}
+
+func TestRangeReaderValidators(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		v     Validator
+		ifRng string
+	}{
+		{"strong etag", Validator{ETag: `"v1"`}, `"v1"`},
+		{"unquoted etag", Validator{ETag: `v1`}, `"v1"`},
+		{"weak etag falls back to date", Validator{ETag: `"v1"`, Weak: true, LastModified: rangeMod}, rangeMod.Format(http.TimeFormat)},
+		{"date only", Validator{LastModified: rangeMod}, rangeMod.Format(http.TimeFormat)},
+		{"none", Validator{}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got atomic.Value
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				got.Store(req.Header.Get("If-Range"))
+				w.Header().Set("ETag", `"v1"`)
+				http.ServeContent(w, req, "f", rangeMod, bytes.NewReader(rangeData))
+			}))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+			r := NewRangeReader(newTestClient(t, Config{}), u, -1, tc.v)
+			if _, err := r.ReadAt(make([]byte, 5), 0); err != nil {
+				t.Fatal(err)
+			}
+			if v, _ := got.Load().(string); v != tc.ifRng {
+				t.Errorf("If-Range = %q, want %q", v, tc.ifRng)
+			}
+		})
+	}
+}
+
+func TestRangeReaderChanged(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		h    http.HandlerFunc
+		v    Validator
+		size int64
+	}{
+		{"new etag via If-Range", serveContent(`"v2"`), Validator{ETag: `"v1"`}, 1000},
+		{"206 with other etag", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("ETag", `"v2"`)
+			w.Header().Set("Content-Range", "bytes 0-4/1000")
+			w.WriteHeader(206)
+			_, _ = w.Write(rangeData[:5])
+		}, Validator{ETag: `"v1"`}, 1000},
+		{"206 with other last-modified", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Last-Modified", rangeMod.Add(time.Hour).Format(http.TimeFormat))
+			w.Header().Set("Content-Range", "bytes 0-4/1000")
+			w.WriteHeader(206)
+			_, _ = w.Write(rangeData[:5])
+		}, Validator{LastModified: rangeMod}, 1000},
+		{"206 with other length", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Range", "bytes 0-4/2000")
+			w.WriteHeader(206)
+			_, _ = w.Write(rangeData[:5])
+		}, Validator{}, 1000},
+		{"200 with other length", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(rangeData[:500])
+		}, Validator{}, 1000},
+		{"412", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(412) }, Validator{ETag: `"v1"`}, 1000},
+		{"416 with other length", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Range", "bytes */500")
+			w.WriteHeader(416)
+		}, Validator{}, 1000},
+		{"416 without info, size known", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(416) }, Validator{}, 1000},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(tc.h)
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+			r := NewRangeReader(newTestClient(t, Config{}), u, tc.size, tc.v)
+			if _, err := r.ReadAt(make([]byte, 5), 0); !errors.Is(err, ErrChanged) {
+				t.Errorf("err = %v, want ErrChanged", err)
+			}
+		})
+	}
+}
+
+func TestRangeReaderBadContentRange(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, cr string
+		body     int
+	}{
+		{"wrong start", "bytes 1-5/1000", 5},
+		{"too long", "bytes 0-9/1000", 10},
+		{"malformed", "bytes zero-four/1000", 5},
+		{"missing", "", 5},
+		{"unsatisfied form", "bytes */1000", 5},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.cr != "" {
+					w.Header().Set("Content-Range", tc.cr)
+				}
+				w.WriteHeader(206)
+				_, _ = w.Write(rangeData[:tc.body])
+			}))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+			r := NewRangeReader(newTestClient(t, Config{}), u, -1, Validator{})
+			if _, err := r.ReadAt(make([]byte, 5), 0); !errors.Is(err, ErrBadRange) {
+				t.Errorf("err = %v, want ErrBadRange", err)
+			}
+		})
+	}
+}
+
+func TestRangeReaderTruncatedBody(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Range", "bytes 0-9/1000")
+		w.Header().Set("Content-Length", "10")
+		w.WriteHeader(206)
+		_, _ = w.Write(rangeData[:3])
+		w.(http.Flusher).Flush()
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		_ = conn.Close()
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	r := NewRangeReader(newTestClient(t, Config{}), u, -1, Validator{})
+	n, err := r.ReadAt(make([]byte, 10), 0)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || n != 3 {
+		t.Errorf("n=%d err=%v", n, err)
+	}
+}
+
+func TestRangeReader200Fallback(t *testing.T) {
+	t.Parallel()
+	ignoring := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(rangeData) }
+	tests := []struct {
+		name    string
+		size    int64
+		off     int64
+		n       int
+		want    []byte
+		wantErr error
+	}{
+		{"offset zero", 1000, 0, 10, rangeData[:10], nil},
+		{"small offset", 1000, 300, 10, rangeData[300:310], nil},
+		{"short at end", 1000, 995, 10, rangeData[995:], io.EOF},
+		{"unknown size short", -1, 995, 10, rangeData[995:], io.EOF},
+		{"unknown size past end", -1, 1500, 10, nil, io.EOF},
+		{"too far to skip", -1, maxRangeDiscard + 1, 10, nil, ErrRangeUnsupported},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(ignoring))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+			r := NewRangeReader(newTestClient(t, Config{}), u, tc.size, Validator{})
+			p := make([]byte, tc.n)
+			n, err := r.ReadAt(p, tc.off)
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("err = %v, want %v", err, tc.wantErr)
+			}
+			if !bytes.Equal(p[:n], tc.want) {
+				t.Errorf("got %q, want %q", p[:n], tc.want)
+			}
+		})
+	}
+}
+
+func TestRangeReader200Truncated(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write(rangeData[:100])
+		w.(http.Flusher).Flush()
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		_ = conn.Close()
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	r := NewRangeReader(newTestClient(t, Config{}), u, 1000, Validator{})
+	if _, err := r.ReadAt(make([]byte, 500), 0); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("err = %v, want ErrUnexpectedEOF", err)
+	}
+}
+
+func Test416(t *testing.T) {
+	t.Parallel()
+	h := func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "f", rangeMod, bytes.NewReader(rangeData))
+	}
+	tests := []struct {
+		name string
+		size int64
+		off  int64
+		want error
+	}{
+		{"unknown size at EOF", -1, 1000, io.EOF},
+		{"unknown size beyond", -1, 4000, io.EOF},
+		{"known size too big", 5000, 3000, ErrChanged},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(h))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+			r := NewRangeReader(newTestClient(t, Config{}), u, tc.size, Validator{})
+			if n, err := r.ReadAt(make([]byte, 10), tc.off); !errors.Is(err, tc.want) || n != 0 {
+				t.Errorf("n=%d err=%v, want %v", n, err, tc.want)
+			}
+		})
+	}
+	// 416 with a Content-Range that puts the offset inside the file.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Range", "bytes */1000")
+		w.WriteHeader(416)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	r := NewRangeReader(newTestClient(t, Config{}), u, -1, Validator{})
+	if _, err := r.ReadAt(make([]byte, 10), 5); !errors.Is(err, ErrBadRange) {
+		t.Errorf("err = %v, want ErrBadRange", err)
+	}
+	r = NewRangeReader(newTestClient(t, Config{}), u, -1, Validator{})
+	if _, err := r.ReadAt(make([]byte, 10), 1000); !errors.Is(err, io.EOF) {
+		t.Errorf("err = %v, want EOF", err)
+	}
+}
+
+func TestRangeReaderShortPartialsLoop(t *testing.T) {
+	t.Parallel()
+	// The server answers at most 4 bytes per request; ReadAt keeps asking.
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		var first, last int
+		_, _ = fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &first, &last)
+		last = min(last, first+3, len(rangeData)-1)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(rangeData)))
+		w.WriteHeader(206)
+		_, _ = w.Write(rangeData[first : last+1])
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	r := NewRangeReader(newTestClient(t, Config{}), u, -1, Validator{})
+	p := make([]byte, 10)
+	n, err := r.ReadAt(p, 100)
+	if err != nil || n != 10 || !bytes.Equal(p, rangeData[100:110]) || hits.Load() != 3 {
+		t.Errorf("n=%d err=%v hits=%d", n, err, hits.Load())
+	}
+	// Reading up to the end reports EOF from the Content-Range total.
+	hits.Store(0)
+	n, err = r.ReadAt(make([]byte, 10), 995)
+	if !errors.Is(err, io.EOF) || n != 5 {
+		t.Errorf("n=%d err=%v", n, err)
+	}
+}
+
+func TestRangeReaderErrorStatus(t *testing.T) {
+	t.Parallel()
+	for status, want := range map[int]error{404: nil, 500: nil} {
+		_ = want
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		u, _ := url.Parse(srv.URL)
+		r := NewRangeReader(newTestClient(t, Config{RetryTimeout: -1}), u, 10, Validator{})
+		_, err := r.ReadAt(make([]byte, 1), 0)
+		var he *Error
+		if !errors.As(err, &he) || he.Status != status {
+			t.Errorf("status %d: err = %v", status, err)
+		}
+		srv.Close()
+	}
+	// A transport failure comes back unchanged.
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	u, _ := url.Parse(srv.URL)
+	srv.Close()
+	r := NewRangeReader(newTestClient(t, Config{RetryTimeout: -1}), u, 10, Validator{})
+	if _, err := r.ReadAt(make([]byte, 1), 0); err == nil || strings.Contains(err.Error(), "ErrChanged") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRangeReaderConcurrent(t *testing.T) {
+	t.Parallel()
+	r, _ := rangeServer(t, serveContent(`"v1"`))
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			off := int64(i * 50)
+			p := make([]byte, 50)
+			if n, err := r.ReadAt(p, off); err != nil || !bytes.Equal(p[:n], rangeData[off:off+50]) {
+				t.Errorf("off %d: n=%d err=%v", off, n, err)
+			}
+		}()
+	}
+	wg.Wait()
+}
