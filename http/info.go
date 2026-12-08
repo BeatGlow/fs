@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"sync"
 	"time"
@@ -110,8 +111,18 @@ type lazyEntry struct {
 	path   string // io/fs path below the FS root, for Stat
 	listed *fileInfo
 
-	mu       sync.Mutex
+	mu       sync.Mutex // guards the fields below; never held during the HEAD
 	resolved *fileInfo
+	flight   *infoFlight // the HEAD in progress, if any
+}
+
+// infoFlight is one HEAD that several Info callers may wait for. done is
+// closed after fi, err and retry are set.
+type infoFlight struct {
+	done  chan struct{}
+	fi    *fileInfo
+	err   error
+	retry bool // the caller that ran it gave up: waiters must fetch again
 }
 
 var _ pfs.DirEntry = (*lazyEntry)(nil)
@@ -126,20 +137,76 @@ func (e *lazyEntry) Info() (pfs.FileInfo, error) { return e.InfoContext(noCtx) }
 // InfoContext is Info under ctx. A failed fetch is not cached, so a later
 // call tries again. If the name has turned into a directory or vanished, the
 // error says so.
+//
+// Concurrent calls share one HEAD. A call that waits for another's HEAD
+// returns as soon as its own ctx ends. If the call that runs the HEAD is
+// cancelled, the others do not inherit its error; one of them runs the HEAD
+// again under its own ctx.
 func (e *lazyEntry) InfoContext(ctx context.Context) (pfs.FileInfo, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.resolved != nil {
-		return e.resolved, nil
+	if ctx == nil {
+		ctx = context.Background() // Info passes noCtx
 	}
-	fi, err := e.fsys.StatContext(ctx, e.path)
+	for {
+		e.mu.Lock()
+		if e.resolved != nil {
+			rf := e.resolved
+			e.mu.Unlock()
+			return rf, nil
+		}
+		if f := e.flight; f != nil {
+			e.mu.Unlock()
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return nil, &pfs.PathError{Op: "stat", Path: e.path, Err: ctx.Err()}
+			}
+			if f.retry {
+				continue
+			}
+			if f.err != nil {
+				return nil, f.err
+			}
+			return f.fi, nil
+		}
+		f := &infoFlight{done: make(chan struct{})}
+		e.flight = f
+		e.mu.Unlock()
+		return e.runFlight(ctx, f)
+	}
+}
+
+// runFlight performs the HEAD for f and publishes the result, also when the
+// fetch panics.
+func (e *lazyEntry) runFlight(ctx context.Context, f *infoFlight) (pfs.FileInfo, error) {
+	var fi *fileInfo
+	err := errors.New("http: stat did not finish")
+	defer func() {
+		e.mu.Lock()
+		e.flight = nil
+		if err == nil {
+			e.resolved = fi
+		}
+		f.fi, f.err = fi, err
+		f.retry = err != nil && ctx.Err() != nil
+		e.mu.Unlock()
+		close(f.done)
+	}()
+	fi, err = e.fetch(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rf, ok := fi.(*fileInfo)
+	return fi, nil
+}
+
+// fetch asks the server for the entry's attributes.
+func (e *lazyEntry) fetch(ctx context.Context) (*fileInfo, error) {
+	info, err := e.fsys.StatContext(ctx, e.path)
+	if err != nil {
+		return nil, err
+	}
+	rf, ok := info.(*fileInfo)
 	if !ok || rf.IsDir() {
 		return nil, &pfs.PathError{Op: "stat", Path: e.path, Err: pfs.ErrInvalid}
 	}
-	e.resolved = rf
 	return rf, nil
 }

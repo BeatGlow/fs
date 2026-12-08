@@ -893,3 +893,137 @@ func TestReadAheadCapped(t *testing.T) {
 		t.Fatalf("Open err = %v, want ErrInvalid", err)
 	}
 }
+
+// TestStatMissingSingleFlight is the L6 regression: Info calls for one entry
+// share a single HEAD, and a caller waiting on it leaves when its own context
+// ends instead of waiting for the network.
+func TestStatMissingSingleFlight(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var heads atomic.Int32
+	f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if r.Method == nethttp.MethodHead && r.URL.Path == "/zero.txt" {
+			if heads.Add(1) == 1 {
+				close(entered)
+			}
+			<-release
+		}
+		return false
+	}}, &http.Options{StatMissing: true})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(closeRelease) // runs before the server closes, so a failure cannot hang it
+	ents, err := f.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lazy interface {
+		InfoContext(context.Context) (pfs.FileInfo, error)
+	}
+	for _, e := range ents {
+		if e.Name() == "zero.txt" {
+			lazy = e.(interface {
+				InfoContext(context.Context) (pfs.FileInfo, error)
+			})
+		}
+	}
+	if lazy == nil {
+		t.Fatal("no zero.txt entry")
+	}
+
+	type result struct {
+		fi  pfs.FileInfo
+		err error
+	}
+	leader := make(chan result, 1)
+	go func() {
+		fi, err := lazy.InfoContext(context.Background())
+		leader <- result{fi, err}
+	}()
+	<-entered
+
+	// A waiter with a short deadline returns on time.
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := lazy.InfoContext(short)
+		waiter <- err
+	}()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("waiter error = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("waiter still blocked after its context expired")
+	}
+
+	// A patient waiter shares the leader's HEAD.
+	patient := make(chan result, 1)
+	go func() {
+		fi, err := lazy.InfoContext(context.Background())
+		patient <- result{fi, err}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	closeRelease()
+	for name, ch := range map[string]chan result{"leader": leader, "patient waiter": patient} {
+		r := <-ch
+		if r.err != nil || r.fi == nil || !r.fi.Sys().(*http.Attr).SizeExact {
+			t.Errorf("%s: Info = %v, %v", name, r.fi, r.err)
+		}
+	}
+	if n := heads.Load(); n != 1 {
+		t.Errorf("%d HEAD requests, want 1", n)
+	}
+}
+
+// TestStatMissingLeaderCancelDoesNotFailWaiters: when the caller that runs the
+// HEAD gives up, a waiting caller with a live context fetches on its own.
+func TestStatMissingLeaderCancelDoesNotFailWaiters(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	var heads atomic.Int32
+	f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
+		if r.Method == nethttp.MethodHead && r.URL.Path == "/zero.txt" && heads.Add(1) == 1 {
+			close(entered)
+			<-r.Context().Done() // the first HEAD hangs until its caller cancels
+			return true
+		}
+		return false
+	}}, &http.Options{StatMissing: true})
+	ents, err := f.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e pfs.DirEntry
+	for _, x := range ents {
+		if x.Name() == "zero.txt" {
+			e = x
+		}
+	}
+	lazy := e.(interface {
+		InfoContext(context.Context) (pfs.FileInfo, error)
+	})
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	leaderErr := make(chan error, 1)
+	go func() {
+		_, err := lazy.InfoContext(leaderCtx)
+		leaderErr <- err
+	}()
+	<-entered
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := lazy.InfoContext(t.Context())
+		waiter <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancelLeader()
+	if err := <-leaderErr; !errors.Is(err, context.Canceled) {
+		t.Errorf("leader error = %v, want context.Canceled", err)
+	}
+	if err := <-waiter; err != nil {
+		t.Errorf("waiter error = %v, want success after retrying", err)
+	}
+}
