@@ -16,6 +16,7 @@ linters:
     - misspell
     - unconvert
     - depguard
+    - gosec
   settings:
     depguard:
       rules:
@@ -28,6 +29,23 @@ linters:
               desc: "loading shared objects is not allowed (see AGENTS.md)"
             - pkg: "plugin"
               desc: "loading shared objects is not allowed (see AGENTS.md)"
+        stdlib-only:
+          list-mode: strict
+          allow:
+            - $gostd
+            - personal/fs
+
+  exclusions:
+    generated: lax
+    rules:
+      # Test fixtures intentionally use ordinary file permissions and paths.
+      - path: _test\.go
+        linters: [gosec]
+        text: "G(301|302|304|306)"
+      # XDR reinterprets bits between signed and unsigned wire types by design.
+      - path: internal/xdr/
+        linters: [gosec]
+        text: "G115"
 
 formatters:
   enable:
