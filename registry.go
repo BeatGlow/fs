@@ -63,10 +63,15 @@ func Kinds() []string {
 func Open(ctx context.Context, uri string, opts ...OpenOption) (FS, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
-		return nil, fmt.Errorf("fs: parse %q: %w", uri, err)
+		// Never echo uri: it may carry a password. url.Error.Err does not.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, fmt.Errorf("fs: parse URI: %w", err)
 	}
 	if u.Scheme == "" {
-		return nil, fmt.Errorf("fs: %q has no scheme: %w", uri, ErrUnknownKind)
+		return nil, fmt.Errorf("fs: URI has no scheme: %w", ErrUnknownKind)
 	}
 	kind := strings.ToLower(u.Scheme)
 	registryMu.RLock()

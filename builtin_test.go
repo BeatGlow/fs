@@ -123,3 +123,22 @@ func TestOpenUnknownAndKinds(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenM1NoSecretInErrors checks that errors from Open never echo a URL
+// password.
+func TestOpenM1NoSecretInErrors(t *testing.T) {
+	t.Parallel()
+	for _, uri := range []string{
+		"webdav://bob:s3cret@host:bad/x",
+		"file://bob:s3cret@evil/",
+		"nosuchkind://bob:s3cret@host/",
+	} {
+		_, err := Open(context.Background(), uri)
+		if err == nil {
+			t.Fatalf("Open(%q) succeeded", uri)
+		}
+		if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("Open(%q) error leaks password: %v", uri, err)
+		}
+	}
+}

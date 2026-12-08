@@ -38,11 +38,11 @@ func openFile(ctx context.Context, u *url.URL, _ *OpenConfig) (FS, error) {
 		return nil, err
 	}
 	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
-		return nil, fmt.Errorf("fs: file URI %q: host %q is not supported (use file:///path)", u.String(), u.Host)
+		return nil, fmt.Errorf("fs: file URI %q: host %q is not supported (use file:///path)", u.Redacted(), u.Host)
 	}
 	p := u.Path
 	if p == "" {
-		return nil, fmt.Errorf("fs: file URI %q has no path", u.String())
+		return nil, fmt.Errorf("fs: file URI %q has no path", u.Redacted())
 	}
 	if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
 		p = p[1:] // file:///C:/dir
