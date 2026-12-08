@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"personal/fs/internal/sunrpc"
+	"personal/fs/internal/xdr"
 )
 
 // Compound builds an NFSv4 COMPOUND request. It exposes only read-only
@@ -141,14 +142,54 @@ func Call(ctx context.Context, rpc *sunrpc.Client, c *Compound) (*Result, error)
 		return nil, c.err
 	}
 	args := COMPOUND4args{Tag: Utf8strCs(c.Tag), Minorversion: c.Minor, Argarray: c.ops}
-	var res COMPOUND4res
-	if err := rpc.Call(ctx, NFSPROC4_COMPOUND, &args, &res); err != nil {
+	reply := compoundReply{maxOps: len(c.ops)}
+	if err := rpc.Call(ctx, NFSPROC4_COMPOUND, &args, &reply); err != nil {
 		return nil, err
 	}
-	if err := checkReply(c.ops, &res); err != nil {
+	res := &reply.res
+	if err := checkReply(c.ops, res); err != nil {
 		return nil, err
 	}
 	return &Result{Status: res.Status, Tag: string(res.Tag), Ops: res.Resarray}, nil
+}
+
+// compoundReply decodes a COMPOUND4res whose result array may not be longer
+// than the request. The generated decoder sizes the array from the length
+// the server sends, so a 256 KiB reply could make it allocate megabytes for
+// results that checkReply would reject afterwards.
+type compoundReply struct {
+	res    COMPOUND4res
+	maxOps int
+}
+
+// UnmarshalXDR implements [xdr.Unmarshaler]. Its layout is that of
+// COMPOUND4res.UnmarshalXDR, with the array length checked before the
+// allocation.
+func (r *compoundReply) UnmarshalXDR(d *xdr.Decoder) error {
+	v := &r.res
+	*v = COMPOUND4res{}
+	if err := v.Status.UnmarshalXDR(d); err != nil {
+		return fmt.Errorf("COMPOUND4res.Status: %w", err)
+	}
+	if err := v.Tag.UnmarshalXDR(d); err != nil {
+		return fmt.Errorf("COMPOUND4res.Tag: %w", err)
+	}
+	n, err := d.ArrayLen(r.maxOps)
+	if errors.Is(err, xdr.ErrTooLarge) {
+		return fmt.Errorf("%w: reply has more results than the %d operations sent: %w", ErrBadReply, r.maxOps, err)
+	}
+	if err != nil {
+		return fmt.Errorf("COMPOUND4res.Resarray: %w", err)
+	}
+	if n > 0 {
+		v.Resarray = make([]NfsResop4, n)
+	}
+	for i := range v.Resarray {
+		if err := v.Resarray[i].UnmarshalXDR(d); err != nil {
+			return fmt.Errorf("COMPOUND4res.Resarray: %w", err)
+		}
+	}
+	return nil
 }
 
 // ErrBadReply reports a COMPOUND reply that contradicts the request.
