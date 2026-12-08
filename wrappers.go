@@ -2,7 +2,6 @@ package fs
 
 import (
 	"context"
-	"errors"
 	iofs "io/fs"
 )
 
@@ -52,9 +51,9 @@ func (s *subFS) full(op, name string) (string, error) {
 }
 
 // fixPath rewrites err's path from the parent's name for the file back to name.
+// Only a bare *PathError is rewritten; wrapped errors are returned unchanged.
 func (s *subFS) fixPath(err error, name string) error {
-	var pe *PathError
-	if errors.As(err, &pe) {
+	if pe, ok := err.(*PathError); ok { //nolint:errorlint // exact type on purpose
 		return &PathError{Op: pe.Op, Path: name, Err: pe.Err}
 	}
 	return err

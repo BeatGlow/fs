@@ -555,7 +555,9 @@ func TestReaderPreferredReadSize(t *testing.T) {
 	}{
 		{"default", 0, defaultChunk},
 		{"negative", -1, defaultChunk},
-		{"preferred", 100, 100},
+		{"preferred", 100 << 10, 100 << 10},
+		{"L2 too small", 100, minChunk},
+		{"L2 too large", 1 << 30, maxChunk},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

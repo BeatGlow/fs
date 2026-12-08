@@ -17,6 +17,11 @@ import (
 // plain methods. The view keeps Type, StatTyped, IdentityInfo and Sub; the
 // result of Sub keeps the timeout. If d is not positive, WithTimeout returns f
 // unchanged.
+//
+// The deadline is a context deadline: it stops a call before it starts or at
+// a point where the underlying file system checks the context. It cannot
+// interrupt a system call that is already blocked, such as an open of a
+// named pipe on a file system that does not guard against it.
 func WithTimeout(f FS, d time.Duration) FS {
 	if d <= 0 {
 		return f
@@ -121,6 +126,15 @@ var (
 	_ io.Seeker   = (*timeoutFile)(nil)
 	_ ReadDirFile = (*timeoutDir)(nil)
 )
+
+// PreferredReadSize forwards the read size hint of the underlying file, or
+// reports 0 (no preference) when it has none.
+func (f *timeoutFile) PreferredReadSize() int {
+	if p, ok := f.File.(interface{ PreferredReadSize() int }); ok {
+		return p.PreferredReadSize()
+	}
+	return 0
+}
 
 func (f *timeoutFile) Read(p []byte) (int, error) { return f.ReadContext(noCtx, p) }
 

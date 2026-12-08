@@ -3,6 +3,8 @@ package fs
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 )
 
 // Credentials are a user name and secret for one protocol login.
@@ -21,6 +23,31 @@ type Credentials struct {
 	// Domain is the account domain or workgroup (SMB). Other protocols
 	// ignore it.
 	Domain string
+}
+
+// String returns the credentials with the password redacted, so that
+// printing a Credentials with %v or %s does not leak it.
+func (c Credentials) String() string {
+	return fmt.Sprintf("Credentials{Username: %q, Password: %s, Domain: %q}", c.Username, redacted(c.Password), c.Domain)
+}
+
+// GoString implements [fmt.GoStringer] for %#v with the password redacted.
+func (c Credentials) GoString() string { return c.String() }
+
+// LogValue implements [slog.LogValuer] with the password redacted.
+func (c Credentials) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("username", c.Username),
+		slog.String("password", redacted(c.Password)),
+		slog.String("domain", c.Domain),
+	)
+}
+
+func redacted(pw string) string {
+	if pw == "" {
+		return `""`
+	}
+	return "[REDACTED]"
 }
 
 // CredentialRequest describes which credentials a file system needs.

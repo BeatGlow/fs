@@ -231,7 +231,7 @@ func (u *unionFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, 
 	if err != nil {
 		var pe *PathError
 		if errors.As(err, &pe) && pe.Op == "stat" {
-			pe.Op = "readdir"
+			return nil, &PathError{Op: "readdir", Path: pe.Path, Err: pe.Err}
 		}
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func (u *unionFS) mergeEntries(ctx context.Context, name string) ([]DirEntry, er
 			continue
 		}
 		if !info.IsDir() {
-			continue
+			break // a file hides everything below it in later layers
 		}
 		des, err := l.ReadDirContext(ctx, name)
 		if err != nil {
@@ -310,10 +310,7 @@ layers:
 			continue
 		}
 		if !info.IsDir() {
-			if len(subs) == 0 {
-				break
-			}
-			continue
+			break layers
 		}
 		sub, err := Sub(l, dir)
 		if err != nil {

@@ -242,7 +242,12 @@ type Option func(*Options)
 
 // ApplyOpen implements [pfs.OpenOption]: it hands the option to the nfs
 // opener. Open fails with [pfs.ErrOptionKind] for a URL of another kind.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "nfs") }
+func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+	if o == nil {
+		return
+	}
+	c.AddProtocolOption(o, "nfs")
+}
 
 var _ pfs.OpenOption = Option(nil)
 
