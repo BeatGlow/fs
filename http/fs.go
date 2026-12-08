@@ -326,7 +326,7 @@ func (f *FS) fileInfoOf(name string, size int64, resp *nethttp.Response) *fileIn
 	fi.attr.SizeExact = true
 	fi.attr.ETag = resp.Header.Get("ETag")
 	fi.attr.ContentType = resp.Header.Get("Content-Type")
-	if t, err := nethttp.ParseTime(resp.Header.Get("Last-Modified")); err == nil {
+	if t, err := httpx.ParseHTTPDate(resp.Header.Get("Last-Modified")); err == nil {
 		fi.mod, fi.attr.LastModified = t.UTC(), t.UTC()
 	}
 	return fi

@@ -16,11 +16,79 @@ import (
 // §5.6.7 requires a recipient to accept: IMF-fixdate, RFC 850 and asctime.
 // The result is in UTC.
 func ParseHTTPDate(s string) (time.Time, error) {
-	t, err := http.ParseTime(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	if t, ok := parseIMFFixdate(s); ok {
+		return t, nil
+	}
+	t, err := http.ParseTime(s)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("httpx: bad HTTP date %q: %w", s, err)
 	}
 	return t.UTC(), nil
+}
+
+var (
+	imfDays   = [...]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+	imfMonths = [...]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+)
+
+// parseIMFFixdate reads the canonical form "Mon, 02 Jan 2006 15:04:05 GMT"
+// that servers send, without time.Parse. It reports ok=false for anything
+// else, including valid dates in other spellings, which the caller parses the
+// slow way.
+func parseIMFFixdate(s string) (time.Time, bool) {
+	if len(s) != 29 || s[3] != ',' || s[4] != ' ' || s[7] != ' ' || s[11] != ' ' || s[16] != ' ' ||
+		s[19] != ':' || s[22] != ':' || s[25] != ' ' || s[26:] != "GMT" {
+		return time.Time{}, false
+	}
+	day, ok1 := atoi2(s[5], s[6])
+	year1, ok2 := atoi2(s[12], s[13])
+	year2, ok3 := atoi2(s[14], s[15])
+	hour, ok4 := atoi2(s[17], s[18])
+	minute, ok5 := atoi2(s[20], s[21])
+	sec, ok6 := atoi2(s[23], s[24])
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
+		return time.Time{}, false
+	}
+	month := 0
+	for i, m := range imfMonths {
+		if s[8:11] == m {
+			month = i + 1
+			break
+		}
+	}
+	dayName := false
+	for _, d := range imfDays {
+		if s[:3] == d {
+			dayName = true
+			break
+		}
+	}
+	year := year1*100 + year2
+	if month == 0 || !dayName || hour > 23 || minute > 59 || sec > 59 || day < 1 || day > daysIn(month, year) {
+		return time.Time{}, false
+	}
+	return time.Date(year, time.Month(month), day, hour, minute, sec, 0, time.UTC), true
+}
+
+func atoi2(a, b byte) (int, bool) {
+	if a < '0' || a > '9' || b < '0' || b > '9' {
+		return 0, false
+	}
+	return int(a-'0')*10 + int(b-'0'), true
+}
+
+func daysIn(month, year int) int {
+	switch month {
+	case 2:
+		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+			return 29
+		}
+		return 28
+	case 4, 6, 9, 11:
+		return 30
+	}
+	return 31
 }
 
 // ParseETag parses an entity-tag (RFC 9110 §8.8.3). tag is the quoted
