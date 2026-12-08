@@ -1,0 +1,322 @@
+package sunrpc
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"sync"
+	"sync/atomic"
+
+	"personal/fs/internal/xdr"
+)
+
+// Defaults applied to zero [Config] fields.
+const (
+	DefaultMaxInFlight    = 64
+	DefaultMaxRecordSize  = 1<<20 + 64<<10
+	DefaultMaxFragment    = 1 << 20
+	readBufferSize        = 32 << 10
+	initialRequestBufSize = 512
+)
+
+// Config configures a [Client]. Prog, Vers and Cred are sent in every call.
+type Config struct {
+	Prog, Vers uint32
+	Cred       Cred // the zero value is sent as AUTH_NONE
+
+	// MaxInFlight bounds concurrent calls; [Client.Call] blocks when the
+	// limit is reached. Zero means [DefaultMaxInFlight].
+	MaxInFlight int
+
+	// MaxRecordSize bounds a reassembled reply record. A larger reply makes
+	// the client fail with [ErrRecordTooLarge]. Zero means
+	// [DefaultMaxRecordSize].
+	MaxRecordSize uint32
+
+	// MaxFragmentSize is the largest fragment the client writes; longer
+	// requests are split. Zero means [DefaultMaxFragment]. Values above
+	// 2^31-1 are clamped.
+	MaxFragmentSize uint32
+
+	// Limits bound the decoding of procedure results. Zero fields use the
+	// [xdr.DefaultLimits].
+	Limits xdr.Limits
+
+	// Logger receives debug messages about dropped replies and the cause of
+	// client failure. Nil discards them.
+	Logger *slog.Logger
+}
+
+// result is what the reader goroutine delivers to a waiting call.
+type result struct {
+	results []byte
+	err     error
+}
+
+// Client is an ONC RPC client bound to one connection. See the package
+// documentation for the concurrency and failure model.
+type Client struct {
+	conn net.Conn
+	cfg  Config
+	log  *slog.Logger
+
+	slots    chan struct{} // MaxInFlight semaphore
+	writeSem chan struct{} // capacity 1: serializes record writes, ctx-aware
+	nextXID  atomic.Uint32
+
+	mu      sync.Mutex
+	pending map[uint32]chan result
+	err     error // set once, under mu, before done is closed
+
+	done       chan struct{}
+	readerDone chan struct{}
+}
+
+// NewClient returns a Client that speaks RPC program cfg.Prog version
+// cfg.Vers over conn and starts its reader goroutine. The client owns conn.
+func NewClient(conn net.Conn, cfg Config) *Client {
+	if cfg.MaxInFlight <= 0 {
+		cfg.MaxInFlight = DefaultMaxInFlight
+	}
+	if cfg.MaxRecordSize == 0 {
+		cfg.MaxRecordSize = DefaultMaxRecordSize
+	}
+	if cfg.MaxFragmentSize == 0 {
+		cfg.MaxFragmentSize = DefaultMaxFragment
+	}
+	cfg.MaxFragmentSize = min(cfg.MaxFragmentSize, maxFragmentBits)
+	log := cfg.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	c := &Client{
+		conn:       conn,
+		cfg:        cfg,
+		log:        log,
+		slots:      make(chan struct{}, cfg.MaxInFlight),
+		writeSem:   make(chan struct{}, 1),
+		pending:    make(map[uint32]chan result),
+		done:       make(chan struct{}),
+		readerDone: make(chan struct{}),
+	}
+	// XIDs only need to be distinct among calls in flight; a random start
+	// avoids replays being confused after a reconnect.
+	c.nextXID.Store(rand.Uint32()) //nolint:gosec // not a security boundary
+	go c.readLoop()
+	return c
+}
+
+// Done returns a channel that is closed when the client is unusable, either
+// because the connection failed or because of [Client.Close].
+func (c *Client) Done() <-chan struct{} { return c.done }
+
+// Err returns why the client is unusable, or nil while it is usable. After
+// [Client.Close] it is [ErrClosed]; otherwise it wraps the connection,
+// framing or header error that killed the client.
+func (c *Client) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+// Close closes the connection, fails pending calls with [ErrClosed], and
+// waits for the reader goroutine to exit. It is safe to call more than once
+// and from several goroutines; it always returns nil.
+func (c *Client) Close() error {
+	c.fail(ErrClosed)
+	<-c.readerDone
+	return nil
+}
+
+// fail marks the client dead with cause, closes the connection and wakes all
+// waiters. Only the first cause is kept.
+func (c *Client) fail(cause error) {
+	c.mu.Lock()
+	if c.err != nil {
+		c.mu.Unlock()
+		return
+	}
+	c.err = cause
+	clear(c.pending)
+	close(c.done)
+	c.mu.Unlock()
+	if !errors.Is(cause, ErrClosed) {
+		c.log.Debug("sunrpc: client failed", "err", cause)
+	}
+	// The close error carries no information the caller can act on.
+	_ = c.conn.Close()
+}
+
+// dead returns the failure to report for a call on a dead client.
+func (c *Client) dead() error {
+	return fmt.Errorf("sunrpc: connection unusable: %w", c.Err())
+}
+
+// readLoop reads reply records and routes them to waiting calls until the
+// connection fails.
+func (c *Client) readLoop() {
+	defer close(c.readerDone)
+	r := bufio.NewReaderSize(c.conn, readBufferSize)
+	for {
+		rec, err := readRecord(r, c.cfg.MaxRecordSize)
+		if err != nil {
+			c.fail(fmt.Errorf("sunrpc: read: %w", err))
+			return
+		}
+		xid, err := peekXID(rec)
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		ch := c.take(xid)
+		if ch == nil {
+			c.log.Debug("sunrpc: dropping reply for unknown xid", "xid", xid)
+			continue
+		}
+		h, err := decodeReply(rec)
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		ch <- result{results: h.results, err: h.err} // buffered, never blocks
+	}
+}
+
+// take removes and returns the pending channel for xid, or nil.
+func (c *Client) take(xid uint32) chan result {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch := c.pending[xid]
+	delete(c.pending, xid)
+	return ch
+}
+
+// acquire takes a token from sem, or fails when ctx ends or the client dies.
+func (c *Client) acquire(ctx context.Context, sem chan struct{}) error {
+	select {
+	case sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.done:
+		return c.dead()
+	}
+}
+
+// Call invokes procedure proc, encoding args and decoding the results into
+// res. A nil args sends no arguments and a nil res expects an empty result
+// (void); a non-void result must be consumed completely.
+//
+// Call blocks while [Config.MaxInFlight] calls are outstanding, and waits for
+// the reply, ctx or the client's death, whichever comes first. If ctx ends
+// first, Call returns ctx.Err() and the late reply is dropped; the client
+// stays usable. A request write already in progress is not interrupted by
+// ctx (only by [Client.Close] or a connection error).
+//
+// Errors: [*AcceptError] and [*RejectError] describe a call the server did
+// not execute. [ErrTrailingData] or an xdr error means the results did not
+// match res. If the client is dead the error wraps the cause from
+// [Client.Err], so errors.Is(err, [ErrClosed]) detects Close.
+func (c *Client) Call(ctx context.Context, proc uint32, args xdr.Marshaler, res xdr.Unmarshaler) error {
+	select {
+	case <-c.done:
+		return c.dead()
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := c.acquire(ctx, c.slots); err != nil {
+		return err
+	}
+	defer func() { <-c.slots }()
+
+	xid := c.nextXID.Add(1)
+	rec, err := c.encodeCall(xid, proc, args)
+	if err != nil {
+		return err
+	}
+
+	ch := make(chan result, 1)
+	c.mu.Lock()
+	if c.err != nil {
+		c.mu.Unlock()
+		return c.dead()
+	}
+	c.pending[xid] = ch
+	c.mu.Unlock()
+	defer c.forget(xid)
+
+	if err := c.send(ctx, rec); err != nil {
+		return err
+	}
+
+	select {
+	case r := <-ch:
+		return decodeResults(r, res, c.cfg.Limits)
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.done:
+		select { // a reply delivered just before death still counts
+		case r := <-ch:
+			return decodeResults(r, res, c.cfg.Limits)
+		default:
+		}
+		return c.dead()
+	}
+}
+
+// forget deregisters xid so that a late reply is dropped.
+func (c *Client) forget(xid uint32) {
+	c.mu.Lock()
+	delete(c.pending, xid)
+	c.mu.Unlock()
+}
+
+// encodeCall returns the call message for one request.
+func (c *Client) encodeCall(xid, proc uint32, args xdr.Marshaler) ([]byte, error) {
+	e := xdr.NewEncoder(make([]byte, 0, initialRequestBufSize))
+	if err := encodeCallHeader(e, xid, c.cfg.Prog, c.cfg.Vers, proc, c.cfg.Cred); err != nil {
+		return nil, err
+	}
+	if args != nil {
+		if err := args.MarshalXDR(e); err != nil {
+			return nil, fmt.Errorf("sunrpc: encode args: %w", err)
+		}
+	}
+	return e.Bytes(), nil
+}
+
+// send writes one record. A failed or interrupted write may leave a partial
+// record on the wire, so any write error kills the client.
+func (c *Client) send(ctx context.Context, rec []byte) error {
+	if err := c.acquire(ctx, c.writeSem); err != nil {
+		return err
+	}
+	defer func() { <-c.writeSem }()
+	if err := writeRecord(c.conn, rec, int(c.cfg.MaxFragmentSize)); err != nil {
+		c.fail(fmt.Errorf("sunrpc: write: %w", err))
+		return c.dead()
+	}
+	return nil
+}
+
+func decodeResults(r result, res xdr.Unmarshaler, limits xdr.Limits) error {
+	if r.err != nil {
+		return r.err
+	}
+	d := xdr.NewDecoder(r.results, limits)
+	if res != nil {
+		if err := res.UnmarshalXDR(d); err != nil {
+			return fmt.Errorf("sunrpc: decode results: %w", err)
+		}
+	}
+	if n := d.Remaining(); n > 0 {
+		return fmt.Errorf("%w: %d bytes", ErrTrailingData, n)
+	}
+	return nil
+}
