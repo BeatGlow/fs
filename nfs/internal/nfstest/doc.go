@@ -4,8 +4,18 @@
 // 4.2 read-only.
 //
 // The server is written from RFC 5531, RFC 7530, RFC 8881 and RFC 7862 only.
-// It is a test double, not a conforming server: it checks what the client
-// has to get right and is lenient or silent about the rest.
+// It is a test double and not a conforming server: it enforces the rules a
+// client has to follow and ignores the rest.
+//
+// # Usage
+//
+//	srv := nfstest.NewServer(t, fstest.MapFS{"a.txt": {Data: []byte("hi")}}, nil)
+//	conn, err := srv.Dial() // or net.Dial("tcp", srv.Addr())
+//	client := sunrpc.NewClient(conn, sunrpc.Config{Prog: 100003, Vers: 4})
+//
+// Change the fs.FS only inside [Server.Update]. Set Options.Faults to a
+// [Faults] value to inject failures, and Options.Memory with
+// testing/synctest to run on a fake clock without sockets.
 //
 // # Namespace
 //
