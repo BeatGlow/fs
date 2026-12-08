@@ -19,6 +19,11 @@
 // be repeated. A bool key given without a value ("?anonymous") means true.
 // Durations use time.ParseDuration syntax ("30s", "1m30s").
 //
+// A field holding a secret is tagged `url:"name,secret"`. Errors for such a
+// field never contain its value, and the underlying parse error is replaced
+// by a generic one in case it quotes the input. Encode still emits the field,
+// since it is the inverse of Decode; do not print its result.
+//
 // Decode rejects unknown keys and repeated keys for non-slice fields, so a
 // typo in a URL fails loudly instead of being ignored.
 package urlopt
@@ -38,12 +43,14 @@ import (
 // Error describes a query parameter that could not be applied.
 type Error struct {
 	Key   string // query parameter name
-	Value string // offending value, if any
+	Value string // offending value, if any; empty for secret fields
 	Err   error  // underlying cause
+
+	sensitive bool // never echo Value
 }
 
 func (e *Error) Error() string {
-	if e.Value == "" {
+	if e.Value == "" || e.sensitive {
 		return fmt.Sprintf("urlopt: parameter %q: %v", e.Key, e.Err)
 	}
 	return fmt.Sprintf("urlopt: parameter %q=%q: %v", e.Key, e.Value, e.Err)
@@ -64,8 +71,18 @@ var (
 )
 
 type field struct {
-	key   string
-	index []int
+	key    string
+	index  []int
+	secret bool
+}
+
+// newError builds the *Error for key k. For a secret field the value and the
+// underlying message are dropped.
+func (f field) newError(v string, err error) *Error {
+	if f.secret {
+		return &Error{Key: f.key, Err: errors.New("invalid value"), sensitive: true}
+	}
+	return &Error{Key: f.key, Value: v, Err: err}
 }
 
 // fields returns the tagged fields of struct type t, including fields of
@@ -91,9 +108,14 @@ func fields(t reflect.Type) ([]field, error) {
 			if !sf.IsExported() {
 				return fmt.Errorf("urlopt: unexported field %s has a url tag", sf.Name)
 			}
-			if tag == "" {
+			name, opt, hasOpt := strings.Cut(tag, ",")
+			if name == "" {
 				return fmt.Errorf("urlopt: field %s has an empty url tag", sf.Name)
 			}
+			if hasOpt && opt != "secret" {
+				return fmt.Errorf("urlopt: field %s: unknown url tag option %q", sf.Name, opt)
+			}
+			tag = name
 			if seen[tag] {
 				return fmt.Errorf("urlopt: url tag %q used twice", tag)
 			}
@@ -101,7 +123,7 @@ func fields(t reflect.Type) ([]field, error) {
 				return fmt.Errorf("urlopt: field %s has unsupported type %s", sf.Name, sf.Type)
 			}
 			seen[tag] = true
-			out = append(out, field{key: tag, index: idx})
+			out = append(out, field{key: tag, index: idx, secret: hasOpt})
 		}
 		return nil
 	}
@@ -181,13 +203,16 @@ func Decode(dst any, q url.Values) error {
 		}
 		fv := v.FieldByIndex(f.index)
 		vals := q[k]
+		if len(vals) == 0 {
+			continue
+		}
 		if fv.Kind() != reflect.Slice || fv.Type().Implements(textUnmarshalerType) ||
 			reflect.PointerTo(fv.Type()).Implements(textUnmarshalerType) {
 			if len(vals) > 1 {
 				return &Error{Key: k, Err: ErrRepeated}
 			}
 			if err := set(fv, vals[0]); err != nil {
-				return &Error{Key: k, Value: vals[0], Err: err}
+				return f.newError(vals[0], err)
 			}
 			continue
 		}
@@ -202,7 +227,7 @@ func Decode(dst any, q url.Values) error {
 		sl := reflect.MakeSlice(fv.Type(), len(parts), len(parts))
 		for i, p := range parts {
 			if err := set(sl.Index(i), p); err != nil {
-				return &Error{Key: k, Value: p, Err: err}
+				return f.newError(p, err)
 			}
 		}
 		fv.Set(sl)

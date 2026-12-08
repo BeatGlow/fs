@@ -161,3 +161,17 @@ func TestWithTimeoutFSTest(t *testing.T) {
 		t.Errorf("fstest.TestFS(nested) = %v", err)
 	}
 }
+
+// TestTimeoutFileL4ForwardsPreferredReadSize checks that a file opened through
+// WithTimeout keeps the read size hint of the underlying file.
+func TestTimeoutFileL4ForwardsPreferredReadSize(t *testing.T) {
+	t.Parallel()
+	hinted := &timeoutFile{File: &scriptFile{preferred: 123456}}
+	if got := hinted.PreferredReadSize(); got != 123456 {
+		t.Errorf("hinted = %d", got)
+	}
+	plain := &timeoutFile{File: openMem(t, []byte("x"))}
+	if got := plain.PreferredReadSize(); got != 0 {
+		t.Errorf("plain = %d", got)
+	}
+}

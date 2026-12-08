@@ -164,7 +164,12 @@ type Options struct {
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "webdav", "webdavs") }
+func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+	if o == nil {
+		return
+	}
+	c.AddProtocolOption(o, "webdav", "webdavs")
+}
 
 // WithCredentials sets Options.Credentials.
 func WithCredentials(p pfs.CredentialsProvider) Option {

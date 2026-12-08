@@ -173,7 +173,12 @@ type Options struct {
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "http", "https") }
+func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+	if o == nil {
+		return
+	}
+	c.AddProtocolOption(o, "http", "https")
+}
 
 // apply runs opts on o in order.
 func (o *Options) apply(opts []Option) {

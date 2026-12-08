@@ -123,3 +123,52 @@ func TestOpenUnknownAndKinds(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenM1NoSecretInErrors checks that errors from Open never echo a URL
+// password.
+func TestOpenM1NoSecretInErrors(t *testing.T) {
+	t.Parallel()
+	for _, uri := range []string{
+		"webdav://bob:s3cret@host:bad/x",
+		"file://bob:s3cret@evil/",
+		"nosuchkind://bob:s3cret@host/",
+	} {
+		_, err := Open(context.Background(), uri)
+		if err == nil {
+			t.Fatalf("Open(%q) succeeded", uri)
+		}
+		if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("Open(%q) error leaks password: %v", uri, err)
+		}
+	}
+}
+
+// TestLocalPathL3 checks the Windows file URI path rules on every platform.
+func TestLocalPathL3(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, goos, in, want string
+		wantErr              bool
+	}{
+		{"unix", "linux", "/var/data", "/var/data", false},
+		{"empty", "linux", "", "", true},
+		{"drive", "windows", "/C:/dir/sub", `C:\dir\sub`, false},
+		{"drive root", "windows", "/c:/", `c:\`, false},
+		{"unc slashes", "windows", "//host/share/x", "", true},
+		{"unc backslashes", "windows", `\\host\share`, "", true},
+		{"mixed unc", "windows", `/\host\share`, "", true},
+		{"bare drive", "windows", "/C:", "", true},
+		{"drive relative", "windows", "/C:dir", "", true},
+		{"no drive", "windows", "/dir/sub", "", true},
+		{"ads", "windows", "/C:/dir:stream", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := localPath(tt.goos, tt.in)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("localPath(%q, %q) = %q, %v; want %q, err=%v", tt.goos, tt.in, got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
