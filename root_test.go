@@ -1,7 +1,9 @@
 package fs
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -182,5 +184,29 @@ func TestRootL6SubSharesDescriptor(t *testing.T) {
 	}
 	if _, err := root.Sub("a.txt"); err == nil {
 		t.Error("Sub of a file succeeded")
+	}
+}
+
+func TestRootReadFileSizes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	for _, size := range []int{0, 1, 511, 512, 513, 4096, 70000} {
+		want := bytes.Repeat([]byte{'x'}, size)
+		name := fmt.Sprintf("f%d", size)
+		if err := os.WriteFile(filepath.Join(dir, name), want, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := root.ReadFile(name)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("ReadFile(%q) = %d bytes, %v; want %d bytes", name, len(got), err, size)
+		}
+	}
+	if _, err := root.ReadFile("."); err == nil {
+		t.Error("ReadFile(.) on a directory succeeded")
 	}
 }

@@ -196,6 +196,9 @@ func BenchmarkRoot(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(dir, "big"), make([]byte, 256<<10), 0o644); err != nil {
+		b.Fatal(err)
+	}
 	r, err := OpenRoot(dir)
 	if err != nil {
 		b.Fatal(err)
@@ -221,6 +224,16 @@ func BenchmarkRoot(b *testing.B) {
 			_ = f.Close()
 		}
 	})
+	for _, name := range []string{"f5", "big"} {
+		b.Run("ReadFile/"+name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := r.ReadFile(name); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 	b.Run("ReadDir100", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {

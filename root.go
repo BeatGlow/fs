@@ -89,26 +89,37 @@ func (r *Root) Open(name string) (iofs.File, error) { return openPlain(r, name) 
 // system call. Names that resolve to a named pipe, socket or device are
 // rejected with ErrInvalid so that opening them cannot block.
 func (r *Root) OpenContext(ctx context.Context, name string) (File, error) {
-	if err := checkCtx(ctx, "open", name); err != nil {
+	f, info, err := r.openOS(ctx, name)
+	if err != nil {
 		return nil, err
 	}
+	// f is an *os.File, which is not a File; reuse info instead of a second fstat.
+	return wrapFileInfo(name, f, info), nil
+}
+
+// openOS opens name as OpenContext does and returns the underlying file with
+// its FileInfo.
+func (r *Root) openOS(ctx context.Context, name string) (*os.File, FileInfo, error) {
+	if err := checkCtx(ctx, "open", name); err != nil {
+		return nil, nil, err
+	}
 	if !iofs.ValidPath(name) {
-		return nil, invalid("open", name)
+		return nil, nil, invalid("open", name)
 	}
 	f, err := r.root.OpenFile(r.full(name), openFlags, 0)
 	if err != nil {
-		return nil, r.fixErr(err, name)
+		return nil, nil, r.fixErr(err, name)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, r.fixErr(err, name)
+		return nil, nil, r.fixErr(err, name)
 	}
 	if m := info.Mode(); !m.IsRegular() && !m.IsDir() {
 		_ = f.Close()
-		return nil, invalid("open", name)
+		return nil, nil, invalid("open", name)
 	}
-	return wrapFile(name, f)
+	return f, info, nil
 }
 
 // ReadFile reads the named file.
@@ -119,16 +130,27 @@ func (r *Root) ReadFileContext(ctx context.Context, name string) ([]byte, error)
 	if err := checkCtx(ctx, "readfile", name); err != nil {
 		return nil, err
 	}
-	f, err := r.OpenContext(ctx, name)
+	f, info, err := r.openOS(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(f)
-	if err != nil {
-		return nil, &PathError{Op: "read", Path: name, Err: err}
+	// Size the buffer from the file so a regular file is read without
+	// regrowing; one spare byte lets the EOF read land without a grow.
+	b := make([]byte, 0, min(max(info.Size(), 0), 1<<30)+1)
+	for {
+		n, err := f.Read(b[len(b):cap(b)])
+		b = b[:len(b)+n]
+		if err == io.EOF { //nolint:errorlint // io.EOF is returned bare, as io.ReadAll compares it
+			return b, nil
+		}
+		if err != nil {
+			return nil, &PathError{Op: "read", Path: name, Err: err}
+		}
+		if len(b) == cap(b) {
+			b = append(b, 0)[:len(b)]
+		}
 	}
-	return b, nil
 }
 
 // ReadDir reads the named directory, sorted by file name.
