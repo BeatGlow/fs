@@ -17,6 +17,11 @@ import (
 // plain methods. The view keeps Type, StatTyped, IdentityInfo and Sub; the
 // result of Sub keeps the timeout. If d is not positive, WithTimeout returns f
 // unchanged.
+//
+// The deadline is a context deadline: it stops a call before it starts or at
+// a point where the underlying file system checks the context. It cannot
+// interrupt a system call that is already blocked, such as an open of a
+// named pipe on a file system that does not guard against it.
 func WithTimeout(f FS, d time.Duration) FS {
 	if d <= 0 {
 		return f
