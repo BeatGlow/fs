@@ -61,11 +61,15 @@ type fakeServer struct {
 	exchangeResOK  func(*nfs4.EXCHANGEID4resok)
 	createResOK    func(*nfs4.CREATESESSION4resok)
 	payloadResults int
+	bind           func(n int) nfs4.Nfsstat4
+	bindCount      int
+	loseErr        error
 }
 
 type fakeSession struct {
-	last map[uint32]uint32
-	busy map[uint32]bool
+	last  map[uint32]uint32
+	busy  map[uint32]bool
+	cache map[uint32]*nfs4.Result // replies the client asked to cache
 }
 
 func newFake(t *testing.T) *fakeServer {
@@ -166,7 +170,7 @@ func (f *fakeServer) session(ops []nfs4.NfsArgop4) (*nfs4.Result, error) {
 			f.nextSess++
 			var id nfs4.Sessionid4
 			id[0] = f.nextSess
-			f.sessions[id] = &fakeSession{last: map[uint32]uint32{}, busy: map[uint32]bool{}}
+			f.sessions[id] = &fakeSession{last: map[uint32]uint32{}, busy: map[uint32]bool{}, cache: map[uint32]*nfs4.Result{}}
 			fore := a.ForeChanAttrs
 			fore.Maxrequests = nfs4.Count4(min(uint32(fore.Maxrequests), f.grant))
 			fore.Maxoperations = nfs4.Count4(f.maxOps)
@@ -179,6 +183,20 @@ func (f *fakeServer) session(ops []nfs4.NfsArgop4) (*nfs4.Result, error) {
 			r.OpcreateSession.Resok4 = ok
 		}
 		res.Status, res.Ops = st, []nfs4.NfsResop4{r}
+	case nfs4.OP_BIND_CONN_TO_SESSION:
+		f.bindCount++
+		st := nfs4.NFS4_OK
+		if f.bind != nil {
+			f.mu.Unlock()
+			st = f.bind(f.bindCount)
+			f.mu.Lock()
+		}
+		if _, ok := f.sessions[op.OpbindConnToSession.Sessid]; !ok && st == nfs4.NFS4_OK {
+			st = nfs4.NFS4ERR_BADSESSION
+		}
+		f.order = append(f.order, op.Argop)
+		res.Status = st
+		res.Ops = []nfs4.NfsResop4{{Resop: op.Argop, OpbindConnToSession: &nfs4.BINDCONNTOSESSION4res{Status: st}}}
 	case nfs4.OP_DESTROY_SESSION:
 		f.order = append(f.order, op.Argop)
 		delete(f.sessions, op.OpdestroySession.Sessionid)
@@ -225,6 +243,10 @@ func (f *fakeServer) sequence(_ context.Context, ops []nfs4.NfsArgop4) (*nfs4.Re
 	case uint32(a.Sequenceid) == sess.last[uint32(a.Slotid)]+1:
 		// New request.
 	case uint32(a.Sequenceid) == sess.last[uint32(a.Slotid)]:
+		if cached := sess.cache[uint32(a.Slotid)]; cached != nil {
+			f.mu.Unlock()
+			return cached, nil
+		}
 		st = nfs4.NFS4ERR_RETRY_UNCACHED_REP
 	default:
 		st = nfs4.NFS4ERR_SEQ_MISORDERED
@@ -262,8 +284,17 @@ func (f *fakeServer) sequence(_ context.Context, ops []nfs4.NfsArgop4) (*nfs4.Re
 		f.order = append(f.order, op.Argop)
 		res.Ops = append(res.Ops, okOp(op.Argop))
 	}
+	if a.Cachethis {
+		sess.cache[uint32(a.Slotid)] = res
+	} else {
+		delete(sess.cache, uint32(a.Slotid))
+	}
+	loseErr := f.loseErr
 	f.mu.Unlock()
 	if lose != nil && lose(n) {
+		if loseErr != nil {
+			return nil, loseErr
+		}
 		return nil, errLost
 	}
 	return res, nil

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -615,4 +616,52 @@ func (w *syncWriter) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.b.String()
+}
+
+// TestIntegrationServerRestart restarts the Ganesha container in the middle
+// of a read and checks that the read goes on and the data is intact. It
+// needs docker and a container named fs-ganesha, so it only runs when
+// NFS_TEST_RESTART=1. The restart takes about a grace period (90s).
+func TestIntegrationServerRestart(t *testing.T) {
+	if os.Getenv("NFS_TEST_RESTART") != "1" {
+		t.Skip("set NFS_TEST_RESTART=1 to restart the Ganesha container")
+	}
+	addr, export := server(t)
+	for _, v := range versions {
+		t.Run(v, func(t *testing.T) {
+			var logs syncWriter
+			fsys, err := nfs.Dial(t.Context(), addr, export, &nfs.Options{
+				Versions:     []string{v},
+				RetryTimeout: 4 * time.Minute,
+				Logger:       slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fsys.Close() //nolint:errcheck // test
+			want := bigHash(t, fsys)
+			f, err := fsys.Open("big.bin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close() //nolint:errcheck // test
+			h := sha256.New()
+			if _, err := io.CopyN(h, f, 2<<20); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("docker", "restart", "fs-ganesha").CombinedOutput(); err != nil { //nolint:gosec // fixed arguments
+				t.Fatalf("docker restart: %v: %s", err, out)
+			}
+			if _, err := io.Copy(h, f); err != nil {
+				t.Fatalf("read after the restart: %v\nlogs:\n%s", err, logs.String())
+			}
+			if got := hex.EncodeToString(h.Sum(nil)); got != want {
+				t.Errorf("sha256 = %s, want %s", got, want)
+			}
+			t.Logf("client log during the restart:\n%s", logs.String())
+			if b, err := fsys.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
+				t.Errorf("ReadFile after the restart = %q, %v", b, err)
+			}
+		})
+	}
 }

@@ -24,6 +24,11 @@ var (
 	// ErrMinorVersion means the server rejected the minor version in
 	// EXCHANGE_ID with NFS4ERR_MINOR_VERS_MISMATCH.
 	ErrMinorVersion = errors.New("session: minor version not supported by server")
+	// ErrConnLost is wrapped by a [Caller] error that means the connection
+	// is gone and the request may or may not have been executed. With
+	// [Config.Reconnect] set, the session replaces the connection and
+	// repeats the request on the same slot.
+	ErrConnLost = errors.New("session: connection lost")
 	// ErrProtocol reports a server reply that breaks the protocol.
 	ErrProtocol = errors.New("session: protocol violation")
 )
@@ -96,6 +101,11 @@ type Config struct {
 	RetryTimeout time.Duration
 	Logger       *slog.Logger
 	Hooks        Hooks
+	// Reconnect replaces a broken connection under the Caller. It must be
+	// a no-op when the connection is healthy, so that several goroutines
+	// may call it for the same failure. When nil, a lost connection is
+	// reported to the caller of Do.
+	Reconnect func(ctx context.Context) error
 	// Owner overrides the generated client owner string. Tests only.
 	Owner string
 }
@@ -122,7 +132,8 @@ type Session struct {
 	csSeq    nfs4.Sequenceid4 // sequence ID for the next CREATE_SESSION
 	nextGen  int
 
-	recMu sync.Mutex // serializes recovery
+	recMu     sync.Mutex // serializes recovery and reconnects
+	connEpoch atomic.Uint64
 
 	closed    atomic.Bool
 	stop      <-chan struct{}
@@ -207,6 +218,28 @@ func (s *Session) call(ctx context.Context, cp *nfs4.Compound) (*nfs4.Result, er
 	return s.cfg.Caller.Call(ctx, cp)
 }
 
+// callRetry is like call but repeats a compound the server answers with
+// NFS4ERR_DELAY or NFS4ERR_GRACE, within the retry timeout. A server that
+// has just restarted answers EXCHANGE_ID and CREATE_SESSION with GRACE.
+func (s *Session) callRetry(ctx context.Context, cp *nfs4.Compound) (*nfs4.Result, error) {
+	deadline := time.Now().Add(s.cfg.RetryTimeout)
+	backoff := initialBackoff
+	for {
+		res, err := s.call(ctx, cp)
+		if err != nil || !res.Status.Retryable() {
+			return res, err
+		}
+		wait := jitter(backoff)
+		if s.cfg.RetryTimeout <= 0 || time.Now().Add(wait).After(deadline) {
+			return res, nil
+		}
+		if err := sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+		backoff = min(backoff*2, maxBackoff)
+	}
+}
+
 func opStatus(err error) nfs4.Nfsstat4 {
 	var oe *nfs4.OpError
 	if errors.As(err, &oe) {
@@ -269,7 +302,7 @@ func (s *Session) exchangeID(ctx context.Context) error {
 		Flags:        nfs4.EXCHGID4_FLAG_USE_NON_PNFS,
 		StateProtect: nfs4.StateProtect4A{How: nfs4.SP4_NONE},
 	}
-	res, err := s.call(ctx, new(nfs4.Compound).ExchangeID(args))
+	res, err := s.callRetry(ctx, new(nfs4.Compound).ExchangeID(args))
 	if err != nil {
 		return fmt.Errorf("session: EXCHANGE_ID: %w", err)
 	}
@@ -328,7 +361,7 @@ func (s *Session) createSession(ctx context.Context) (*generation, error) {
 		},
 		SecParms: []nfs4.CallbackSecParms4{{CbSecflavor: nfs4.AUTH_NONE}},
 	}
-	res, err := s.call(ctx, new(nfs4.Compound).CreateSession(args))
+	res, err := s.callRetry(ctx, new(nfs4.Compound).CreateSession(args))
 	if err != nil {
 		return nil, fmt.Errorf("session: CREATE_SESSION: %w", err)
 	}
@@ -459,7 +492,8 @@ const expectedFlags = nfs4.SEQ4_STATUS_CB_PATH_DOWN |
 func (s *Session) applyReply(g *generation, ok *nfs4.SEQUENCE4resok) {
 	g.seq.SetTarget(int(min(uint64(ok.TargetHighestSlotid)+1, uint64(g.seq.Size())))) //nolint:gosec // Size is positive
 	flags := ok.StatusFlags
-	if old := s.lastFlags.Swap(flags); old != flags {
+	old := s.lastFlags.Swap(flags)
+	if old != flags {
 		if flags == 0 {
 			s.log.Debug("nfs: SEQUENCE status flags cleared")
 		} else {
@@ -473,7 +507,9 @@ func (s *Session) applyReply(g *generation, ok *nfs4.SEQUENCE4resok) {
 				"flags", fmt.Sprintf("%#x", flags), "set", flagNames(flags))
 		}
 	}
-	if rev := flags & revokedFlags; rev != 0 {
+	// Servers keep reporting revoked state until the client frees it, so
+	// the hook fires when a flag appears, not on every reply.
+	if rev := flags & revokedFlags &^ old; rev != 0 {
 		if h := s.cfg.Hooks.StateRevoked; h != nil {
 			h(rev)
 		}
@@ -576,7 +612,7 @@ func (s *Session) Do(ctx context.Context, cp *nfs4.Compound) (*nfs4.Result, erro
 	if err := cp.Err(); err != nil {
 		return nil, err
 	}
-	recoveries, slotRetries := 0, 0
+	recoveries, slotRetries, resumes := 0, 0, 0
 	var deadline time.Time
 	for {
 		g, err := s.generation()
@@ -595,6 +631,10 @@ func (s *Session) Do(ctx context.Context, cp *nfs4.Compound) (*nfs4.Result, erro
 			}
 			continue
 		case resumed:
+			resumes++
+			if resumes > maxResumes {
+				return nil, fmt.Errorf("%w: request kept being interrupted", ErrProtocol)
+			}
 			continue
 		case recreate:
 			recoveries++
@@ -637,11 +677,35 @@ func (s *Session) attempt(ctx context.Context, g *generation, cp *nfs4.Compound,
 		return s.probe(ctx, g, sl, deadline)
 	}
 	backoff := initialBackoff
+	cache := cacheable(cp)
+	replay := false
+	reconnects := 0
 	for {
-		res, st, err := s.send(ctx, g, sl, cp, false)
+		epoch := s.connEpoch.Load()
+		res, st, err := s.send(ctx, g, sl, cp, cache)
 		if err != nil {
+			if replace, ok, rerr := s.lostConn(ctx, g, err, epoch, &reconnects); ok {
+				if rerr != nil {
+					g.seq.Release(sl, Unknown)
+					return nil, done, rerr
+				}
+				if replace {
+					g.seq.Release(sl, Keep)
+					return nil, resumed, nil
+				}
+				// Repeat the request on the same slot and sequence ID: the
+				// server either runs it now or answers from its reply cache.
+				replay = true
+				continue
+			}
 			g.seq.Release(sl, Unknown)
 			return nil, done, err
+		}
+		if replay && (st == nfs4.NFS4ERR_RETRY_UNCACHED_REP || st == nfs4.NFS4ERR_SEQ_FALSE_RETRY) {
+			// The server ran the original and kept no reply. The sequence ID
+			// is spent; the caller sends the request again as a new one.
+			g.seq.Release(sl, Advance)
+			return nil, resumed, nil
 		}
 		switch st {
 		case nfs4.NFS4_OK:
@@ -687,6 +751,80 @@ func (s *Session) attempt(ctx context.Context, g *generation, cp *nfs4.Compound,
 	}
 }
 
+// maxReconnects bounds how often one request replaces the connection.
+const (
+	maxReconnects = 4
+	maxResumes    = 32
+)
+
+// cacheable reports whether the server may keep the reply to cp in its
+// reply cache: the operations with bulk replies stay out, because a reply
+// over the cached size limit fails the request.
+func cacheable(cp *nfs4.Compound) bool {
+	for _, op := range cp.Ops() {
+		switch op.Argop {
+		case nfs4.OP_READ, nfs4.OP_READ_PLUS, nfs4.OP_READDIR:
+			return false
+		}
+	}
+	return true
+}
+
+// lostConn handles a Caller error. ok is false when err is not a lost
+// connection, or reconnecting is not possible or has been tried too often;
+// the caller then reports err. Otherwise the connection has been replaced
+// (err is nil) and bound to the session, or the session itself had to be
+// replaced (replaced is true), or reconnecting failed (rerr).
+func (s *Session) lostConn(ctx context.Context, g *generation, err error, epoch uint64, tries *int) (replaced, ok bool, rerr error) {
+	if !errors.Is(err, ErrConnLost) || s.cfg.Reconnect == nil || ctx.Err() != nil || *tries >= maxReconnects {
+		return false, false, nil
+	}
+	*tries++
+	replaced, rerr = s.reconnect(ctx, g, epoch)
+	return replaced, true, rerr
+}
+
+// reconnect replaces the connection and binds it to g's session. epoch is
+// the connection epoch the failed request ran in; if another goroutine
+// has reconnected since, there is nothing to do. When the server no longer
+// has the session, a new one is created and replaced is true.
+func (s *Session) reconnect(ctx context.Context, g *generation, epoch uint64) (replaced bool, err error) {
+	s.recMu.Lock()
+	defer s.recMu.Unlock()
+	if s.closed.Load() {
+		return false, ErrClosed
+	}
+	s.mu.RLock()
+	cur := s.cur
+	s.mu.RUnlock()
+	if cur != g {
+		return true, nil
+	}
+	if s.connEpoch.Load() != epoch {
+		return false, nil
+	}
+	s.log.Warn("nfs: connection lost; reconnecting")
+	if err := s.cfg.Reconnect(ctx); err != nil {
+		return false, fmt.Errorf("session: reconnect: %w", err)
+	}
+	s.connEpoch.Add(1)
+	res, err := s.call(ctx, new(nfs4.Compound).BindConnToSession(g.id))
+	if err != nil {
+		return false, fmt.Errorf("session: BIND_CONN_TO_SESSION: %w", err)
+	}
+	if err := res.BindConnToSession(0); err != nil {
+		switch opStatus(err) {
+		case nfs4.NFS4ERR_BADSESSION, nfs4.NFS4ERR_DEADSESSION, nfs4.NFS4ERR_STALE_CLIENTID, nfs4.NFS4ERR_EXPIRED:
+			if err := s.recoverLocked(ctx, g); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+		return false, fmt.Errorf("session: BIND_CONN_TO_SESSION: %w", err)
+	}
+	return false, nil
+}
+
 // probe settles an uncertain slot. It repeats the unanswered sequence ID
 // with a SEQUENCE-only compound. If the server executed the original, it
 // answers from its reply cache, with NFS4ERR_RETRY_UNCACHED_REP or with
@@ -694,9 +832,18 @@ func (s *Session) attempt(ctx context.Context, g *generation, cp *nfs4.Compound,
 // probe. Either way the sequence ID is consumed and the slot is usable.
 func (s *Session) probe(ctx context.Context, g *generation, sl Slot, deadline *time.Time) (*nfs4.Result, next, error) {
 	backoff := initialBackoff
+	reconnects := 0
 	for {
+		epoch := s.connEpoch.Load()
 		res, st, err := s.send(ctx, g, sl, new(nfs4.Compound), false)
 		if err != nil {
+			if replace, ok, rerr := s.lostConn(ctx, g, err, epoch, &reconnects); ok && rerr == nil {
+				if replace {
+					g.seq.Release(sl, Keep)
+					return nil, resumed, nil
+				}
+				continue
+			}
 			g.seq.Release(sl, Unknown)
 			return nil, done, err
 		}
@@ -735,6 +882,11 @@ func (s *Session) probe(ctx context.Context, g *generation, sl Slot, deadline *t
 func (s *Session) recover(ctx context.Context, failed *generation) error {
 	s.recMu.Lock()
 	defer s.recMu.Unlock()
+	return s.recoverLocked(ctx, failed)
+}
+
+// recoverLocked is [Session.recover] with recMu held.
+func (s *Session) recoverLocked(ctx context.Context, failed *generation) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}

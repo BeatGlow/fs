@@ -420,6 +420,16 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	default:
 		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errNotRegul}
 	}
+	// Whole-file reads try the stateless path first: no OPEN, no CLOSE and
+	// no open-file slot. A server that refuses the anonymous stateid gets
+	// the stateful path.
+	data, err := readAll(ctx, anonReader{b: f.c.b, h: r.entry.Handle}, r.entry.Attr.Size, int(f.c.b.MaxRead()))
+	if err == nil {
+		return data, nil
+	}
+	if !refusedAnonymous(err) {
+		return nil, f.c.pathError("readfile", name, err)
+	}
 	if err := f.c.acquire(ctx); err != nil {
 		return nil, f.c.pathError("readfile", name, err)
 	}
@@ -429,11 +439,48 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		return nil, f.c.pathError("readfile", name, err)
 	}
 	defer of.Close(context.Background()) //nolint:errcheck // read-only, nothing to flush
-	data, err := readAll(ctx, of, r.entry.Attr.Size, int(f.c.b.MaxRead()))
+	data, err = readAll(ctx, of, r.entry.Attr.Size, int(f.c.b.MaxRead()))
 	if err != nil {
 		return nil, f.c.pathError("readfile", name, err)
 	}
 	return data, nil
+}
+
+// anonReader reads with the backend's stateless Read.
+type anonReader struct {
+	b proto.Backend
+	h proto.Handle
+}
+
+func (a anonReader) ReadAt(ctx context.Context, p []byte, off int64) (int, bool, error) {
+	n := 0
+	for n < len(p) {
+		data, eof, err := a.b.Read(ctx, a.h, uint64(off)+uint64(n), uint32(min(len(p)-n, int(a.b.MaxRead())))) //nolint:gosec // bounded by MaxRead, off >= 0
+		if err != nil {
+			return n, false, err
+		}
+		n += copy(p[n:], data)
+		if eof {
+			return n, true, nil
+		}
+		if len(data) == 0 {
+			return n, false, io.ErrNoProgress
+		}
+	}
+	return n, false, nil
+}
+
+func (anonReader) Close(context.Context) error { return nil }
+
+// refusedAnonymous reports whether err may mean that the server wants a
+// real open for this file, as opposed to a missing file, a bad handle or a
+// cancelled call.
+func refusedAnonymous(err error) bool {
+	var se *proto.StatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	return !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrInvalid)
 }
 
 // readAll reads of to the end. size is only a hint: it comes from the

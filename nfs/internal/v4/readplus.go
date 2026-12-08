@@ -12,8 +12,8 @@ import (
 // readPlus reads with READ_PLUS and expands holes into zeros. ok is false
 // when the server does not support the operation; the caller then reads
 // with READ, and the client remembers not to try again.
-func (c *Client) readPlus(ctx context.Context, h []byte, off uint64, n uint32) (data []byte, eof, ok bool, err error) {
-	res, err := c.do(ctx, new(nfs4.Compound).PutFH(h).ReadPlus(anonymous, off, n))
+func (c *Client) readPlus(ctx context.Context, h []byte, st nfs4.Stateid4, off uint64, n uint32) (data []byte, eof, ok bool, err error) {
+	res, err := c.do(ctx, new(nfs4.Compound).PutFH(h).ReadPlus(st, off, n))
 	if err != nil {
 		return nil, false, true, err
 	}
