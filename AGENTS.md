@@ -51,6 +51,19 @@ follows the same conventions:
 - Fields are separated by a blank line, one field per declaration (no `UID, GID uint32`).
 - Defaults are applied in one place (an unexported `resolved()`-style method), after decoding.
 - Durations use `time.Duration` (URL form `30s`), sizes are plain integers in bytes.
+- Every option is also settable from Go code with a `With*` function returning the package's
+  `Option` type (`type Option func(*Options)`), which implements `fs.OpenOption` by calling
+  `cfg.AddProtocolOption(o, <the package's kinds>...)`. One `With*` per option, except that options
+  normally set together share one function (`nfs.WithIdentity(uid, gid, gids...)`,
+  `http.WithTimeouts(dial, tlsHandshake, responseHeader, stall)`). Each `With*` has a doc comment
+  naming the fields it sets and the matching URL parameters.
+- Precedence: defaults, then URL query parameters, then `With*` options in the order given to
+  `fs.Open`. Openers apply `cfg.ProtocolOptions(kind)` after `urlopt.Decode` and before `resolved()`.
+  `fs.Open` rejects an option meant for another kind (`fs.ErrOptionKind`).
+- Package `Dial`/`New` functions accept the same `...Option` values.
+- All of a package's options live in its `options.go`: the `Options` struct, the `Option` type,
+  every `With*` function, defaults (`resolved()`) and option validation. The root `fs` package
+  keeps `OpenConfig`, `OpenOption`, `WithCredentials` and `WithLogger` in `options.go`.
 
 ## Package layout
 

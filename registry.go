@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,32 +13,6 @@ import (
 // Opener opens a file system described by u. u.Scheme is the registered
 // kind. cfg is never nil; it carries the options passed to Open.
 type Opener func(ctx context.Context, u *url.URL, cfg *OpenConfig) (FS, error)
-
-// OpenConfig holds the options passed to Open. Openers read it; callers
-// set it through OpenOption values.
-type OpenConfig struct {
-	// Credentials supplies user names and secrets when the server asks
-	// for them. Nil means only credentials in the URL, if any, are used.
-	Credentials CredentialsProvider
-
-	// Logger receives debug messages from the file system. Nil discards
-	// them.
-	Logger *slog.Logger
-}
-
-// OpenOption configures Open.
-type OpenOption func(*OpenConfig)
-
-// WithCredentials makes Open pass p to the file system, which calls it
-// when the server requires a login.
-func WithCredentials(p CredentialsProvider) OpenOption {
-	return func(c *OpenConfig) { c.Credentials = p }
-}
-
-// WithLogger makes Open pass l to the file system for debug messages.
-func WithLogger(l *slog.Logger) OpenOption {
-	return func(c *OpenConfig) { c.Logger = l }
-}
 
 // ErrUnknownKind is returned by Open when no Opener is registered for the
 // URI scheme.
@@ -85,7 +58,8 @@ func Kinds() []string {
 // "file:///var/data" or "nfs://server/export/path", using the Opener
 // registered for the URI scheme. Query parameters configure the file
 // system (see each protocol's Options); opts supply what cannot appear in
-// a URL, such as credentials.
+// a URL, such as credentials, and override query parameters: defaults
+// apply first, then the URL, then opts in order.
 func Open(ctx context.Context, uri string, opts ...OpenOption) (FS, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
@@ -103,7 +77,14 @@ func Open(ctx context.Context, uri string, opts ...OpenOption) (FS, error) {
 	}
 	cfg := &OpenConfig{}
 	for _, o := range opts {
-		o(cfg)
+		if o != nil {
+			o.ApplyOpen(cfg)
+		}
+	}
+	for _, po := range cfg.protocol {
+		if !slices.Contains(po.kinds, kind) {
+			return nil, fmt.Errorf("fs: %T for %v used with %q: %w", po.value, po.kinds, kind, ErrOptionKind)
+		}
 	}
 	return opener(ctx, u, cfg)
 }
