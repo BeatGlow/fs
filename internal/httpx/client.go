@@ -353,10 +353,17 @@ func sameOrigin(a, b *url.URL) bool { return originKey(a) == originKey(b) }
 // sameHostUpgrade reports an http to https move on the same host name, which
 // servers commonly send. It is not a downgrade, so it is allowed without
 // Config.AllowCrossOrigin; credentials are looked up for the new origin.
+//
+// The ports must be the default pair (80 to 443) or equal. Another service
+// on the same host, say http://host:8080 to https://host:8443, is another
+// origin: it may belong to someone else and must not get credentials.
 func sameHostUpgrade(from, to *url.URL) bool {
-	fh, _ := hostPort(from)
-	th, _ := hostPort(to)
-	return from.Scheme == "http" && to.Scheme == "https" && fh == th
+	fh, fp := hostPort(from)
+	th, tp := hostPort(to)
+	if from.Scheme != "http" || to.Scheme != "https" || fh != th {
+		return false
+	}
+	return (fp == "80" && tp == "443") || fp == tp
 }
 
 // sendState is what stays fixed across the sends of one request hop.

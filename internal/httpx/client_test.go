@@ -289,7 +289,42 @@ func TestRedirectDowngradeRefused(t *testing.T) {
 	}
 }
 
-func TestRedirectUpgradeAllowed(t *testing.T) {
+// TestSameHostUpgradePorts is the L7 regression: only the default port pair
+// or equal ports make an http to https move the same origin.
+func TestSameHostUpgradePorts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"http://h/", "https://h/", true},
+		{"http://h:80/", "https://h:443/", true},
+		{"http://H/", "https://h/x", true},
+		{"http://h:8080/", "https://h:8080/", true},
+		{"http://h:8080/", "https://h/", false},
+		{"http://h:8080/", "https://h:8443/", false},
+		{"http://h/", "https://h:8443/", false},
+		{"http://h:443/", "https://h:443/", true},
+		{"http://h/", "https://other/", false},
+		{"https://h/", "https://h/", false},
+	} {
+		if got := sameHostUpgrade(mustURL(t, tc.from), mustURL(t, tc.to)); got != tc.want {
+			t.Errorf("sameHostUpgrade(%s, %s) = %v, want %v", tc.from, tc.to, got, tc.want)
+		}
+	}
+	c := newTestClient(t, Config{})
+	err := c.checkRedirect(mustURL(t, "http://h:8080/"), mustURL(t, "https://h:8443/"))
+	if !errors.Is(err, ErrRedirect) || !strings.Contains(err.Error(), "cross-origin") {
+		t.Errorf("checkRedirect 8080 to 8443 = %v, want a cross-origin refusal", err)
+	}
+	if err := c.checkRedirect(mustURL(t, "http://h/"), mustURL(t, "https://h/")); err != nil {
+		t.Errorf("checkRedirect 80 to 443 = %v", err)
+	}
+}
+
+// TestRedirectUpgradeOtherPort: the test servers listen on unrelated random
+// ports, so an http to https redirect between them is cross-origin.
+func TestRedirectUpgradeOtherPort(t *testing.T) {
 	t.Parallel()
 	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "secure") }))
 	defer secure.Close()
@@ -298,8 +333,12 @@ func TestRedirectUpgradeAllowed(t *testing.T) {
 	}))
 	defer plain.Close()
 	c := newTestClient(t, Config{TLSConfig: tlsFor(secure)})
+	if _, _, err := do(t, c, newReq(t, "GET", plain.URL, "")); !errors.Is(err, ErrRedirect) {
+		t.Errorf("err = %v, want ErrRedirect", err)
+	}
+	c = newTestClient(t, Config{TLSConfig: tlsFor(secure), AllowCrossOrigin: true})
 	if _, body, err := do(t, c, newReq(t, "GET", plain.URL, "")); err != nil || body != "secure" {
-		t.Errorf("body %q, err %v", body, err)
+		t.Errorf("with AllowCrossOrigin: body %q, err %v", body, err)
 	}
 }
 
