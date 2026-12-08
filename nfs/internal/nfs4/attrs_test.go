@@ -78,7 +78,7 @@ func TestRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Bitmap4{1 << 30, 1 << 8}); !reflect.DeepEqual(bm, want) {
+	if want := (Bitmap4{1 << 1, 1 << 23}); !reflect.DeepEqual(bm, want) {
 		t.Errorf("Request = %#x, want %#x", []uint32(bm), []uint32(want))
 	}
 	if !bm.HasBit(FATTR4_TYPE) || bm.HasBit(FATTR4_SIZE) || bm.HasBit(500) || bm.HasBit(-1) {
@@ -109,7 +109,7 @@ func TestDecodeAttrsErrors(t *testing.T) {
 		f    Fattr4
 		want error
 	}{
-		{"unknown bit", Fattr4{Attrmask: Bitmap4{1 << (31 - 12)}, AttrVals: u32(0)}, ErrUnknownAttr},
+		{"unknown bit", Fattr4{Attrmask: Bitmap4{1 << 12}, AttrVals: u32(0)}, ErrUnknownAttr},
 		{"unknown bit in later word", Fattr4{Attrmask: Bitmap4{0, 1 << 31}, AttrVals: u32(0)}, ErrUnknownAttr},
 		{"short value", Fattr4{Attrmask: MustRequest(FATTR4_SIZE), AttrVals: u32(1)}, ErrBadAttrs},
 		{"trailing bytes", Fattr4{Attrmask: MustRequest(FATTR4_MODE), AttrVals: u32(1, 2)}, ErrBadAttrs},
@@ -128,7 +128,7 @@ func TestDecodeAttrsErrors(t *testing.T) {
 
 func TestEncodeAttrsUnknown(t *testing.T) {
 	t.Parallel()
-	_, err := EncodeAttrs(&Attrs{Mask: Bitmap4{1 << (31 - 12)}})
+	_, err := EncodeAttrs(&Attrs{Mask: Bitmap4{1 << 12}})
 	if !errors.Is(err, ErrUnknownAttr) {
 		t.Errorf("error = %v, want ErrUnknownAttr", err)
 	}

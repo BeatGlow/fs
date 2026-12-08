@@ -39,7 +39,7 @@ func Request(attrs ...int) (Bitmap4, error) {
 		for len(bm) <= w {
 			bm = append(bm, 0)
 		}
-		bm[w] |= 1 << (31 - uint(a%32))
+		bm[w] |= 1 << uint(a%32)
 	}
 	return bm, nil
 }
@@ -57,7 +57,7 @@ func MustRequest(attrs ...int) Bitmap4 {
 // HasBit reports whether attribute a is set in bm.
 func (bm Bitmap4) HasBit(a int) bool {
 	w := a / 32
-	return a >= 0 && w < len(bm) && bm[w]&(1<<(31-uint(a%32))) != 0
+	return a >= 0 && w < len(bm) && bm[w]&(1<<uint(a%32)) != 0
 }
 
 // Attrs is the decoded form of the attributes this package knows. Mask
@@ -114,7 +114,7 @@ func encodeTime(e *xdr.Encoder, t time.Time) {
 func forEachBit(bm Bitmap4, fn func(n int) error) error {
 	for w, word := range bm {
 		for b := range 32 {
-			if word&(1<<(31-uint(b))) == 0 {
+			if word&(1<<uint(b)) == 0 {
 				continue
 			}
 			if err := fn(w*32 + b); err != nil {

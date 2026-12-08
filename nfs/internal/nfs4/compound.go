@@ -44,7 +44,9 @@ func (c *Compound) fail(err error) *Compound {
 	return c
 }
 
-func checkName(name string) error {
+// ValidName reports whether name is usable as a LOOKUP or SECINFO
+// component: see [ErrBadName].
+func ValidName(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
 		return fmt.Errorf("%w: %q", ErrBadName, name)
 	}
@@ -61,7 +63,7 @@ func (c *Compound) PutFH(fh []byte) *Compound {
 
 // Lookup adds LOOKUP of one name.
 func (c *Compound) Lookup(name string) *Compound {
-	if err := checkName(name); err != nil {
+	if err := ValidName(name); err != nil {
 		return c.fail(err)
 	}
 	return c.add(NfsArgop4{Argop: OP_LOOKUP, Oplookup: &LOOKUP4args{Objname: Component4(name)}})
@@ -111,7 +113,7 @@ func (c *Compound) RestoreFH() *Compound { return c.add(NfsArgop4{Argop: OP_REST
 
 // SecInfo adds SECINFO for one name.
 func (c *Compound) SecInfo(name string) *Compound {
-	if err := checkName(name); err != nil {
+	if err := ValidName(name); err != nil {
 		return c.fail(err)
 	}
 	return c.add(NfsArgop4{Argop: OP_SECINFO, Opsecinfo: &SECINFO4args{Name: Component4(name)}})
