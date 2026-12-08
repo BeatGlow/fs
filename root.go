@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	iofs "io/fs"
 	"os"
 )
@@ -10,7 +11,7 @@ import (
 // directory. A Root should be closed with Close when no longer needed.
 type Root struct {
 	root *os.Root
-	fsys iofs.FS
+	w    *wrapped // adapts root.FS() to the Context methods
 }
 
 var (
@@ -30,7 +31,9 @@ func OpenRoot(dir string) (*Root, error) {
 	return newRoot(r), nil
 }
 
-func newRoot(r *os.Root) *Root { return &Root{root: r, fsys: r.FS()} }
+func newRoot(r *os.Root) *Root {
+	return &Root{root: r, w: &wrapped{kind: "file", fsys: r.FS()}}
+}
 
 // Type reports "file".
 func (r *Root) Type() string { return "file" }
@@ -42,16 +45,38 @@ func (r *Root) Name() string { return r.root.Name() }
 func (r *Root) Close() error { return r.root.Close() }
 
 // Open opens the named file. name must be a valid io/fs path.
-func (r *Root) Open(name string) (File, error) { return r.fsys.Open(name) }
+func (r *Root) Open(name string) (iofs.File, error) { return openPlain(r, name) }
+
+// OpenContext is like Open but returns a File and honours ctx.
+// A cancelled ctx stops the call before it starts; it cannot interrupt a
+// system call.
+func (r *Root) OpenContext(ctx context.Context, name string) (File, error) {
+	return r.w.OpenContext(ctx, name)
+}
 
 // ReadFile reads the named file.
-func (r *Root) ReadFile(name string) ([]byte, error) { return iofs.ReadFile(r.fsys, name) }
+func (r *Root) ReadFile(name string) ([]byte, error) { return r.w.ReadFileContext(noCtx, name) }
+
+// ReadFileContext is like ReadFile but honours ctx before it starts.
+func (r *Root) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	return r.w.ReadFileContext(ctx, name)
+}
 
 // ReadDir reads the named directory, sorted by file name.
-func (r *Root) ReadDir(name string) ([]DirEntry, error) { return iofs.ReadDir(r.fsys, name) }
+func (r *Root) ReadDir(name string) ([]DirEntry, error) { return r.w.ReadDirContext(noCtx, name) }
+
+// ReadDirContext is like ReadDir but honours ctx before it starts.
+func (r *Root) ReadDirContext(ctx context.Context, name string) ([]DirEntry, error) {
+	return r.w.ReadDirContext(ctx, name)
+}
 
 // Stat returns file info for name, following symlinks inside the root.
-func (r *Root) Stat(name string) (FileInfo, error) { return iofs.Stat(r.fsys, name) }
+func (r *Root) Stat(name string) (FileInfo, error) { return r.w.StatContext(noCtx, name) }
+
+// StatContext is like Stat but honours ctx before it starts.
+func (r *Root) StatContext(ctx context.Context, name string) (FileInfo, error) {
+	return r.w.StatContext(ctx, name)
+}
 
 // Lstat returns file info for name without following a final symlink.
 func (r *Root) Lstat(name string) (FileInfo, error) { return r.root.Lstat(name) }

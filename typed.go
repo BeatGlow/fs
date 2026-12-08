@@ -1,5 +1,7 @@
 package fs
 
+import "context"
+
 // TypedFileInfo is a FileInfo that also reports the Type of the file system
 // that actually serves the file. For composite file systems such as Union
 // and Mount this is the type of the underlying layer or mounted FS, not
@@ -25,7 +27,32 @@ func StatTyped(f FS, name string) (TypedFileInfo, error) {
 	if tf, ok := f.(TypedStatFS); ok {
 		return tf.StatTyped(name)
 	}
-	fi, err := Stat(f, name)
+	return statTypedCtx(noCtx, f, name)
+}
+
+// StatTypedContext is like StatTyped but passes ctx to the file systems that
+// serve name. A nil ctx means no cancellation.
+func StatTypedContext(ctx context.Context, f FS, name string) (TypedFileInfo, error) {
+	return statTypedCtx(ctx, f, name)
+}
+
+// statTypedContexter is implemented by composite file systems that can pass a
+// context through StatTyped.
+type statTypedContexter interface {
+	StatTypedContext(ctx context.Context, name string) (TypedFileInfo, error)
+}
+
+func statTypedCtx(ctx context.Context, f FS, name string) (TypedFileInfo, error) {
+	if tf, ok := f.(statTypedContexter); ok {
+		return tf.StatTypedContext(ctx, name)
+	}
+	if tf, ok := f.(TypedStatFS); ok {
+		if err := checkCtx(ctx, "stat", name); err != nil {
+			return nil, err
+		}
+		return tf.StatTyped(name)
+	}
+	fi, err := f.StatContext(ctx, name)
 	if err != nil {
 		return nil, err
 	}
