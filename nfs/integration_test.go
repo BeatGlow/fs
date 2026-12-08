@@ -4,6 +4,7 @@ package nfs_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	pfs "personal/fs"
 	"personal/fs/nfs"
@@ -232,7 +234,7 @@ func testBigFileReadAt(t *testing.T, v string) {
 	}
 	defer f.Close() //nolint:errcheck // test
 	ra := f.(io.ReaderAt)
-	rng := rand.New(rand.NewPCG(1, 2))
+	rng := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // deterministic test offsets
 	for range 50 {
 		off := rng.Int64N(bigSize)
 		size := 1 + rng.IntN(300<<10)
@@ -265,7 +267,7 @@ func testConcurrentReads(t *testing.T, v string) {
 			case 0:
 				b, err := fsys.ReadFile("hello.txt")
 				if err != nil || string(b) != "hello, world\n" {
-					errs <- fmt.Errorf("hello.txt: %q, %v", b, err)
+					errs <- fmt.Errorf("hello.txt: %q, %w", b, err)
 				}
 			case 1:
 				b, err := fsys.ReadFile("big.bin")
@@ -279,11 +281,11 @@ func testConcurrentReads(t *testing.T, v string) {
 				}
 			case 2:
 				if ents, err := fsys.ReadDir("many"); err != nil || len(ents) != 1500 {
-					errs <- fmt.Errorf("many: %d, %v", len(ents), err)
+					errs <- fmt.Errorf("many: %d, %w", len(ents), err)
 				}
 			case 3:
 				if b, err := fsys.ReadFile("dir/sub/deep.txt"); err != nil || string(b) != "deep\n" {
-					errs <- fmt.Errorf("deep: %q, %v", b, err)
+					errs <- fmt.Errorf("deep: %q, %w", b, err)
 				}
 			}
 		})
@@ -398,6 +400,11 @@ func TestIntegration(t *testing.T) {
 		{"Registry", testRegistry},
 		{"Close", testClose},
 		{"Errors", testErrors},
+		{"TailRead", testTailRead},
+		{"IdentityInfo", testIdentityInfo},
+		{"CancelMidRead", testCancelMidRead},
+		{"SequentialReadWithReadAhead", testSequentialReadWithReadAhead},
+		{"ThroughputSanity", testThroughputSanity},
 	}
 	for _, v := range versions {
 		t.Run(v, func(t *testing.T) {
@@ -433,5 +440,125 @@ func TestIntegrationDefaultVersions(t *testing.T) {
 	}
 	if b, err := fsys.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
 		t.Errorf("ReadFile = %q, %v", b, err)
+	}
+}
+
+func testTailRead(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
+	f, err := fsys.Open("big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // test
+	p := make([]byte, 128)
+	n, err := f.(io.ReaderAt).ReadAt(p, bigSize-128)
+	if err != nil || n != 128 || !bytes.Equal(p, bytes.Repeat([]byte{'A'}, 128)) {
+		t.Fatalf("ReadAt tail = %d bytes, %v", n, err)
+	}
+	if pr, ok := f.(interface{ PreferredReadSize() int }); !ok || pr.PreferredReadSize() < 4096 {
+		t.Errorf("PreferredReadSize missing or tiny: %v", ok)
+	}
+}
+
+func testIdentityInfo(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
+	fi, err := fsys.Stat("hello.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ok := pfs.FileID(fi)
+	if !ok || strings.Contains(id, ":") || pfs.Version(fi) == "" {
+		t.Errorf("FileID = %q, %v; Version = %q", id, ok, pfs.Version(fi))
+	}
+	ents, err := fsys.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if e.Name() != "hello.txt" {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := pfs.FileID(info); got != id || pfs.Version(info) != pfs.Version(fi) {
+			t.Errorf("DirEntry.Info identity %q/%q differs from Stat %q/%q", got, pfs.Version(info), id, pfs.Version(fi))
+		}
+	}
+}
+
+func testCancelMidRead(t *testing.T, v string) {
+	fsys := mount(t, v, nil)
+	f, err := fsys.OpenContext(t.Context(), "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // test
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := f.ReadContext(ctx, make([]byte, 1<<20)); !errors.Is(err, context.Canceled) {
+		t.Errorf("ReadContext with a cancelled context: error = %v", err)
+	}
+	if _, err := fsys.ReadFileContext(ctx, "big.bin"); !errors.Is(err, context.Canceled) {
+		t.Errorf("ReadFileContext with a cancelled context: error = %v", err)
+	}
+	// A context that expires during a long read interrupts it.
+	short, stop := context.WithTimeout(t.Context(), time.Microsecond)
+	defer stop()
+	time.Sleep(time.Millisecond)
+	if _, err := fsys.ReadFileContext(short, "big.bin"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("expired context: error = %v", err)
+	}
+	if b, err := fsys.ReadFile("hello.txt"); err != nil || len(b) == 0 {
+		t.Errorf("mount unusable after cancellations: %v", err)
+	}
+}
+
+func testSequentialReadWithReadAhead(t *testing.T, v string) {
+	fsys := mount(t, v, &nfs.Options{ReadAhead: 4, MaxReadSize: 64 << 10})
+	want := bigHash(t, fsys)
+	f, err := fsys.Open("big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // test
+	h := sha256.New()
+	buf := make([]byte, 100<<10) // not a multiple of the read size
+	for {
+		n, err := f.Read(buf)
+		h.Write(buf[:n])
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		t.Errorf("sha256 = %s, want %s", got, want)
+	}
+}
+
+func testThroughputSanity(t *testing.T, v string) {
+	fsys := mount(t, v, &nfs.Options{MaxReadSize: 64 << 10, MaxInFlight: 8})
+	f, err := fsys.Open("big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // test
+	p := make([]byte, bigSize)
+	start := time.Now()
+	n, err := f.(io.ReaderAt).ReadAt(p, 0)
+	el := time.Since(start)
+	if n != bigSize || (err != nil && !errors.Is(err, io.EOF)) {
+		t.Fatalf("ReadAt = %d, %v", n, err)
+	}
+	rate := float64(n) / (1 << 20) / el.Seconds()
+	t.Logf("pipelined ReadAt of %d MiB: %v (%.0f MiB/s)", n>>20, el, rate)
+	// A deliberately low floor: it catches serial 1-byte-at-a-time
+	// behaviour, not a slow machine.
+	if rate < 5 {
+		t.Errorf("throughput %.1f MiB/s is below the sanity floor of 5 MiB/s", rate)
 	}
 }

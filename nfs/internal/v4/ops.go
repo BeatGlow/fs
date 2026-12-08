@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"sync"
 
 	"personal/fs/nfs/internal/nfs4"
 	"personal/fs/nfs/internal/proto"
@@ -233,11 +234,69 @@ type statelessFile struct {
 	h proto.Handle
 }
 
-// ReadAt implements [proto.OpenFile].
+// ReadAt implements [proto.OpenFile]. A request larger than one READ is
+// split into [Client.MaxRead] pieces that are sent concurrently, at most
+// Config.MaxInFlight at a time. The result covers the bytes up to the first
+// piece that failed or hit the end of the file.
 func (f *statelessFile) ReadAt(ctx context.Context, p []byte, off int64) (int, bool, error) {
 	if off < 0 {
 		return 0, false, fmt.Errorf("v4: negative offset: %w", fs.ErrInvalid)
 	}
+	rsize := int(f.c.maxRead)
+	if len(p) <= rsize {
+		return f.readFull(ctx, p, off)
+	}
+	type piece struct {
+		n   int
+		eof bool
+		err error
+	}
+	pieces := make([]piece, (len(p)+rsize-1)/rsize)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg       sync.WaitGroup
+		once     sync.Once
+		firstErr error
+	)
+	sem := make(chan struct{}, f.c.inFlight())
+	for i := range pieces {
+		lo, hi := i*rsize, min((i+1)*rsize, len(p))
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			once.Do(func() { firstErr = ctx.Err() })
+			pieces[i].err = ctx.Err()
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			n, eof, err := f.readFull(ctx, p[lo:hi], off+int64(lo))
+			pieces[i] = piece{n, eof, err}
+			if err != nil {
+				once.Do(func() { firstErr = err; cancel() })
+			}
+		})
+	}
+	wg.Wait()
+	total := 0
+	for _, pc := range pieces {
+		total += pc.n
+		if pc.err != nil {
+			return total, false, firstErr
+		}
+		if pc.eof {
+			return total, true, nil
+		}
+	}
+	return total, false, nil
+}
+
+// readFull fills p with sequential READs, stopping early at the end of the
+// file.
+func (f *statelessFile) readFull(ctx context.Context, p []byte, off int64) (int, bool, error) {
 	n := 0
 	for n < len(p) {
 		want := uint32(min(len(p)-n, int(f.c.maxRead)))                   //nolint:gosec // bounded by maxRead

@@ -29,44 +29,76 @@ const (
 var defaultVersions = []string{"4.2", "4.1", "4.0"}
 
 // Options configures [Dial]. A nil *Options and the zero value both select
-// the defaults.
+// the defaults. Fields with a url tag can also be set from the query string
+// of an nfs:// URL passed to fs.Open; the others only from Go code.
 type Options struct {
 	// Versions lists the protocol versions to try, most preferred first.
-	// Valid entries are "4.2", "4.1" and "4.0". Dial uses the first one the
-	// server supports. The default is {"4.2", "4.1", "4.0"}.
-	Versions []string
+	// Valid entries are "4.2", "4.1" and "4.0", each at most once. Dial
+	// uses the first one the server supports. Default: 4.2, 4.1, 4.0.
+	// Query parameter: vers (comma-separated).
+	Versions []string `url:"vers"`
 
-	// UID, GID and GIDs are the identity sent in AUTH_SYS credentials. If
-	// both UID and GID are zero, the IDs of the current process are used
-	// (or 65534 where the platform has none); to act as root, run as root.
-	UID, GID uint32
-	GIDs     []uint32
+	// UID is the user ID sent in AUTH_SYS credentials. If UID and GID are
+	// both zero, the IDs of the current process are used (65534 where the
+	// platform has none); to act as root, run as root. Ignored when
+	// Anonymous is set. Query parameter: uid.
+	UID uint32 `url:"uid"`
+
+	// GID is the group ID sent in AUTH_SYS credentials; see UID for the
+	// default. Query parameter: gid.
+	GID uint32 `url:"gid"`
+
+	// GIDs lists the supplementary group IDs sent in AUTH_SYS credentials,
+	// at most 16. Default: none. Query parameter: gids (comma-separated).
+	GIDs []uint32 `url:"gids"`
+
 	// Anonymous sends AUTH_NONE instead of AUTH_SYS and ignores UID, GID
-	// and GIDs.
-	Anonymous bool
+	// and GIDs. Default: false. Query parameter: anonymous.
+	Anonymous bool `url:"anonymous"`
 
-	// DialTimeout bounds connecting. Default 10s.
-	DialTimeout time.Duration
-	// CallTimeout bounds each protocol call. Default 30s.
-	CallTimeout time.Duration
+	// DialTimeout bounds establishing the TCP connection. Default: 10s.
+	// Query parameter: dialtimeout (for example 5s).
+	DialTimeout time.Duration `url:"dialtimeout"`
+
+	// CallTimeout bounds each protocol call. Default: 30s. Query
+	// parameter: timeout.
+	CallTimeout time.Duration `url:"timeout"`
+
 	// RetryTimeout bounds how long a call is retried while the server
-	// answers that it is busy or in its grace period. Default 90s.
-	RetryTimeout time.Duration
+	// answers that it is busy or in its grace period. Default: 90s. Query
+	// parameter: retrytimeout.
+	RetryTimeout time.Duration `url:"retrytimeout"`
 
-	// MaxOpenFiles bounds regular files open at once. Default 64.
-	MaxOpenFiles int
-	// MaxInFlight bounds concurrent RPC calls on the connection. Default 16.
-	MaxInFlight int
-	// MaxReadSize caps the bytes requested per READ. Default 1 MiB; the
-	// server's own limit applies as well.
-	MaxReadSize int
-	// MaxRecordSize caps an RPC reply. Default 1 MiB plus 64 KiB. It must
-	// leave room for MaxReadSize.
-	MaxRecordSize int
+	// MaxOpenFiles bounds the regular files open at once; further opens
+	// wait for a slot. Default: 64. Query parameter: maxopen.
+	MaxOpenFiles int `url:"maxopen"`
 
-	// Dialer connects to the server. The default is a [net.Dialer].
+	// MaxInFlight bounds the RPC calls outstanding on the connection.
+	// Default: 16. Query parameter: maxinflight.
+	MaxInFlight int `url:"maxinflight"`
+
+	// MaxReadSize caps the bytes requested by one READ, in bytes. The
+	// server's own limit applies as well, and the value must leave 4096
+	// bytes of room below MaxRecordSize. Default: 1048576 (1 MiB). Query
+	// parameter: rsize.
+	MaxReadSize int `url:"rsize"`
+
+	// MaxRecordSize caps an RPC reply, in bytes, up to 4 GiB. Default:
+	// 1 MiB plus 64 KiB. Query parameter: maxrecord.
+	MaxRecordSize int `url:"maxrecord"`
+
+	// ReadAhead is the number of MaxReadSize-sized chunks prefetched after
+	// sequential reads of a file. Zero selects the default of 2; a
+	// negative value disables read-ahead. At most 64. Query parameter:
+	// readahead.
+	ReadAhead int `url:"readahead"`
+
+	// Dialer connects to the server. Default: a net.Dialer. Not available
+	// from a URL.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
-	// Logger receives debug messages. Nil discards them.
+
+	// Logger receives debug messages. Default: discard. Not available from
+	// a URL.
 	Logger *slog.Logger
 
 	// dialBackend replaces the backend dialer in tests.
@@ -133,6 +165,14 @@ func (o *Options) resolved() (Options, error) {
 	}
 	if !r.Anonymous && r.UID == 0 && r.GID == 0 {
 		r.UID, r.GID = processIDs()
+	}
+	switch {
+	case r.ReadAhead == 0:
+		r.ReadAhead = 2
+	case r.ReadAhead < 0:
+		r.ReadAhead = 0
+	case r.ReadAhead > 64:
+		return r, errors.New("nfs: Options.ReadAhead exceeds 64")
 	}
 	if r.Logger == nil {
 		r.Logger = slog.New(slog.DiscardHandler)

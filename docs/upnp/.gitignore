@@ -1,0 +1,7 @@
+# UPnP Forum / OCF documents may not be redistributed. They are fetched
+# locally by scripts/fetch-upnp-docs.sh and verified against SHA256SUMS.
+*.pdf
+*.zip
+schemas/xsd/
+schemas/ex/
+da/draft-*

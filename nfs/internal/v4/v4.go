@@ -257,6 +257,14 @@ func (c *Client) setLimits(serverMax uint64) {
 	c.maxRead = uint32(max(m, 1)) //nolint:gosec // m <= budget
 }
 
+// inFlight is the number of READs one ReadAt keeps outstanding.
+func (c *Client) inFlight() int {
+	if c.cfg.MaxInFlight > 0 {
+		return c.cfg.MaxInFlight
+	}
+	return sunrpc.DefaultMaxInFlight
+}
+
 // Version implements [proto.Backend].
 func (c *Client) Version() string { return c.version }
 

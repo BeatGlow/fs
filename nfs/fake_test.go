@@ -179,14 +179,18 @@ func (f *fakeBackend) ReadLink(_ context.Context, h proto.Handle) (string, error
 	return n.target, nil
 }
 
-func (f *fakeBackend) Read(_ context.Context, h proto.Handle, off uint64, n uint32) ([]byte, bool, error) {
+func (f *fakeBackend) Read(ctx context.Context, h proto.Handle, off uint64, n uint32) ([]byte, bool, error) {
 	f.mu.Lock()
 	f.reads++
 	err := f.failRead
 	gate := f.readGate
 	f.mu.Unlock()
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
 	}
 	if err != nil {
 		return nil, false, err
@@ -259,4 +263,23 @@ func dialFake(f *fakeBackend, supported ...string) backendDialer {
 		}
 		return nil, errors.Join(proto.ErrVersionUnsupported, errors.New("fake: no "+version))
 	}
+}
+
+// staleDir fails a ReadDir call with NFS4ERR_NOT_SAME as scripted.
+type staleDir struct {
+	*fakeBackend
+	mu    sync.Mutex
+	calls int
+	fail  func(call int) error
+}
+
+func (s *staleDir) ReadDir(ctx context.Context, d proto.Handle, c uint64, v [8]byte, m uint32) ([]proto.DirEntry, [8]byte, bool, error) {
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	s.mu.Unlock()
+	if err := s.fail(call); err != nil {
+		return nil, v, false, err
+	}
+	return s.fakeBackend.ReadDir(ctx, d, c, v, m)
 }

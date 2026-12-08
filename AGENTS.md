@@ -18,10 +18,39 @@ the Go standard library and its documentation, and this repository's own code. D
 search for or copy from other NFS/RPC/XDR implementations (Linux kernel, libnfs, nfs-ganesha
 source, go-nfs*, rpcgen output, etc.). Running NFS-Ganesha as a black-box test server is allowed.
 
+## Reference documents
+
+Protocol specifications live in `docs/<protocol>/`. References shared by more
+than one protocol (IANA registries such as port numbers, URI, TLS, DNS,
+GSS-API) go at the top of `docs/` and are indexed in `docs/README.md`;
+protocol folders link to them instead of keeping copies.
+
 ## Go style
 
 All Go code follows [`docs/go-style.md`](docs/go-style.md), an extract of the Google Go Style
 Guide. Read it before writing or reviewing Go code.
+
+## Go rules
+
+- **No `unsafe`.** Ever, in library or test code.
+- **Avoid reflection.** Prefer generics, interfaces, code generation (as `internal/xdrgen` does)
+  or plain code. The one exception is `internal/urlopt`, which must read struct tags; it runs
+  once per `fs.Open`, never on a read path. Tests may use `reflect.DeepEqual` when `==` and
+  `slices.Equal` don't fit. `depguard` enforces both rules.
+
+## Protocol options
+
+Every protocol package (`nfs`, later `smb`, `sftp`, ...) exposes a single `Options` struct and
+follows the same conventions:
+
+- URL query parameters map to fields with `url:"name"` struct tags and are parsed by
+  `internal/urlopt` (`urlopt.Decode`). Fields that can't come from a URL (dialers, loggers,
+  credential providers) have no tag. Unknown or repeated parameters are errors.
+- Every field has a doc comment that states its meaning, unit, default and limits, and its
+  query parameter name.
+- Fields are separated by a blank line, one field per declaration (no `UID, GID uint32`).
+- Defaults are applied in one place (an unexported `resolved()`-style method), after decoding.
+- Durations use `time.Duration` (URL form `30s`), sizes are plain integers in bytes.
 
 ## Package layout
 

@@ -384,7 +384,7 @@ func TestReadDir(t *testing.T) {
 			t.Errorf("entry %q lacks attributes or handle", e.Name)
 		}
 	}
-	if want := "dir,empty,file.entry,hello.txt,link"; strings.Join(names, ",") != want || pages != 2 {
+	if want := "big,dir,empty,file.entry,hello.txt,link"; strings.Join(names, ",") != want || pages != 2 {
 		t.Errorf("names = %v in %d pages, want %s in 2", names, pages, want)
 	}
 }
@@ -679,5 +679,94 @@ func TestCallTimeout(t *testing.T) {
 			t.Errorf("gave up after %v, want the 5s call timeout", el)
 		}
 		_ = b.Close(t.Context())
+	})
+}
+
+func TestPipelinedReadAt(t *testing.T) {
+	t.Parallel()
+	want := strings.Repeat("0123456789", 8)
+	t.Run("concurrent and bounded", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFakeFS()
+			f.readDelay = 100 * time.Millisecond
+			b := dial(t, f, func(c *proto.Config) { c.MaxInFlight = 4 })
+			of, _ := b.Open(t.Context(), proto.Handle("export/big"))
+			p := make([]byte, 80)
+			start := time.Now()
+			n, eof, err := of.ReadAt(t.Context(), p, 0)
+			if err != nil || n != 80 || string(p) != want {
+				t.Fatalf("ReadAt = %d, %v, %v", n, eof, err)
+			}
+			if got := f.max.Load(); got != 4 {
+				t.Errorf("up to %d READs at once, want exactly the limit 4", got)
+			}
+			if el := time.Since(start); el != 300*time.Millisecond {
+				t.Errorf("10 pieces with 4 in flight took %v, want 300ms", el)
+			}
+			for _, sz := range f.readSizes {
+				if sz > 8 {
+					t.Errorf("READ of %d bytes exceeds the 8-byte read size", sz)
+				}
+			}
+		})
+	})
+	t.Run("end of file", func(t *testing.T) {
+		t.Parallel()
+		b := dial(t, newFakeFS(), nil)
+		of, _ := b.Open(t.Context(), proto.Handle("export/big"))
+		p := make([]byte, 200)
+		n, eof, err := of.ReadAt(t.Context(), p, 5)
+		if err != nil || !eof || n != 75 || string(p[:n]) != want[5:] {
+			t.Errorf("ReadAt = %d, %v, %v", n, eof, err)
+		}
+	})
+	t.Run("small read is one small READ", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeFS()
+		b := dial(t, f, nil)
+		of, _ := b.Open(t.Context(), proto.Handle("export/big"))
+		p := make([]byte, 3)
+		if n, _, err := of.ReadAt(t.Context(), p, 20); err != nil || n != 3 || string(p) != "012" {
+			t.Fatalf("ReadAt = %d, %v", n, err)
+		}
+		if len(f.readSizes) != 1 || f.readSizes[0] != 3 {
+			t.Errorf("READ sizes = %v, want [3]", f.readSizes)
+		}
+	})
+	t.Run("error in a later piece", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeFS()
+		f.readFail = func(off uint64) nfs4.Nfsstat4 {
+			if off >= 40 {
+				return nfs4.NFS4ERR_ACCESS
+			}
+			return nfs4.NFS4_OK
+		}
+		b := dial(t, f, nil)
+		of, _ := b.Open(t.Context(), proto.Handle("export/big"))
+		n, eof, err := of.ReadAt(t.Context(), make([]byte, 80), 0)
+		// Pieces after the failing one are cancelled, so only a prefix of
+		// the 40 good bytes is guaranteed.
+		if !errors.Is(err, fs.ErrPermission) || eof || n > 40 || n%8 != 0 {
+			t.Errorf("ReadAt = %d, %v, %v; want ErrPermission and at most 40 bytes", n, eof, err)
+		}
+	})
+	t.Run("cancel", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFakeFS()
+			f.readDelay = time.Second
+			b := dial(t, f, func(c *proto.Config) { c.MaxInFlight = 2 })
+			of, _ := b.Open(t.Context(), proto.Handle("export/big"))
+			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+			defer cancel()
+			_, _, err := of.ReadAt(ctx, make([]byte, 80), 0)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("error = %v, want DeadlineExceeded", err)
+			}
+			_ = b.Close(t.Context())
+			time.Sleep(5 * time.Second) // let the slow fake handlers finish inside the bubble
+		})
 	})
 }
