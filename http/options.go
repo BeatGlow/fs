@@ -149,6 +149,127 @@ type Options struct {
 	UserAgent string `url:"useragent"`
 }
 
+// Option sets one or more fields of [Options]. Pass options to [Dial], or to
+// fs.Open next to a URL: they apply after the URL's query parameters, in the
+// order given, so the last one wins. An Option implements fs.OpenOption for
+// the kinds "http" and "https"; fs.Open rejects it for any other kind with
+// fs.ErrOptionKind.
+//
+// Credentials and Logger have no Option here. Use fs.WithCredentials and
+// fs.WithLogger with fs.Open, or the Options fields with Dial.
+type Option func(*Options)
+
+// ApplyOpen implements fs.OpenOption.
+func (o Option) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "http", "https") }
+
+// apply runs opts on o in order.
+func (o *Options) apply(opts []Option) {
+	for _, opt := range opts {
+		if opt != nil {
+			opt(o)
+		}
+	}
+}
+
+// WithFormat sets Format, the listing format. URL parameter: format.
+func WithFormat(f Format) Option { return func(o *Options) { o.Format = f } }
+
+// WithLimits sets MaxListingBytes and MaxEntries. A zero argument leaves that
+// field as it was. URL parameters: maxlisting and maxentries.
+func WithLimits(maxListingBytes int64, maxEntries int) Option {
+	return func(o *Options) {
+		if maxListingBytes != 0 {
+			o.MaxListingBytes = maxListingBytes
+		}
+		if maxEntries != 0 {
+			o.MaxEntries = maxEntries
+		}
+	}
+}
+
+// WithProbeJSONQuery sets ProbeJSONQuery to true. URL parameter: probejson.
+func WithProbeJSONQuery() Option { return func(o *Options) { o.ProbeJSONQuery = true } }
+
+// WithHTMLTimeZone sets HTMLTimeZone, an IANA zone name. URL parameter: tz.
+func WithHTMLTimeZone(name string) Option { return func(o *Options) { o.HTMLTimeZone = name } }
+
+// WithStatMissing sets StatMissing to true: DirEntry.Info fetches sizes the
+// listing lacks, at one HEAD request per file. URL parameter: statmissing.
+func WithStatMissing() Option { return func(o *Options) { o.StatMissing = true } }
+
+// WithBearerToken sets BearerToken, the hook that returns a token for Bearer
+// authentication. It has no URL parameter.
+func WithBearerToken(token func(ctx context.Context) (string, error)) Option {
+	return func(o *Options) { o.BearerToken = token }
+}
+
+// WithInsecureBasic sets AllowInsecureBasic to true, which permits Basic
+// authentication over plain http. It has no URL parameter.
+func WithInsecureBasic() Option { return func(o *Options) { o.AllowInsecureBasic = true } }
+
+// WithTLSConfig sets TLSConfig. It has no URL parameter.
+func WithTLSConfig(c *tls.Config) Option { return func(o *Options) { o.TLSConfig = c } }
+
+// WithProxy sets Proxy, the per-request proxy chooser. It has no URL
+// parameter.
+func WithProxy(proxy func(*nethttp.Request) (*url.URL, error)) Option {
+	return func(o *Options) { o.Proxy = proxy }
+}
+
+// WithTransport sets Transport, which replaces the transport the client would
+// build. It has no URL parameter.
+func WithTransport(rt nethttp.RoundTripper) Option { return func(o *Options) { o.Transport = rt } }
+
+// WithTimeouts sets DialTimeout, TLSHandshakeTimeout, ResponseHeaderTimeout
+// and StallTimeout. A zero argument leaves that field as it was; a negative
+// stall disables the stall timer. URL parameters: dialtimeout, tlstimeout,
+// headertimeout and stalltimeout.
+func WithTimeouts(dial, tlsHandshake, responseHeader, stall time.Duration) Option {
+	return func(o *Options) {
+		setIfNonZero(&o.DialTimeout, dial)
+		setIfNonZero(&o.TLSHandshakeTimeout, tlsHandshake)
+		setIfNonZero(&o.ResponseHeaderTimeout, responseHeader)
+		setIfNonZero(&o.StallTimeout, stall)
+	}
+}
+
+// WithRetryTimeout sets RetryTimeout; negative disables retries. URL
+// parameter: retrytimeout.
+func WithRetryTimeout(d time.Duration) Option { return func(o *Options) { o.RetryTimeout = d } }
+
+// WithConnLimits sets MaxConnsPerHost and MaxInFlight. A zero argument leaves
+// that field as it was. URL parameters: maxconns and maxinflight.
+func WithConnLimits(maxConnsPerHost, maxInFlight int) Option {
+	return func(o *Options) {
+		if maxConnsPerHost != 0 {
+			o.MaxConnsPerHost = maxConnsPerHost
+		}
+		if maxInFlight != 0 {
+			o.MaxInFlight = maxInFlight
+		}
+	}
+}
+
+// WithMaxRangeBytes sets MaxRangeBytes, the most bytes one Range request asks
+// for. URL parameter: maxrange.
+func WithMaxRangeBytes(n int64) Option { return func(o *Options) { o.MaxRangeBytes = n } }
+
+// WithReadAhead sets ReadAheadBytes, the buffer behind sequential Read calls;
+// negative disables it. URL parameter: readahead.
+func WithReadAhead(n int64) Option { return func(o *Options) { o.ReadAheadBytes = n } }
+
+// WithMaxRedirects sets MaxRedirects. URL parameter: maxredirects.
+func WithMaxRedirects(n int) Option { return func(o *Options) { o.MaxRedirects = n } }
+
+// WithUserAgent sets UserAgent. URL parameter: useragent.
+func WithUserAgent(ua string) Option { return func(o *Options) { o.UserAgent = ua } }
+
+func setIfNonZero(p *time.Duration, d time.Duration) {
+	if d != 0 {
+		*p = d
+	}
+}
+
 // settings is Options with every default applied.
 type settings struct {
 	Options
