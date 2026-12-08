@@ -1,27 +1,117 @@
 package fs
 
 import (
+	"context"
+	"errors"
 	iofs "io/fs"
 )
 
-// Sub returns an FS for the subtree of f rooted at dir. The Type of f is
-// preserved unless f's own Sub method returns an FS.
+// Sub returns an FS for the subtree of f rooted at dir. If f has its own Sub
+// method it is used and the Type of f is preserved. Otherwise the result maps
+// names under dir to f and passes each context through.
 func Sub(f FS, dir string) (FS, error) {
-	sub, err := iofs.Sub(f, dir)
+	if !iofs.ValidPath(dir) {
+		return nil, &PathError{Op: "sub", Path: dir, Err: ErrInvalid}
+	}
+	if sf, ok := f.(SubFS); ok {
+		sub, err := sf.Sub(dir)
+		if err != nil {
+			return nil, err
+		}
+		return Wrap(f.Type(), sub), nil
+	}
+	if dir == "." {
+		return f, nil
+	}
+	return &subFS{parent: f, dir: dir}, nil
+}
+
+// subFS is the generic Sub of an FS that has no Sub method.
+type subFS struct {
+	parent FS
+	dir    string
+}
+
+var (
+	_ FS         = (*subFS)(nil)
+	_ ReadFileFS = (*subFS)(nil)
+	_ ReadDirFS  = (*subFS)(nil)
+	_ StatFS     = (*subFS)(nil)
+)
+
+func (s *subFS) Type() string { return s.parent.Type() }
+
+func (s *subFS) full(op, name string) (string, error) {
+	if !iofs.ValidPath(name) {
+		return "", invalid(op, name)
+	}
+	if name == "." {
+		return s.dir, nil
+	}
+	return s.dir + "/" + name, nil
+}
+
+// fixPath rewrites err's path from the parent's name for the file back to name.
+func (s *subFS) fixPath(err error, name string) error {
+	var pe *PathError
+	if errors.As(err, &pe) {
+		return &PathError{Op: pe.Op, Path: name, Err: pe.Err}
+	}
+	return err
+}
+
+func (s *subFS) Open(name string) (iofs.File, error) { return openPlain(s, name) }
+
+func (s *subFS) OpenContext(ctx context.Context, name string) (File, error) {
+	full, err := s.full("open", name)
 	if err != nil {
 		return nil, err
 	}
-	return Wrap(f.Type(), sub), nil
+	f, err := s.parent.OpenContext(ctx, full)
+	return f, s.fixPath(err, name)
+}
+
+func (s *subFS) Stat(name string) (FileInfo, error) { return s.StatContext(noCtx, name) }
+
+func (s *subFS) StatContext(ctx context.Context, name string) (FileInfo, error) {
+	full, err := s.full("stat", name)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := s.parent.StatContext(ctx, full)
+	return fi, s.fixPath(err, name)
+}
+
+func (s *subFS) ReadDir(name string) ([]DirEntry, error) { return s.ReadDirContext(noCtx, name) }
+
+func (s *subFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, error) {
+	full, err := s.full("readdir", name)
+	if err != nil {
+		return nil, err
+	}
+	des, err := s.parent.ReadDirContext(ctx, full)
+	return des, s.fixPath(err, name)
+}
+
+func (s *subFS) ReadFile(name string) ([]byte, error) { return s.ReadFileContext(noCtx, name) }
+
+func (s *subFS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	full, err := s.full("readfile", name)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.parent.ReadFileContext(ctx, full)
+	return b, s.fixPath(err, name)
 }
 
 // ReadFile reads the named file from f. See io/fs.ReadFile.
-func ReadFile(f FS, name string) ([]byte, error) { return iofs.ReadFile(f, name) }
+func ReadFile(f FS, name string) ([]byte, error) { return f.ReadFileContext(noCtx, name) }
 
 // ReadDir reads the named directory from f. See io/fs.ReadDir.
-func ReadDir(f FS, name string) ([]DirEntry, error) { return iofs.ReadDir(f, name) }
+func ReadDir(f FS, name string) ([]DirEntry, error) { return f.ReadDirContext(noCtx, name) }
 
 // Stat returns file info for name in f. See io/fs.Stat.
-func Stat(f FS, name string) (FileInfo, error) { return iofs.Stat(f, name) }
+func Stat(f FS, name string) (FileInfo, error) { return f.StatContext(noCtx, name) }
 
 // Glob returns the names of all files in f matching pattern. See io/fs.Glob.
 func Glob(f FS, pattern string) ([]string, error) { return iofs.Glob(f, pattern) }

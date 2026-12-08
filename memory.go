@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -150,20 +151,32 @@ func infoFor(full string, n *memNode) *memInfo {
 }
 
 // Open opens the named file or directory.
-func (m *MemFS) Open(name string) (File, error) {
+func (m *MemFS) Open(name string) (iofs.File, error) { return openPlain(m, name) }
+
+// OpenContext is like Open but returns a File and honours ctx.
+func (m *MemFS) OpenContext(ctx context.Context, name string) (File, error) {
+	if err := checkCtx(ctx, "open", name); err != nil {
+		return nil, err
+	}
 	full, n, err := m.lookup("open", name)
 	if err != nil {
 		return nil, err
 	}
 	info := infoFor(full, n)
 	if n.isDir() {
-		return &memDir{m: m, path: name, info: info, n: n}, nil
+		return &memDir{dirNoSeek: dirNoSeek{name}, m: m, path: name, info: info, n: n}, nil
 	}
-	return &memFile{path: name, info: info, data: n.data}, nil
+	return &memFile{notDir: notDir{name}, path: name, info: info, data: n.data}, nil
 }
 
 // ReadFile returns a copy of the named file's contents.
-func (m *MemFS) ReadFile(name string) ([]byte, error) {
+func (m *MemFS) ReadFile(name string) ([]byte, error) { return m.ReadFileContext(noCtx, name) }
+
+// ReadFileContext is like ReadFile but honours ctx.
+func (m *MemFS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	if err := checkCtx(ctx, "readfile", name); err != nil {
+		return nil, err
+	}
 	_, n, err := m.lookup("readfile", name)
 	if err != nil {
 		return nil, err
@@ -175,7 +188,13 @@ func (m *MemFS) ReadFile(name string) ([]byte, error) {
 }
 
 // ReadDir returns the entries of the named directory sorted by name.
-func (m *MemFS) ReadDir(name string) ([]DirEntry, error) {
+func (m *MemFS) ReadDir(name string) ([]DirEntry, error) { return m.ReadDirContext(noCtx, name) }
+
+// ReadDirContext is like ReadDir but honours ctx.
+func (m *MemFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, error) {
+	if err := checkCtx(ctx, "readdir", name); err != nil {
+		return nil, err
+	}
 	_, n, err := m.lookup("readdir", name)
 	if err != nil {
 		return nil, err
@@ -195,7 +214,13 @@ func (m *MemFS) entries(n *memNode) []DirEntry {
 }
 
 // Stat returns file info for the named file or directory.
-func (m *MemFS) Stat(name string) (FileInfo, error) {
+func (m *MemFS) Stat(name string) (FileInfo, error) { return m.StatContext(noCtx, name) }
+
+// StatContext is like Stat but honours ctx.
+func (m *MemFS) StatContext(ctx context.Context, name string) (FileInfo, error) {
+	if err := checkCtx(ctx, "stat", name); err != nil {
+		return nil, err
+	}
 	full, n, err := m.lookup("stat", name)
 	if err != nil {
 		return nil, err
@@ -235,6 +260,7 @@ func (i *memInfo) Sys() any           { return nil }
 // memFile is an open regular file. A single handle is not safe for
 // concurrent use, matching os.File semantics for the offset.
 type memFile struct {
+	notDir
 	path   string
 	info   *memInfo
 	data   []byte
@@ -243,8 +269,13 @@ type memFile struct {
 }
 
 var (
+	_ File        = (*memFile)(nil)
 	_ io.ReaderAt = (*memFile)(nil)
 	_ io.Seeker   = (*memFile)(nil)
+	_ File        = (*memDir)(nil)
+	_ io.ReaderAt = (*memDir)(nil)
+	_ io.Seeker   = (*memDir)(nil)
+	_ ReadDirFile = (*memDir)(nil)
 )
 
 func (f *memFile) Stat() (FileInfo, error) {
@@ -262,7 +293,12 @@ func (f *memFile) Close() error {
 	return nil
 }
 
-func (f *memFile) Read(b []byte) (int, error) {
+func (f *memFile) Read(b []byte) (int, error) { return f.ReadContext(noCtx, b) }
+
+func (f *memFile) ReadContext(ctx context.Context, b []byte) (int, error) {
+	if err := checkCtx(ctx, "read", f.path); err != nil {
+		return 0, err
+	}
 	if f.closed {
 		return 0, &PathError{Op: "read", Path: f.path, Err: ErrClosed}
 	}
@@ -274,7 +310,12 @@ func (f *memFile) Read(b []byte) (int, error) {
 	return n, nil
 }
 
-func (f *memFile) ReadAt(b []byte, off int64) (int, error) {
+func (f *memFile) ReadAt(b []byte, off int64) (int, error) { return f.ReadAtContext(noCtx, b, off) }
+
+func (f *memFile) ReadAtContext(ctx context.Context, b []byte, off int64) (int, error) {
+	if err := checkCtx(ctx, "read", f.path); err != nil {
+		return 0, err
+	}
 	if f.closed {
 		return 0, &PathError{Op: "read", Path: f.path, Err: ErrClosed}
 	}
@@ -292,6 +333,13 @@ func (f *memFile) ReadAt(b []byte, off int64) (int, error) {
 }
 
 func (f *memFile) Seek(offset int64, whence int) (int64, error) {
+	return f.SeekContext(noCtx, offset, whence)
+}
+
+func (f *memFile) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
+	if err := checkCtx(ctx, "seek", f.path); err != nil {
+		return 0, err
+	}
 	if f.closed {
 		return 0, &PathError{Op: "seek", Path: f.path, Err: ErrClosed}
 	}
@@ -315,6 +363,7 @@ func (f *memFile) Seek(offset int64, whence int) (int64, error) {
 
 // memDir is an open directory.
 type memDir struct {
+	dirNoSeek
 	m      *MemFS
 	path   string
 	info   *memInfo
@@ -338,14 +387,24 @@ func (d *memDir) Close() error {
 	return nil
 }
 
-func (d *memDir) Read([]byte) (int, error) {
+func (d *memDir) Read(p []byte) (int, error) { return d.ReadContext(noCtx, p) }
+
+func (d *memDir) ReadContext(ctx context.Context, _ []byte) (int, error) {
+	if err := checkCtx(ctx, "read", d.path); err != nil {
+		return 0, err
+	}
 	if d.closed {
 		return 0, &PathError{Op: "read", Path: d.path, Err: ErrClosed}
 	}
 	return 0, &PathError{Op: "read", Path: d.path, Err: errMemIsDir}
 }
 
-func (d *memDir) ReadDir(count int) ([]DirEntry, error) {
+func (d *memDir) ReadDir(count int) ([]DirEntry, error) { return d.ReadDirContext(noCtx, count) }
+
+func (d *memDir) ReadDirContext(ctx context.Context, count int) ([]DirEntry, error) {
+	if err := checkCtx(ctx, "readdir", d.path); err != nil {
+		return nil, err
+	}
 	if d.closed {
 		return nil, &PathError{Op: "readdir", Path: d.path, Err: ErrClosed}
 	}
