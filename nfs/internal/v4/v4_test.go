@@ -104,8 +104,8 @@ func TestDialErrors(t *testing.T) {
 		is      error
 		text    string
 	}{
-		{name: "4.1 not implemented", version: "4.1", is: proto.ErrVersionUnsupported},
-		{name: "4.2 not implemented", version: "4.2", is: proto.ErrVersionUnsupported},
+		{name: "4.1 against a 4.0-only server", version: "4.1", is: proto.ErrVersionUnsupported},
+		{name: "4.2 against a 4.0-only server", version: "4.2", is: proto.ErrVersionUnsupported},
 		{name: "unknown version", version: "3", text: "unknown version"},
 		{name: "relative export", version: "4.0", text: "not an absolute path",
 			mod: func(c *proto.Config, _ *fakeFS, _ *fakeserver.Server) { c.Export = "export" }},
