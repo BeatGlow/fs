@@ -4,6 +4,8 @@
 |---|---|
 | [`go-style.md`](go-style.md) | Go style rules for this repo (extract of the Google Go Style Guide) |
 | [`nfs/`](nfs/) | NFS v3/v4.x, ONC RPC and XDR specifications |
+| [`upnp/`](upnp/) | UPnP AV / DLNA MediaServer specs (links and hashes; not redistributable) |
+| [`discovery/`](discovery/) | mDNS, DNS-SD, WS-Discovery (LAN service discovery) |
 | `<protocol>/` | Specifications for one protocol (SMB, WebDAV, SFTP, ...) |
 
 ## Shared references
@@ -19,6 +21,11 @@ and protocol folders link to them instead of keeping copies.
 | [`rfc4493.txt`](rfc4493.txt) | RFC 4493, The AES-CMAC Algorithm | SMB 3.x signing; also used by Kerberos AES profiles |
 | [`rfc2104.txt`](rfc2104.txt) | RFC 2104, HMAC | SMB signing, NTLMv2, key derivation; NFS/RPCSEC_GSS and TLS-era specs cite it |
 | [`rfc3610.txt`](rfc3610.txt) | RFC 3610, Counter with CBC-MAC (CCM) | SMB 3.x AES-CCM encryption; also used by Wi-Fi and Bluetooth stacks |
+| [`rfc1034.txt`](rfc1034.txt) | RFC 1034, Domain Names: Concepts and Facilities | DNS background for SRV/mDNS and NFS (`discovery`, `nfs`) |
+| [`rfc1035.txt`](rfc1035.txt) | RFC 1035, Domain Names: Implementation and Specification | DNS message format and name compression (`discovery`, NFS) |
+| [`rfc2181.txt`](rfc2181.txt) | RFC 2181, Clarifications to the DNS Specification | RRset and TTL rules cited by RFC 6762 |
+| [`rfc2782.txt`](rfc2782.txt) | RFC 2782, DNS SRV | SRV records for DNS-SD and NFS domain roots |
+| [`rfc6335.txt`](rfc6335.txt) | RFC 6335, IANA Procedures for Service Names and Port Numbers | Service-name syntax and registry rules |
 
 GSS-API (RFC 2743), Kerberos GSS (RFC 4121) and Kerberos (RFC 4120) are shared
 but still live in [`nfs/rpc/`](nfs/rpc/); link to them there.
