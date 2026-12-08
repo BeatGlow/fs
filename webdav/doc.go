@@ -37,4 +37,10 @@
 // as a static credential when the caller passes no credentials provider.
 // Settings that could weaken security (TLS configuration, insecure Basic,
 // proxy) are not available from a URL.
+//
+// # Options
+//
+// Every [Options] field also has a With function, for example [WithTimeouts]
+// or [WithTLSConfig]. [Dial] and fs.Open accept them. The precedence is the
+// defaults, then the URL query, then the With options in the order given.
 package webdav
