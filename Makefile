@@ -34,13 +34,13 @@ generate:
 
 .PHONY: fuzz
 fuzz:
-	go test -run '^$$' -fuzz FuzzMountPath -fuzztime 30s .
-	go test -run '^$$' -fuzz FuzzDecoder -fuzztime 30s ./internal/xdr
-	go test -run '^$$' -fuzz FuzzParse -fuzztime 30s ./internal/xdrgen
-	go test -run '^$$' -fuzz FuzzCompoundReply -fuzztime 30s ./nfs/internal/nfs4
-	go test -run '^$$' -fuzz FuzzDecodeAttrs -fuzztime 30s ./nfs/internal/nfs4
-	go test -run '^$$' -fuzz FuzzReplyDecode -fuzztime 30s ./internal/sunrpc
-	go test -run '^$$' -fuzz FuzzDecode -fuzztime 30s ./internal/urlopt
+	go test -run '^$$' -fuzz FuzzMountPath -fuzztime 30s -parallel 2 .
+	go test -run '^$$' -fuzz FuzzDecoder -fuzztime 30s -parallel 2 ./internal/xdr
+	go test -run '^$$' -fuzz FuzzParse -fuzztime 30s -parallel 2 ./internal/xdrgen
+	go test -run '^$$' -fuzz FuzzCompoundReply -fuzztime 30s -parallel 2 ./nfs/internal/nfs4
+	go test -run '^$$' -fuzz FuzzDecodeAttrs -fuzztime 30s -parallel 2 ./nfs/internal/nfs4
+	go test -run '^$$' -fuzz FuzzReplyDecode -fuzztime 30s -parallel 2 ./internal/sunrpc
+	go test -run '^$$' -fuzz FuzzDecode -fuzztime 30s -parallel 2 ./internal/urlopt
 
 .PHONY: check
 check: fmt-check pure-go vet lint race
