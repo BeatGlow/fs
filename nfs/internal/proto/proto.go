@@ -147,6 +147,8 @@ const (
 	StatusNameTooLong uint32 = 63
 	StatusStale       uint32 = 70
 	StatusBadHandle   uint32 = 10001
+	StatusBadCookie   uint32 = 10003
+	StatusNotSame     uint32 = 10027
 )
 
 // StatusError is a protocol status other than success.

@@ -3,6 +3,7 @@ package v4_test
 import (
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,6 +27,12 @@ type fakeFS struct {
 	calls     atomic.Int32
 	attrFlaws func(path string, a *nfs4.Attrs) // lets tests damage attributes
 	pageSize  int                              // entries per READDIR reply; 0 means all
+
+	readDelay time.Duration
+	readFail  func(off uint64) nfs4.Nfsstat4
+	cur, max  atomic.Int32 // READs in progress now, and the most at once
+	mu        sync.Mutex
+	readSizes []uint32
 }
 
 func newFakeFS() *fakeFS {
@@ -40,6 +47,7 @@ func newFakeFS() *fakeFS {
 			"export/link":       {typ: nfs4.NF4LNK, target: "hello.txt"},
 			"export/empty":      {typ: nfs4.NF4DIR},
 			"export/file.entry": {typ: nfs4.NF4REG},
+			"export/big":        {typ: nfs4.NF4REG, data: strings.Repeat("0123456789", 8)},
 		},
 	}
 }
@@ -176,6 +184,24 @@ func (f *fakeFS) handle(args *nfs4.COMPOUND4args) *nfs4.COMPOUND4res {
 			r.Opgetattr.Resok4 = &nfs4.GETATTR4resok{Attributes: f.attrs(cur, a.Opgetattr.Request)}
 			res.Resarray = append(res.Resarray, r)
 		case nfs4.OP_READ:
+			f.mu.Lock()
+			f.readSizes = append(f.readSizes, uint32(a.Opread.Count))
+			f.mu.Unlock()
+			n := f.cur.Add(1)
+			for {
+				if m := f.max.Load(); n <= m || f.max.CompareAndSwap(m, n) {
+					break
+				}
+			}
+			if f.readDelay > 0 {
+				time.Sleep(f.readDelay)
+			}
+			f.cur.Add(-1)
+			if f.readFail != nil {
+				if st := f.readFail(uint64(a.Opread.Offset)); st != nfs4.NFS4_OK {
+					return fail(op, st)
+				}
+			}
 			d := f.nodes[cur].data
 			off := min(int(a.Opread.Offset), len(d))                         //nolint:gosec // test
 			end := min(off+min(int(a.Opread.Count), int(f.maxRead)), len(d)) //nolint:gosec // test

@@ -487,3 +487,26 @@ func TestIntegrationSequentialReadWithReadAhead(t *testing.T) {
 		t.Errorf("sha256 = %s, want %s", got, want)
 	}
 }
+
+func TestIntegrationThroughputSanity(t *testing.T) {
+	fsys := mount(t, &nfs.Options{Versions: []string{"4.0"}, MaxReadSize: 64 << 10, MaxInFlight: 8})
+	f, err := fsys.Open("big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // test
+	p := make([]byte, bigSize)
+	start := time.Now()
+	n, err := f.(io.ReaderAt).ReadAt(p, 0)
+	el := time.Since(start)
+	if n != bigSize || (err != nil && !errors.Is(err, io.EOF)) {
+		t.Fatalf("ReadAt = %d, %v", n, err)
+	}
+	rate := float64(n) / (1 << 20) / el.Seconds()
+	t.Logf("pipelined ReadAt of %d MiB: %v (%.0f MiB/s)", n>>20, el, rate)
+	// A deliberately low floor: it catches serial 1-byte-at-a-time
+	// behaviour, not a slow machine.
+	if rate < 5 {
+		t.Errorf("throughput %.1f MiB/s is below the sanity floor of 5 MiB/s", rate)
+	}
+}
