@@ -1,0 +1,89 @@
+# HTTP directory index reference
+
+Reference material for a small read-only client that treats an ordinary web server's
+directory listing as a file system (`http://` and `https://` in `personal/fs`). No standard
+defines directory listings over HTTP. Each server invents its own page, so this folder holds
+the HTTP specs the client depends on (by link) and notes on the listing formats of the common
+servers.
+
+## HTTP RFCs (not duplicated)
+
+The HTTP RFCs live in [`../webdav/`](../webdav/README.md). Do not copy them here.
+
+| RFC | Title | Pri | Used for |
+|---|---|---|---|
+| [9110](../webdav/rfc9110.txt) | HTTP Semantics | P1 | HEAD, GET, Range (§14), `If-Match`, ETag and `Last-Modified`, redirects (§15.4), `Retry-After`, `Accept` negotiation. |
+| [9112](../webdav/rfc9112.txt) | HTTP/1.1 | P2 | Connection reuse and chunked coding. |
+| [9111](../webdav/rfc9111.txt) | HTTP Caching | P3 | Intermediary behavior. |
+| [3986](../webdav/rfc3986.txt) | URI: Generic Syntax | P1 | Resolving and percent-decoding `href` values from HTML listings. |
+| [7617](../webdav/rfc7617.txt) | Basic authentication | P1 | Optional credentials. |
+| [7616](../webdav/rfc7616.txt) | Digest authentication | P2 | Optional credentials (shared `internal/httpx` code). |
+| [6750](../webdav/rfc6750.txt) | Bearer tokens | P2 | Optional credentials. |
+
+## HTML
+
+The HTML Living Standard is too large to mirror and its license differs. Linked only:
+
+- <https://html.spec.whatwg.org/multipage/parsing.html>: the tokenizer and tree construction
+  rules that `golang.org/x/net/html` implements. Read this when a listing page parses oddly.
+- <https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-a-element>: the `a`
+  element and `href` attribute.
+
+## Autoindex formats (non-standard)
+
+| Server | Module | Formats | Pri | Reference |
+|---|---|---|---|---|
+| nginx | `ngx_http_autoindex_module` | HTML (default), `xml`, `json`, `jsonp` (`autoindex_format`, since 1.7.9) | P1 (json), P2 (xml), P2 (html) | `autoindex/SOURCES.sha256` (URL and hash only) |
+| Apache httpd | `mod_autoindex` | HTML only (table or preformatted). No JSON | P2 | [`autoindex/apache-mod_autoindex.html`](autoindex/apache-mod_autoindex.html) |
+| lighttpd | `mod_dirlisting` | HTML; JSON with `?json` since 1.4.72 | P2 | `autoindex/SOURCES.sha256` (URL and hash only) |
+| Caddy | `file_server browse` | HTML; JSON when the request sends `Accept: application/json` | P3 | <https://caddyserver.com/docs/caddyfile/directives/file_server> (link only, not fetched) |
+| nginx | `ngx_http_dav_module` | Not a listing format. Listed because nginx without `dav_ext` cannot do PROPFIND, so nginx is an autoindex server, not a WebDAV one | P3 | `autoindex/SOURCES.sha256` |
+
+Other servers a user may meet (Python `http.server`, Go `http.FileServer`, IIS, S3 website
+endpoints, Apache `IndexOptions` variants) get the generic HTML fallback.
+
+### What the vendor documentation says
+
+- **nginx:** `autoindex_format html | xml | json | jsonp`. For JSONP the callback name is the
+  `callback` request argument, and an empty value gives plain JSON. `autoindex_exact_size`
+  and `autoindex_localtime` apply to the HTML format only. The XML output can be post-processed by
+  the xslt module.
+- **lighttpd:** `?json` produces JSON from 1.4.72. `dir-listing.hide-dotfiles`, `exclude`,
+  `show-readme`, `sort` (1.4.74), `cache` (1.4.60) and encoding options change what appears.
+- **Apache:** `IndexOptions` (FancyIndexing, HTMLTable, SuppressColumnSorting, NameWidth,
+  SuppressLastModified, SuppressSize, ...) changes the page layout. Column sorting uses
+  query strings of the form `?C=N;O=D`. `IndexIgnore` hides entries.
+
+### Field shapes the client will parse (from observed server output, not in the vendor pages)
+
+The vendor pages do not spell out the JSON and XML schemas. The plan treats the following as
+a working hypothesis and captures real output from the Docker servers as golden test data
+before the parsers are finalized.
+
+| Format | Shape |
+|---|---|
+| nginx JSON | Array of objects with `name`, `type` (`file`, `directory`, `other`), `mtime` (HTTP-date, UTC) and `size` (files only). |
+| nginx XML | `<list>` of `<file mtime="..." size="...">name</file>`, `<directory mtime="...">name</directory>`, `<other>`. |
+| nginx HTML | `<pre>` block: `<a href="name">name</a>`, then mtime as `02-Jan-2006 15:04` and size in bytes, or rounded (`1.2K`) when `autoindex_exact_size off`. Long names are truncated in the link text, so use `href`. Directories end with `/` and have size `-`. |
+| Apache HTML | Table or `<pre>`: icon `alt` text (`[DIR]`), link, `Last modified` as `2006-01-02 15:04`, size as `1.2K` or bytes, description. |
+| lighttpd HTML | Table with cells `class="n"` (link), `"m"` (mtime), `"s"` (size, human units), `"t"` (type). |
+| lighttpd JSON | Object or array with names, sizes and mtimes. Capture before parsing. |
+
+## Licensing conclusion
+
+- The nginx.org pages end with "© F5, Inc. All rights reserved" and the lighttpd wiki page
+  states no license, so neither is redistributed. `autoindex/SOURCES.sha256` records each URL
+  and the SHA-256 of the page as fetched on 2026-12-08, so a later reader can tell when a page
+  changed.
+- The Apache page is licensed under the Apache License 2.0 (footer of the page) and is stored
+  as fetched.
+- Only documentation pages were fetched. No server source code was read.
+
+## How this set was assembled
+
+1. Fetched the module documentation pages for nginx (autoindex, dav), Apache (mod_autoindex)
+   and lighttpd (mod_dirlisting) with `curl` on 2026-12-08, hashed them, and deleted the copies
+   whose license does not permit redistribution.
+2. Linked the HTTP RFCs in `../webdav/` instead of duplicating them. The RFC status and
+   `updated-by` checks are recorded in `../webdav/README.md`.
+3. Recorded the HTML Living Standard as links only.
