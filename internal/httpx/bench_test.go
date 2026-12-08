@@ -154,3 +154,77 @@ func BenchmarkClientDoHead(b *testing.B) {
 		_ = resp.Body.Close()
 	}
 }
+
+// stubTransport answers every request with a canned 206 reply for bytes
+// 0..n-1 of a resource of total bytes, so a benchmark measures the Client and
+// the RangeReader without a network or a server.
+type stubTransport struct {
+	data []byte
+	hdr  http.Header
+	body stubBody
+	n    int
+}
+
+type stubBody struct{ r bytes.Reader }
+
+func (*stubBody) Close() error                 { return nil }
+func (b *stubBody) Read(p []byte) (int, error) { return b.r.Read(p) }
+
+func newStub(n int, total int64, data []byte) *stubTransport {
+	return &stubTransport{
+		n: n, data: data[:n],
+		hdr: http.Header{
+			"Content-Range": {"bytes 0-" + strconv.Itoa(n-1) + "/" + strconv.FormatInt(total, 10)},
+			"Etag":          {`"v1"`},
+		},
+		body: stubBody{},
+	}
+}
+
+func (s *stubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.body.r.Reset(s.data)
+	return &http.Response{
+		Status: "206 Partial Content", StatusCode: http.StatusPartialContent, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+		Header: s.hdr, Body: &s.body, ContentLength: int64(s.n), Request: req,
+	}, nil
+}
+
+func BenchmarkRangeReaderStub(b *testing.B) {
+	data := make([]byte, 1<<20)
+	for _, sz := range []int{64 << 10, 1 << 20} {
+		b.Run(strconv.Itoa(sz>>10)+"KiB", func(b *testing.B) {
+			st := newStub(sz, 4<<20, data)
+			c, err := New(Config{Transport: st})
+			if err != nil {
+				b.Fatal(err)
+			}
+			u, _ := url.Parse("http://example.test/dir/f.bin")
+			rr := NewRangeReader(c, u, 4<<20, Validator{ETag: `"v1"`})
+			p := make([]byte, sz)
+			b.ReportAllocs()
+			b.SetBytes(int64(sz))
+			for b.Loop() {
+				if _, err := rr.ReadAtContext(context.Background(), p, 0); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkClientDoStub(b *testing.B) {
+	st := newStub(1, 10, []byte{'x'})
+	c, err := New(Config{Transport: st})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		req, _ := http.NewRequest(http.MethodGet, "http://example.test/x", nil)
+		resp, err := c.Do(context.Background(), req)
+		if err != nil {
+			b.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+}
