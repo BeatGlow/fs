@@ -24,7 +24,7 @@ func ownerKey(o nfs4.OpenOwner4) string { return string(o.Owner) }
 func seqidNoAdvance(st nfs4.Nfsstat4) bool {
 	switch st {
 	case nfs4.NFS4ERR_BAD_SEQID, nfs4.NFS4ERR_STALE_CLIENTID, nfs4.NFS4ERR_STALE_STATEID,
-		nfs4.NFS4ERR_BAD_STATEID, nfs4.NFS4ERR_BADXDR, nfs4.NFS4ERR_RESOURCE,
+		nfs4.NFS4ERR_BAD_STATEID, nfs4.NFS4ERR_OLD_STATEID, nfs4.NFS4ERR_BADXDR, nfs4.NFS4ERR_RESOURCE,
 		nfs4.NFS4ERR_NOFILEHANDLE, nfs4.NFS4ERR_MOVED, nfs4.NFS4ERR_EXPIRED:
 		return true
 	}
@@ -34,7 +34,7 @@ func seqidNoAdvance(st nfs4.Nfsstat4) bool {
 // withSeqid runs body under the NFSv4.0 seqid rules of owner key of cl.
 // create allows a first request to introduce the owner. A request that
 // repeats the last seqid gets the cached reply of that request.
-func (c *cctx) withSeqid(cl *client, key string, seqid uint32, op nfs4.NfsOpnum4, create bool, body func(oo *openOwner) (nfs4.NfsResop4, nfs4.Nfsstat4)) (nfs4.NfsResop4, nfs4.Nfsstat4) {
+func (c *cctx) withSeqid(cl *client, key string, seqid uint32, op nfs4.NfsOpnum4, create bool, other [nfs4.NFS4_OTHER_SIZE]byte, body func(oo *openOwner) (nfs4.NfsResop4, nfs4.Nfsstat4)) (nfs4.NfsResop4, nfs4.Nfsstat4) {
 	oo, known := cl.owners[key]
 	switch {
 	case !known && !create:
@@ -63,6 +63,7 @@ func (c *cctx) withSeqid(cl *client, key string, seqid uint32, op nfs4.NfsOpnum4
 	}
 	oo.seqid = seqid
 	oo.lastOp = op
+	oo.lastOther = other
 	oo.last = &r
 	return r, st
 }
@@ -118,7 +119,7 @@ func (c *cctx) opOpen(a *nfs4.OPEN4args) (nfs4.NfsResop4, nfs4.Nfsstat4) {
 	if c.minor >= minor41 {
 		return c.openBody(a, cl, nil)
 	}
-	return c.withSeqid(cl, ownerKey(a.Owner), uint32(a.Seqid), nfs4.OP_OPEN, true, func(oo *openOwner) (nfs4.NfsResop4, nfs4.Nfsstat4) {
+	return c.withSeqid(cl, ownerKey(a.Owner), uint32(a.Seqid), nfs4.OP_OPEN, true, [nfs4.NFS4_OTHER_SIZE]byte{}, func(oo *openOwner) (nfs4.NfsResop4, nfs4.Nfsstat4) {
 		return c.openBody(a, cl, oo)
 	})
 }
@@ -260,15 +261,20 @@ func (c *cctx) opOpenConfirm(a *nfs4.OPENCONFIRM4args) (nfs4.NfsResop4, nfs4.Nfs
 	if !obj.regular {
 		return fail(c.wrongType(obj, nfs4.NFS4ERR_INVAL))
 	}
-	os, st := c.stateOpen(a.OpenStateid)
-	if st != nfs4.NFS4_OK {
+	known, ok := c.s.st.opens[a.OpenStateid.Other]
+	if !ok {
+		_, st := c.stateOpen(a.OpenStateid)
 		return fail(st)
 	}
-	if os.confirmed {
-		return fail(nfs4.NFS4ERR_BAD_STATEID)
-	}
-	c.s.renew(os.client, c.s.opts.Clock())
-	return c.withSeqid(os.client, os.ownerKey, uint32(a.Seqid), nfs4.OP_OPEN_CONFIRM, false, func(oo *openOwner) (nfs4.NfsResop4, nfs4.Nfsstat4) {
+	c.s.renew(known.client, c.s.opts.Clock())
+	return c.withSeqid(known.client, known.ownerKey, uint32(a.Seqid), nfs4.OP_OPEN_CONFIRM, false, a.OpenStateid.Other, func(oo *openOwner) (nfs4.NfsResop4, nfs4.Nfsstat4) {
+		os, st := c.stateOpen(a.OpenStateid)
+		if st != nfs4.NFS4_OK {
+			return fail(st)
+		}
+		if os.confirmed {
+			return fail(nfs4.NFS4ERR_BAD_STATEID)
+		}
 		os.confirmed = true
 		oo.confirmed = true
 		os.seqid++
@@ -279,20 +285,26 @@ func (c *cctx) opOpenConfirm(a *nfs4.OPENCONFIRM4args) (nfs4.NfsResop4, nfs4.Nfs
 	})
 }
 
+// replayedClose finds the cached reply to a CLOSE that the server already
+// executed, so a retry after a lost reply gets the original answer even
+// though the open state is gone (RFC 7530 section 9.1.7).
+func (c *cctx) replayedClose(a *nfs4.CLOSE4args) (nfs4.NfsResop4, bool) {
+	for _, cl := range c.s.st.clients {
+		for _, oo := range cl.owners {
+			if oo.lastOp == nfs4.OP_CLOSE && oo.seqid == uint32(a.Seqid) && oo.lastOther == a.OpenStateid.Other && oo.last != nil {
+				return *oo.last, true
+			}
+		}
+	}
+	return nfs4.NfsResop4{}, false
+}
+
 func (c *cctx) opClose(a *nfs4.CLOSE4args) (nfs4.NfsResop4, nfs4.Nfsstat4) {
 	fail := func(st nfs4.Nfsstat4) (nfs4.NfsResop4, nfs4.Nfsstat4) { return c.fail(nfs4.OP_CLOSE, st) }
 	if c.cur == nil {
 		return fail(nfs4.NFS4ERR_NOFILEHANDLE)
 	}
-	os, st := c.stateOpen(a.OpenStateid)
-	if st != nfs4.NFS4_OK {
-		return fail(st)
-	}
-	if c.minor == 0 && !os.confirmed {
-		return fail(nfs4.NFS4ERR_BAD_STATEID)
-	}
-	c.s.renew(os.client, c.s.opts.Clock())
-	closeIt := func() (nfs4.NfsResop4, nfs4.Nfsstat4) {
+	closeIt := func(os *openState) (nfs4.NfsResop4, nfs4.Nfsstat4) {
 		delete(c.s.st.opens, os.other)
 		sid := nfs4.Stateid4{Seqid: os.seqid + 1, Other: os.other}
 		if c.minor >= minor41 {
@@ -301,9 +313,30 @@ func (c *cctx) opClose(a *nfs4.CLOSE4args) (nfs4.NfsResop4, nfs4.Nfsstat4) {
 		return nfs4.NfsResop4{Resop: nfs4.OP_CLOSE, Opclose: &nfs4.CLOSE4res{Status: nfs4.NFS4_OK, OpenStateid: &sid}}, nfs4.NFS4_OK
 	}
 	if c.minor >= minor41 {
-		return closeIt()
+		os, st := c.stateOpen(a.OpenStateid)
+		if st != nfs4.NFS4_OK {
+			return fail(st)
+		}
+		c.s.renew(os.client, c.s.opts.Clock())
+		return closeIt(os)
 	}
-	return c.withSeqid(os.client, os.ownerKey, uint32(a.Seqid), nfs4.OP_CLOSE, false, func(*openOwner) (nfs4.NfsResop4, nfs4.Nfsstat4) {
-		return closeIt()
+	known, ok := c.s.st.opens[a.OpenStateid.Other]
+	if !ok {
+		if r, replay := c.replayedClose(a); replay {
+			return r, nfs4.NFS4_OK
+		}
+		_, st := c.stateOpen(a.OpenStateid)
+		return fail(st)
+	}
+	c.s.renew(known.client, c.s.opts.Clock())
+	return c.withSeqid(known.client, known.ownerKey, uint32(a.Seqid), nfs4.OP_CLOSE, false, a.OpenStateid.Other, func(*openOwner) (nfs4.NfsResop4, nfs4.Nfsstat4) {
+		os, st := c.stateOpen(a.OpenStateid)
+		if st != nfs4.NFS4_OK {
+			return fail(st)
+		}
+		if !os.confirmed {
+			return fail(nfs4.NFS4ERR_BAD_STATEID)
+		}
+		return closeIt(os)
 	})
 }

@@ -175,9 +175,10 @@ func (ns *namespace) child(n *node, name string) (*node, nfs4.Nfsstat4) {
 	return ns.intern(false, p, n, 0), nfs4.NFS4_OK
 }
 
-// parentOf implements LOOKUPP. The topmost node has no parent.
+// parentOf implements LOOKUPP: the directory above directory n. The topmost
+// node has no parent.
 func (ns *namespace) parentOf(n *node) (*node, nfs4.Nfsstat4) {
-	if !n.pseudo && n.path != "." {
+	if !n.pseudo {
 		info, err := fs.Lstat(ns.root, n.path)
 		if err != nil {
 			return nil, nfs4.NFS4ERR_STALE
@@ -185,6 +186,13 @@ func (ns *namespace) parentOf(n *node) (*node, nfs4.Nfsstat4) {
 		if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
 			return nil, nfs4.NFS4ERR_NOTDIR
 		}
+	}
+	return ns.dirOf(n)
+}
+
+// dirOf returns the directory that holds n, whatever n is.
+func (ns *namespace) dirOf(n *node) (*node, nfs4.Nfsstat4) {
+	if !n.pseudo && n.path != "." {
 		return ns.intern(false, path.Dir(n.path), nil, 0), nfs4.NFS4_OK
 	}
 	if n.parent == nil {

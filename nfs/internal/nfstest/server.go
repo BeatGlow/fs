@@ -206,6 +206,15 @@ func (s *Server) Close() error {
 	return errors.Join(errs...)
 }
 
+// Update runs fn while no call is executing, so fn may change the fs.FS the
+// server exports. A [testing/fstest.MapFS] is a plain map and not safe for
+// concurrent writes, and the server reads it while it serves calls.
+func (s *Server) Update(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn()
+}
+
 // Stats returns a snapshot of the counters and the live state.
 func (s *Server) Stats() Stats {
 	s.cmu.Lock()

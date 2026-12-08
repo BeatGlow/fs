@@ -82,6 +82,7 @@ type openOwner struct {
 	confirmed bool
 	last      *nfs4.NfsResop4 // reply to the request that set seqid, for replays
 	lastOp    nfs4.NfsOpnum4
+	lastOther [nfs4.NFS4_OTHER_SIZE]byte // stateid of the last OPEN_CONFIRM or CLOSE
 }
 
 // openState is one open of a regular file by one owner.

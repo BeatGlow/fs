@@ -299,7 +299,7 @@ func (c *cctx) opSecInfoNoName(style nfs4.SECINFONONAME4args) (nfs4.NfsResop4, n
 	switch nfs4.SecinfoStyle4(style) {
 	case nfs4.SECINFO_STYLE4_CURRENT_FH:
 	case nfs4.SECINFO_STYLE4_PARENT:
-		if _, st := c.s.ns.parentOf(c.cur); st != nfs4.NFS4_OK {
+		if _, st := c.s.ns.dirOf(c.cur); st != nfs4.NFS4_OK {
 			return c.fail(nfs4.OP_SECINFO_NO_NAME, st)
 		}
 	default:
