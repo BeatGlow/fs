@@ -2,6 +2,7 @@ package fs
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -87,3 +88,25 @@ func WithLogger(l *slog.Logger) OpenOption {
 // different kind of file system than the URI names, for example an http
 // option with an nfs:// URI.
 var ErrOptionKind = errors.New("fs: option does not apply to this file system kind")
+
+// NewOpenConfig applies opts, in order, to a new OpenConfig for the file
+// system kind and checks that every protocol option lists kind; otherwise it
+// returns an error wrapping ErrOptionKind. Nil options are skipped. Open uses
+// it, and protocol packages call it from their Dial functions so that Dial and
+// Open take the same path: the caller then reads cfg.Credentials, cfg.Logger
+// and cfg.ProtocolOptions(kind).
+func NewOpenConfig(kind string, opts ...OpenOption) (*OpenConfig, error) {
+	kind = strings.ToLower(kind)
+	cfg := &OpenConfig{}
+	for _, o := range opts {
+		if o != nil {
+			o.ApplyOpen(cfg)
+		}
+	}
+	for _, po := range cfg.protocol {
+		if !slices.Contains(po.kinds, kind) {
+			return nil, fmt.Errorf("fs: %T for %v used with %q: %w", po.value, po.kinds, kind, ErrOptionKind)
+		}
+	}
+	return cfg, nil
+}
