@@ -1056,3 +1056,34 @@ func TestInsecureWarningText(t *testing.T) {
 		t.Errorf("password in log: %s", out)
 	}
 }
+
+// TestFileReadBufferedKeepsChecks covers reads the read-ahead buffer can
+// serve: they must still fail for a finished context and after a Close, and
+// they must not send a request.
+func TestFileReadBufferedKeepsChecks(t *testing.T) {
+	t.Parallel()
+	var gets atomic.Int32
+	srv := httptest.NewServer(davHandler(`"v1"`, &gets))
+	defer srv.Close()
+	f := dial(t, srv, &Options{ReadAheadBytes: 1024})
+	file := openTest(t, f, `"v1"`, int64(len(testData)))
+	p := make([]byte, 10)
+	if n, err := file.Read(p); err != nil || n != 10 { // fills the buffer
+		t.Fatalf("first Read = %d, %v", n, err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := file.ReadContext(canceled, p); !errors.Is(err, context.Canceled) {
+		t.Errorf("buffered ReadContext with a canceled ctx = %v, want context.Canceled", err)
+	}
+	if n, err := file.ReadContext(context.Background(), p); err != nil || n != 10 || !bytes.Equal(p, testData[10:20]) {
+		t.Errorf("buffered ReadContext = %d, %v, %q", n, err, p)
+	}
+	if gets.Load() != 1 {
+		t.Errorf("GETs = %d, want 1", gets.Load())
+	}
+	_ = f.Close()
+	if _, err := file.Read(p); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("buffered Read after FS.Close = %v, want ErrClosed", err)
+	}
+}

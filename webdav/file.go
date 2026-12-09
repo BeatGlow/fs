@@ -85,6 +85,9 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.info.dir {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
+	if n, ok := f.readBuffered(ctx, p); ok {
+		return n, nil
+	}
 	ctx, done, err := f.begin(ctx, "read")
 	if err != nil {
 		return 0, err
@@ -127,6 +130,26 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	m := copy(p, f.buf)
 	f.pos += int64(m)
 	return m, nil
+}
+
+// readBuffered serves a Read from the read-ahead buffer. A hit needs no
+// request, so it skips begin, whose context, AfterFunc registration and
+// closure cost about seven allocations per call, which is most of the cost of
+// a 32 KiB Read out of a 256 KiB buffer. It declines (ok false) whenever the
+// slow path has something to say: an empty p, a closed file or file system,
+// a finished ctx, or a miss.
+func (f *File) readBuffered(ctx context.Context, p []byte) (n int, ok bool) {
+	if len(p) == 0 || f.closed.Load() || f.c.closed.Load() || (ctx != nil && ctx.Err() != nil) {
+		return 0, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pos < f.bufOff || f.pos >= f.bufOff+int64(len(f.buf)) {
+		return 0, false
+	}
+	n = copy(p, f.buf[f.pos-f.bufOff:])
+	f.pos += int64(n)
+	return n, true
 }
 
 // ReadAt reads len(p) bytes at offset off without changing the current
