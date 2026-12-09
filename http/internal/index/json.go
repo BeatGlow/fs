@@ -31,7 +31,7 @@ func ParseJSON(r io.Reader, lim Limits) ([]Entry, error) {
 	if err := expectDelim(dec, '['); err != nil {
 		return nil, err
 	}
-	c := newCollector(lim, 64)
+	c := newCollector(lim, 0)
 	for dec.PeekKind() != ']' {
 		e, err := readJSONEntry(dec)
 		if err != nil {
