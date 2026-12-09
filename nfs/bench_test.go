@@ -31,7 +31,7 @@ func benchFS(b *testing.B) *nfs.FS {
 	}
 	srv := nfstest.NewServer(b, root, &nfstest.Options{Memory: true, MaxRead: 1 << 20, ReaddirMax: 1 << 20})
 	dial := func(context.Context, string, string) (net.Conn, error) { return srv.Dial() }
-	fsys, err := nfs.Dial(b.Context(), "memory:2049", "/export", nfs.WithDialer(dial))
+	fsys, err := nfs.Dial(b.Context(), "nfs://memory:2049/export", nfs.WithDialer(dial))
 	if err != nil {
 		b.Fatalf("Dial: %v", err)
 	}

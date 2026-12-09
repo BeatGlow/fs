@@ -103,7 +103,7 @@ func TestDialPassesConfig(t *testing.T) {
 
 func TestDialErrors(t *testing.T) {
 	t.Parallel()
-	if _, err := Dial(t.Context(), "", "/x"); err == nil {
+	if _, err := Dial(t.Context(), "nfs:///x"); err == nil {
 		t.Error("empty address accepted")
 	}
 	failRoot := &failingRoot{newFake()}

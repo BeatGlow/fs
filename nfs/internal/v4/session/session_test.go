@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"personal/fs/internal/logx"
 	"personal/fs/nfs/internal/nfs4"
 	"personal/fs/nfs/internal/v4/session"
 )
@@ -974,7 +975,7 @@ func TestStatusFlags(t *testing.T) {
 			var logs syncBuffer
 			s := create(t, f, func(c *session.Config) {
 				c.Hooks.StateRevoked = func(fl uint32) { got.Store(fl) }
-				c.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+				c.Logger = logx.New(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			})
 			f.mu.Lock()
 			f.flags = tt.flags
@@ -1290,7 +1291,7 @@ func TestLeaseRenewalFailureIsLogged(t *testing.T) {
 		var logs syncBuffer
 		var fail atomic.Bool
 		cfg := f.config()
-		cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		cfg.Logger = logx.New(slog.New(slog.NewTextHandler(&logs, nil)))
 		cfg.CallTimeout = time.Second
 		cfg.Caller = session.CallerFunc(func(ctx context.Context, c *nfs4.Compound) (*nfs4.Result, error) {
 			if fail.Load() {

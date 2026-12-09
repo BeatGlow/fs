@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"personal/fs/internal/logx"
 )
 
 const (
@@ -85,9 +87,10 @@ type Config struct {
 	// returned to the caller.
 	Auth *Auth
 
-	// Logger receives retry and redirect messages. Default nil (discard).
-	// URLs in messages are redacted and credentials never appear.
-	Logger *slog.Logger
+	// Logger receives retry and redirect messages at Debug. The nil Logger
+	// logs nothing. URLs in messages are redacted and credentials never
+	// appear.
+	Logger logx.Logger
 }
 
 // Client sends HTTP requests with the policy described in Config. It is safe
@@ -96,7 +99,7 @@ type Client struct {
 	rt           http.RoundTripper
 	sem          chan struct{}
 	auth         *authState
-	log          *slog.Logger
+	log          logx.Logger
 	stall        time.Duration
 	retryBudget  time.Duration // zero: retries disabled
 	maxRedirects int
@@ -117,9 +120,6 @@ func New(cfg Config) (*Client, error) {
 	}
 	if c.userAgent == "" {
 		c.userAgent = defaultUserAgent
-	}
-	if c.log == nil {
-		c.log = slog.New(slog.DiscardHandler)
 	}
 	c.sem = make(chan struct{}, max(orDefaultInt(cfg.MaxInFlight, 16), 1))
 	if cfg.Auth != nil {
@@ -269,7 +269,9 @@ func (c *Client) run(ctx context.Context, req *http.Request, hasBody bool) (*htt
 			st.noAuth = true
 			hdr.Del("Authorization")
 		}
-		c.log.Debug("httpx: redirect", "status", status, "from", u.Redacted(), "to", next.Redacted())
+		if c.log.Enabled(ctx, slog.LevelDebug) {
+			c.log.Debug(ctx, "httpx: redirect", slog.Int(logx.KeyStatus, status), slog.String("from", u.Redacted()), slog.String("to", next.Redacted()))
+		}
 		if status == http.StatusSeeOther {
 			// RFC 9110 §15.4.4: a 303 turns the follow-up into GET, except
 			// that HEAD stays HEAD so the caller still gets no body.
@@ -546,7 +548,9 @@ func (c *Client) backoff(st *sendState, tries int, delay time.Duration, why stri
 			delay = max(rem, 0)
 		}
 	}
-	c.log.Debug("httpx: retry", "url", st.u.Redacted(), "after", delay, "why", why, "attempt", tries+1)
+	if c.log.Enabled(st.ctx, slog.LevelDebug) {
+		c.log.Debug(st.ctx, "httpx: retry", slog.String("url", st.u.Redacted()), slog.Duration("after", delay), slog.String("why", why), slog.Int(logx.KeyAttempt, tries+1))
+	}
 	t := time.NewTimer(delay)
 	defer t.Stop()
 	select {

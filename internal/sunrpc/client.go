@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"personal/fs/internal/logx"
 	"personal/fs/internal/xdr"
 )
 
@@ -70,8 +71,8 @@ type Config struct {
 	Limits xdr.Limits
 
 	// Logger receives debug messages about dropped replies and the cause of
-	// client failure. Nil discards them.
-	Logger *slog.Logger
+	// client failure. The nil Logger logs nothing.
+	Logger logx.Logger
 }
 
 // result is what the reader goroutine delivers to a waiting call.
@@ -85,7 +86,7 @@ type result struct {
 type Client struct {
 	conn net.Conn
 	cfg  Config
-	log  *slog.Logger
+	log  logx.Logger
 
 	slots    chan struct{} // MaxInFlight semaphore
 	writeSem chan struct{} // capacity 1: serializes record writes, ctx-aware
@@ -112,14 +113,10 @@ func NewClient(conn net.Conn, cfg Config) *Client {
 		cfg.MaxFragmentSize = DefaultMaxFragment
 	}
 	cfg.MaxFragmentSize = min(cfg.MaxFragmentSize, maxFragmentBits)
-	log := cfg.Logger
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
 	c := &Client{
 		conn:       conn,
 		cfg:        cfg,
-		log:        log,
+		log:        cfg.Logger,
 		slots:      make(chan struct{}, cfg.MaxInFlight),
 		writeSem:   make(chan struct{}, 1),
 		pending:    make(map[uint32]chan result),
@@ -168,7 +165,7 @@ func (c *Client) fail(cause error) {
 	close(c.done)
 	c.mu.Unlock()
 	if !errors.Is(cause, ErrClosed) {
-		c.log.Debug("sunrpc: client failed", "err", cause)
+		c.log.Debug(context.Background(), "sunrpc: client failed", slog.Any(logx.KeyErr, cause))
 	}
 	// The close error carries no information the caller can act on.
 	_ = c.conn.Close()
@@ -197,7 +194,9 @@ func (c *Client) readLoop() {
 		}
 		ch := c.take(xid)
 		if ch == nil {
-			c.log.Debug("sunrpc: dropping reply for unknown xid", "xid", xid)
+			if c.log.Enabled(context.Background(), slog.LevelDebug) {
+				c.log.Debug(context.Background(), "sunrpc: dropping reply for unknown xid", slog.Uint64("xid", uint64(xid)))
+			}
 			continue
 		}
 		h, err := decodeReply(rec)

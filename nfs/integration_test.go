@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -36,14 +37,19 @@ func server(t *testing.T) (addr, export string) {
 	return addr, export
 }
 
+// serverURL is the nfs:// URL of export on addr.
+func serverURL(addr, export string) string {
+	return (&url.URL{Scheme: "nfs", Host: addr, Path: export}).String()
+}
+
 // versions are the minor versions every test runs against.
 var versions = []string{"4.2", "4.1", "4.0"}
 
 // mount dials the test server with exactly version v.
-func mount(t *testing.T, v string, opts ...nfs.Option) *nfs.FS {
+func mount(t *testing.T, v string, opts ...pfs.OpenOption) *nfs.FS {
 	t.Helper()
 	addr, export := server(t)
-	fsys, err := nfs.Dial(t.Context(), addr, export, append(opts, nfs.WithVersions(v))...)
+	fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), append(opts, nfs.WithVersions(v))...)
 	if err == nil && fsys.Version() != v {
 		t.Fatalf("negotiated %s, want %s", fsys.Version(), v)
 	}
@@ -374,7 +380,7 @@ func testErrors(t *testing.T, v string) {
 	if _, err := fsys.Open("hello.txt/x"); err == nil {
 		t.Error("opening below a file succeeded")
 	}
-	if _, err := nfs.Dial(t.Context(), os.Getenv("NFS_TEST_ADDR"), "/no/such/export", nfs.WithVersions(v)); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := nfs.Dial(t.Context(), serverURL(os.Getenv("NFS_TEST_ADDR"), "/no/such/export"), nfs.WithVersions(v)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Dial(bad export) error = %v", err)
 	}
 }
@@ -426,7 +432,7 @@ func TestIntegrationVersion(t *testing.T) {
 // the newest version the server offers.
 func TestIntegrationDefaultVersions(t *testing.T) {
 	addr, export := server(t)
-	fsys, err := nfs.Dial(t.Context(), addr, export)
+	fsys, err := nfs.Dial(t.Context(), serverURL(addr, export))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,8 +578,8 @@ func TestIntegrationLeaseRenewal(t *testing.T) {
 		t.Run(v, func(t *testing.T) {
 			t.Parallel()
 			var logs syncWriter
-			fsys, err := nfs.Dial(t.Context(), addr, export, nfs.WithVersions(v),
-				nfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
+			fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), nfs.WithVersions(v),
+				pfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -622,9 +628,9 @@ func TestIntegrationServerRestart(t *testing.T) {
 	for _, v := range versions {
 		t.Run(v, func(t *testing.T) {
 			var logs syncWriter
-			fsys, err := nfs.Dial(t.Context(), addr, export, nfs.WithVersions(v),
+			fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), nfs.WithVersions(v),
 				nfs.WithTimeouts(0, 0, 4*time.Minute),
-				nfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
+				pfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -663,7 +669,7 @@ func waitServing(t *testing.T, addr, export string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
-		fsys, err := nfs.Dial(t.Context(), addr, export, nfs.WithVersions("4.0"))
+		fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), nfs.WithVersions("4.0"))
 		if err == nil {
 			_ = fsys.Close()
 			return

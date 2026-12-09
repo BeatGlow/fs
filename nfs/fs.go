@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -95,16 +96,35 @@ var (
 	_ fs.SubFS        = (*FS)(nil)
 )
 
-// Dial connects to the NFS server at addr ("host" or "host:port", default
-// port 2049) and mounts export, an absolute path on the server. It tries
-// the versions of [WithVersions] (default 4.2, 4.1, 4.0) in order and uses the first one the server
-// supports.
+// Dial connects to the NFS server named by rawURL and mounts its export. The
+// URL has the form accepted by [pfs.Open] (see the package documentation):
+// "nfs://host[:port]/export[?param=value...]". It tries the versions of
+// [WithVersions] (default 4.2, 4.1, 4.0) in order and uses the first one the
+// server supports.
+//
+// opts mix the root package's options ([pfs.WithLogger], [pfs.WithCredentials])
+// with this package's [Option] values. Dial treats them as [pfs.Open] does: URL
+// parameters first, then options in order, and an option for another kind of
+// file system fails with [pfs.ErrOptionKind].
 //
 // ctx bounds connecting only. Call [FS.Close] to release the connection.
-func Dial(ctx context.Context, addr, export string, opts ...Option) (*FS, error) {
-	var o Options
-	o.apply(opts)
-	return dialOptions(ctx, addr, export, &o)
+func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // never echo the URL
+		}
+		return nil, fmt.Errorf("nfs: parse URL: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "nfs") {
+		return nil, fmt.Errorf("nfs: URL scheme %q, want nfs", u.Scheme)
+	}
+	cfg, err := pfs.NewOpenConfig("nfs", opts...)
+	if err != nil {
+		return nil, err
+	}
+	return openConfig(ctx, u, cfg, nil)
 }
 
 // dialOptions is Dial with the options already collected.

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"personal/fs/internal/logx"
 	"personal/fs/nfs/internal/nfs4"
 )
 
@@ -99,7 +100,7 @@ type Config struct {
 	CallTimeout time.Duration
 	// RetryTimeout bounds retries of NFS4ERR_DELAY from SEQUENCE.
 	RetryTimeout time.Duration
-	Logger       *slog.Logger
+	Logger       logx.Logger
 	Hooks        Hooks
 	// Reconnect replaces a broken connection under the Caller. It must be
 	// a no-op when the connection is healthy, so that several goroutines
@@ -122,7 +123,7 @@ type generation struct {
 // for concurrent use.
 type Session struct {
 	cfg   Config
-	log   *slog.Logger
+	log   logx.Logger
 	owner nfs4.ClientOwner4
 	slots int
 
@@ -161,9 +162,6 @@ func Create(ctx context.Context, cfg Config) (*Session, error) {
 		return nil, fmt.Errorf("session: minor version %d has no sessions", cfg.Minor)
 	}
 	s := &Session{cfg: cfg, log: cfg.Logger}
-	if s.log == nil {
-		s.log = slog.New(slog.DiscardHandler)
-	}
 	s.slots = cfg.MaxSlots
 	if s.slots <= 0 {
 		s.slots = defaultSlots
@@ -291,7 +289,7 @@ func (s *Session) establish(ctx context.Context, newClient bool) error {
 			old.seq.Close()
 		}
 		if replacedClient {
-			s.log.Warn("nfs: server forgot the client ID; established a new one")
+			s.log.Warn(ctx, "nfs: server forgot the client ID; established a new one")
 			if h := s.cfg.Hooks.ClientIDReplaced; h != nil {
 				h()
 			}
@@ -307,7 +305,7 @@ func (s *Session) abandon(ctx context.Context, g *generation, newClient bool) {
 	ctx, cancel := s.withCallTimeout(context.WithoutCancel(ctx))
 	defer cancel()
 	if _, err := s.call(ctx, new(nfs4.Compound).DestroySession(g.id)); err != nil {
-		s.log.Debug("nfs: destroying a session made while closing", "err", err)
+		s.log.Debug(ctx, "nfs: destroying a session made while closing", slog.Any(logx.KeyErr, err))
 	}
 	if !newClient {
 		return
@@ -316,7 +314,7 @@ func (s *Session) abandon(ctx context.Context, g *generation, newClient bool) {
 	cid := s.clientID
 	s.mu.RUnlock()
 	if _, err := s.call(ctx, new(nfs4.Compound).DestroyClientID(cid)); err != nil {
-		s.log.Debug("nfs: destroying a client ID made while closing", "err", err)
+		s.log.Debug(ctx, "nfs: destroying a client ID made while closing", slog.Any(logx.KeyErr, err))
 	}
 }
 
@@ -416,8 +414,8 @@ func (s *Session) createSession(ctx context.Context) (*generation, error) {
 			ErrProtocol, fore.Maxrequestsize, fore.Maxresponsesize)
 	}
 	n := int(min(uint64(fore.Maxrequests), uint64(max(s.slots, 1)))) //nolint:gosec // slots is positive
-	s.log.Debug("nfs: session created", "slots", n, "maxrequest", fore.Maxrequestsize,
-		"maxresponse", fore.Maxresponsesize, "maxops", fore.Maxoperations)
+	s.log.Debug(ctx, "nfs: session created", slog.Int("slots", n), slog.Uint64("maxrequest", uint64(fore.Maxrequestsize)),
+		slog.Uint64("maxresponse", uint64(fore.Maxresponsesize)), slog.Uint64("maxops", uint64(fore.Maxoperations)))
 	return &generation{id: ok.Sessionid, seq: NewSequencer(n), fore: fore, number: number}, nil
 }
 
@@ -528,16 +526,16 @@ func (s *Session) applyReply(g *generation, ok *nfs4.SEQUENCE4resok) {
 	old := s.lastFlags.Swap(flags)
 	if old != flags {
 		if flags == 0 {
-			s.log.Debug("nfs: SEQUENCE status flags cleared")
+			s.log.Debug(context.Background(), "nfs: SEQUENCE status flags cleared")
 		} else {
 			// The client has no back channel, so servers always report
 			// the callback path as down; that is not worth a warning.
-			level := slog.LevelWarn
+			attrs := []slog.Attr{slog.String("flags", fmt.Sprintf("%#x", flags)), slog.Any("set", flagNames(flags))}
 			if flags&^expectedFlags == 0 {
-				level = slog.LevelDebug
+				s.log.Debug(context.Background(), "nfs: SEQUENCE status flags", attrs...)
+			} else {
+				s.log.Warn(context.Background(), "nfs: SEQUENCE status flags", attrs...)
 			}
-			s.log.Log(context.Background(), level, "nfs: SEQUENCE status flags",
-				"flags", fmt.Sprintf("%#x", flags), "set", flagNames(flags))
 		}
 	}
 	// Servers keep reporting revoked state until the client frees it, so
@@ -761,13 +759,13 @@ func (s *Session) attempt(ctx context.Context, g *generation, cp *nfs4.Compound,
 			}
 			backoff = min(backoff*2, maxBackoff)
 		case nfs4.NFS4ERR_SEQ_MISORDERED, nfs4.NFS4ERR_SEQ_FALSE_RETRY:
-			s.log.Warn("nfs: slot out of sync; retiring it", "slot", sl.ID, "status", st)
+			s.log.Warn(ctx, "nfs: slot out of sync; retiring it", slog.Any("slot", sl.ID), slog.Any(logx.KeyStatus, st))
 			g.seq.Release(sl, Retire)
 			return res, retryNow, nil
 		case nfs4.NFS4ERR_BADSLOT:
 			// The server's table is smaller than ours: shrink to below
 			// this slot and use another.
-			s.log.Warn("nfs: server rejected slot; shrinking table", "slot", sl.ID)
+			s.log.Warn(ctx, "nfs: server rejected slot; shrinking table", slog.Any("slot", sl.ID))
 			g.seq.Release(sl, Keep)
 			if sl.ID == 0 {
 				return res, recreate, nil
@@ -849,7 +847,7 @@ func (s *Session) reconnect(ctx context.Context, g *generation, epoch uint64) (r
 	if s.connEpoch.Load() != epoch {
 		return false, nil
 	}
-	s.log.Warn("nfs: connection lost; reconnecting")
+	s.log.Warn(ctx, "nfs: connection lost; reconnecting")
 	if err := s.cfg.Reconnect(ctx); err != nil {
 		return false, fmt.Errorf("session: reconnect: %w", err)
 	}
@@ -946,11 +944,11 @@ func (s *Session) recoverLocked(ctx context.Context, failed *generation) error {
 	if cur != failed {
 		return nil
 	}
-	s.log.Warn("nfs: session lost; creating a new one", "session", fmt.Sprintf("%x", failed.id))
+	s.log.Warn(ctx, "nfs: session lost; creating a new one", slog.String("session", fmt.Sprintf("%x", failed.id)))
 	rctx, cancel := s.withCallTimeout(ctx)
 	defer cancel()
 	if err := s.establish(rctx, false); err != nil {
-		s.log.Error("nfs: session recovery failed", "err", err)
+		s.log.Warn(ctx, "nfs: session recovery failed", slog.Any(logx.KeyErr, err))
 		if h := s.cfg.Hooks.RecoveryFailed; h != nil {
 			h(err)
 		}
@@ -993,7 +991,7 @@ func (s *Session) renewLoop(interval time.Duration) {
 		_, err := s.Do(ctx, new(nfs4.Compound))
 		cancel()
 		if err != nil && !errors.Is(err, ErrClosed) && s.stopCtx.Err() == nil {
-			s.log.Warn("nfs: lease renewal failed", "err", err)
+			s.log.Warn(ctx, "nfs: lease renewal failed", slog.Any(logx.KeyErr, err))
 		}
 		timer.Reset(interval)
 	}

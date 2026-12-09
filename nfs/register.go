@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"strings"
 
 	pfs "personal/fs"
+	"personal/fs/internal/logx"
 	"personal/fs/internal/urlopt"
 )
 
@@ -18,15 +20,19 @@ func init() {
 // open implements the registry opener; see the package documentation for
 // the URL form.
 func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
-	return openConfig(ctx, u, cfg, nil)
+	f, err := openConfig(ctx, u, cfg, nil)
+	if err != nil {
+		return nil, err // not f: a nil *FS in an interface is not nil
+	}
+	return f, nil
 }
 
 // openURL is open with an optional backend dialer that tests inject.
-func openURL(ctx context.Context, u *url.URL, dial backendDialer) (pfs.FS, error) {
+func openURL(ctx context.Context, u *url.URL, dial backendDialer) (*FS, error) {
 	return openConfig(ctx, u, nil, dial)
 }
 
-func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, dial backendDialer) (pfs.FS, error) {
+func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, dial backendDialer) (*FS, error) {
 	host, port := u.Hostname(), u.Port()
 	if host == "" {
 		return nil, fmt.Errorf("nfs: URL %q has no host", u.Redacted())
@@ -35,8 +41,9 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, dial backe
 		port = DefaultPort
 	}
 	o := Options{dialBackend: dial}
+	addr := net.JoinHostPort(host, port)
 	if cfg != nil {
-		o.Logger = cfg.Logger
+		o.log = logx.New(cfg.Logger).With(logx.KeyKind, "nfs", logx.KeyHost, addr)
 	}
 	q := u.Query()
 	if len(q["export"]) > 1 {
@@ -56,10 +63,6 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, dial backe
 			}
 			opt(&o)
 		}
-	}
-	addr := fmt.Sprintf("%s:%s", host, port)
-	if strings.Contains(host, ":") {
-		addr = fmt.Sprintf("[%s]:%s", host, port)
 	}
 	if explicit == "" {
 		return dialOptions(ctx, addr, u.Path, &o)

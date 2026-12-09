@@ -28,7 +28,7 @@ func TestOptionsDefaults(t *testing.T) {
 		}
 		if strings.Join(o.Versions, ",") != "4.2,4.1,4.0" || o.DialTimeout != DefaultDialTimeout || o.CallTimeout != DefaultCallTimeout ||
 			o.RetryTimeout != DefaultRetryTimeout || o.MaxOpenFiles != DefaultMaxOpenFiles || o.MaxInFlight != DefaultMaxInFlight ||
-			o.MaxReadSize != DefaultMaxReadSize || o.MaxRecordSize <= o.MaxReadSize || o.Logger == nil {
+			o.MaxReadSize != DefaultMaxReadSize || o.MaxRecordSize <= o.MaxReadSize {
 			t.Errorf("defaults = %+v", o)
 		}
 		uid, gid := processIDs()
@@ -167,12 +167,10 @@ func TestOpenURL(t *testing.T) {
 			if tt.name == "explicit export with subdir" {
 				fake.nodes["deep.txt"] = fnode{typ: proto.TypeRegular}
 			}
-			if _, err := fsys.(interface {
-				Stat(string) (pfs.FileInfo, error)
-			}).Stat(tt.wantFile); err != nil && !strings.HasPrefix(tt.name, "explicit export with subdir") {
+			if _, err := fsys.Stat(tt.wantFile); err != nil && !strings.HasPrefix(tt.name, "explicit export with subdir") {
 				t.Errorf("Stat(%s): %v", tt.wantFile, err)
 			}
-			if err := fsys.(interface{ Close() error }).Close(); err != nil {
+			if err := fsys.Close(); err != nil {
 				t.Error(err)
 			}
 			if !fake.closed {
@@ -280,7 +278,7 @@ func TestOpenURLNewParameters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fsys.(interface{ Close() error }).Close() //nolint:errcheck // test
+	defer fsys.Close() //nolint:errcheck // test
 	if !cfg.Anonymous || len(cfg.GIDs) != 2 || cfg.DialTimeout != 2*time.Second || cfg.RetryTimeout != 7*time.Second || cfg.MaxRecordSize != 2<<20 {
 		t.Errorf("config = %+v", cfg)
 	}

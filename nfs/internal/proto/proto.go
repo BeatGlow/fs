@@ -12,9 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"net"
 	"time"
+
+	"personal/fs/internal/logx"
 )
 
 // ErrVersionUnsupported is wrapped by a backend's Dial when the server does
@@ -131,7 +132,7 @@ type Config struct {
 	MaxRecordSize uint32
 
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
-	Logger *slog.Logger
+	Logger logx.Logger
 }
 
 // Common status values shared by NFSv3 and NFSv4. They are the numbers of
