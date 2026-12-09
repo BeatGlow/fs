@@ -213,10 +213,16 @@ func wrapFile(name string, f iofs.File) (File, error) {
 		_ = f.Close()
 		return nil, err
 	}
+	return wrapFileInfo(name, f, info), nil
+}
+
+// wrapFileInfo makes f, which is not a File and whose Stat is info, a File
+// named name.
+func wrapFileInfo(name string, f iofs.File, info FileInfo) File {
 	if rd, ok := f.(iofs.ReadDirFile); ok && info.IsDir() {
-		return &wrappedDir{dirNoSeek: dirNoSeek{name}, f: rd, path: name}, nil
+		return &wrappedDir{dirNoSeek: dirNoSeek{name}, f: rd, path: name}
 	}
-	return &wrappedFile{notDir: notDir{name}, f: f, path: name}, nil
+	return &wrappedFile{notDir: notDir{name}, f: f, path: name}
 }
 
 // wrappedFile is a regular file of an io/fs.FS.

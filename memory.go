@@ -36,10 +36,25 @@ var (
 )
 
 type memNode struct {
-	data     []byte
-	mode     FileMode
-	modTime  time.Time
-	children []string // sorted full paths (directories only)
+	data    []byte
+	mode    FileMode
+	modTime time.Time
+
+	// info and de are built once with the node, so Stat, Open and ReadDir
+	// return pointers into the node instead of allocating per call.
+	info memInfo
+	de   memDirEntry
+
+	children []string   // full paths of the entries, only while NewMemoryFromFiles builds the tree
+	kids     []*memNode // entries sorted by name (directories only)
+}
+
+// newMemNode returns a node for the entry at full path.
+func newMemNode(full string, mode FileMode, modTime time.Time, data []byte) *memNode {
+	n := &memNode{data: data, mode: mode, modTime: modTime}
+	n.info = memInfo{name: path.Base(full), n: n}
+	n.de = memDirEntry{info: &n.info}
+	return n
 }
 
 func (n *memNode) isDir() bool { return n.mode.IsDir() }
@@ -59,9 +74,8 @@ func NewMemory(files map[string][]byte) *Memory {
 // NewMemoryFromFiles is like NewMemory but allows setting modes, directories
 // and modification times. It panics under the same conditions as NewMemory.
 func NewMemoryFromFiles(files map[string]*MemoryFile) *Memory {
-	nodes := map[string]*memNode{
-		".": {mode: ModeDir | 0o555},
-	}
+	nodes := make(map[string]*memNode, len(files)+1)
+	nodes["."] = newMemNode(".", ModeDir|0o555, time.Time{}, nil)
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
@@ -75,19 +89,19 @@ func NewMemoryFromFiles(files map[string]*MemoryFile) *Memory {
 		if f == nil {
 			panic(fmt.Sprintf("fs: NewMemory: nil MemoryFile for %q", name))
 		}
-		n := &memNode{modTime: f.ModTime}
-		if f.Mode.IsDir() {
-			n.mode = f.Mode
-		} else {
-			n.mode = f.Mode
-			if n.mode == 0 {
-				n.mode = 0o444
+		mode := f.Mode
+		var data []byte
+		if !mode.IsDir() {
+			if mode == 0 {
+				mode = 0o444
 			}
-			n.data = slices.Clone(f.Data)
-			if n.data == nil {
-				n.data = []byte{}
+			data = slices.Clone(f.Data)
+			if data == nil {
+				data = []byte{}
 			}
 		}
+		n := newMemNode(name, mode, f.ModTime, data)
+		created := true
 		if old, ok := nodes[name]; ok {
 			// Created implicitly as a parent earlier (sorted order makes
 			// this only possible for directories); the explicit entry wins.
@@ -95,28 +109,42 @@ func NewMemoryFromFiles(files map[string]*MemoryFile) *Memory {
 				panic(fmt.Sprintf("fs: NewMemory: conflicting entry %q", name))
 			}
 			n.children = old.children
+			created = false // its parent already lists it
 		}
 		nodes[name] = n
-		// Ensure parents exist.
-		for child := name; child != "."; {
+		// Link the entry into its parent, creating missing parents. Names
+		// arrive sorted and unique, so an entry is listed once, when it is
+		// created, and the walk stops at the first parent that already exists
+		// (it was linked, and its ancestors checked, when it was created).
+		for child, childNew := name, created; child != "."; {
 			parent := path.Dir(child)
 			p, ok := nodes[parent]
-			if !ok {
-				p = &memNode{mode: ModeDir | 0o555}
+			switch {
+			case !ok:
+				p = newMemNode(parent, ModeDir|0o555, time.Time{}, nil)
 				nodes[parent] = p
-			} else if !p.isDir() {
+			case !p.isDir():
 				panic(fmt.Sprintf("fs: NewMemory: %q is a file but %q is beneath it", parent, name))
 			}
-			if !slices.Contains(p.children, child) {
+			if childNew {
 				p.children = append(p.children, child)
 			}
-			child = parent
+			if ok {
+				break
+			}
+			child, childNew = parent, true
 		}
 	}
 	for _, n := range nodes {
-		slices.SortFunc(n.children, func(a, b string) int {
-			return strings.Compare(path.Base(a), path.Base(b))
-		})
+		if len(n.children) == 0 {
+			continue
+		}
+		n.kids = make([]*memNode, len(n.children))
+		for i, c := range n.children {
+			n.kids[i] = nodes[c]
+		}
+		slices.SortFunc(n.kids, func(a, b *memNode) int { return strings.Compare(a.info.name, b.info.name) })
+		n.children = nil
 	}
 	return &Memory{nodes: nodes, root: "."}
 }
@@ -146,10 +174,6 @@ func (m *Memory) lookup(op, name string) (string, *memNode, error) {
 	return full, n, nil
 }
 
-func infoFor(full string, n *memNode) *memInfo {
-	return &memInfo{name: path.Base(full), n: n}
-}
-
 // Open opens the named file or directory.
 func (m *Memory) Open(name string) (iofs.File, error) { return openPlain(m, name) }
 
@@ -158,11 +182,11 @@ func (m *Memory) OpenContext(ctx context.Context, name string) (File, error) {
 	if err := checkCtx(ctx, "open", name); err != nil {
 		return nil, err
 	}
-	full, n, err := m.lookup("open", name)
+	_, n, err := m.lookup("open", name)
 	if err != nil {
 		return nil, err
 	}
-	info := infoFor(full, n)
+	info := &n.info
 	if n.isDir() {
 		return &memDir{dirNoSeek: dirNoSeek{name}, m: m, path: name, info: info, n: n}, nil
 	}
@@ -205,10 +229,13 @@ func (m *Memory) ReadDirContext(ctx context.Context, name string) ([]DirEntry, e
 	return m.entries(n), nil
 }
 
-func (m *Memory) entries(n *memNode) []DirEntry {
-	out := make([]DirEntry, len(n.children))
-	for i, c := range n.children {
-		out[i] = iofs.FileInfoToDirEntry(infoFor(c, m.nodes[c]))
+// entries returns a new slice of the directory entries of n.
+func (m *Memory) entries(n *memNode) []DirEntry { return dirEntries(n.kids) }
+
+func dirEntries(kids []*memNode) []DirEntry {
+	out := make([]DirEntry, len(kids))
+	for i, k := range kids {
+		out[i] = &k.de
 	}
 	return out
 }
@@ -221,11 +248,11 @@ func (m *Memory) StatContext(ctx context.Context, name string) (FileInfo, error)
 	if err := checkCtx(ctx, "stat", name); err != nil {
 		return nil, err
 	}
-	full, n, err := m.lookup("stat", name)
+	_, n, err := m.lookup("stat", name)
 	if err != nil {
 		return nil, err
 	}
-	return infoFor(full, n), nil
+	return &n.info, nil
 }
 
 // Sub returns a view of the subtree rooted at dir, itself a *Memory.
@@ -256,6 +283,16 @@ func (i *memInfo) Mode() FileMode     { return i.n.mode }
 func (i *memInfo) ModTime() time.Time { return i.n.modTime }
 func (i *memInfo) IsDir() bool        { return i.n.isDir() }
 func (i *memInfo) Sys() any           { return nil }
+
+// memDirEntry is the DirEntry of a node. It is embedded in the node, so
+// listing a directory allocates only the slice.
+type memDirEntry struct{ info *memInfo }
+
+func (e *memDirEntry) Name() string            { return e.info.name }
+func (e *memDirEntry) IsDir() bool             { return e.info.n.isDir() }
+func (e *memDirEntry) Type() FileMode          { return e.info.n.mode.Type() }
+func (e *memDirEntry) Info() (FileInfo, error) { return e.info, nil }
+func (e *memDirEntry) String() string          { return iofs.FormatDirEntry(e) }
 
 // memFile is an open regular file. A single handle is not safe for
 // concurrent use, matching os.File semantics for the offset.
@@ -408,17 +445,15 @@ func (d *memDir) ReadDirContext(ctx context.Context, count int) ([]DirEntry, err
 	if d.closed {
 		return nil, &PathError{Op: "readdir", Path: d.path, Err: ErrClosed}
 	}
-	all := d.m.entries(d.n)[d.off:]
+	rest := d.n.kids[d.off:]
 	if count <= 0 {
-		d.off += len(all)
-		return all, nil
+		d.off += len(rest)
+		return dirEntries(rest), nil
 	}
-	if len(all) == 0 {
+	if len(rest) == 0 {
 		return nil, io.EOF
 	}
-	if count > len(all) {
-		count = len(all)
-	}
+	count = min(count, len(rest))
 	d.off += count
-	return all[:count], nil
+	return dirEntries(rest[:count]), nil
 }

@@ -1,9 +1,6 @@
 package fs
 
-import (
-	"strconv"
-	"strings"
-)
+import "strconv"
 
 // IdentityInfo is implemented by FileInfo values that carry a stable file
 // identity and a change token. Indexers use it to skip unchanged files and
@@ -41,12 +38,14 @@ func Version(fi FileInfo) string {
 			return v
 		}
 	}
-	var b strings.Builder
-	b.WriteString("m:")
-	b.WriteString(strconv.FormatInt(fi.ModTime().UnixNano(), 36))
-	b.WriteString(":s:")
-	b.WriteString(strconv.FormatInt(fi.Size(), 36))
-	b.WriteString(":p:")
-	b.WriteString(strconv.FormatUint(uint64(fi.Mode()), 36))
-	return b.String()
+	// Build in a stack buffer (at most 2+13+3+13+3+7 bytes) so the only
+	// allocation is the result string.
+	var buf [64]byte
+	b := append(buf[:0], "m:"...)
+	b = strconv.AppendInt(b, fi.ModTime().UnixNano(), 36)
+	b = append(b, ":s:"...)
+	b = strconv.AppendInt(b, fi.Size(), 36)
+	b = append(b, ":p:"...)
+	b = strconv.AppendUint(b, uint64(fi.Mode()), 36)
+	return string(b)
 }
