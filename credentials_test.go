@@ -103,3 +103,16 @@ func TestCredentialsL9Redacted(t *testing.T) {
 		}
 	}
 }
+
+func TestWithLoggerNilMeansDefault(t *testing.T) {
+	t.Parallel()
+	var cfg OpenConfig
+	WithLogger(nil).ApplyOpen(&cfg)
+	if cfg.Logger != slog.Default() {
+		t.Errorf("WithLogger(nil) set %p, want slog.Default() %p", cfg.Logger, slog.Default())
+	}
+	var none OpenConfig
+	if none.Logger != nil {
+		t.Error("OpenConfig without WithLogger has a logger")
+	}
+}

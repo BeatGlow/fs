@@ -63,10 +63,25 @@ follows the same conventions:
 - Precedence: defaults, then URL query parameters, then `With*` options in the order given to
   `fs.Open`. Openers apply `cfg.ProtocolOptions(kind)` after `urlopt.Decode` and before `resolved()`.
   `fs.Open` rejects an option meant for another kind (`fs.ErrOptionKind`).
-- Package `Dial`/`New` functions accept the same `...Option` values.
+- Package `Dial` functions take `...fs.OpenOption`, so protocol `With*` options and the `fs` options
+  (`fs.WithCredentials`, `fs.WithLogger`) mix freely. Protocol packages don't duplicate the `fs` options.
 - All of a package's options live in its `options.go`: the `Options` struct, the `Option` type,
   every `With*` function, defaults (`resolved()`) and option validation. The root `fs` package
   keeps `OpenConfig`, `OpenOption`, `WithCredentials` and `WithLogger` in `options.go`.
+
+## Logging
+
+- Only package `fs` exposes a logger: `fs.WithLogger(*slog.Logger)`. Protocol packages have no
+  `Logger` field and no `WithLogger` of their own; their openers and `Dial` functions take
+  `...fs.OpenOption`, so `fs.WithLogger` and `fs.WithCredentials` work with both.
+- Without `fs.WithLogger` nothing is logged, including warnings. `fs.WithLogger(nil)` logs through
+  `slog.Default()`. No third-party logging dependency; other libraries plug in via `slog.Handler`.
+- Internally, packages hold an unexported `logx.Logger` (`internal/logx`), whose zero value is
+  disabled and allocation-free. Hot paths check `Enabled` before building attributes.
+- Debug for protocol events (reconnect, retry, session rebuild, listing restart); Warn for
+  degraded or insecure behaviour. No Info or Error: errors are returned, never logged and returned.
+- Use the `logx.Key*` attribute keys. Never log secrets, credentials, URL userinfo or
+  `Authorization` headers.
 
 ## Package layout
 

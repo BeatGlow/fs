@@ -14,8 +14,10 @@ type OpenConfig struct {
 	// for them. Nil means only credentials in the URL, if any, are used.
 	Credentials CredentialsProvider
 
-	// Logger receives debug messages from the file system. Nil discards
-	// them.
+	// Logger receives log records from the file system. It is nil when no
+	// WithLogger option was given, which means nothing is logged; Open sets
+	// it to slog.Default() for WithLogger(nil). Protocol packages wrap it
+	// with internal/logx.
 	Logger *slog.Logger
 
 	protocol []protocolOption
@@ -68,9 +70,17 @@ func WithCredentials(p CredentialsProvider) OpenOption {
 	return openOptionFunc(func(c *OpenConfig) { c.Credentials = p })
 }
 
-// WithLogger makes Open pass l to the file system for debug messages.
+// WithLogger makes the file system log through l. Without WithLogger
+// nothing is logged, not even warnings. WithLogger(nil) logs through
+// slog.Default(), so the application's slog.SetDefault controls output.
+// Other logging libraries plug in through a slog.Handler.
 func WithLogger(l *slog.Logger) OpenOption {
-	return openOptionFunc(func(c *OpenConfig) { c.Logger = l })
+	return openOptionFunc(func(c *OpenConfig) {
+		if l == nil {
+			l = slog.Default()
+		}
+		c.Logger = l
+	})
 }
 
 // ErrOptionKind is returned by Open when a protocol option is given for a
