@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
 
 	pfs "personal/fs"
+	"personal/fs/internal/logx"
 	"personal/fs/internal/urlopt"
 )
 
@@ -14,26 +16,35 @@ func init() {
 	pfs.Register("https", openURL)
 }
 
-// openURL is the registry opener. The query parameters become Options, and
-// the rest of the URL is the directory to serve.
+// openURL is the registry opener.
 func openURL(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+	f, err := open(ctx, u, cfg)
+	if err != nil {
+		return nil, err // not f: a nil *FS in an interface is not nil
+	}
+	return f, nil
+}
+
+// open is the code path of the registry opener and of Dial. The query
+// parameters become Options, and the rest of the URL is the directory to
+// serve.
+func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, error) {
+	kind := strings.ToLower(u.Scheme)
 	var o Options
 	if err := urlopt.Decode(&o, u.Query()); err != nil {
 		return nil, fmt.Errorf("http: URL %q: %w", u.Redacted(), err)
 	}
-	o.Credentials = cfg.Credentials
-	o.Logger = cfg.Logger
 	// Precedence: defaults, URL query (above), then With* options in order.
-	for _, v := range cfg.ProtocolOptions(u.Scheme) {
+	for _, v := range cfg.ProtocolOptions(kind) {
 		if opt, ok := v.(Option); ok {
 			opt(&o)
 		}
 	}
+	// Credentials and the logger come from the fs options, after the
+	// Option values, which cannot touch them.
+	o.creds = cfg.Credentials
+	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "http", logx.KeyHost, u.Host)
 	base := *u
 	base.RawQuery = ""
-	f, err := dial(ctx, base.String(), o)
-	if err != nil {
-		return nil, err
-	}
-	return f, nil
+	return dial(ctx, base.String(), o)
 }

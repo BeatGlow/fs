@@ -12,13 +12,13 @@ import (
 	"net/url"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
 	pfs "personal/fs"
 	"personal/fs/http/internal/index"
 	"personal/fs/internal/httpx"
+	"personal/fs/internal/logx"
 )
 
 // FS is a read-only file system over a web server's directory listing. It is
@@ -40,7 +40,7 @@ type root struct {
 	c      *httpx.Client
 	base   *url.URL // directory URL, path ends in "/", no user info or query
 	set    settings
-	log    *slog.Logger
+	log    logx.Logger
 	closed atomic.Bool
 }
 
@@ -53,16 +53,32 @@ var (
 	_ pfs.TypedStatFS = (*FS)(nil)
 )
 
-// Dial opens the directory at baseURL, an http or https URL. It fetches the
-// listing once to check that the server provides one. The URL may name a
-// directory without the trailing slash if the server redirects to it. User
-// name and password in the URL are used as credentials when opts has no
-// provider. The URL carries no query: pass settings as options, which apply
-// in the order given.
-func Dial(ctx context.Context, baseURL string, opts ...Option) (*FS, error) {
-	var o Options
-	o.apply(opts)
-	return dial(ctx, baseURL, o)
+// Dial opens the directory at rawURL, an http or https URL, the way [pfs.Open]
+// does: the query parameters are the url tags of [Options], and opts apply
+// after them in the order given. opts mix this package's [Option] values with
+// [pfs.WithCredentials] and [pfs.WithLogger]; an option for another kind of
+// file system fails with [pfs.ErrOptionKind]. Dial fetches the listing once
+// to check that the server provides one. The URL may name a directory without
+// the trailing slash if the server redirects to it. User name and password
+// in the URL are used as credentials when no provider is given.
+func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // never echo the URL: it may carry a password
+		}
+		return nil, fmt.Errorf("http: parse URL: %w", err)
+	}
+	kind := strings.ToLower(u.Scheme)
+	if kind != "http" && kind != "https" {
+		return nil, fmt.Errorf("http: URL %q: scheme must be http or https: %w", u.Redacted(), pfs.ErrInvalid)
+	}
+	cfg, err := pfs.NewOpenConfig(kind, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return open(ctx, u, cfg)
 }
 
 // dial opens baseURL with fully decoded options.
@@ -92,13 +108,16 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 		probe.Path = "/"
 	}
 	if set.InsecureSkipVerify {
-		httpx.WarnInsecureTLS(set.Logger, &probe)
+		httpx.WarnInsecureTLS(ctx, set.log, &probe)
+	}
+	if set.AllowInsecureAuth {
+		httpx.WarnInsecureAuth(ctx, set.log)
 	}
 	c, err := newClient(set, u)
 	if err != nil {
 		return nil, fmt.Errorf("http: %w", err)
 	}
-	r := &root{c: c, set: set, log: set.Logger}
+	r := &root{c: c, set: set, log: set.log}
 	l, err := r.fetchListing(ctx, &probe)
 	if err != nil {
 		r.c.CloseIdleConnections()
@@ -113,14 +132,10 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 		return nil, fmt.Errorf("http: %s is not a directory (no trailing slash): %w", u.Redacted(), pfs.ErrInvalid)
 	}
 	r.base = l.final
-	r.debug("dialed", "url", r.base.Redacted(), "format", l.kind.String(), "flavor", l.flavor.String())
-	return &FS{root: r, owner: true}, nil
-}
-
-func (r *root) debug(msg string, args ...any) {
-	if r.log != nil {
-		r.log.Debug("http: "+msg, args...)
+	if r.log.Enabled(ctx, slog.LevelDebug) {
+		r.log.Debug(ctx, "http: dialed", slog.String(logx.KeyURL, r.base.Redacted()), slog.String("format", l.kind.String()), slog.String("flavor", l.flavor.String()))
 	}
+	return &FS{root: r, owner: true}, nil
 }
 
 // Type returns "http".
@@ -512,7 +527,9 @@ func (r *root) getListing(ctx context.Context, u *url.URL, f Format) (*listing, 
 	if err != nil {
 		return nil, fmt.Errorf("http: %s: %w", u.Redacted(), err)
 	}
-	r.debug("listing", "url", u.Redacted(), "kind", kind.String(), "flavor", l.flavor.String(), "entries", strconv.Itoa(len(l.entries)))
+	if r.log.Enabled(ctx, slog.LevelDebug) {
+		r.log.Debug(ctx, "http: listing", slog.String(logx.KeyURL, u.Redacted()), slog.String("kind", kind.String()), slog.String("flavor", l.flavor.String()), slog.Int("entries", len(l.entries)))
+	}
 	return l, nil
 }
 
@@ -537,7 +554,7 @@ func validatorOf(fi *fileInfo) httpx.Validator {
 // provider, else from the password in u.
 func newClient(s settings, u *url.URL) (*httpx.Client, error) {
 	var auth *httpx.Auth
-	creds := s.Credentials
+	creds := s.creds
 	if creds == nil && u.User != nil {
 		if pw, ok := u.User.Password(); ok {
 			creds = pfs.StaticCredentials(pfs.Credentials{Username: u.User.Username(), Password: pw})
@@ -551,6 +568,6 @@ func newClient(s settings, u *url.URL) (*httpx.Client, error) {
 		DialTimeout: s.DialTimeout, TLSHandshakeTimeout: s.TLSHandshakeTimeout,
 		ResponseHeaderTimeout: s.ResponseHeaderTimeout, StallTimeout: s.StallTimeout,
 		RetryTimeout: s.RetryTimeout, MaxConnsPerHost: s.MaxConnsPerHost, MaxInFlight: s.MaxInFlight,
-		MaxRedirects: s.MaxRedirects, UserAgent: s.UserAgent, Auth: auth, Logger: s.Logger,
+		MaxRedirects: s.MaxRedirects, UserAgent: s.UserAgent, Auth: auth, Logger: s.log,
 	})
 }

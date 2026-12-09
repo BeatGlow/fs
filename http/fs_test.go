@@ -17,6 +17,7 @@ import (
 	pfs "personal/fs"
 	"personal/fs/http"
 	"personal/fs/http/internal/idxtest"
+	"personal/fs/internal/urlopt"
 )
 
 const bigSize = 70_000
@@ -589,7 +590,7 @@ func TestDial_Errors(t *testing.T) {
 	}{
 		{"scheme", "ftp://h/", nil, iofs.ErrInvalid},
 		{"no host", "http:///x/", nil, iofs.ErrInvalid},
-		{"query", plain.URL + "/?format=json", nil, iofs.ErrInvalid},
+		{"unknown query parameter", plain.URL + "/?nope=1", nil, urlopt.ErrUnknown},
 		{"bad options", plain.URL + "/", &http.Options{MaxEntries: -1}, iofs.ErrInvalid},
 		{"listing disabled", denied.URL + "/", nil, iofs.ErrPermission},
 		{"not found", plain.URL + "/nope/", nil, iofs.ErrNotExist},

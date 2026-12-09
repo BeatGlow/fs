@@ -57,6 +57,13 @@
 // # Options
 //
 // Every [Options] field also has a With function, for example [WithTimeouts]
-// or [WithTLSConfig]. [Dial] and fs.Open accept them. The precedence is the
-// defaults, then the URL query, then the With options in the order given.
+// or [WithTLSConfig]. [Dial] and fs.Open accept them next to fs.WithCredentials
+// and fs.WithLogger, which this package does not duplicate. The precedence is
+// the defaults, then the URL query, then the With options in the order given.
+//
+// # Logging
+//
+// Without fs.WithLogger nothing is logged. With it, the package logs protocol
+// events at Debug and warnings (WithInsecure, WithInsecureAuth) at Warn. Logs
+// never contain passwords, tokens or URL userinfo.
 package webdav

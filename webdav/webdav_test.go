@@ -883,40 +883,38 @@ func TestFileReadNoReadAhead(t *testing.T) {
 }
 
 // use turns an Options struct into an Option, for tests that set several fields.
-func use(o *Options) Option {
+func use(o *Options) pfs.OpenOption {
 	if o == nil {
-		return func(*Options) {}
+		return Option(func(*Options) {})
 	}
 	c := *o
-	return func(d *Options) { *d = c }
+	return Option(func(d *Options) { *d = c })
 }
 
 func TestWithOptionsSetFields(t *testing.T) {
 	t.Parallel()
-	prov := pfs.StaticCredentials(pfs.Credentials{Username: "u"})
 	bearer := func(context.Context) (string, error) { return "t", nil }
 	proxy := func(*http.Request) (*url.URL, error) { return nil, nil }
-	logger := slog.New(slog.DiscardHandler)
 	rt := http.DefaultTransport
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	var o Options
 	for _, opt := range []Option{
-		WithCredentials(prov), WithBearerToken(bearer), WithInsecureAuth(), WithTLSConfig(tlsCfg), WithProxy(proxy),
+		WithBearerToken(bearer), WithInsecureAuth(), WithTLSConfig(tlsCfg), WithProxy(proxy),
 		WithTransport(rt), WithTimeouts(1, 2, 3, 4), WithRetryTimeout(5), WithConnLimits(6, 7),
 		WithMaxRangeBytes(8), WithReadAhead(9), WithMaxRedirects(10), WithCrossOriginRedirects(), WithUserAgent("ua"),
-		WithMaxReadFile(11), WithInsecure(), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(), WithLogger(logger),
+		WithMaxReadFile(11), WithInsecure(), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(),
 	} {
 		opt(&o)
 	}
 	checks := map[string]bool{
-		"Credentials": o.Credentials != nil, "BearerToken": o.BearerToken != nil, "AllowInsecureAuth": o.AllowInsecureAuth,
+		"BearerToken": o.BearerToken != nil, "AllowInsecureAuth": o.AllowInsecureAuth,
 		"TLSConfig": o.TLSConfig == tlsCfg, "Proxy": o.Proxy != nil, "Transport": o.Transport == rt,
 		"timeouts":     o.DialTimeout == 1 && o.TLSHandshakeTimeout == 2 && o.ResponseHeaderTimeout == 3 && o.StallTimeout == 4,
 		"RetryTimeout": o.RetryTimeout == 5, "MaxConnsPerHost": o.MaxConnsPerHost == 6, "MaxInFlight": o.MaxInFlight == 7,
 		"MaxRangeBytes": o.MaxRangeBytes == 8, "ReadAheadBytes": o.ReadAheadBytes == 9, "MaxRedirects": o.MaxRedirects == 10,
 		"AllowCrossOriginRedirects": o.AllowCrossOriginRedirects, "UserAgent": o.UserAgent == "ua", "MaxReadFile": o.MaxReadFile == 11,
 		"limits": o.MaxResponseBytes == 12 && o.MaxEntries == 13 && o.MaxXMLDepth == 14, "Extensions": len(o.Extensions) == 1,
-		"DisableSync": o.DisableSync, "InsecureSkipVerify": o.InsecureSkipVerify, "Logger": o.Logger == logger,
+		"DisableSync": o.DisableSync, "InsecureSkipVerify": o.InsecureSkipVerify,
 	}
 	for name, ok := range checks {
 		if !ok {
@@ -975,7 +973,7 @@ func TestOpenPrecedenceAndKinds(t *testing.T) {
 	}
 	_ = f.(*FS).Close()
 	// fs.WithCredentials still works and a webdav option overrides it.
-	if _, err := pfs.Open(ctx, base, pfs.WithCredentials(nil), WithLogger(slog.New(slog.DiscardHandler))); err != nil {
+	if _, err := pfs.Open(ctx, base, pfs.WithCredentials(nil), pfs.WithLogger(slog.New(slog.DiscardHandler))); err != nil {
 		t.Error(err)
 	}
 }
@@ -1004,7 +1002,7 @@ func TestWithInsecure(t *testing.T) {
 	}
 	var log bytes.Buffer
 	l := slog.New(slog.NewTextHandler(&log, nil))
-	f, err := Dial(ctx, srv.URL+"/", WithInsecure(), WithLogger(l))
+	f, err := Dial(ctx, srv.URL+"/", WithInsecure(), pfs.WithLogger(l))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1040,7 +1038,7 @@ func TestInsecureWarningText(t *testing.T) {
 	var log bytes.Buffer
 	l := slog.New(slog.NewTextHandler(&log, nil))
 	u := strings.Replace(srv.URL, "https://", "https://user:hunter2@", 1) + "/"
-	f, err := Dial(context.Background(), u, WithInsecure(), WithLogger(l))
+	f, err := Dial(context.Background(), u, WithInsecure(), pfs.WithLogger(l))
 	if err != nil {
 		t.Fatal(err)
 	}

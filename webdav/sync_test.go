@@ -19,7 +19,7 @@ import (
 )
 
 // syncFS serves a mutable tree through davtest.
-func syncFS(t *testing.T, so *davtest.Options, opts ...Option) (*FS, *davtest.Server, fstest.MapFS) {
+func syncFS(t *testing.T, so *davtest.Options, opts ...pfs.OpenOption) (*FS, *davtest.Server, fstest.MapFS) {
 	t.Helper()
 	tree := fakeTree()
 	if so == nil {
@@ -130,11 +130,11 @@ func TestChangesUnsupported(t *testing.T) {
 	cases := []struct {
 		name string
 		so   *davtest.Options
-		opts []Option
+		opts []pfs.OpenOption
 		want int // PROPFIND requests expected
 	}{
 		{"server without the report", &davtest.Options{NoSync: true}, nil, 1},
-		{"disabled by option", nil, []Option{WithNoSync()}, 0},
+		{"disabled by option", nil, []pfs.OpenOption{WithNoSync()}, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -422,7 +422,7 @@ func truncatedReply(tok string, pad int) string {
 		`<D:sync-token>` + tok + `</D:sync-token></D:multistatus>`
 }
 
-func dialRaw(t *testing.T, url string, opts ...Option) *FS {
+func dialRaw(t *testing.T, url string, opts ...pfs.OpenOption) *FS {
 	t.Helper()
 	f, err := Dial(context.Background(), url, opts...)
 	if err != nil {

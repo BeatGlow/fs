@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"personal/fs/internal/logx"
 	"personal/fs/webdav/internal/dav"
 )
 
@@ -149,14 +151,18 @@ func (f *FS) list(ctx context.Context, name string) ([]dirEntry, error) {
 		}
 		ref, err := base.Resolve(r.Href)
 		if err != nil {
-			f.c.log.Debug("webdav: ignoring href", "href", clipHref(r.Href), "err", err)
+			if f.c.log.Enabled(ctx, slog.LevelDebug) {
+				f.c.log.Debug(ctx, "webdav: ignoring href", slog.String("href", clipHref(r.Href)), slog.Any(logx.KeyErr, err))
+			}
 			continue
 		}
 		if ref.Name == "." || strings.Contains(ref.Name, "/") || r.Status == http.StatusNotFound {
 			continue // the collection itself, deeper entries, removed entries
 		}
 		if _, dup := seen[ref.Name]; dup {
-			f.c.log.Debug("webdav: duplicate entry", "name", ref.Name)
+			if f.c.log.Enabled(ctx, slog.LevelDebug) {
+				f.c.log.Debug(ctx, "webdav: duplicate entry", slog.String("name", ref.Name))
+			}
 			continue
 		}
 		seen[ref.Name] = struct{}{}

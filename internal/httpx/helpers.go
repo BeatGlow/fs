@@ -224,6 +224,16 @@ func (l *limitedBody) Read(p []byte) (int, error) {
 // InsecureTLSMessage is the text of the warning WarnInsecureTLS logs.
 const InsecureTLSMessage = "TLS certificate verification is disabled"
 
+// InsecureAuthMessage is the text of the warning WarnInsecureAuth logs.
+const InsecureAuthMessage = "Basic and Bearer authentication are allowed over plain http"
+
+// WarnInsecureAuth logs the warning that a file system may send a password or
+// token without TLS. Callers log it once per file system. The nil Logger logs
+// nothing.
+func WarnInsecureAuth(ctx context.Context, log logx.Logger) {
+	log.Warn(ctx, InsecureAuthMessage)
+}
+
 // WarnInsecureTLS logs the warning that a file system skips verification of
 // the server's TLS certificate. The callers (the http and webdav packages)
 // log it once per file system, so both packages word it the same. u is the
