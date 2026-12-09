@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"personal/fs/internal/sunrpc"
@@ -32,6 +33,15 @@ var ErrBadName = errors.New("nfs4: invalid name component")
 
 // Len returns the number of operations added so far.
 func (c *Compound) Len() int { return len(c.ops) }
+
+// Grow makes room for n more operations, so that adding them does not copy
+// the operations already added. An NfsArgop4 is about 500 bytes, so growing
+// a long compound one doubling at a time copies kilobytes. It returns the
+// receiver.
+func (c *Compound) Grow(n int) *Compound {
+	c.ops = slices.Grow(c.ops, n)
+	return c
+}
 
 func (c *Compound) add(op NfsArgop4) *Compound {
 	c.ops = append(c.ops, op)

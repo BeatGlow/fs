@@ -81,7 +81,7 @@ func (c *Client) LookupPath(ctx context.Context, dir proto.Handle, names []strin
 }
 
 func (c *Client) lookupChunk(ctx context.Context, dir proto.Handle, names []string) ([]proto.Entry, error) {
-	cp := new(nfs4.Compound).PutFH(dir)
+	cp := new(nfs4.Compound).Grow(1 + 3*len(names)).PutFH(dir)
 	for _, n := range names {
 		cp.Lookup(n).GetFH().GetAttr(entryAttrs)
 	}

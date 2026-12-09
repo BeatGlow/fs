@@ -162,5 +162,16 @@ func (r *Result) StatusOnly(i int, want NfsOpnum4) error {
 	return fmt.Errorf("nfs4: %v is not a status-only result", want)
 }
 
+// HasOp reports whether the compound contains any of the operations in ops.
+// It looks at the operations in place; [Compound.Ops] would copy them.
+func (c *Compound) HasOp(ops ...NfsOpnum4) bool {
+	for i := range c.ops {
+		if slices.Contains(ops, c.ops[i].Argop) {
+			return true
+		}
+	}
+	return false
+}
+
 // Ops returns a copy of the operations added so far, in request order.
 func (c *Compound) Ops() []NfsArgop4 { return slices.Clone(c.ops) }
