@@ -1,10 +1,12 @@
 package dav
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
+	"strconv"
 )
 
 // ErrBadName means a property name cannot be written as an XML element.
@@ -28,28 +30,35 @@ var coreProps = [...]PropName{
 // getcontenttype, displayname) and the extra ones, such as
 // {"http://owncloud.org/ns", "fileid"}.
 func PropfindBody(extra ...PropName) ([]byte, error) {
-	var b strings.Builder
+	var b bytes.Buffer
+	b.Grow(bodySize(len(coreProps) + len(extra)))
 	b.WriteString(xmlHeader)
 	b.WriteString(`<D:propfind xmlns:D="DAV:">`)
 	if err := writeProps(&b, coreProps[:], extra); err != nil {
 		return nil, err
 	}
 	b.WriteString(`</D:propfind>`)
-	return []byte(b.String()), nil
+	return b.Bytes(), nil
 }
 
 // PropfindPropsBody returns a PROPFIND body asking for exactly the named
 // properties.
 func PropfindPropsBody(names ...PropName) ([]byte, error) {
-	var b strings.Builder
+	var b bytes.Buffer
+	b.Grow(bodySize(len(names)))
 	b.WriteString(xmlHeader)
 	b.WriteString(`<D:propfind xmlns:D="DAV:">`)
 	if err := writeProps(&b, names, nil); err != nil {
 		return nil, err
 	}
 	b.WriteString(`</D:propfind>`)
-	return []byte(b.String()), nil
+	return b.Bytes(), nil
 }
+
+// bodySize estimates the size of a request body naming n properties, so a
+// body is built with one allocation: the envelope takes about 130 bytes and
+// a property element about 40 (more for a namespace declaration).
+func bodySize(n int) int { return 130 + 48*n }
 
 // SupportedReportSetBody returns the PROPFIND body that asks a collection for
 // DAV:supported-report-set, used to detect sync-collection (RFC 6578 §3.2).
@@ -65,7 +74,8 @@ func SupportedReportSetBody() []byte {
 // level 1 (RFC 6578 §3.3). An empty token requests the initial sync. The
 // core properties and the extra ones are requested for each member.
 func SyncCollectionBody(token string, extra ...PropName) ([]byte, error) {
-	var b strings.Builder
+	var b bytes.Buffer
+	b.Grow(bodySize(len(coreProps)+len(extra)) + len(token))
 	b.WriteString(xmlHeader)
 	b.WriteString(`<D:sync-collection xmlns:D="DAV:">`)
 	if token == "" {
@@ -80,31 +90,39 @@ func SyncCollectionBody(token string, extra ...PropName) ([]byte, error) {
 		return nil, err
 	}
 	b.WriteString(`</D:sync-collection>`)
-	return []byte(b.String()), nil
+	return b.Bytes(), nil
 }
 
 // writeProps writes <D:prop> with each distinct name once. Names outside DAV:
 // get a generated prefix declared on the element itself.
-func writeProps(b *strings.Builder, first, second []PropName) error {
+func writeProps(b *bytes.Buffer, first, second []PropName) error {
 	b.WriteString(`<D:prop>`)
-	seen := make(map[PropName]bool, len(first)+len(second))
+	var seenBuf [16]PropName // a request names a handful of properties; no map needed
+	seen := seenBuf[:0]
 	n := 0
 	for _, list := range [2][]PropName{first, second} {
 		for _, name := range list {
-			if seen[name] {
+			if slices.Contains(seen, name) {
 				continue
 			}
-			seen[name] = true
+			seen = append(seen, name)
 			if !validLocal(name.Local) {
 				return fmt.Errorf("%w: %q", ErrBadName, name.Local)
 			}
 			if name.Space == NSDAV {
-				b.WriteString("<D:" + name.Local + "/>")
+				b.WriteString("<D:")
+				b.WriteString(name.Local)
+				b.WriteString("/>")
 				continue
 			}
-			prefix := fmt.Sprintf("x%d", n)
+			b.WriteString("<x")
+			b.WriteString(strconv.Itoa(n))
+			b.WriteByte(':')
+			b.WriteString(name.Local)
+			b.WriteString(" xmlns:x")
+			b.WriteString(strconv.Itoa(n))
+			b.WriteString(`="`)
 			n++
-			b.WriteString("<" + prefix + ":" + name.Local + " xmlns:" + prefix + `="`)
 			escape(b, name.Space)
 			b.WriteString(`"/>`)
 		}
@@ -113,8 +131,8 @@ func writeProps(b *strings.Builder, first, second []PropName) error {
 	return nil
 }
 
-func escape(b *strings.Builder, s string) {
-	// strings.Builder.Write never fails.
+func escape(b *bytes.Buffer, s string) {
+	// bytes.Buffer.Write never fails.
 	_ = xml.EscapeText(b, []byte(s))
 }
 
