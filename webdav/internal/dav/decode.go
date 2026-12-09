@@ -1,6 +1,7 @@
 package dav
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -108,6 +109,8 @@ type Response struct {
 	Href  string
 	Hrefs []string
 
+	hrefBuf [1]string // backing array of Hrefs: one href is the norm
+
 	// Status is the response-level status code, 0 when the response carries
 	// propstats instead. A removed member in a sync report has 404.
 	Status int
@@ -154,6 +157,8 @@ type Decoder struct {
 	responses int
 	syncToken string
 	err       error
+	ns        nsScope
+	scratch   []byte // text collects into it; reused, so a text value costs one allocation
 }
 
 // NewDecoder returns a Decoder reading a multistatus from r. The caller closes
@@ -203,9 +208,9 @@ func (d *Decoder) next() (*Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		switch t := t.(type) {
-		case xml.StartElement:
-			switch name(t) {
+		switch t.kind {
+		case tokStart:
+			switch t.name {
 			case NameResponse:
 				if d.responses >= d.cfg.MaxResponses {
 					return nil, fmt.Errorf("%w (limit %d)", ErrTooManyResponses, d.cfg.MaxResponses)
@@ -223,7 +228,7 @@ func (d *Decoder) next() (*Response, error) {
 					return nil, err
 				}
 			}
-		case xml.EndElement:
+		case tokEnd:
 			return nil, io.EOF // the multistatus root closed
 		}
 	}
@@ -241,8 +246,6 @@ var (
 	nameCollection  = PropName{NSDAV, "collection"}
 )
 
-func name(t xml.StartElement) PropName { return PropName{t.Name.Space, t.Name.Local} }
-
 // root consumes the prolog and the root start element and checks its name.
 func (d *Decoder) root(want PropName, mismatch error) error {
 	for {
@@ -250,47 +253,76 @@ func (d *Decoder) root(want PropName, mismatch error) error {
 		if err != nil {
 			return err
 		}
-		switch t := t.(type) {
-		case xml.StartElement:
-			if name(t) != want {
-				return fmt.Errorf("%w: root is %s", mismatch, name(t))
+		switch t.kind {
+		case tokStart:
+			if t.name != want {
+				return fmt.Errorf("%w: root is %s", mismatch, t.name)
 			}
 			return nil
-		case xml.CharData:
-			if len(strings.TrimSpace(string(t))) > 0 {
+		case tokText:
+			if len(bytes.TrimSpace(t.text)) > 0 {
 				return fmt.Errorf("%w: text before root element", ErrMalformed)
 			}
-		case xml.EndElement:
+		case tokEnd:
 			return fmt.Errorf("%w: unexpected end element", ErrMalformed)
 		}
 	}
 }
 
+// tokKind is the kind of a [tok].
+type tokKind uint8
+
+const (
+	tokStart tokKind = iota + 1
+	tokEnd
+	tokText
+)
+
+// tok is one structural token. It is a plain struct, not an xml.Token, so
+// returning it does not box the value into an interface (one allocation per
+// token in the profile of a 1500-entry reply). text is valid until the next
+// call to token.
+type tok struct {
+	kind tokKind
+	name PropName // tokStart only
+	text []byte   // tokText only
+}
+
 // token returns the next structural token, enforcing depth and rejecting
 // directives (DOCTYPE). Comments and processing instructions are skipped.
-func (d *Decoder) token() (xml.Token, error) {
+func (d *Decoder) token() (tok, error) {
 	for {
-		t, err := d.xd.Token()
+		t, err := d.xd.RawToken()
 		if err != nil {
-			return nil, d.wrap(err)
+			return tok{}, d.wrap(err)
 		}
 		d.lr.mark = d.xd.InputOffset()
 		switch t := t.(type) {
 		case xml.StartElement:
+			name := d.ns.start(t)
 			d.depth++
 			if d.depth > d.cfg.MaxDepth {
-				return nil, fmt.Errorf("%w (limit %d)", ErrTooDeep, d.cfg.MaxDepth)
+				return tok{}, fmt.Errorf("%w (limit %d)", ErrTooDeep, d.cfg.MaxDepth)
 			}
-			return t, nil
+			return tok{kind: tokStart, name: name}, nil
 		case xml.EndElement:
+			if err := d.ns.end(t, d.line()); err != nil {
+				return tok{}, d.wrap(err)
+			}
 			d.depth--
-			return t, nil
+			return tok{kind: tokEnd}, nil
 		case xml.CharData:
-			return t, nil
+			return tok{kind: tokText, text: t}, nil
 		case xml.Directive:
-			return nil, fmt.Errorf("%w: DTD directive not allowed", ErrMalformed)
+			return tok{}, fmt.Errorf("%w: DTD directive not allowed", ErrMalformed)
 		}
 	}
+}
+
+// line is the decoder's current input line, for syntax errors.
+func (d *Decoder) line() int {
+	line, _ := d.xd.InputPos()
+	return line
 }
 
 func (d *Decoder) wrap(err error) error {
@@ -311,23 +343,24 @@ func (d *Decoder) wrap(err error) error {
 // text collects the character data of the current element, skipping child
 // elements, and consumes its end tag.
 func (d *Decoder) text() (string, error) {
-	var buf []byte
+	buf := d.scratch[:0]
 	for {
 		t, err := d.token()
 		if err != nil {
 			return "", err
 		}
-		switch t := t.(type) {
-		case xml.CharData:
-			if len(buf)+len(t) > d.cfg.MaxField {
+		switch t.kind {
+		case tokText:
+			if len(buf)+len(t.text) > d.cfg.MaxField {
 				return "", fmt.Errorf("%w (limit %d bytes)", ErrFieldTooLong, d.cfg.MaxField)
 			}
-			buf = append(buf, t...)
-		case xml.StartElement:
+			buf = append(buf, t.text...)
+		case tokStart:
 			if err := d.skip(); err != nil {
 				return "", err
 			}
-		case xml.EndElement:
+		case tokEnd:
+			d.scratch = buf // keep the grown array for the next value
 			return string(buf), nil
 		}
 	}
@@ -346,17 +379,18 @@ func (d *Decoder) skip() error {
 
 func (d *Decoder) response() (*Response, error) {
 	r := &Response{}
+	r.Hrefs = r.hrefBuf[:0]
 	for {
 		t, err := d.token()
 		if err != nil {
 			return nil, err
 		}
-		switch t := t.(type) {
-		case xml.StartElement:
-			if err := d.responseChild(r, name(t)); err != nil {
+		switch t.kind {
+		case tokStart:
+			if err := d.responseChild(r, t.name); err != nil {
 				return nil, err
 			}
-		case xml.EndElement:
+		case tokEnd:
 			if len(r.Hrefs) == 0 {
 				return nil, fmt.Errorf("%w: response without href", ErrMalformed)
 			}
@@ -417,9 +451,9 @@ func (d *Decoder) propstat() (Propstat, error) {
 		if err != nil {
 			return ps, err
 		}
-		switch t := t.(type) {
-		case xml.StartElement:
-			switch name(t) {
+		switch t.kind {
+		case tokStart:
+			switch t.name {
 			case nameProp:
 				ps.Props, err = d.prop()
 			case nameStatus:
@@ -432,7 +466,7 @@ func (d *Decoder) propstat() (Propstat, error) {
 			if err != nil {
 				return ps, err
 			}
-		case xml.EndElement:
+		case tokEnd:
 			return ps, nil
 		}
 	}
@@ -446,15 +480,15 @@ func (d *Decoder) conditions() ([]PropName, error) {
 		if err != nil {
 			return nil, err
 		}
-		switch t := t.(type) {
-		case xml.StartElement:
+		switch t.kind {
+		case tokStart:
 			if len(out) < maxConditions {
-				out = append(out, name(t))
+				out = append(out, t.name)
 			}
 			if err := d.skip(); err != nil {
 				return nil, err
 			}
-		case xml.EndElement:
+		case tokEnd:
 			return out, nil
 		}
 	}
@@ -472,12 +506,12 @@ func (d *Decoder) prop() (Props, error) {
 		if err != nil {
 			return p, err
 		}
-		switch t := t.(type) {
-		case xml.StartElement:
-			if err := d.propElement(&p, name(t)); err != nil {
+		switch t.kind {
+		case tokStart:
+			if err := d.propElement(&p, t.name); err != nil {
 				return p, err
 			}
-		case xml.EndElement:
+		case tokEnd:
 			return p, nil
 		}
 	}
@@ -559,15 +593,15 @@ func (d *Decoder) resourceType(p *Props) error {
 		if err != nil {
 			return err
 		}
-		switch t := t.(type) {
-		case xml.StartElement:
-			if name(t) == nameCollection {
+		switch t.kind {
+		case tokStart:
+			if t.name == nameCollection {
 				p.IsCollection = true
 			}
 			if err := d.skip(); err != nil {
 				return err
 			}
-		case xml.EndElement:
+		case tokEnd:
 			return nil
 		}
 	}
@@ -581,8 +615,8 @@ func (d *Decoder) reportSet(p *Props) error {
 		if err != nil {
 			return err
 		}
-		if s, ok := t.(xml.StartElement); ok && d.depth == base+3 && len(p.Reports) < maxReports {
-			p.Reports = append(p.Reports, name(s))
+		if t.kind == tokStart && d.depth == base+3 && len(p.Reports) < maxReports {
+			p.Reports = append(p.Reports, t.name)
 		}
 	}
 	return nil

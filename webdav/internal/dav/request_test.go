@@ -132,3 +132,40 @@ func TestSyncCollectionBody(t *testing.T) {
 		}
 	}
 }
+
+// TestBodiesExactBytes pins the exact request bytes, so a change of the
+// builders cannot alter what goes on the wire unnoticed.
+func TestBodiesExactBytes(t *testing.T) {
+	t.Parallel()
+	oc := PropName{"http://owncloud.org/ns", "fileid"}
+	const head = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+	const core = "<D:resourcetype/><D:getcontentlength/><D:getlastmodified/><D:getetag/><D:getcontenttype/><D:displayname/>"
+	tests := []struct {
+		name string
+		got  func() ([]byte, error)
+		want string
+	}{
+		{"propfind", func() ([]byte, error) { return PropfindBody() }, head + `<D:propfind xmlns:D="DAV:"><D:prop>` + core + `</D:prop></D:propfind>`},
+		{"propfind extra deduplicated", func() ([]byte, error) { return PropfindBody(oc, PropETag, oc, PropName{`urn:a"b<c>&d`, "x.y-z"}) },
+			head + `<D:propfind xmlns:D="DAV:"><D:prop>` + core + `<x0:fileid xmlns:x0="http://owncloud.org/ns"/>` +
+				`<x1:x.y-z xmlns:x1="urn:a&#34;b&lt;c&gt;&amp;d"/></D:prop></D:propfind>`},
+		{"props", func() ([]byte, error) { return PropfindPropsBody(PropSyncToken, PropSyncToken) },
+			head + `<D:propfind xmlns:D="DAV:"><D:prop><D:sync-token/></D:prop></D:propfind>`},
+		{"report set", func() ([]byte, error) { return SupportedReportSetBody(), nil },
+			head + `<D:propfind xmlns:D="DAV:"><D:prop><D:supported-report-set/></D:prop></D:propfind>`},
+		{"sync initial", func() ([]byte, error) { return SyncCollectionBody("") },
+			head + `<D:sync-collection xmlns:D="DAV:"><D:sync-token/><D:sync-level>1</D:sync-level><D:prop>` + core + `</D:prop></D:sync-collection>`},
+		{"sync token escaped", func() ([]byte, error) { return SyncCollectionBody("a<&>\"b", oc) },
+			head + `<D:sync-collection xmlns:D="DAV:"><D:sync-token>a&lt;&amp;&gt;&#34;b</D:sync-token><D:sync-level>1</D:sync-level><D:prop>` +
+				core + `<x0:fileid xmlns:x0="http://owncloud.org/ns"/></D:prop></D:sync-collection>`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tt.got()
+			if err != nil || string(got) != tt.want {
+				t.Errorf("body = %q, %v\nwant   %q", got, err, tt.want)
+			}
+		})
+	}
+}

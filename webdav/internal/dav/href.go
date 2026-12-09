@@ -59,6 +59,119 @@ type Ref struct {
 //
 // Violations wrap [ErrBadHref].
 func (b *Base) Resolve(href string) (Ref, error) {
+	if ref, ok := b.resolveFast(href); ok {
+		return ref, nil
+	}
+	return b.resolveSlow(href)
+}
+
+// resolveFast handles the common href, an absolute path of plain bytes and
+// well-formed percent escapes, without url.Parse and ResolveReference. It
+// reports ok only for an href that resolveSlow accepts with the same result;
+// for anything else (a rejected href, an unusual byte, a reference with a
+// scheme, host, query or fragment, dot segments) it declines, and resolveSlow
+// produces the verdict and the error message.
+func (b *Base) resolveFast(href string) (Ref, bool) {
+	n := len(href)
+	if n == 0 || href[0] != '/' || (n > 1 && href[1] == '/') {
+		return Ref{}, false
+	}
+	escaped := false
+	for i := range n {
+		switch c := href[i]; {
+		case c == '%':
+			escaped = true
+		case !plainPathByte(c):
+			return Ref{}, false
+		}
+	}
+	p := href
+	if escaped {
+		buf := make([]byte, 0, n)
+		for i := 0; i < n; i++ {
+			c := href[i]
+			if c == '%' {
+				if i+2 >= n {
+					return Ref{}, false
+				}
+				hi, ok1 := unhex(href[i+1])
+				lo, ok2 := unhex(href[i+2])
+				c = hi<<4 | lo
+				// "/" would split a name, controls are rejected; both are
+				// resolveSlow's to report.
+				if !ok1 || !ok2 || c == '/' || c < 0x20 || c == 0x7f {
+					return Ref{}, false
+				}
+				i += 2
+			}
+			buf = append(buf, c)
+		}
+		p = string(buf)
+	}
+	if !cleanSegments(p) {
+		return Ref{}, false
+	}
+	dir := strings.HasSuffix(p, "/")
+	p = strings.TrimSuffix(p, "/")
+	var name string
+	switch {
+	case p == b.path:
+		name = "."
+	case len(p) > len(b.path) && p[len(b.path)] == '/' && p[:len(b.path)] == b.path:
+		name = p[len(b.path)+1:]
+	default:
+		return Ref{}, false
+	}
+	if !fs.ValidPath(name) {
+		return Ref{}, false
+	}
+	return Ref{Name: name, Dir: dir}, true
+}
+
+// plainPathByte reports whether c may appear unescaped in a path that
+// resolveFast accepts: unreserved and sub-delimiter characters, ':', '@' and
+// '/'. Everything else (space, controls, non-ASCII, '?', '#', '\\', '[') is
+// left to url.Parse.
+func plainPathByte(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	}
+	return strings.IndexByte("-._~!$&'()*+,;=:@/", c) >= 0
+}
+
+func unhex(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
+}
+
+// cleanSegments reports whether the decoded absolute path p has no empty, "."
+// or ".." segment; one trailing slash is allowed, and "/" alone.
+func cleanSegments(p string) bool {
+	rest := strings.TrimSuffix(p[1:], "/")
+	if p == "/" {
+		return true
+	}
+	for {
+		seg, more, found := strings.Cut(rest, "/")
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		if !found {
+			return true
+		}
+		rest = more
+	}
+}
+
+func (b *Base) resolveSlow(href string) (Ref, error) {
 	bad := func(format string, args ...any) (Ref, error) {
 		return Ref{}, fmt.Errorf("%w: %q: %s", ErrBadHref, clip(href), fmt.Sprintf(format, args...))
 	}

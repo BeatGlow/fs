@@ -154,3 +154,44 @@ func FuzzHref(f *testing.F) {
 		}
 	})
 }
+
+// TestResolveFastPathMatchesSlow checks that whenever the fast path accepts
+// an href, the url.Parse based path gives the same answer, and that Resolve
+// as a whole equals the slow path.
+func TestResolveFastPathMatchesSlow(t *testing.T) {
+	t.Parallel()
+	bases := []*Base{mustBase(t, "http://h/dav/music/"), mustBase(t, "http://h/"), mustBase(t, "http://h/a%20b/")}
+	hrefs := []string{
+		"/dav/music/a", "/dav/music/a/", "/dav/music/", "/dav/music", "/dav/musicbox/a", "/dav/music//a", "/dav/music/./a",
+		"/dav/music/../a", "/dav/music/%2e%2e/a", "/dav/music/%2E/a", "/dav/music/a%2Fb", "/dav/music/a%2fb", "/dav/music/a%00",
+		"/dav/music/a%7f", "/dav/music/a%1F", "/dav/music/a%zz", "/dav/music/a%2", "/dav/music/a%", "/dav/music/%25", "/dav/music/%252F",
+		"/dav/music/Bj%C3%B6rk%20-%20x%20%231.flac", "/dav/music/a b", "/dav/music/é", "/dav/music/a?b", "/dav/music/a#b",
+		"/dav/music/a:b", "/dav/music/a@b", "//h/dav/music/a", "/", "//", "/a%20b/x", "/a b/x", "/x", "a", "", "http://h/dav/music/a",
+	}
+	// Strings over a small alphabet that holds every byte class the fast path
+	// distinguishes, built deterministically.
+	alphabet := []string{"/", "a", "b", ".", "%", "2", "F", "e", "0", "z", " ", "?", "#", ":", "\x00", "é", "dav/", "music/"}
+	var gen func(prefix string, depth int)
+	gen = func(prefix string, depth int) {
+		if depth == 0 {
+			hrefs = append(hrefs, "/dav/music/"+prefix, "/"+prefix)
+			return
+		}
+		for _, a := range alphabet {
+			gen(prefix+a, depth-1)
+		}
+	}
+	gen("", 4)
+	for _, b := range bases {
+		for _, h := range hrefs {
+			slow, slowErr := b.resolveSlow(h)
+			got, gotErr := b.Resolve(h)
+			if got != slow || (gotErr == nil) != (slowErr == nil) || (gotErr != nil && gotErr.Error() != slowErr.Error()) {
+				t.Fatalf("base %q Resolve(%q) = %+v, %v; slow path gives %+v, %v", b.path, h, got, gotErr, slow, slowErr)
+			}
+			if fast, ok := b.resolveFast(h); ok && (slowErr != nil || fast != slow) {
+				t.Fatalf("base %q resolveFast(%q) = %+v accepted; slow path gives %+v, %v", b.path, h, fast, slow, slowErr)
+			}
+		}
+	}
+}

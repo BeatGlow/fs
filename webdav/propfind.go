@@ -189,8 +189,12 @@ func (c *core) infoFor(name string, p dav.Props, dirHint bool) *fileInfo {
 		Created:     p.Created,
 		FileID:      p.Extra[propOCFileID],
 	}
-	if n, err := strconv.ParseInt(p.Extra[propOCSize], 10, 64); err == nil && n >= 0 {
-		fi.attr.Size = n
+	// Skip the parse when the property is absent: ParseInt("") allocates a
+	// NumError for every entry of a listing from a server without oc:size.
+	if sz := p.Extra[propOCSize]; sz != "" {
+		if n, err := strconv.ParseInt(sz, 10, 64); err == nil && n >= 0 {
+			fi.attr.Size = n
+		}
 	}
 	return fi
 }
