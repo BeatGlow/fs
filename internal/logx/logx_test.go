@@ -8,21 +8,21 @@ import (
 	"testing"
 )
 
-func TestZeroLoggerIsSilentAndCheap(t *testing.T) {
+func TestNilLoggerIsSilentAndCheap(t *testing.T) {
 	// Not parallel: AllocsPerRun forbids it.
 	var lg Logger
 	if lg.Enabled(context.Background(), slog.LevelError) {
-		t.Error("zero Logger Enabled() = true, want false")
+		t.Error("nil Logger Enabled() = true, want false")
 	}
 	allocs := testing.AllocsPerRun(100, func() {
 		lg.Debug(context.Background(), "x", slog.String(KeyHost, "h"))
 		lg.Warn(nil, "y") //nolint:staticcheck // nil ctx is supported
 	})
 	if allocs != 0 {
-		t.Errorf("zero Logger allocs = %v, want 0", allocs)
+		t.Errorf("nil Logger allocs = %v, want 0", allocs)
 	}
 	if got := lg.With("a", 1); got.l != nil {
-		t.Error("zero Logger With() enabled the logger")
+		t.Error("nil Logger With() enabled the logger")
 	}
 }
 

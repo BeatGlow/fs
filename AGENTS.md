@@ -76,7 +76,7 @@ follows the same conventions:
   `...fs.OpenOption`, so `fs.WithLogger` and `fs.WithCredentials` work with both.
 - Without `fs.WithLogger` nothing is logged, including warnings. `fs.WithLogger(nil)` logs through
   `slog.Default()`. No third-party logging dependency; other libraries plug in via `slog.Handler`.
-- Internally, packages hold an unexported `logx.Logger` (`internal/logx`), whose zero value is
+- Internally, packages hold an unexported `logx.Logger` (`internal/logx`); a nil Logger (the zero value) is
   disabled and allocation-free. Hot paths check `Enabled` before building attributes.
 - Debug for protocol events (reconnect, retry, session rebuild, listing restart); Warn for
   degraded or insecure behaviour. No Info or Error: errors are returned, never logged and returned.

@@ -1,7 +1,7 @@
 // Package logx is a small nil-safe wrapper around log/slog used by every
 // file system in this module.
 //
-// The zero Logger is disabled: its methods return immediately, so callers on
+// The nil Logger (a Logger with no slog.Logger, also the zero value) is disabled: its methods return immediately, so callers on
 // hot paths pay one branch and build no attributes. Packages hold a Logger
 // in an unexported field; only package fs exposes *slog.Logger, through
 // fs.WithLogger.
@@ -29,7 +29,7 @@ const (
 	KeyVersion = "version" // protocol version, e.g. "4.2"
 )
 
-// Logger is a nil-safe logger. The zero value logs nothing.
+// Logger is a nil-safe logger. A nil Logger (the zero value) logs nothing.
 type Logger struct {
 	l *slog.Logger
 }
