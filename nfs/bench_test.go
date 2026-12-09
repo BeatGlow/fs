@@ -111,3 +111,16 @@ func BenchmarkOpenClose(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkStatParallel(b *testing.B) {
+	fsys := benchFS(b)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if _, err := fs.Stat(fsys, "dir/sub/deep.txt"); err != nil {
+				b.Error(err)
+				return
+			}
+		}
+	})
+}
