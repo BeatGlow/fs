@@ -212,3 +212,24 @@ func TestStatusError(t *testing.T) {
 		t.Error("nil request: no error")
 	}
 }
+
+func TestParseHTTPDateMatchesNetHTTP(t *testing.T) {
+	t.Parallel()
+	cases := []string{
+		"Wed, 03 Jan 2024 10:01:00 GMT", "Sun, 29 Feb 2004 23:59:59 GMT", "Wed, 29 Feb 2023 00:00:00 GMT",
+		"Wed, 31 Apr 2024 10:01:00 GMT", "Wed, 00 Jan 2024 10:01:00 GMT", "Wed, 03 Jan 2024 24:01:00 GMT",
+		"Wed, 03 Jan 2024 10:60:00 GMT", "Wed, 03 Jan 2024 10:01:60 GMT", "wed, 03 jan 2024 10:01:00 gmt",
+		"Foo, 03 Jan 2024 10:01:00 GMT", "Wed, 03 Foo 2024 10:01:00 GMT", "Wed, 03 Jan 2024 10:01:00 UTC",
+		"Wed, 3 Jan 2024 10:01:00 GMT", "Wed, 03 Jan 0000 00:00:00 GMT", "Wed, 03 Jan 9999 23:59:59 GMT",
+		"Wednesday, 03-Jan-24 10:01:00 GMT", "Wed Jan  3 10:01:00 2024", " Wed, 03 Jan 2024 10:01:00 GMT ",
+		"Mon, 03 Jan 2024 10:01:00 GMT", "", "garbage", "Wed, 03 Jan 2024 10:01:00 GMT\x00",
+		"Wed, 0a Jan 2024 10:01:00 GMT", "Wed, 03 Jan 20x4 10:01:00 GMT",
+	}
+	for _, s := range cases {
+		got, gerr := ParseHTTPDate(s)
+		want, werr := http.ParseTime(strings.TrimSpace(s))
+		if (gerr == nil) != (werr == nil) || (gerr == nil && !got.Equal(want.UTC())) {
+			t.Errorf("%q: got (%v, %v), net/http says (%v, %v)", s, got, gerr, want, werr)
+		}
+	}
+}

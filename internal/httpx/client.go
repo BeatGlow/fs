@@ -379,14 +379,21 @@ type sendState struct {
 	noAuth   bool
 }
 
-func (c *Client) newRequest(st *sendState) (*http.Request, error) {
+// newRequest builds the request for one send. The request gets its own copy
+// of the headers only when ownHeader is set, because only the auth layer
+// writes to them after this point.
+func (c *Client) newRequest(st *sendState, ownHeader bool) (*http.Request, error) {
+	hdr := st.hdr
+	if ownHeader {
+		hdr = hdr.Clone()
+	}
 	r := &http.Request{
 		Method:     st.method,
 		URL:        st.u,
 		Proto:      "HTTP/1.1",
 		ProtoMajor: 1,
 		ProtoMinor: 1,
-		Header:     st.hdr.Clone(),
+		Header:     hdr,
 		Host:       st.u.Host,
 	}
 	r = r.WithContext(st.ctx)
@@ -406,12 +413,15 @@ func (c *Client) newRequest(st *sendState) (*http.Request, error) {
 // challenges and retries transient failures. A redirect response is
 // returned as is.
 func (c *Client) send(st *sendState) (*http.Response, error) {
-	origin := originKey(st.u)
 	authOn := c.auth != nil && !st.noAuth
+	origin := ""
+	if authOn {
+		origin = originKey(st.u)
+	}
 	var forced *session
 	tries, authRounds := 0, 0
 	for {
-		r, err := c.newRequest(st)
+		r, err := c.newRequest(st, authOn)
 		if err != nil {
 			return nil, err
 		}
@@ -554,17 +564,24 @@ type stallBody struct {
 	cancel  context.CancelFunc
 	d       time.Duration
 	stalled atomic.Bool
+	timer   *time.Timer // one timer, re-armed for each Read
 }
 
 func (s *stallBody) Read(p []byte) (int, error) {
 	if s.d > 0 {
-		t := time.AfterFunc(s.d, func() {
-			s.stalled.Store(true)
-			s.cancel()
-		})
-		defer t.Stop()
+		if s.timer == nil {
+			s.timer = time.AfterFunc(s.d, func() {
+				s.stalled.Store(true)
+				s.cancel()
+			})
+		} else {
+			s.timer.Reset(s.d)
+		}
 	}
 	n, err := s.rc.Read(p)
+	if s.timer != nil {
+		s.timer.Stop()
+	}
 	if err != nil && s.stalled.Load() && !errors.Is(err, io.EOF) {
 		err = fmt.Errorf("%w for %v: %w", ErrStalled, s.d, err)
 	}
@@ -573,6 +590,9 @@ func (s *stallBody) Read(p []byte) (int, error) {
 
 func (s *stallBody) Close() error {
 	err := s.rc.Close()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
 	s.cancel()
 	return err
 }

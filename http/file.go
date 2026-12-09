@@ -101,8 +101,13 @@ func (f *file) ReadContext(ctx context.Context, p []byte) (int, error) {
 		return n, err
 	}
 	if f.off < f.bufO || f.off >= f.bufO+int64(len(f.buf)) {
-		want := min(ra, size-f.off)
-		buf := make([]byte, want)
+		want := int(min(ra, size-f.off))
+		// Reuse the previous buffer: reads copy out of it, nothing aliases it.
+		buf := f.buf[:0]
+		if cap(buf) < want {
+			buf = make([]byte, want)
+		}
+		buf = buf[:want]
 		n, err := f.readAt(ctx, buf, f.off)
 		if n == 0 {
 			return 0, err

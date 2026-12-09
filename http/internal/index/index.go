@@ -214,8 +214,11 @@ type collector struct {
 	out  []Entry
 }
 
-func newCollector(lim Limits) *collector {
-	return &collector{lim: lim, seen: make(map[string]struct{})}
+// newCollector returns a collector expecting about hint entries. A hint over
+// the entry limit is cut to it, so a hostile count cannot size the tables.
+func newCollector(lim Limits, hint int) *collector {
+	hint = min(max(hint, 0), lim.MaxEntries, 1<<16)
+	return &collector{lim: lim, seen: make(map[string]struct{}, hint), out: make([]Entry, 0, hint)}
 }
 
 // add keeps e unless its name is invalid or a duplicate. It fails with

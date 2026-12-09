@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -107,18 +108,26 @@ func (r *RangeReader) fetch(ctx context.Context, p []byte, off int64) (int, erro
 	if off > math.MaxInt64-int64(len(p)) {
 		return 0, errors.New("httpx: offset out of range")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.u.String(), nil)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+int64(len(p))-1))
-	req.Header.Set("Accept-Encoding", "identity")
+	// Client.Do copies the URL and sets its own context, so the request is
+	// built directly instead of formatting and parsing the URL again.
+	hdr := make(http.Header, 3)
+	var rng [48]byte
+	b := append(rng[:0], "bytes="...)
+	b = strconv.AppendInt(b, off, 10)
+	b = append(b, '-')
+	b = strconv.AppendInt(b, off+int64(len(p))-1, 10)
+	vals := [3]string{string(b), "identity", ""}
+	hdr["Range"] = vals[0:1:1]
+	hdr["Accept-Encoding"] = vals[1:2:2]
 	switch {
 	case r.v.ETag != "" && !r.v.Weak:
-		req.Header.Set("If-Range", r.v.ETag)
+		vals[2] = r.v.ETag
+		hdr["If-Range"] = vals[2:3:3]
 	case !r.v.LastModified.IsZero():
-		req.Header.Set("If-Range", r.v.LastModified.UTC().Format(http.TimeFormat))
+		vals[2] = r.v.LastModified.UTC().Format(http.TimeFormat)
+		hdr["If-Range"] = vals[2:3:3]
 	}
+	req := &http.Request{Method: http.MethodGet, URL: r.u, Header: hdr, Host: r.u.Host}
 	resp, err := r.c.Do(ctx, req)
 	if err != nil {
 		return 0, err
