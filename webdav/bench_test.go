@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"testing"
 	"testing/fstest"
 
@@ -45,11 +47,25 @@ func benchFS(b *testing.B, so *davtest.Options, opts ...Option) (*FS, *davtest.S
 	return f, srv
 }
 
+// BenchmarkDial opens a connection per iteration. Closing it normally would
+// leave thousands of sockets in TIME_WAIT and exhaust the loopback ephemeral
+// ports (and break every other benchmark on the machine), so the transport
+// dials with linger 0: Close sends a RST and nothing waits. The transport is
+// the caller's, so Dial's own transport setup is not part of the measurement.
 func BenchmarkDial(b *testing.B) {
 	srv := davtest.NewServer(b, benchTree(), &davtest.Options{Prefix: "/dav"})
+	var d net.Dialer
+	tr := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := d.DialContext(ctx, network, addr)
+		if tc, ok := c.(*net.TCPConn); ok {
+			_ = tc.SetLinger(0)
+		}
+		return c, err
+	}}
+	b.Cleanup(tr.CloseIdleConnections)
 	b.ReportAllocs()
 	for b.Loop() {
-		f, err := Dial(context.Background(), srv.URL())
+		f, err := Dial(context.Background(), srv.URL(), WithTransport(tr))
 		if err != nil {
 			b.Fatal(err)
 		}
