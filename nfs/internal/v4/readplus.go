@@ -57,6 +57,12 @@ func expandReadPlus(rp *nfs4.ReadPlusRes4, off uint64, n uint32) ([]byte, error)
 			if uint64(len(seg.Data.Data)) > room {
 				return nil, fmt.Errorf("v4: read_plus returned %d bytes beyond the %d asked for", uint64(len(seg.Data.Data))-room, n)
 			}
+			if len(out) == 0 && i == len(rp.Contents)-1 {
+				// The usual reply is one data segment. Return it as it is
+				// instead of copying up to a READ-size buffer. The slice is
+				// the decoder's; nothing else uses it.
+				return seg.Data.Data, nil
+			}
 			out = append(out, seg.Data.Data...)
 		case nfs4.NFS4_CONTENT_HOLE:
 			if seg.Hole == nil {

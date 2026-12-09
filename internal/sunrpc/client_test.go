@@ -42,6 +42,28 @@ func TestClient_Call_RoundTrip(t *testing.T) {
 	})
 }
 
+// Large results alias their reply record. Each reply has a record of its own,
+// so results of successive calls must stay intact and independent.
+func TestClient_Call_LargeResultsAreIndependent(t *testing.T) {
+	forTransports(t, func(t *testing.T, conn net.Conn, s *srv) {
+		go s.echo()
+		c := newTestClient(t, conn, Config{})
+		first := blob(bytes.Repeat([]byte{1}, 3*aliasMinOpaque))
+		second := blob(bytes.Repeat([]byte{2}, 3*aliasMinOpaque))
+		var got1, got2 blob
+		if err := c.Call(t.Context(), 1, first, &got1); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Call(t.Context(), 1, second, &got2); err != nil {
+			t.Fatal(err)
+		}
+		got1 = append(got1, 9) // must reallocate rather than write into the record
+		if !bytes.Equal(got1[:len(first)], first) || !bytes.Equal(got2, second) {
+			t.Errorf("results changed: first[0]=%d second[0]=%d", got1[0], got2[0])
+		}
+	})
+}
+
 func TestClient_Call_SendsConfig(t *testing.T) {
 	t.Parallel()
 	cred, err := AuthSys(1, "host", 1000, 100, []uint32{4, 5})

@@ -267,3 +267,45 @@ func TestCallTransportError(t *testing.T) {
 		t.Errorf("error = %v, want AcceptError PROG_MISMATCH", err)
 	}
 }
+
+func TestCompoundHasOp(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		build func() *nfs4.Compound
+		ask   []nfs4.NfsOpnum4
+		want  bool
+	}{
+		{"empty compound", func() *nfs4.Compound { return new(nfs4.Compound) }, []nfs4.NfsOpnum4{nfs4.OP_READ}, false},
+		{"present", func() *nfs4.Compound { return new(nfs4.Compound).PutFH([]byte{1}).Read(nfs4.Stateid4{}, 0, 1) }, []nfs4.NfsOpnum4{nfs4.OP_READ}, true},
+		{"one of several", func() *nfs4.Compound { return new(nfs4.Compound).PutFH([]byte{1}).GetFH() }, []nfs4.NfsOpnum4{nfs4.OP_READ, nfs4.OP_GETFH}, true},
+		{"absent", func() *nfs4.Compound { return new(nfs4.Compound).PutFH([]byte{1}).GetFH() }, []nfs4.NfsOpnum4{nfs4.OP_READ, nfs4.OP_READDIR}, false},
+		{"no operations asked", func() *nfs4.Compound { return new(nfs4.Compound).GetFH() }, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.build().HasOp(tt.ask...); got != tt.want {
+				t.Errorf("HasOp(%v) = %v, want %v", tt.ask, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompoundGrowKeepsOperations(t *testing.T) {
+	t.Parallel()
+	c := new(nfs4.Compound).Grow(8).PutRootFH().Lookup("a").GetFH()
+	if c.Len() != 3 {
+		t.Fatalf("Len = %d after Grow and 3 operations, want 3", c.Len())
+	}
+	ops := c.Ops()
+	want := []nfs4.NfsOpnum4{nfs4.OP_PUTROOTFH, nfs4.OP_LOOKUP, nfs4.OP_GETFH}
+	for i, op := range ops {
+		if op.Argop != want[i] {
+			t.Errorf("operation %d = %v, want %v", i, op.Argop, want[i])
+		}
+	}
+	if g := new(nfs4.Compound).Grow(0); g.Len() != 0 {
+		t.Errorf("Len after Grow(0) = %d, want 0", g.Len())
+	}
+}

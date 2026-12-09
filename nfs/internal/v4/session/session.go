@@ -813,13 +813,7 @@ const (
 // reply cache: the operations with bulk replies stay out, because a reply
 // over the cached size limit fails the request.
 func cacheable(cp *nfs4.Compound) bool {
-	for _, op := range cp.Ops() {
-		switch op.Argop {
-		case nfs4.OP_READ, nfs4.OP_READ_PLUS, nfs4.OP_READDIR:
-			return false
-		}
-	}
-	return true
+	return !cp.HasOp(nfs4.OP_READ, nfs4.OP_READ_PLUS, nfs4.OP_READDIR)
 }
 
 // lostConn handles a Caller error. ok is false when err is not a lost

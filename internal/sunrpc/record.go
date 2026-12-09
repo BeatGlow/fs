@@ -48,6 +48,25 @@ func readRecord(r *bufio.Reader, maxRecord uint32) ([]byte, error) {
 	}
 }
 
+// recordHeaderLen is the size of a record fragment header.
+const recordHeaderLen = 4
+
+// writeFramed writes buf as one record. The first recordHeaderLen bytes of
+// buf are reserved for the header of the first fragment and the payload
+// follows; the payload must not be empty. A record that fits in one
+// fragment goes out in a single Write, with no scatter-gather slice
+// allocated; a longer one is split by writeRecord and the reserved bytes are
+// left alone. The caller serializes writers.
+func writeFramed(w net.Conn, buf []byte, maxFrag int) error {
+	payload := buf[recordHeaderLen:]
+	if len(payload) > maxFrag {
+		return writeRecord(w, payload, maxFrag)
+	}
+	binary.BigEndian.PutUint32(buf, uint32(len(payload))|lastFragment) //nolint:gosec // len(payload) <= maxFrag <= 2^31-1
+	_, err := w.Write(buf)
+	return err
+}
+
 // writeRecord writes payload as one record, split into fragments of at most
 // maxFrag bytes. payload must not be empty. The caller serializes writers.
 func writeRecord(w net.Conn, payload []byte, maxFrag int) error {
