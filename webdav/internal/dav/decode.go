@@ -157,6 +157,7 @@ type Decoder struct {
 	responses int
 	syncToken string
 	err       error
+	ns        nsScope
 	scratch   []byte // text collects into it; reused, so a text value costs one allocation
 }
 
@@ -291,19 +292,23 @@ type tok struct {
 // directives (DOCTYPE). Comments and processing instructions are skipped.
 func (d *Decoder) token() (tok, error) {
 	for {
-		t, err := d.xd.Token()
+		t, err := d.xd.RawToken()
 		if err != nil {
 			return tok{}, d.wrap(err)
 		}
 		d.lr.mark = d.xd.InputOffset()
 		switch t := t.(type) {
 		case xml.StartElement:
+			name := d.ns.start(t)
 			d.depth++
 			if d.depth > d.cfg.MaxDepth {
 				return tok{}, fmt.Errorf("%w (limit %d)", ErrTooDeep, d.cfg.MaxDepth)
 			}
-			return tok{kind: tokStart, name: PropName{t.Name.Space, t.Name.Local}}, nil
+			return tok{kind: tokStart, name: name}, nil
 		case xml.EndElement:
+			if err := d.ns.end(t, d.line()); err != nil {
+				return tok{}, d.wrap(err)
+			}
 			d.depth--
 			return tok{kind: tokEnd}, nil
 		case xml.CharData:
@@ -312,6 +317,12 @@ func (d *Decoder) token() (tok, error) {
 			return tok{}, fmt.Errorf("%w: DTD directive not allowed", ErrMalformed)
 		}
 	}
+}
+
+// line is the decoder's current input line, for syntax errors.
+func (d *Decoder) line() int {
+	line, _ := d.xd.InputPos()
+	return line
 }
 
 func (d *Decoder) wrap(err error) error {
