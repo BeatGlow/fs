@@ -140,8 +140,9 @@ type Conn struct {
 	utf8      bool
 	broken    bool
 	greeting  Reply
-	wbuf      []byte // command line being sent, kept to avoid allocating
-	kill      func() // moves the deadline to the past, for context.AfterFunc
+	wbuf      []byte        // command line being sent, kept to avoid allocating
+	kill      func()        // moves the deadline to the past, for context.AfterFunc
+	killed    chan struct{} // kill sends here once it is done, so disarm can wait for it
 
 	// Created is when the connection was made.
 	Created time.Time
@@ -436,7 +437,7 @@ func (c *Conn) Cmd(ctx context.Context, cmd string, args ...string) (Reply, erro
 	c.setDeadline(ctx)
 	_, err = c.nc.Write(b)
 	if err = c.ioErr(ctx, nil, err); err != nil {
-		disarm(stop)
+		c.disarm(stop)
 		return Reply{}, err
 	}
 	c.setDeadline(ctx)
@@ -539,22 +540,30 @@ func (c *Conn) watch(ctx context.Context) func() bool {
 		return nil
 	}
 	if c.kill == nil {
-		c.kill = func() { _ = c.raw.SetDeadline(time.Unix(1, 0)) }
+		// One watcher runs at a time and each started one is waited for
+		// by disarm, so a single buffered slot never blocks kill.
+		c.killed = make(chan struct{}, 1)
+		c.kill = func() {
+			_ = c.raw.SetDeadline(time.Unix(1, 0))
+			c.killed <- struct{}{}
+		}
 	}
 	return context.AfterFunc(ctx, c.kill)
 }
 
-// disarm stops a watcher from watch.
-func disarm(stop func() bool) {
-	if stop != nil {
-		stop()
+// disarm stops a watcher from watch. When its function has already
+// started, disarm waits for it, so it cannot move the deadline of the
+// next command to the past.
+func (c *Conn) disarm(stop func() bool) {
+	if stop != nil && !stop() {
+		<-c.killed
 	}
 }
 
 // ioErr disarms and turns an I/O error into one that matches ErrBroken,
 // and ctx's error if ctx ended.
 func (c *Conn) ioErr(ctx context.Context, stop func() bool, err error) error {
-	disarm(stop)
+	c.disarm(stop)
 	if err == nil {
 		return nil
 	}
