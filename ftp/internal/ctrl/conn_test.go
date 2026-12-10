@@ -193,11 +193,14 @@ func TestLoginReplies(t *testing.T) {
 		user string
 		pass string
 		want error
+
+		// cmd is the command named by the ReplyError of a refusal.
+		cmd string
 	}{
 		{name: "no password needed", user: "230", want: nil},
-		{name: "account", user: "331", pass: "332 Need account", want: ErrAuth},    //nolint:gosec // a reply, not a secret
-		{name: "refused", user: "331", pass: "530 Login incorrect", want: ErrAuth}, //nolint:gosec // a reply, not a secret
-		{name: "user refused", user: "530 No", want: ErrAuth},
+		{name: "account", user: "331", pass: "332 Need account", want: ErrAuth},                 //nolint:gosec // a reply, not a secret
+		{name: "refused", user: "331", pass: "530 Login incorrect", want: ErrAuth, cmd: "PASS"}, //nolint:gosec // a reply, not a secret
+		{name: "user refused", user: "530 No", want: ErrAuth, cmd: "USER"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,6 +228,10 @@ func TestLoginReplies(t *testing.T) {
 			err = c.Login(context.Background(), "u", "p")
 			if !errors.Is(err, tc.want) {
 				t.Errorf("Login = %v, want %v", err, tc.want)
+			}
+			var re *ReplyError
+			if tc.cmd != "" && (!errors.As(err, &re) || re.Cmd != tc.cmd) {
+				t.Errorf("Login = %v, want a reply error for %s", err, tc.cmd)
 			}
 		})
 	}

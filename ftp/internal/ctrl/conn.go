@@ -341,7 +341,8 @@ func (c *Conn) Login(ctx context.Context, user, pass string) error {
 	if err != nil {
 		return err
 	}
-	if r.Code == 331 {
+	sentPass := r.Code == 331
+	if sentPass {
 		r, err = c.Cmd(ctx, "PASS", pass)
 		if err != nil {
 			return err
@@ -353,7 +354,11 @@ func (c *Conn) Login(ctx context.Context, user, pass string) error {
 	case 332:
 		return fmt.Errorf("%w: the server asks for an account (ACCT), which is not supported", ErrAuth)
 	}
-	return fmt.Errorf("%w: %w", ErrAuth, &ReplyError{Cmd: "PASS", Code: r.Code, Msg: r.Msg()})
+	cmd := "PASS"
+	if !sentPass {
+		cmd = "USER"
+	}
+	return fmt.Errorf("%w: %w", ErrAuth, &ReplyError{Cmd: cmd, Code: r.Code, Msg: r.Msg()})
 }
 
 // SetupOptions says what Setup asks for.
