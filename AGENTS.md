@@ -10,7 +10,7 @@ Guidance for AI agents and contributors working on `github.com/BeatGlow/fs`.
 
 These rules are enforced by the `pure-go` pre-commit hook (`scripts/check-pure-go.sh`) and the `depguard` linter in `.golangci.yml`.
 
-## Clean-room rule (NFS and SFTP clients)
+## Clean-room rule (NFS, SFTP and SMB clients)
 
 The NFSv4 client (`nfs/`, `internal/xdr`, `internal/xdrgen`, `internal/sunrpc`) is a clean-room
 implementation. Allowed references: `docs/nfs/**` (RFCs and extracted XDR),
@@ -23,6 +23,13 @@ Go standard library, and the `golang.org/x/crypto/ssh` documentation. `x/crypto/
 `agent`) is allowed as the SSH transport, but the SFTP subsystem protocol is ours. Do **not** read, search for
 or copy from other SFTP implementations (`pkg/sftp`, OpenSSH `sftp-client.c` and `sftp-server.c`, libssh2,
 etc.). Running OpenSSH `sshd` as a black-box test server is allowed.
+
+The SMB client (`smb/`, its `internal` packages, and `internal/spnego`, `internal/ntlm`, `internal/cmac`,
+`internal/ccm` and `internal/dcerpc`) is clean-room too. Allowed references: `docs/smb/**` and the RFCs and
+specifications it indexes, the Go standard library, and the `golang.org/x/...` documentation. Do **not** read,
+search for or copy from other SMB, CIFS, NTLM, SPNEGO or DCE/RPC implementations (Samba source, smbclient,
+cifs-utils, go-smb2, Impacket, Wireshark dissectors, etc.). Running Samba as a black-box test server is
+allowed, and so are packet captures of our own client talking to it.
 
 ## Reference documents
 
