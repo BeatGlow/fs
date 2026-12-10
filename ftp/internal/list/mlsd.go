@@ -117,13 +117,52 @@ func ParseMLSDLine(line string) (Entry, error) {
 		if !ok || k == "" {
 			return Entry{}, fmt.Errorf("%w: fact without '='", ErrSyntax)
 		}
-		k = strings.ToLower(k)
+		k = factName(k)
 		e.Facts[k] = v
 		if err := e.apply(k, v); err != nil {
 			return Entry{}, err
 		}
 	}
 	return e, nil
+}
+
+// knownFacts are the fact names the parser reads, plus the common
+// standard ones, in lower case.
+var knownFacts = [...]string{
+	"type", "size", "modify", "create", "unique", "perm", "charset",
+	"media-type", "lang", "unix.mode", "unix.owner", "unix.group",
+	"unix.uid", "unix.gid",
+}
+
+// factName returns the lower-case form of the fact name k. A name that
+// matches a known one in ASCII case-insensitively returns the shared
+// constant, which avoids the allocation strings.ToLower makes for a name
+// such as "UNIX.mode".
+func factName(k string) string {
+	for _, name := range knownFacts {
+		if asciiEqualFold(k, name) {
+			return name
+		}
+	}
+	return strings.ToLower(k)
+}
+
+// asciiEqualFold reports whether s equals the lower-case ASCII string
+// lower, ignoring the case of ASCII letters only.
+func asciiEqualFold(s, lower string) bool {
+	if len(s) != len(lower) {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // apply stores one fact in e.

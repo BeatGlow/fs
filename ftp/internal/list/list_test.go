@@ -372,3 +372,21 @@ func TestParseMonth(t *testing.T) {
 		})
 	}
 }
+
+func TestFactName(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ in, want string }{
+		{"type", "type"},
+		{"UNIX.mode", "unix.mode"},
+		{"Size", "size"},
+		{"x-Custom", "x-custom"},
+		{"ſize", "ſize"}, // long s: lower case already, not "size"
+		{"Kelvin", "kelvin"},  // Kelvin sign lowers to k
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := factName(tt.in); got != tt.want {
+			t.Errorf("factName(%q) = %q; want %q", tt.in, got, tt.want)
+		}
+	}
+}
