@@ -493,3 +493,52 @@ func TestAbandonedRequestsNotInFlight(t *testing.T) {
 		})
 	}
 }
+
+// TestEncryptedNextCommand checks the NextCommand of a sealed message the
+// way handleFrame checks a plain one. Values from 0x80000000 up are
+// negative as an int on 32-bit platforms and used to panic in the slicing.
+func TestEncryptedNextCommand(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		next    uint32
+		wantErr bool
+	}{
+		{"none", 0, false},
+		{"negative on 32-bit", 0x80000000, true},
+		{"just below 2^32", 0xFFFFFFF8, true},
+		{"2^32 - 1", 0xFFFFFFFF, true},
+		{"past the frame", 1 << 20, true},
+		{"inside the header", 8, true},
+		{"unaligned", wire.HeaderSize + 4 + 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, _ := pipeConn(t, Config{})
+			c2s, s2c := bytes.Repeat([]byte{1}, 16), bytes.Repeat([]byte{9}, 16)
+			cl, err := smbcrypto.NewCrypter(wire.CipherAES128GCM, 1, c2s, s2c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.setCrypto(1, cl, true)
+			srv, err := smbcrypto.NewCrypter(wire.CipherAES128GCM, 1, s2c, c2s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg := respMsg(wire.Header{Command: wire.CmdEcho, MessageID: 1, SessionID: 1, NextCommand: tt.next}, 4, 0, 0, 0)
+			out, err := srv.Seal(startFrame(nil), msg)
+			if err == nil {
+				err = finishFrame(out)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// decrypt takes the frame without the 4-byte transport prefix.
+			_, err = c.decrypt(out[4:])
+			if tt.wantErr != errors.Is(err, ErrProtocol) || (!tt.wantErr && err != nil) {
+				t.Errorf("decrypt() = %v, want ErrProtocol: %v", err, tt.wantErr)
+			}
+		})
+	}
+}

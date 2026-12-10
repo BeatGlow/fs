@@ -102,11 +102,15 @@ func (c *Conn) decrypt(frame []byte) ([]byte, error) {
 		if hd.SessionID != h.SessionID {
 			return nil, fmt.Errorf("%w: encrypted response for session %#x in a frame for %#x", ErrProtocol, hd.SessionID, h.SessionID)
 		}
-		next := int(hd.NextCommand)
-		if next == 0 || next >= len(rest) {
+		if hd.NextCommand == 0 {
 			break
 		}
-		rest = rest[next:]
+		// Compare as uint64: int(NextCommand) is negative on 32-bit
+		// platforms for values of 0x80000000 and up.
+		if next := uint64(hd.NextCommand); next%8 != 0 || next < wire.HeaderSize || next >= uint64(len(rest)) {
+			return nil, fmt.Errorf("%w: NextCommand %d in a %d-byte encrypted frame", ErrProtocol, next, len(rest))
+		}
+		rest = rest[hd.NextCommand:]
 	}
 	return plain, nil
 }
