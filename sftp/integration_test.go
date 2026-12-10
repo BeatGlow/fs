@@ -5,6 +5,8 @@ package sftp_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,11 +16,13 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -385,7 +389,7 @@ func TestIntegrationStrictHostKey(t *testing.T) {
 		return p
 	}
 	dial := func(kh string, opts ...pfs.OpenOption) (*sftp.FS, error) {
-		all := append([]pfs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithKnownHosts(kh), sftp.WithAgent(sftp.AgentOff)}, opts...)
+		all := append([]pfs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithKnownHosts(kh), sftp.WithAgent(sftp.AgentOff), sftp.WithHostKeyPolicy(sftp.HostKeyStrict)}, opts...)
 		return sftp.Dial(t.Context(), e.url(""), all...)
 	}
 
@@ -451,5 +455,231 @@ func TestIntegrationContextCancel(t *testing.T) {
 	}
 	if _, err := f.Stat("hello.txt"); err != nil {
 		t.Fatalf("after cancel: %v", err)
+	}
+}
+
+// keyCopy copies the test key to a private temp file, so tools that insist
+// on 0600 work and the repository's file is never touched.
+func keyCopy(t *testing.T, e env) string {
+	t.Helper()
+	if e.key == "" {
+		t.Skip("SFTP_TEST_KEY is not set")
+	}
+	data, err := os.ReadFile(e.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "id_test")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// trustServer returns the option that trusts the test server's recorded key.
+func trustServer(t *testing.T, e env) pfs.OpenOption {
+	t.Helper()
+	if e.knownHosts == "" {
+		t.Skip("SFTP_TEST_KNOWN_HOSTS is not set")
+	}
+	return sftp.WithKnownHosts(e.knownHosts)
+}
+
+func TestIntegrationSSHAgent(t *testing.T) {
+	e := testEnv(t)
+	agentBin, err := exec.LookPath("ssh-agent")
+	if err != nil {
+		t.Skip("ssh-agent is not installed")
+	}
+	addBin, err := exec.LookPath("ssh-add")
+	if err != nil {
+		t.Skip("ssh-add is not installed")
+	}
+	key := keyCopy(t, e)
+	// A short path: unix socket paths are limited to about 100 bytes.
+	dir, err := os.MkdirTemp("", "sa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "a")
+	cmd := exec.CommandContext(t.Context(), agentBin, "-D", "-a", sock)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	for range 100 { // wait for the socket
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	add := exec.CommandContext(t.Context(), addBin, key)
+	add.Env = append(os.Environ(), "SSH_AUTH_SOCK="+sock)
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("ssh-add: %v\n%s", err, out)
+	}
+
+	t.Setenv("SSH_AUTH_SOCK", sock)
+	f, err := sftp.Dial(t.Context(), e.url(""), sftp.WithAgent(sftp.AgentOn), trustServer(t, e))
+	if err != nil {
+		t.Fatalf("login through the agent: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	if got, err := f.ReadFile("hello.txt"); err != nil || string(got) != "hello, world\n" {
+		t.Fatalf("ReadFile = %q, %v", got, err)
+	}
+	// With the agent off the same URL has nothing to log in with.
+	if _, err := sftp.Dial(t.Context(), e.url(""), sftp.WithAgent(sftp.AgentOff), trustServer(t, e)); !errors.Is(err, sftp.ErrAuth) {
+		t.Fatalf("agent off: err = %v", err)
+	}
+}
+
+func TestIntegrationEncryptedKey(t *testing.T) {
+	e := testEnv(t)
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen is not installed")
+	}
+	key := keyCopy(t, e)
+	if out, err := exec.CommandContext(t.Context(), keygen, "-p", "-f", key, "-P", "", "-N", "open sesame").CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen -p: %v\n%s", err, out)
+	}
+	var realms []string
+	helper := pfs.NewHelper(pfs.Helper{Credentials: func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+		realms = append(realms, req.Realm)
+		if !strings.HasPrefix(req.Realm, "key:SHA256:") {
+			return pfs.Credentials{}, pfs.ErrNoCredentials
+		}
+		return pfs.Credentials{Password: "open sesame"}, nil
+	}})
+	f, err := sftp.Dial(t.Context(), e.url(""), sftp.WithKeyFiles(key), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), pfs.WithCredentials(helper))
+	if err != nil {
+		t.Fatalf("login with the encrypted key: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	if len(realms) != 1 {
+		t.Fatalf("provider asked %q", realms)
+	}
+	if got, err := f.ReadFile("hello.txt"); err != nil || string(got) != "hello, world\n" {
+		t.Fatalf("ReadFile = %q, %v", got, err)
+	}
+	// The wrong passphrase fails with an authentication error, not a hang.
+	wrong := pfs.NewHelper(pfs.Helper{Credentials: func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
+		return pfs.Credentials{Password: "nope"}, nil
+	}})
+	_, err = sftp.Dial(t.Context(), e.url(""), sftp.WithKeyFiles(key), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), pfs.WithCredentials(wrong))
+	if !errors.Is(err, sftp.ErrAuth) {
+		t.Fatalf("wrong passphrase: err = %v", err)
+	}
+}
+
+func TestIntegrationKeyProvider(t *testing.T) {
+	e := testEnv(t)
+	key := keyCopy(t, e)
+	pem, err := os.ReadFile(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urls []*url.URL
+	helper := pfs.NewHelper(pfs.Helper{Keys: func(_ context.Context, u *url.URL) ([]pfs.Key, error) {
+		urls = append(urls, u)
+		return []pfs.Key{{PEM: pem}}, nil
+	}})
+	f, err := sftp.Dial(t.Context(), e.url(""), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), pfs.WithCredentials(helper))
+	if err != nil {
+		t.Fatalf("login with a provided key: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	if len(urls) == 0 || urls[0].Scheme != "sftp" || urls[0].User.Username() != e.user || urls[0].Host != e.addr {
+		t.Fatalf("Keys URLs = %v", urls)
+	}
+	if got, err := f.ReadFile("dir/a.txt"); err != nil || string(got) != "a\n" {
+		t.Fatalf("ReadFile = %q, %v", got, err)
+	}
+}
+
+func TestIntegrationUnknownKeyRejected(t *testing.T) {
+	e := testEnv(t)
+	_, priv, err := ed25519.GenerateKey(crand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := pfs.NewHelper(pfs.Helper{Keys: func(context.Context, *url.URL) ([]pfs.Key, error) {
+		return []pfs.Key{{Signer: priv}}, nil
+	}})
+	_, err = sftp.Dial(t.Context(), e.url(""), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), pfs.WithCredentials(helper))
+	if !errors.Is(err, sftp.ErrAuth) {
+		t.Fatalf("err = %v, want ErrAuth", err)
+	}
+}
+
+func TestIntegrationAcceptNewDefault(t *testing.T) {
+	e := testEnv(t)
+	if e.key == "" {
+		t.Skip("SFTP_TEST_KEY is not set")
+	}
+	kh := filepath.Join(t.TempDir(), "ssh", "known_hosts")
+	dial := func(opts ...pfs.OpenOption) (*sftp.FS, error) {
+		return sftp.Dial(t.Context(), e.url(""),
+			append([]pfs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithAgent(sftp.AgentOff), sftp.WithKnownHosts(kh)}, opts...)...)
+	}
+
+	// First contact records the key.
+	f, err := dial()
+	if err != nil {
+		t.Fatalf("first connect: %v", err)
+	}
+	_ = f.Close()
+	data, err := os.ReadFile(kh)
+	if err != nil || !strings.HasPrefix(string(data), "|1|") || strings.Contains(string(data), "127.0.0.1") {
+		t.Fatalf("known_hosts = %q, %v", data, err)
+	}
+	g, err := dial()
+	if err != nil {
+		t.Fatalf("second connect: %v", err)
+	}
+	_ = g.Close()
+
+	// The managed view of the same file.
+	store := sftp.KnownHosts(kh, nil)
+	es, err := store.TrustEntries(t.Context())
+	if err != nil || len(es) != 1 || es[0].Type == "" || !strings.HasPrefix(es[0].Fingerprint, "SHA256:") {
+		t.Fatalf("TrustEntries = %+v, %v", es, err)
+	}
+
+	// A tampered entry: the same host under another key.
+	other := newKnownHostsKey(t)
+	if err := os.WriteFile(kh, []byte(knownhosts.Line([]string{e.addr}, other)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = dial()
+	var he *sftp.HostKeyError
+	if !errors.As(err, &he) || !he.Changed || !errors.Is(err, sftp.ErrHostKey) || !strings.Contains(err.Error(), kh) {
+		t.Fatalf("tampered entry: err = %v", err)
+	}
+
+	// Remove it through the store; the next connection asks again, and
+	// with accept-new records the right key.
+	es, err = store.TrustEntries(t.Context())
+	if err != nil || len(es) != 1 {
+		t.Fatalf("entries = %+v, %v", es, err)
+	}
+	if err := store.RemoveTrust(t.Context(), es[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveTrust(t.Context(), es[0].ID); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("second remove: %v", err)
+	}
+	if _, err := dial(sftp.WithHostKeyPolicy(sftp.HostKeyStrict)); !errors.Is(err, sftp.ErrHostKey) {
+		t.Fatalf("strict with an empty file: %v", err)
+	}
+	h, err := dial()
+	if err != nil {
+		t.Fatalf("after removal: %v", err)
+	}
+	_ = h.Close()
+	if es, _ = store.TrustEntries(t.Context()); len(es) != 1 {
+		t.Fatalf("entries after re-record = %+v", es)
 	}
 }
