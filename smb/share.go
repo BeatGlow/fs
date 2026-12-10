@@ -217,6 +217,10 @@ func (c *core) connectShare(ctx context.Context, k *link, name string) (*session
 		if !weak || !retryable(refused, true) {
 			return nil, nil, shareError(name, err)
 		}
+		if k.changed {
+			// No credentials go to a server that changed (see dialLink).
+			return nil, nil, fmt.Errorf("%w: %w", ErrServerChanged, shareError(name, err))
+		}
 		if t, err = c.upgrade(ctx, k, sess, name, refused); err != nil {
 			return nil, nil, err
 		}
@@ -291,6 +295,9 @@ func (c *core) listShares(ctx context.Context, k *link) ([]fs.DirEntry, error) {
 	shares, err := c.listOnce(ctx, ipc)
 	var se *session.StatusError
 	if err != nil && weak && errors.As(err, &se) && se.Status == wire.StatusAccessDenied {
+		if k.changed {
+			return nil, fmt.Errorf("%w: %w", ErrServerChanged, convert(err))
+		}
 		var t *session.Tree
 		t, err = c.upgrade(ctx, k, sess, ipcShare, &loginError{stage: "share", err: err, weak: true})
 		if err != nil {

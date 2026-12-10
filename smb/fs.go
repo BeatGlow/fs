@@ -42,6 +42,10 @@ const (
 type core struct {
 	l            *login
 	cfg          client.Config
+	pin          bool   // pin the first dial's IP address (default dialer)
+	pinned       string // the address redials go to, set by the first dial
+	serverGUID   [16]byte
+	dialect      wire.Dialect // with serverGUID, the first link's server
 	sessCfg      session.Config
 	log          logx.Logger
 	addr         string
@@ -103,7 +107,7 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 		dialer = d.DialContext
 	}
 	c := &core{
-		l: l, log: o.log, addr: addr, urlShare: share, dialer: dialer,
+		l: l, log: o.log, addr: addr, urlShare: share, dialer: dialer, pin: o.Dialer == nil,
 		sessCfg: session.Config{
 			ServerName:     l.host,
 			Logger:         o.log,
