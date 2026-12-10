@@ -169,6 +169,12 @@ func (t *Tree) Request(cmd wire.Command, body func(b []byte, base int) ([]byte, 
 	return &Request{Command: cmd, SessionID: t.sess.ID, TreeID: t.ID, Body: body}
 }
 
+// Post sends reqs, which must be on this tree, as one related chain
+// without waiting for the responses (see [Conn.Post]).
+func (t *Tree) Post(ctx context.Context, reqs ...*Request) error {
+	return t.sess.conn.Post(ctx, reqs...)
+}
+
 // Compound sends reqs, which must be on this tree, as one related chain.
 func (t *Tree) Compound(ctx context.Context, reqs ...*Request) ([]*Response, error) {
 	return t.sess.conn.Compound(ctx, reqs...)

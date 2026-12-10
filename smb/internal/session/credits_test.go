@@ -306,3 +306,31 @@ func TestPendingAndCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestPost(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c, srv := pipeConn(t, Config{})
+		c.win.grant(4)
+		errc := make(chan error, 1)
+		go func() { errc <- c.Post(context.Background(), echoReq()) }()
+		h := srv.readRequest()
+		if err := <-errc; err != nil {
+			t.Fatalf("Post: %v", err)
+		}
+		if c.idle() {
+			t.Error("posted request not pending")
+		}
+		// The answer, here a failure, is dropped and its credits count.
+		before := c.win.available()
+		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: h.MessageID, Status: 0xC0000022, Credits: 3}))
+		synctest.Wait()
+		if !c.idle() || c.win.available() != before+3 {
+			t.Errorf("after the answer: idle %v, available %d, want %d", c.idle(), c.win.available(), before+3)
+		}
+		_ = c.Close()
+		if err := c.Post(context.Background(), echoReq()); !errors.Is(err, ErrClosed) {
+			t.Errorf("Post after Close = %v, want ErrClosed", err)
+		}
+	})
+}

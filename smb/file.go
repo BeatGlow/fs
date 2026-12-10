@@ -255,8 +255,9 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 	return out, nil
 }
 
-// Close closes the file. It is safe to call more than once; later calls
-// return an error that matches [io/fs.ErrClosed].
+// Close closes the file. It sends CLOSE to the server without waiting for
+// the answer. It is safe to call more than once; later calls return an
+// error that matches [io/fs.ErrClosed].
 func (f *File) Close() error {
 	f.mu.Lock()
 	if f.closed {
@@ -270,10 +271,9 @@ func (f *File) Close() error {
 	if f.c.closed.Load() {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
-	defer cancel()
-	if err := f.c.cl.Close(ctx, f.h); err != nil {
-		return f.c.pathError("close", f.name, err)
-	}
+	// The CLOSE goes out without waiting for the answer, so closing
+	// costs no round trip (as for listings). Nothing the server says
+	// about it could change what the caller does next.
+	f.c.cl.CloseDetached(f.h)
 	return nil
 }

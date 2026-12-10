@@ -402,17 +402,19 @@ func (c *Client) Close(ctx context.Context, h *Handle) error {
 	return statusOf(wire.CmdClose, resps[0])
 }
 
-// closeDetached closes id without making the caller wait: the CLOSE
-// runs in the background with its own timeout, and a failure is only
-// logged at Debug.
+// CloseDetached sends CLOSE for h without waiting for the server's answer,
+// which the session drops when it arrives (a failure is logged at Debug).
+// The send itself is bounded by closeTimeout.
+func (c *Client) CloseDetached(h *Handle) {
+	c.closeDetached(h.ID)
+}
+
 func (c *Client) closeDetached(id wire.FileID) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
-		defer cancel()
-		if err := c.Close(ctx, &Handle{ID: id}); err != nil {
-			c.log.Debug(ctx, "smb close failed", slog.Any(logx.KeyErr, err))
-		}
-	}()
+	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+	defer cancel()
+	if err := c.tree.Post(ctx, c.closeReq(id)); err != nil {
+		c.log.Debug(ctx, "smb close not sent", slog.Any(logx.KeyErr, err))
+	}
 }
 
 // ReadDir returns the next batch of entries of the open directory h,

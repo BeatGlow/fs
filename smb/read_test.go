@@ -242,3 +242,34 @@ func TestPendingRead(t *testing.T) {
 		})
 	}
 }
+
+func TestCloseDoesNotWait(t *testing.T) {
+	t.Parallel()
+	tree := fstest.MapFS{"a": {Data: []byte("a")}}
+	never := func(r smbtest.Request) time.Duration {
+		if r.Command == smbtest.CommandClose {
+			return -1
+		}
+		return 0
+	}
+	f, srv := dialOpts(t, smbtest.Options{Pend: never}, tree, "?timeout=5s", WithConnLimits(0, 1))
+	for range 3 {
+		file, err := f.Open("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if err := file.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("Close took %v with the server never answering", d)
+		}
+	}
+	if n := countCommand(srv, smbtest.CommandClose); n < 3 {
+		t.Errorf("%d CLOSE requests, want at least 3", n)
+	}
+	if _, err := f.Stat("a"); err != nil {
+		t.Errorf("Stat after detached closes: %v", err)
+	}
+}

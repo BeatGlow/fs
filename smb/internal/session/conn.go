@@ -260,6 +260,10 @@ func (c *Conn) handleResponse(r *Response) error {
 		}
 	}
 	if cl.abandoned {
+		if h.Status != wire.StatusSuccess && c.log.Enabled(context.Background(), slog.LevelDebug) {
+			c.log.Debug(context.Background(), "smb response to an abandoned request",
+				slog.String("command", h.Command.String()), slog.String("status", h.Status.String()))
+		}
 		return nil
 	}
 	if h.Command != cl.cmd {
@@ -329,7 +333,7 @@ func (c *Conn) MultiCredit() bool { return c.multiCredit.Load() }
 // with an error status other than STATUS_MORE_PROCESSING_REQUIRED is
 // returned as a *StatusError together with the response.
 func (c *Conn) roundTrip(ctx context.Context, req *Request) (*Response, []byte, error) {
-	resps, sent, err := c.send(ctx, []*Request{req})
+	resps, sent, err := c.send(ctx, []*Request{req}, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -349,13 +353,22 @@ func (c *Conn) roundTrip(ctx context.Context, req *Request) (*Response, []byte, 
 // the requests still unanswered are cancelled (section 3.2.4.24) and
 // Compound returns ctx.Err() or [ErrTimeout].
 func (c *Conn) Compound(ctx context.Context, reqs ...*Request) ([]*Response, error) {
-	resps, _, err := c.send(ctx, reqs)
+	resps, _, err := c.send(ctx, reqs, false)
 	return resps, err
 }
 
+// Post sends reqs like [Conn.Compound] but does not wait for the
+// responses: the reader drops them when they arrive, counting their
+// credits and logging a failure status at Debug. ctx bounds only the
+// wait for credits and the write.
+func (c *Conn) Post(ctx context.Context, reqs ...*Request) error {
+	_, _, err := c.send(ctx, reqs, true)
+	return err
+}
+
 // send writes reqs in one transport frame, compounded when there is more
-// than one, and waits for all responses.
-func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte, error) {
+// than one, and waits for all responses unless detach is set.
+func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Response, [][]byte, error) {
 	if len(reqs) == 0 {
 		return nil, nil, errors.New("smb session: empty request list")
 	}
@@ -479,7 +492,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 	for i, r := range reqs {
 		calls[i] = &call{
 			cmd: r.Command, sessionID: r.SessionID, treeID: r.TreeID, encrypted: cr != nil,
-			ch: make(chan callResult, 1), interim: interim,
+			ch: make(chan callResult, 1), interim: interim, abandoned: detach,
 		}
 		c.pending[mids[i]] = calls[i]
 	}
@@ -503,6 +516,9 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 			c.forget(mids[i], cl)
 		}
 		return nil, nil, err
+	}
+	if detach {
+		return nil, nil, nil
 	}
 	resps, err := c.wait(ctx, calls, mids)
 	if err != nil {
