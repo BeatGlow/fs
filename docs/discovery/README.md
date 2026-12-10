@@ -18,6 +18,8 @@ RFCs are also at the top level and are linked, not copied. Priority: **P1** = ne
 |---|---|---|---|---|
 | [6762](rfc/rfc6762.txt) | Multicast DNS | PS, 2013 | P1 | Port 5353, 224.0.0.251 / ff02::fb, query and response rules, known-answer suppression (§7.1), duplicate suppression, TTL and cache refresh at 80/85/90/95% (§5.2), goodbye records (TTL 0), unicast-response bit (QU), `.local`. |
 | [6763](rfc/rfc6763.txt) | DNS-Based Service Discovery | PS, 2013 | P1 | `_service._proto.local` PTR to instance, SRV, TXT; TXT key=value rules (§6); `_services._dns-sd._udp` meta-query (§9); subtypes (§7.1). |
+| [1001](rfc/rfc1001.txt) | NetBIOS over TCP/UDP: Concepts and Methods | Std 19, 1987 | P2 | NetBIOS name service concepts; node types; why name queries are broadcast. |
+| [1002](rfc/rfc1002.txt) | NetBIOS over TCP/UDP: Detailed Specifications | Std 19, 1987 | P1 | NBNS packet format (§4.2), first-level name encoding (§4.1), NODE STATUS request/response (§4.2.17-18) on UDP 137. Used read-only for SMB host discovery. |
 | [1035](../rfc1035.txt) | Domain Names: Implementation and Specification | Std 13, 1987 | P1 | Message format and name compression. Also read RFC 1034 for concepts. |
 | [1034](../rfc1034.txt) | Domain Names: Concepts and Facilities | Std 13, 1987 | P3 | Background. |
 | [2782](../rfc2782.txt) | A DNS RR for specifying the location of services (DNS SRV) | PS, 2000 | P1 | SRV rdata: priority, weight, port, target. |
