@@ -567,3 +567,90 @@ func FuzzNegTokenResp(f *testing.F) {
 		}
 	})
 }
+
+func TestFinish(t *testing.T) {
+	t.Parallel()
+	ntlmSteps := map[string]string{"challenge": "authenticate"}
+	keyed := func() *stubMech { return &stubMech{steps: ntlmSteps, key: []byte("k"), keyAfter: "challenge"} }
+	tests := []struct {
+		name    string
+		mech    *stubMech
+		init    bool     // call InitToken first
+		replies [][]byte // server tokens passed to Step before Finish
+		wantErr error    // nil for success; errAny for any error
+	}{
+		{name: "before InitToken", mech: keyed(), wantErr: errAny},
+		{
+			// The server asked for a MIC and then ended the exchange with
+			// no token at all, so the MIC never came.
+			name:    "request-mic, keyed, no server MIC",
+			mech:    keyed(),
+			init:    true,
+			replies: [][]byte{negResp(negState(3), supported(oidNTLMDER), respToken("challenge"))},
+			wantErr: ErrMissingMIC,
+		},
+		{
+			name:    "request-mic, keyless",
+			mech:    &stubMech{steps: ntlmSteps},
+			init:    true,
+			replies: [][]byte{negResp(negState(3), supported(oidNTLMDER), respToken("challenge"))},
+		},
+		{
+			// RFC 4178 section 5 c) III: without request-mic the server
+			// may complete without a MIC.
+			name:    "accept-incomplete, keyed, no server MIC",
+			mech:    keyed(),
+			init:    true,
+			replies: [][]byte{negResp(negState(1), supported(oidNTLMDER), respToken("challenge"))},
+		},
+		{
+			name:    "after a completed Step",
+			mech:    keyed(),
+			init:    true,
+			replies: [][]byte{negResp(negState(3), supported(oidNTLMDER), respToken("challenge")), negResp(negState(0), mechMIC(serverMIC()))},
+		},
+		{
+			name:    "after a failed Step",
+			mech:    keyed(),
+			init:    true,
+			replies: [][]byte{negResp(negState(2))},
+			wantErr: errAny,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			i := NewInitiator(tt.mech)
+			if tt.init {
+				if _, err := i.InitToken(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, r := range tt.replies {
+				_, _, _ = i.Step(r)
+			}
+			err := i.Finish()
+			switch {
+			case tt.wantErr == nil && err != nil:
+				t.Fatalf("Finish() = %v, want nil", err)
+			case tt.wantErr == errAny && err == nil, tt.wantErr != nil && tt.wantErr != errAny && !errors.Is(err, tt.wantErr):
+				t.Fatalf("Finish() = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				if err := i.Finish(); err == nil {
+					t.Error("second Finish() after a failure succeeded")
+				}
+				return
+			}
+			if err := i.Finish(); err != nil {
+				t.Errorf("second Finish() = %v", err)
+			}
+			if _, _, err := i.Step(negResp(negState(0))); err == nil {
+				t.Error("Step() after Finish succeeded")
+			}
+		})
+	}
+}
+
+// errAny stands for "some error" in a test table.
+var errAny = errors.New("any error")

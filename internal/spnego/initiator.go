@@ -89,6 +89,30 @@ func (i *Initiator) Step(serverToken []byte) (out []byte, done bool, err error) 
 	return out, done, nil
 }
 
+// Finish ends a negotiation that the outer protocol reports as complete
+// when the server's last message carried no SPNEGO token, as an SMB
+// SESSION_SETUP response may (MS-SMB2 section 3.2.5.3.1). RFC 4178 section
+// 5 still applies: if the server asked for request-mic, the mechanism has a
+// key and no mechListMIC came, Finish fails with ErrMissingMIC. It also
+// fails before InitToken and after a failed Step. After Finish, or a Step
+// that returned done, the negotiation is over and Finish returns nil again.
+func (i *Initiator) Finish() error {
+	switch {
+	case !i.started:
+		return errors.New("spnego: Finish called before InitToken")
+	case i.failed:
+		return errors.New("spnego: negotiation already failed")
+	case i.done:
+		return nil
+	}
+	if !i.gotMIC && i.micNeeded && i.mech.SessionKey() != nil {
+		i.failed = true
+		return ErrMissingMIC
+	}
+	i.done = true
+	return nil
+}
+
 func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 	resp, err := parseNegTokenResp(serverToken)
 	if err != nil {
