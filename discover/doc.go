@@ -1,0 +1,19 @@
+// Package discover finds file servers on the local network and presents them
+// as file systems.
+//
+// [Open] starts a live browser and returns a neighbourhood [FS] whose root
+// lists one directory per discovered service, named "<name> (<kind>)". A path
+// below such a directory is served by that server, which connects on first
+// use through [personal/fs.Open] with the options given to Open. [Servers] and
+// [Scan] give the same servers as [Server] values without the directory
+// layer.
+//
+// Discovery is read-only. It sends queries and listens; it never answers
+// queries, registers names or opens listening TCP ports. Everything it hears
+// is untrusted network input: it only shapes the URL and display name of a
+// server and never becomes a credential or a trust decision.
+//
+// Servers of a kind that no package has registered with fs.Register are
+// listed, report Supported false, and fail every file operation with an error
+// wrapping [errors.ErrUnsupported].
+package discover
