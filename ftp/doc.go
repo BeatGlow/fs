@@ -54,7 +54,7 @@
 //
 // # Listings
 //
-// Listings use MLSD (RFC 3659) when the server has it: exact sizes, UTC
+// Listings use MLSD (RFC 3659) when the server has it: sizes, UTC
 // modification times, the unique fact as [pfs.FileID] and the permission
 // facts. Without it, LIST output in the Unix ls -l and DOS/IIS forms is
 // parsed as a best effort: times have an unknown zone (read as UTC) and

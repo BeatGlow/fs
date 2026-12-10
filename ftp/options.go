@@ -290,8 +290,9 @@ type Options struct {
 	// type. DataTimeout only bounds each read, so without it a server that
 	// sends a byte every few seconds could hold a listing for days. When
 	// the listing is complete and only the probes run out of time, the
-	// entries still unresolved are returned as plain files. Default 5m.
-	// Query parameter: listtimeout.
+	// entries still unresolved are returned as plain files. It also bounds
+	// the parent listing that Stat reads on a server without MLST.
+	// Default 5m. Query parameter: listtimeout.
 	ListTimeout time.Duration `url:"listtimeout"`
 
 	// RetryTimeout bounds the time one idempotent operation (a listing, a
