@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 )
 
 // Credentials are a user name and secret for one protocol login.
@@ -50,24 +51,46 @@ func redacted(pw string) string {
 	return "[REDACTED]"
 }
 
-// CredentialRequest describes which credentials a file system needs.
+// CredentialRequest asks for a login for URL.
+//
+// The request identifies its target by the same URL the opener uses, so the
+// application needs no protocol-specific fields: the scheme is the kind, and
+// the URL has the host, port, user name and path. SMB-style domains use the
+// URL form smb://DOMAIN;user@host/share.
 type CredentialRequest struct {
-	// Kind is the file system kind asking, for example "webdav" or "smb".
-	Kind string
+	// URL is what is being opened. It never contains a password (see
+	// RequestURL); its scheme names the file system kind.
+	URL *url.URL
 
-	// Host is the server host name and port, as in the URL.
-	Host string
+	// Name is the advertised server name when the file system was opened
+	// through discovery. It is empty otherwise.
+	Name string
 
-	// Realm is the protection space named by the server (an HTTP realm,
-	// for example). It is empty when the protocol has none.
+	// Realm is the protection space named by the server during
+	// authentication (an HTTP realm) that the URL can't express, or
+	// "key:<fingerprint>" when asking for the passphrase of an SSH key. It
+	// is empty when the protocol has none.
 	Realm string
 
-	// Username is the user name from the URL, if any, as a hint.
-	Username string
-
-	// Attempt counts calls for the same Host and Realm, starting at 1. A
-	// value above 1 means the previous credentials were rejected.
+	// Attempt counts calls for the same host and realm, starting at 1. A
+	// value above 1 means the previous answer was rejected.
 	Attempt int
+}
+
+// RequestURL returns a copy of u that is safe to hand to application
+// callbacks: the password is removed and the user name is kept. The
+// fragment is dropped. It returns nil for a nil u.
+func RequestURL(u *url.URL) *url.URL {
+	if u == nil {
+		return nil
+	}
+	c := *u
+	c.Fragment, c.RawFragment = "", ""
+	c.User = nil
+	if u.User != nil && u.User.Username() != "" {
+		c.User = url.User(u.User.Username())
+	}
+	return &c
 }
 
 // CredentialsProvider supplies credentials on demand, for example from the

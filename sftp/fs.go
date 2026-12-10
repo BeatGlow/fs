@@ -1,0 +1,486 @@
+package sftp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	pfs "personal/fs"
+	"personal/fs/internal/logx"
+	"personal/fs/sftp/internal/client"
+	"personal/fs/sftp/internal/session"
+	"personal/fs/sftp/internal/wire"
+)
+
+const (
+	// maxRetries is how many times one operation runs again on a new
+	// connection after the old one died.
+	maxRetries = 3
+	// maxTimeouts is how many timeouts in a row tear the connection down.
+	maxTimeouts = 2
+	// lstatFanout bounds the LSTAT requests a listing sends at once when
+	// the server leaves attributes out of its READDIR replies.
+	lstatFanout = 32
+	// readFileChunk is the size of one ReadAt of ReadFile.
+	readFileChunk = 4 << 20
+	// closeTimeout bounds the CLOSE of a handle.
+	closeTimeout = 5 * time.Second
+)
+
+// core is the state shared by an FS and its views and files.
+type core struct {
+	opts Options
+	log  logx.Logger
+	sess *session.Session
+
+	ctx    context.Context //nolint:containedctx // cancelled by Close to stop in-flight calls
+	cancel context.CancelFunc
+	closed atomic.Bool
+	once   sync.Once
+
+	slots    chan struct{} // MaxOpenFiles semaphore
+	timeouts atomic.Int32  // consecutive call timeouts
+}
+
+// FS is a read-only view of a directory on an SFTP server. It implements
+// [io/fs.FS], [io/fs.ReadFileFS], [io/fs.ReadDirFS], [io/fs.StatFS] and
+// [io/fs.SubFS], and the personal/fs interfaces on top of them. All methods
+// are safe for concurrent use. Create one with [Dial].
+//
+// Symbolic links are followed on the client, one LSTAT per path component,
+// and a link that leads out of the root of the view is an error that matches
+// [io/fs.ErrInvalid].
+type FS struct {
+	c    *core
+	root string // absolute path on the server, symbolic links resolved
+	sub  bool   // a Sub view: Close does nothing
+}
+
+var (
+	_ pfs.FS          = (*FS)(nil)
+	_ pfs.TypedStatFS = (*FS)(nil)
+	_ pfs.File        = (*File)(nil)
+	_ fs.ReadFileFS   = (*FS)(nil)
+	_ fs.ReadDirFS    = (*FS)(nil)
+	_ fs.StatFS       = (*FS)(nil)
+	_ fs.SubFS        = (*FS)(nil)
+)
+
+// dialOptions is Dial with the options collected and the address known.
+func dialOptions(ctx context.Context, opts Options, addr, rootPath string) (*FS, error) {
+	o, err := opts.resolved()
+	if err != nil {
+		return nil, err
+	}
+	if o.User == "" {
+		// The provider names the user; ask once.
+		cr, err := o.creds.Credentials(ctx, pfs.CredentialRequest{URL: pfs.RequestURL(&url.URL{Scheme: "sftp", Host: addr}), Attempt: 1})
+		if err != nil || cr.Username == "" {
+			return nil, fmt.Errorf("%w: no user name from the credentials provider", ErrAuth)
+		}
+		o.User = cr.Username
+	}
+	scfg := o.sessionConfig(addr, addr)
+	sess, err := session.Dial(ctx, scfg)
+	if err != nil {
+		return nil, err
+	}
+	bg, cancel := context.WithCancel(context.Background())
+	c := &core{opts: o, log: o.log, sess: sess, ctx: bg, cancel: cancel}
+	cn, err := sess.Conn(ctx)
+	if err != nil {
+		c.shutdown()
+		return nil, err
+	}
+	slots := o.MaxOpenFiles
+	if m := cn.Info.MaxOpenHandles; m > 0 {
+		slots = min(slots, max(1, m-1)) // keep one handle for listings
+	}
+	c.slots = make(chan struct{}, slots)
+
+	f := &FS{c: c}
+	rctx, rcancel := context.WithTimeout(ctx, o.CallTimeout)
+	defer rcancel()
+	abs, err := cn.Client.RealPath(rctx, rootPath)
+	if err == nil {
+		var a wire.Attrs
+		if a, err = cn.Client.Stat(rctx, abs); err == nil && a.HasPerm() && !a.IsDir() {
+			err = errNotDir
+		}
+	}
+	if err != nil {
+		c.shutdown()
+		return nil, fmt.Errorf("sftp: root %q: %w", rootPath, c.pathError("realpath", rootPath, err).(*fs.PathError).Err) //nolint:errorlint,forcetypeassert // pathError always returns a *PathError
+	}
+	f.root = abs
+	c.log.Debug(ctx, "sftp ready", slog.String(logx.KeyPath, abs))
+	return f, nil
+}
+
+func (c *core) shutdown() {
+	c.once.Do(func() {
+		c.closed.Store(true)
+		c.cancel()
+		_ = c.sess.Close()
+	})
+}
+
+// Type returns "sftp".
+func (f *FS) Type() string { return "sftp" }
+
+// Close closes the connection. It is safe to call more than once; later
+// calls on the FS, its views and its open files fail with
+// [io/fs.ErrClosed]. Closing a view made by [FS.Sub] does nothing.
+func (f *FS) Close() error {
+	if !f.sub {
+		f.c.shutdown()
+	}
+	return nil
+}
+
+// begin prepares one operation. The returned context ends when ctx ends or
+// the file system is closed; a nil ctx means no cancellation of its own. It
+// fails without doing work when the file system is closed or ctx is done.
+func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
+	if c.closed.Load() {
+		return nil, nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.ctx, cancel)
+	return ctx, func() { stop(); cancel() }, nil
+}
+
+// acquire waits for a free open-file slot.
+func (c *core) acquire(ctx context.Context) error {
+	select {
+	case c.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		if c.closed.Load() {
+			return fs.ErrClosed
+		}
+		return ctx.Err()
+	}
+}
+
+func (c *core) release() { <-c.slots }
+
+// call runs fn on the live connection with CallTimeout. When the connection
+// dies under fn, call dials again and runs fn once more, up to maxRetries
+// times and RetryTimeout in all. fn must therefore be safe to repeat.
+func (c *core) call(ctx context.Context, fn func(ctx context.Context, cn *session.Conn) error) error {
+	start := time.Now()
+	for attempt := 1; ; attempt++ {
+		cn, err := c.sess.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		cctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+		err = fn(cctx, cn)
+		timedOut := err != nil && cctx.Err() != nil && ctx.Err() == nil
+		cancel()
+		switch {
+		case err == nil:
+			c.timeouts.Store(0)
+			return nil
+		case timedOut:
+			if c.timeouts.Add(1) >= maxTimeouts {
+				c.timeouts.Store(0)
+				c.sess.Invalidate(cn)
+			}
+			return fmt.Errorf("sftp: no reply within %v: %w", c.opts.CallTimeout, context.DeadlineExceeded)
+		case ctx.Err() == nil && cn.Dead() && c.opts.RetryTimeout > 0 && attempt <= maxRetries &&
+			time.Since(start) < c.opts.RetryTimeout && !errors.Is(err, client.ErrProtocol):
+			c.log.Debug(ctx, "sftp retry after lost connection", slog.Int(logx.KeyAttempt, attempt), slog.Any(logx.KeyErr, err))
+			continue
+		}
+		return err
+	}
+}
+
+// join returns the server path of the elements below the root of the view.
+func (f *FS) join(elems []string) string {
+	if len(elems) == 0 {
+		return f.root
+	}
+	if f.root == "/" {
+		return "/" + strings.Join(elems, "/")
+	}
+	return f.root + "/" + strings.Join(elems, "/")
+}
+
+func baseName(name string) string {
+	if name == "." {
+		return "."
+	}
+	return path.Base(name)
+}
+
+func check(op, name string) error {
+	if !fs.ValidPath(name) {
+		return &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
+	}
+	return nil
+}
+
+// Stat returns the file info of name, following symbolic links.
+func (f *FS) Stat(name string) (fs.FileInfo, error) {
+	return f.StatContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// StatContext is like Stat and honours ctx.
+func (f *FS) StatContext(ctx context.Context, name string) (pfs.FileInfo, error) {
+	fi, err := f.stat(ctx, name)
+	if err != nil {
+		return nil, err // not fi: a nil *fileInfo in an interface is not nil
+	}
+	return fi, nil
+}
+
+func (f *FS) stat(ctx context.Context, name string) (*fileInfo, error) {
+	if err := check("stat", name); err != nil {
+		return nil, err
+	}
+	ctx, done, err := f.c.begin(ctx, "stat", name)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var r resolution
+	err = f.c.call(ctx, func(ctx context.Context, cn *session.Conn) (err error) {
+		r, err = f.resolve(ctx, cn.Client, name)
+		return err
+	})
+	if err != nil {
+		return nil, f.c.pathError("stat", name, err)
+	}
+	return newInfo(baseName(name), r.attrs), nil
+}
+
+// StatTyped is like Stat but also reports the file system type, "sftp".
+func (f *FS) StatTyped(name string) (pfs.TypedFileInfo, error) {
+	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// StatTypedContext is like StatTyped and honours ctx.
+func (f *FS) StatTypedContext(ctx context.Context, name string) (pfs.TypedFileInfo, error) {
+	fi, err := f.stat(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return fi, nil
+}
+
+// ReadDir lists the directory name, sorted by file name.
+func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return f.ReadDirContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// ReadDirContext is like ReadDir and honours ctx. The entries come from
+// READDIR replies, which carry the attributes of each entry, so a listing
+// needs no request per entry; a server that leaves the attributes out gets
+// one LSTAT per entry. An entry that is a symbolic link reports the link's
+// own type; use Stat to see its target. Names that are not valid UTF-8 are
+// left out.
+func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
+	if err := check("readdir", name); err != nil {
+		return nil, err
+	}
+	ctx, done, err := f.c.begin(ctx, "readdir", name)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var out []pfs.DirEntry
+	err = f.c.call(ctx, func(ctx context.Context, cn *session.Conn) error {
+		r, err := f.resolve(ctx, cn.Client, name)
+		if err != nil {
+			return err
+		}
+		if r.attrs.HasPerm() && !r.attrs.IsDir() {
+			return errNotDir
+		}
+		out, err = f.c.list(ctx, cn.Client, r.real)
+		return err
+	})
+	if err != nil {
+		return nil, f.c.pathError("readdir", name, err)
+	}
+	return out, nil
+}
+
+// list reads the directory at the server path dir.
+func (c *core) list(ctx context.Context, cl *client.Client, dir string) ([]pfs.DirEntry, error) {
+	ents, err := cl.ReadDir(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]pfs.DirEntry, 0, len(ents))
+	var missing []int // indexes into out
+	for _, e := range ents {
+		if !utf8.ValidString(e.Name) {
+			c.log.Debug(ctx, "sftp entry with invalid UTF-8 name skipped", slog.String(logx.KeyPath, dir))
+			continue
+		}
+		if e.Attrs.Flags == 0 {
+			missing = append(missing, len(out))
+		}
+		out = append(out, dirEntry{info: newInfo(e.Name, e.Attrs)})
+	}
+	if len(missing) > 0 {
+		if err := c.fillAttrs(ctx, cl, dir, out, missing); err != nil {
+			return nil, err
+		}
+		out = slices.DeleteFunc(out, func(e pfs.DirEntry) bool { return e == nil })
+	}
+	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return out, nil
+}
+
+// fillAttrs sends an LSTAT for each entry in idx and stores the result. An
+// entry that no longer exists becomes nil.
+func (c *core) fillAttrs(ctx context.Context, cl *client.Client, dir string, out []pfs.DirEntry, idx []int) error {
+	var (
+		wg           sync.WaitGroup
+		mu           sync.Mutex
+		first        error
+		sem          = make(chan struct{}, min(lstatFanout, max(c.opts.MaxInFlight, 1)))
+		ictx, cancel = context.WithCancel(ctx)
+	)
+	defer cancel()
+	for _, i := range idx {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			name := out[i].Name()
+			p := strings.TrimSuffix(dir, "/") + "/" + name
+			a, err := cl.LStat(ictx, p)
+			mu.Lock()
+			defer mu.Unlock()
+			var se *client.StatusError
+			if errors.As(err, &se) && se.Code == wire.StatusNoSuchFile {
+				out[i] = nil // removed since the listing
+				return
+			}
+			if err != nil {
+				if first == nil {
+					first = err
+					cancel()
+				}
+				return
+			}
+			out[i] = dirEntry{info: newInfo(name, a)}
+		}()
+	}
+	wg.Wait()
+	return first
+}
+
+// ReadFile returns the contents of the file name. A file larger than
+// [Options.MaxReadFile] fails with an error that matches [io/fs.ErrInvalid].
+func (f *FS) ReadFile(name string) ([]byte, error) {
+	return f.ReadFileContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// ReadFileContext is like ReadFile and honours ctx. It reads in pieces of
+// 4 MiB, each with its own CallTimeout.
+func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	file, err := f.open(ctx, "readfile", name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	if file.dir {
+		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errIsDir}
+	}
+	limit := f.c.opts.MaxReadFile
+	if file.info.size > limit {
+		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errTooBig}
+	}
+	ctx, done, err := f.c.begin(ctx, "readfile", name)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	buf := make([]byte, 0, min(file.info.size+1, limit))
+	for {
+		if len(buf) == cap(buf) {
+			if int64(len(buf)) > limit {
+				return nil, &fs.PathError{Op: "readfile", Path: name, Err: errTooBig}
+			}
+			buf = slices.Grow(buf, 512)
+		}
+		p := buf[len(buf):min(cap(buf), len(buf)+readFileChunk)]
+		n, err := file.readAt(ctx, p, int64(len(buf)))
+		buf = buf[:len(buf)+n]
+		if errors.Is(err, io.EOF) {
+			return buf, nil
+		}
+		if err != nil {
+			return nil, file.fail("readfile", err)
+		}
+	}
+}
+
+// Sub returns a view of the directory dir. It shares the connection with f,
+// and symbolic links in it may not lead out of dir. Closing the view does
+// nothing.
+func (f *FS) Sub(dir string) (fs.FS, error) {
+	if err := check("sub", dir); err != nil {
+		return nil, err
+	}
+	ctx, done, err := f.c.begin(nil, "sub", dir) //nolint:staticcheck // nil means no cancellation
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var r resolution
+	err = f.c.call(ctx, func(ctx context.Context, cn *session.Conn) (err error) {
+		r, err = f.resolve(ctx, cn.Client, dir)
+		return err
+	})
+	if err != nil {
+		return nil, f.c.pathError("sub", dir, err)
+	}
+	if r.attrs.HasPerm() && !r.attrs.IsDir() {
+		return nil, &fs.PathError{Op: "sub", Path: dir, Err: errNotDir}
+	}
+	return &FS{c: f.c, root: r.real, sub: true}, nil
+}
+
+// Open opens the named file or directory.
+func (f *FS) Open(name string) (fs.File, error) {
+	file, err := f.OpenContext(nil, name) //nolint:staticcheck // nil means no cancellation
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+// OpenContext is like Open and honours ctx. A regular file holds an open
+// slot (see [Options.MaxOpenFiles]) and a server handle until it is closed.
+func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+	file, err := f.open(ctx, "open", name)
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}

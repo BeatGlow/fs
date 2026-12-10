@@ -38,6 +38,11 @@ type Config struct {
 	// newer. A TLSConfig without a MinVersion gets TLS 1.2.
 	TLSConfig *tls.Config
 
+	// Trust, if set, lets https accept a server whose certificate fails
+	// normal verification but is pinned or approved by a trust provider.
+	// Ignored when TLSConfig skips verification. Default nil: no exceptions.
+	Trust *Trust
+
 	// Proxy chooses a proxy per request. Default http.ProxyFromEnvironment.
 	Proxy func(*http.Request) (*url.URL, error)
 
@@ -158,6 +163,7 @@ func newTransport(cfg Config) *http.Transport {
 	if tlsCfg.MinVersion == 0 {
 		tlsCfg.MinVersion = tls.VersionTLS12
 	}
+	cfg.Trust.install(tlsCfg)
 	proxy := cfg.Proxy
 	if proxy == nil {
 		proxy = http.ProxyFromEnvironment

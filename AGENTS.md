@@ -10,13 +10,19 @@ Guidance for AI agents and contributors working on `personal/fs`.
 
 These rules are enforced by the `pure-go` pre-commit hook (`scripts/check-pure-go.sh`) and the `depguard` linter in `.golangci.yml`.
 
-## Clean-room rule (NFS client)
+## Clean-room rule (NFS and SFTP clients)
 
 The NFSv4 client (`nfs/`, `internal/xdr`, `internal/xdrgen`, `internal/sunrpc`) is a clean-room
 implementation. Allowed references: `docs/nfs/**` (RFCs and extracted XDR),
 the Go standard library and its documentation, and this repository's own code. Do **not** read,
 search for or copy from other NFS/RPC/XDR implementations (Linux kernel, libnfs, nfs-ganesha
 source, go-nfs*, rpcgen output, etc.). Running NFS-Ganesha as a black-box test server is allowed.
+
+The SFTP client (`sftp/`, its `internal` packages) is clean-room too. Allowed references: `docs/sftp/**`, the
+Go standard library, and the `golang.org/x/crypto/ssh` documentation. `x/crypto/ssh` (with `knownhosts` and
+`agent`) is allowed as the SSH transport, but the SFTP subsystem protocol is ours. Do **not** read, search for
+or copy from other SFTP implementations (`pkg/sftp`, OpenSSH `sftp-client.c` and `sftp-server.c`, libssh2,
+etc.). Running OpenSSH `sshd` as a black-box test server is allowed.
 
 ## Reference documents
 

@@ -3,6 +3,7 @@ package webdav
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
@@ -46,6 +47,14 @@ type Options struct {
 	// FS. The client gives up after fs.ErrNoCredentials or 3 attempts.
 	// Default: none; a password in the URL is the static alternative.
 	creds pfs.CredentialsProvider
+
+	// reqURL is the opened URL without its password, for credentials and
+	// trust requests; name is the advertised server name. roots and trust
+	// come from fs.WithRootCAs and the trust helpers.
+	reqURL *url.URL
+	name   string
+	roots  *x509.CertPool
+	trust  *httpx.Trust
 
 	// BearerToken returns the token for "Authorization: Bearer". It is
 	// called again after a 401 on a request that used a cached token, so
@@ -388,10 +397,14 @@ func (o *Options) resolved() (Options, error) {
 // tlsConfig returns the TLS configuration for the transport. With
 // InsecureSkipVerify it is a copy of TLSConfig that skips verification.
 func (o *Options) tlsConfig() *tls.Config {
-	if !o.InsecureSkipVerify {
-		return o.TLSConfig
+	base := o.TLSConfig
+	if base == nil && o.roots != nil {
+		base = &tls.Config{RootCAs: o.roots, MinVersion: tls.VersionTLS12}
 	}
-	c := o.TLSConfig.Clone()
+	if !o.InsecureSkipVerify {
+		return base
+	}
+	c := base.Clone()
 	if c == nil {
 		c = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
@@ -403,6 +416,7 @@ func (o *Options) tlsConfig() *tls.Config {
 func (o *Options) httpConfig() httpx.Config {
 	return httpx.Config{
 		TLSConfig:             o.tlsConfig(),
+		Trust:                 o.trust,
 		Proxy:                 o.Proxy,
 		Transport:             o.Transport,
 		DialTimeout:           o.DialTimeout,
@@ -417,7 +431,8 @@ func (o *Options) httpConfig() httpx.Config {
 		UserAgent:             o.UserAgent,
 		Logger:                o.log,
 		Auth: &httpx.Auth{
-			Kind:              "webdav",
+			URL:               o.reqURL,
+			Name:              o.name,
 			Credentials:       o.creds,
 			Bearer:            o.BearerToken,
 			AllowInsecureAuth: o.AllowInsecureAuth,
