@@ -301,14 +301,23 @@ func (s *Server) fs(ctx context.Context, op, name string) (fs.FS, error) {
 }
 
 // provider wraps p so that every request names this server: Name is the
-// advertised name and Source the mechanism that announced it.
+// advertised name and Source the mechanism that announced it. The wrapper
+// keeps p's KeyProvider and TrustProvider methods, if it has them, so key
+// logins and host-key decisions still reach the application.
 func (s *Server) provider(p fs.CredentialsProvider) fs.CredentialsProvider {
 	name := s.Info().Name
 	source := string(s.origin)
-	return fs.CredentialsFunc(func(ctx context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
+	h := fs.Helper{Credentials: func(ctx context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 		req.Name, req.Source = name, source
 		return p.Credentials(ctx, req)
-	})
+	}}
+	if kp, ok := p.(fs.KeyProvider); ok {
+		h.Keys = kp.Keys
+	}
+	if tp, ok := p.(fs.TrustProvider); ok {
+		h.Trust = tp.Trust
+	}
+	return fs.NewHelper(h)
 }
 
 // connect opens the file system for the server's URL.
