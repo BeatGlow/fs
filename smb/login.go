@@ -200,15 +200,25 @@ func (l *login) upgrade(ctx context.Context, conn *session.Conn, addr, share str
 // users runs the credentials loop for share. lastErr is the refusal that
 // led here, if any.
 func (l *login) users(ctx context.Context, conn *session.Conn, addr, share string, lastErr error) (*session.Session, *session.Tree, error) {
+	sent := false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		c, err := l.credentials(ctx, addr, attempt)
 		if errors.Is(err, fs.ErrNoCredentials) {
+			if !sent {
+				// Nothing was sent: the caller must not treat this as a
+				// server refusal (see core.upgrade).
+				if lastErr == nil {
+					return nil, nil, fmt.Errorf("%w: no credentials for %s: %w", ErrAuth, l.host, fs.ErrNoCredentials)
+				}
+				return nil, nil, fmt.Errorf("%w: %w", l.final(lastErr, share, false), fs.ErrNoCredentials)
+			}
 			break
 		}
 		if err != nil {
 			return nil, nil, err
 		}
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
+		sent = true
 		s, t, err := l.try(ctx, conn, ntlm.NewClient(c, l.o.ClientName, l.spn()), guest, share)
 		if err == nil {
 			l.accepted.Store(&c)

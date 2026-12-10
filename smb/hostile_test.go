@@ -372,3 +372,29 @@ func TestUpgradeRefusalBounded(t *testing.T) {
 		})
 	}
 }
+
+// TestUpgradeDeclinedPromptNotRemembered checks that a provider that
+// declines (the user cancelled a prompt) does not lock later upgrades out:
+// nothing was sent, so there is no server refusal to remember.
+func TestUpgradeDeclinedPromptNotRemembered(t *testing.T) {
+	t.Parallel()
+	srv := authServer(t, nil)
+	rec := &recorder{
+		answers: []fs.Credentials{{Username: "alice", Password: alicePassword}},
+		err:     fs.ErrNoCredentials,
+	}
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?unsigned=true", fs.WithCredentials(rec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.ReadFile("private/hello.txt"); !errors.Is(err, ErrAuth) {
+		t.Fatalf("declined prompt: %v, want ErrAuth", err)
+	}
+	rec.mu.Lock()
+	rec.err = nil
+	rec.mu.Unlock()
+	if _, err := f.ReadFile("private/hello.txt"); err != nil {
+		t.Errorf("after the user answers: %v", err)
+	}
+}
