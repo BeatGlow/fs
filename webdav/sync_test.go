@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,12 +14,12 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
 
 // syncFS serves a mutable tree through davtest.
-func syncFS(t *testing.T, so *davtest.Options, opts ...pfs.OpenOption) (*FS, *davtest.Server, fstest.MapFS) {
+func syncFS(t *testing.T, so *davtest.Options, opts ...fs.OpenOption) (*FS, *davtest.Server, fstest.MapFS) {
 	t.Helper()
 	tree := fakeTree()
 	if so == nil {
@@ -35,7 +35,7 @@ func syncFS(t *testing.T, so *davtest.Options, opts ...pfs.OpenOption) (*FS, *da
 	return f, srv, tree
 }
 
-func names(ents []fs.DirEntry) []string {
+func names(ents []gofs.DirEntry) []string {
 	var out []string
 	for _, e := range ents {
 		out = append(out, e.Name())
@@ -57,7 +57,7 @@ func TestChangesDelta(t *testing.T) {
 	if got := strings.Join(names(full.Changed), "|"); got != "a.txt|big.bin|has space|music|plus+and%pct.txt" {
 		t.Errorf("initial members = %s", got)
 	}
-	if fi, _ := full.Changed[0].Info(); fi.Size() != 10 || pfs.Version(fi) == "" {
+	if fi, _ := full.Changed[0].Info(); fi.Size() != 10 || fs.Version(fi) == "" {
 		t.Errorf("entry info = %v", fi)
 	}
 
@@ -130,11 +130,11 @@ func TestChangesUnsupported(t *testing.T) {
 	cases := []struct {
 		name string
 		so   *davtest.Options
-		opts []pfs.OpenOption
+		opts []fs.OpenOption
 		want int // PROPFIND requests expected
 	}{
 		{"server without the report", &davtest.Options{NoSync: true}, nil, 1},
-		{"disabled by option", nil, []pfs.OpenOption{WithNoSync()}, 0},
+		{"disabled by option", nil, []fs.OpenOption{WithNoSync()}, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,13 +226,13 @@ func TestChangesOCFileID(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, _ := cs.Changed[0].Info()
-	if id, ok := pfs.FileID(fi); !ok || id == "" {
+	if id, ok := fs.FileID(fi); !ok || id == "" {
 		t.Errorf("FileID = %q %v", id, ok)
 	}
 	plain, _, _ := syncFS(t, &davtest.Options{OC: true})
 	cs, _ = plain.Changes(context.Background(), ".", "")
 	fi, _ = cs.Changed[0].Info()
-	if _, ok := pfs.FileID(fi); ok {
+	if _, ok := fs.FileID(fi); ok {
 		t.Error("FileID without the extension")
 	}
 }
@@ -242,11 +242,11 @@ func TestChangesErrors(t *testing.T) {
 	f, srv, _ := syncFS(t, nil)
 	ctx := context.Background()
 	for _, name := range []string{"/x", "a/../b", ""} {
-		if _, err := f.Changes(ctx, name, ""); !errors.Is(err, fs.ErrInvalid) {
+		if _, err := f.Changes(ctx, name, ""); !errors.Is(err, gofs.ErrInvalid) {
 			t.Errorf("Changes(%q) = %v", name, err)
 		}
 	}
-	if _, err := f.Changes(ctx, "nope", ""); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.Changes(ctx, "nope", ""); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("missing dir: %v", err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
@@ -262,7 +262,7 @@ func TestChangesErrors(t *testing.T) {
 		t.Error("500 accepted")
 	}
 	_ = f.Close()
-	if _, err := f.Changes(ctx, ".", ""); !errors.Is(err, fs.ErrClosed) {
+	if _, err := f.Changes(ctx, ".", ""); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("after Close: %v", err)
 	}
 }
@@ -383,7 +383,7 @@ func TestChangesProbeFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := f.Changes(context.Background(), ".", ""); !errors.Is(err, fs.ErrPermission) {
+	if _, err := f.Changes(context.Background(), ".", ""); !errors.Is(err, gofs.ErrPermission) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -422,7 +422,7 @@ func truncatedReply(tok string, pad int) string {
 		`<D:sync-token>` + tok + `</D:sync-token></D:multistatus>`
 }
 
-func dialRaw(t *testing.T, url string, opts ...pfs.OpenOption) *FS {
+func dialRaw(t *testing.T, url string, opts ...fs.OpenOption) *FS {
 	t.Helper()
 	f, err := Dial(context.Background(), url, opts...)
 	if err != nil {

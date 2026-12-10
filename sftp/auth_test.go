@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 )
 
@@ -68,31 +68,31 @@ func TestKeyFileLogin(t *testing.T) {
 	signer, priv := newKey(t)
 	plain, enc := writeKey(t, priv, ""), writeKey(t, priv, "open sesame")
 	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
-	base := []pfs.OpenOption{WithInsecureHostKey(), WithAgent(AgentOff)}
+	base := []fs.OpenOption{WithInsecureHostKey(), WithAgent(AgentOff)}
 
 	tests := []struct {
 		name string
 		url  string
-		opts []pfs.OpenOption
+		opts []fs.OpenOption
 		ok   bool
 	}{
-		{"key option", noPasswordURL(srv, "alice", "/"), []pfs.OpenOption{WithKeyFiles(plain)}, true},
+		{"key option", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithKeyFiles(plain)}, true},
 		{"key from URL", noPasswordURL(srv, "alice", "/") + "?keyfile=" + url.QueryEscape(plain), nil, true},
-		{"encrypted key with passphrase", noPasswordURL(srv, "alice", "/"), []pfs.OpenOption{WithKeyFiles(enc),
-			pfs.WithCredentials(pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+		{"encrypted key with passphrase", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithKeyFiles(enc),
+			fs.WithCredentials(fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 				if req.Realm != "key:"+ssh.FingerprintSHA256(signer.PublicKey()) || req.URL == nil || req.URL.Scheme != "sftp" || req.URL.User.Username() != "alice" {
 					t.Errorf("request = %+v", req)
 				}
-				return pfs.Credentials{Password: "open sesame"}, nil
+				return fs.Credentials{Password: "open sesame"}, nil
 			}))}, true},
-		{"encrypted key, no provider", noPasswordURL(srv, "alice", "/"), []pfs.OpenOption{WithKeyFiles(enc)}, false},
+		{"encrypted key, no provider", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithKeyFiles(enc)}, false},
 		{"no key", noPasswordURL(srv, "alice", "/"), nil, false},
 		{"password refused by a key-only server", urlFor(srv, "/"), nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f, err := Dial(context.Background(), tt.url, append(append([]pfs.OpenOption{}, base...), tt.opts...)...)
+			f, err := Dial(context.Background(), tt.url, append(append([]fs.OpenOption{}, base...), tt.opts...)...)
 			if !tt.ok {
 				if !errors.Is(err, ErrAuth) {
 					t.Fatalf("err = %v, want ErrAuth", err)
@@ -125,15 +125,15 @@ func TestCredentialsProviderLogin(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
 	var mu sync.Mutex
-	var reqs []pfs.CredentialRequest
-	prov := pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+	var reqs []fs.CredentialRequest
+	prov := fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		reqs = append(reqs, req)
-		return pfs.Credentials{Username: sftptest.DefaultUser, Password: sftptest.DefaultPassword}, nil
+		return fs.Credentials{Username: sftptest.DefaultUser, Password: sftptest.DefaultPassword}, nil
 	})
 	// No user, no password in the URL: the provider supplies both.
-	f, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithAgent(AgentOff), pfs.WithCredentials(prov))
+	f, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(prov))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,24 +143,24 @@ func TestCredentialsProviderLogin(t *testing.T) {
 	}
 	// The provider wins over a password in the URL.
 	wrong := url.URL{Scheme: "sftp", User: url.UserPassword(sftptest.DefaultUser, "wrong"), Host: srv.Addr(), Path: "/"}
-	g, err := Dial(context.Background(), wrong.String(), WithInsecureHostKey(), WithAgent(AgentOff), pfs.WithCredentials(prov))
+	g, err := Dial(context.Background(), wrong.String(), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(prov))
 	if err != nil {
 		t.Fatalf("provider did not override the URL password: %v", err)
 	}
 	_ = g.Close()
 	// A provider that has nothing fails with ErrAuth.
-	none := pfs.CredentialsFunc(func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-		return pfs.Credentials{}, pfs.ErrNoCredentials
+	none := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		return fs.Credentials{}, fs.ErrNoCredentials
 	})
-	if _, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithAgent(AgentOff), pfs.WithCredentials(none)); !errors.Is(err, ErrAuth) {
+	if _, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(none)); !errors.Is(err, ErrAuth) {
 		t.Fatalf("no user: err = %v", err)
 	}
-	if _, err := Dial(context.Background(), noPasswordURL(srv, sftptest.DefaultUser, "/"), WithInsecureHostKey(), WithAgent(AgentOff), pfs.WithCredentials(none)); !errors.Is(err, ErrAuth) {
+	if _, err := Dial(context.Background(), noPasswordURL(srv, sftptest.DefaultUser, "/"), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(none)); !errors.Is(err, ErrAuth) {
 		t.Fatalf("no password: err = %v", err)
 	}
 	// WithUser names the user when the URL does not.
 	h, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithAgent(AgentOff), WithUser(sftptest.DefaultUser),
-		pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Password: sftptest.DefaultPassword})))
+		fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Password: sftptest.DefaultPassword})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,8 +264,8 @@ func TestHostKeyPolicies(t *testing.T) {
 		}
 		return p
 	}
-	dialWith := func(opts ...pfs.OpenOption) (*FS, error) {
-		return Dial(context.Background(), urlFor(srv, "/"), append([]pfs.OpenOption{WithAgent(AgentOff)}, opts...)...)
+	dialWith := func(opts ...fs.OpenOption) (*FS, error) {
+		return Dial(context.Background(), urlFor(srv, "/"), append([]fs.OpenOption{WithAgent(AgentOff)}, opts...)...)
 	}
 
 	t.Run("strict rejects an unknown host", func(t *testing.T) {
@@ -374,13 +374,13 @@ func TestOpenThroughRegistry(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
 	found := false
-	for _, k := range pfs.Kinds() {
+	for _, k := range fs.Kinds() {
 		found = found || k == "sftp"
 	}
 	if !found {
-		t.Fatalf("sftp is not registered: %v", pfs.Kinds())
+		t.Fatalf("sftp is not registered: %v", fs.Kinds())
 	}
-	fsys, err := pfs.Open(context.Background(), urlFor(srv, "/music"), WithInsecureHostKey(), WithAgent(AgentOff), WithTimeouts(0, 0, 0, -1))
+	fsys, err := fs.Open(context.Background(), urlFor(srv, "/music"), WithInsecureHostKey(), WithAgent(AgentOff), WithTimeouts(0, 0, 0, -1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,11 +392,11 @@ func TestOpenThroughRegistry(t *testing.T) {
 		t.Fatalf("ReadFile = %q, %v", b, err)
 	}
 	// Errors from the registry path are not typed nil.
-	if f, err := pfs.Open(context.Background(), "sftp://u:p@127.0.0.1:1/", WithInsecureHostKey()); err == nil || f != nil {
+	if f, err := fs.Open(context.Background(), "sftp://u:p@127.0.0.1:1/", WithInsecureHostKey()); err == nil || f != nil {
 		t.Fatalf("Open to a closed port = %v, %v", f, err)
 	}
 	// An option for another kind is rejected.
-	if _, err := pfs.Open(context.Background(), urlFor(srv, "/"), nfsOption{}); !errors.Is(err, pfs.ErrOptionKind) {
+	if _, err := fs.Open(context.Background(), urlFor(srv, "/"), nfsOption{}); !errors.Is(err, fs.ErrOptionKind) {
 		t.Fatalf("err = %v", err)
 	}
 	// The scheme is not case sensitive in Dial.

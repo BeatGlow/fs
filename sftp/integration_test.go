@@ -12,7 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"math/rand/v2"
 	"net/url"
 	"os"
@@ -27,7 +27,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp"
 )
 
@@ -69,13 +69,13 @@ func (e env) url(sub string) string {
 }
 
 // dialKey logs in with the key and the strict host key check.
-func dialKey(t *testing.T, sub string, opts ...pfs.OpenOption) *sftp.FS {
+func dialKey(t *testing.T, sub string, opts ...fs.OpenOption) *sftp.FS {
 	t.Helper()
 	e := testEnv(t)
 	if e.key == "" || e.knownHosts == "" {
 		t.Skip("SFTP_TEST_KEY and SFTP_TEST_KNOWN_HOSTS are not set")
 	}
-	all := append([]pfs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithKnownHosts(e.knownHosts), sftp.WithAgent(sftp.AgentOff)}, opts...)
+	all := append([]fs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithKnownHosts(e.knownHosts), sftp.WithAgent(sftp.AgentOff)}, opts...)
 	f, err := sftp.Dial(t.Context(), e.url(sub), all...)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
@@ -96,8 +96,8 @@ func TestIntegrationPasswordLogin(t *testing.T) {
 	if e.password == "" || e.knownHosts == "" {
 		t.Skip("SFTP_TEST_PASSWORD and SFTP_TEST_KNOWN_HOSTS are not set")
 	}
-	prov := pfs.StaticCredentials(pfs.Credentials{Username: e.user, Password: e.password})
-	f, err := sftp.Dial(t.Context(), e.url(""), pfs.WithCredentials(prov), sftp.WithKnownHosts(e.knownHosts), sftp.WithAgent(sftp.AgentOff))
+	prov := fs.StaticCredentials(fs.Credentials{Username: e.user, Password: e.password})
+	f, err := sftp.Dial(t.Context(), e.url(""), fs.WithCredentials(prov), sftp.WithKnownHosts(e.knownHosts), sftp.WithAgent(sftp.AgentOff))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,8 +106,8 @@ func TestIntegrationPasswordLogin(t *testing.T) {
 		t.Fatalf("ReadFile = %q, %v", got, err)
 	}
 	// A wrong password is an authentication error and nothing more.
-	bad := pfs.StaticCredentials(pfs.Credentials{Username: e.user, Password: e.password + "x"})
-	_, err = sftp.Dial(t.Context(), e.url(""), pfs.WithCredentials(bad), sftp.WithKnownHosts(e.knownHosts), sftp.WithAgent(sftp.AgentOff))
+	bad := fs.StaticCredentials(fs.Credentials{Username: e.user, Password: e.password + "x"})
+	_, err = sftp.Dial(t.Context(), e.url(""), fs.WithCredentials(bad), sftp.WithKnownHosts(e.knownHosts), sftp.WithAgent(sftp.AgentOff))
 	if !errors.Is(err, sftp.ErrAuth) || strings.Contains(err.Error(), e.password) {
 		t.Fatalf("wrong password: err = %v", err)
 	}
@@ -119,7 +119,7 @@ func TestIntegrationOpenThroughRegistry(t *testing.T) {
 		t.Skip("SFTP_TEST_PASSWORD and SFTP_TEST_KNOWN_HOSTS are not set")
 	}
 	u := e.url("dir") + "?agent=off&knownhosts=" + url.QueryEscape(e.knownHosts)
-	fsys, err := pfs.Open(t.Context(), u, pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Password: e.password})))
+	fsys, err := fs.Open(t.Context(), u, fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Password: e.password})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestIntegrationReadFile(t *testing.T) {
 			t.Errorf("ReadFile(%q) = %q, %v; want %q", tt.name, got, err, tt.want)
 		}
 	}
-	if _, err := f.ReadFile("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.ReadFile("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("missing file: %v", err)
 	}
 }
@@ -162,19 +162,19 @@ func TestIntegrationStat(t *testing.T) {
 	if a, ok := fi.Sys().(*sftp.Attr); !ok || a.Perm == 0 {
 		t.Fatalf("Sys = %#v", fi.Sys())
 	}
-	if id, ok := pfs.FileID(fi); ok || id != "" {
+	if id, ok := fs.FileID(fi); ok || id != "" {
 		t.Fatalf("FileID = %q, %v", id, ok)
 	}
-	if v := pfs.Version(fi); v == "" {
+	if v := fs.Version(fi); v == "" {
 		t.Fatal("empty Version")
 	}
 	if fi, err := f.Stat("dir/sub"); err != nil || !fi.IsDir() {
 		t.Fatalf("Stat dir/sub = %v, %v", fi, err)
 	}
-	if fi, err := f.Stat("link"); err != nil || fi.Size() != 13 || fi.Mode()&fs.ModeSymlink != 0 {
+	if fi, err := f.Stat("link"); err != nil || fi.Size() != 13 || fi.Mode()&gofs.ModeSymlink != 0 {
 		t.Fatalf("Stat link = %v, %v", fi, err)
 	}
-	typed, err := pfs.StatTyped(f, "hello.txt")
+	typed, err := fs.StatTyped(f, "hello.txt")
 	if err != nil || typed.FSType() != "sftp" {
 		t.Fatalf("StatTyped = %v, %v", typed, err)
 	}
@@ -203,7 +203,7 @@ func TestIntegrationReadDirMany(t *testing.T) {
 	defer func() { _ = d.Close() }()
 	total := 0
 	for {
-		page, err := d.(fs.ReadDirFile).ReadDir(400)
+		page, err := d.(gofs.ReadDirFile).ReadDir(400)
 		total += len(page)
 		if errors.Is(err, io.EOF) {
 			break
@@ -227,9 +227,9 @@ func TestIntegrationSymlinks(t *testing.T) {
 	for _, e := range es {
 		switch e.Name() {
 		case "link":
-			sawLink = e.Type()&fs.ModeSymlink != 0
+			sawLink = e.Type()&gofs.ModeSymlink != 0
 		case "escape":
-			sawEscape = e.Type()&fs.ModeSymlink != 0
+			sawEscape = e.Type()&gofs.ModeSymlink != 0
 		}
 	}
 	if !sawLink || !sawEscape {
@@ -244,7 +244,7 @@ func TestIntegrationSymlinks(t *testing.T) {
 		"Stat":     func() error { _, err := f.Stat("escape"); return err },
 		"Open":     func() error { _, err := f.Open("escape"); return err },
 	} {
-		if err := op(); !errors.Is(err, fs.ErrInvalid) {
+		if err := op(); !errors.Is(err, gofs.ErrInvalid) {
 			t.Errorf("%s(escape) = %v, want an error matching ErrInvalid", name, err)
 		}
 	}
@@ -270,7 +270,7 @@ func TestIntegrationBigFileCopy(t *testing.T) {
 		t.Fatalf("Stat = %v, %v", fi, err)
 	}
 	h := sha256.New()
-	n, err := io.Copy(h, pfs.NewReader(t.Context(), file))
+	n, err := io.Copy(h, fs.NewReader(t.Context(), file))
 	if err != nil || n != bigSize {
 		t.Fatalf("Copy = %d, %v", n, err)
 	}
@@ -356,7 +356,7 @@ func TestIntegrationConcurrentReaders(t *testing.T) {
 
 func TestIntegrationFSTest(t *testing.T) {
 	f := dialKey(t, "")
-	sub, err := fs.Sub(f, "dir")
+	sub, err := gofs.Sub(f, "dir")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestIntegrationSub(t *testing.T) {
 	if got, err := f.ReadFile("sub/deep.txt"); err != nil || string(got) != "deep\n" {
 		t.Fatalf("ReadFile = %q, %v", got, err)
 	}
-	if _, err := f.Stat("hello.txt"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.Stat("hello.txt"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Fatalf("a file outside the root: %v", err)
 	}
 }
@@ -388,8 +388,8 @@ func TestIntegrationStrictHostKey(t *testing.T) {
 		}
 		return p
 	}
-	dial := func(kh string, opts ...pfs.OpenOption) (*sftp.FS, error) {
-		all := append([]pfs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithKnownHosts(kh), sftp.WithAgent(sftp.AgentOff), sftp.WithHostKeyPolicy(sftp.HostKeyStrict)}, opts...)
+	dial := func(kh string, opts ...fs.OpenOption) (*sftp.FS, error) {
+		all := append([]fs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithKnownHosts(kh), sftp.WithAgent(sftp.AgentOff), sftp.WithHostKeyPolicy(sftp.HostKeyStrict)}, opts...)
 		return sftp.Dial(t.Context(), e.url(""), all...)
 	}
 
@@ -477,7 +477,7 @@ func keyCopy(t *testing.T, e env) string {
 }
 
 // trustServer returns the option that trusts the test server's recorded key.
-func trustServer(t *testing.T, e env) pfs.OpenOption {
+func trustServer(t *testing.T, e env) fs.OpenOption {
 	t.Helper()
 	if e.knownHosts == "" {
 		t.Skip("SFTP_TEST_KNOWN_HOSTS is not set")
@@ -546,14 +546,14 @@ func TestIntegrationEncryptedKey(t *testing.T) {
 		t.Fatalf("ssh-keygen -p: %v\n%s", err, out)
 	}
 	var realms []string
-	helper := pfs.NewHelper(pfs.Helper{Credentials: func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+	helper := fs.NewHelper(fs.Helper{Credentials: func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 		realms = append(realms, req.Realm)
 		if !strings.HasPrefix(req.Realm, "key:SHA256:") {
-			return pfs.Credentials{}, pfs.ErrNoCredentials
+			return fs.Credentials{}, fs.ErrNoCredentials
 		}
-		return pfs.Credentials{Password: "open sesame"}, nil
+		return fs.Credentials{Password: "open sesame"}, nil
 	}})
-	f, err := sftp.Dial(t.Context(), e.url(""), sftp.WithKeyFiles(key), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), pfs.WithCredentials(helper))
+	f, err := sftp.Dial(t.Context(), e.url(""), sftp.WithKeyFiles(key), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), fs.WithCredentials(helper))
 	if err != nil {
 		t.Fatalf("login with the encrypted key: %v", err)
 	}
@@ -565,10 +565,10 @@ func TestIntegrationEncryptedKey(t *testing.T) {
 		t.Fatalf("ReadFile = %q, %v", got, err)
 	}
 	// The wrong passphrase fails with an authentication error, not a hang.
-	wrong := pfs.NewHelper(pfs.Helper{Credentials: func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-		return pfs.Credentials{Password: "nope"}, nil
+	wrong := fs.NewHelper(fs.Helper{Credentials: func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		return fs.Credentials{Password: "nope"}, nil
 	}})
-	_, err = sftp.Dial(t.Context(), e.url(""), sftp.WithKeyFiles(key), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), pfs.WithCredentials(wrong))
+	_, err = sftp.Dial(t.Context(), e.url(""), sftp.WithKeyFiles(key), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), fs.WithCredentials(wrong))
 	if !errors.Is(err, sftp.ErrAuth) {
 		t.Fatalf("wrong passphrase: err = %v", err)
 	}
@@ -582,11 +582,11 @@ func TestIntegrationKeyProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	var urls []*url.URL
-	helper := pfs.NewHelper(pfs.Helper{Keys: func(_ context.Context, u *url.URL) ([]pfs.Key, error) {
+	helper := fs.NewHelper(fs.Helper{Keys: func(_ context.Context, u *url.URL) ([]fs.Key, error) {
 		urls = append(urls, u)
-		return []pfs.Key{{PEM: pem}}, nil
+		return []fs.Key{{PEM: pem}}, nil
 	}})
-	f, err := sftp.Dial(t.Context(), e.url(""), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), pfs.WithCredentials(helper))
+	f, err := sftp.Dial(t.Context(), e.url(""), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), fs.WithCredentials(helper))
 	if err != nil {
 		t.Fatalf("login with a provided key: %v", err)
 	}
@@ -605,10 +605,10 @@ func TestIntegrationUnknownKeyRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper := pfs.NewHelper(pfs.Helper{Keys: func(context.Context, *url.URL) ([]pfs.Key, error) {
-		return []pfs.Key{{Signer: priv}}, nil
+	helper := fs.NewHelper(fs.Helper{Keys: func(context.Context, *url.URL) ([]fs.Key, error) {
+		return []fs.Key{{Signer: priv}}, nil
 	}})
-	_, err = sftp.Dial(t.Context(), e.url(""), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), pfs.WithCredentials(helper))
+	_, err = sftp.Dial(t.Context(), e.url(""), sftp.WithAgent(sftp.AgentOff), trustServer(t, e), fs.WithCredentials(helper))
 	if !errors.Is(err, sftp.ErrAuth) {
 		t.Fatalf("err = %v, want ErrAuth", err)
 	}
@@ -620,9 +620,9 @@ func TestIntegrationAcceptNewDefault(t *testing.T) {
 		t.Skip("SFTP_TEST_KEY is not set")
 	}
 	kh := filepath.Join(t.TempDir(), "ssh", "known_hosts")
-	dial := func(opts ...pfs.OpenOption) (*sftp.FS, error) {
+	dial := func(opts ...fs.OpenOption) (*sftp.FS, error) {
 		return sftp.Dial(t.Context(), e.url(""),
-			append([]pfs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithAgent(sftp.AgentOff), sftp.WithKnownHosts(kh)}, opts...)...)
+			append([]fs.OpenOption{sftp.WithKeyFiles(e.key), sftp.WithAgent(sftp.AgentOff), sftp.WithKnownHosts(kh)}, opts...)...)
 	}
 
 	// First contact records the key.
@@ -668,7 +668,7 @@ func TestIntegrationAcceptNewDefault(t *testing.T) {
 	if err := store.RemoveTrust(t.Context(), es[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RemoveTrust(t.Context(), es[0].ID); !errors.Is(err, fs.ErrNotExist) {
+	if err := store.RemoveTrust(t.Context(), es[0].ID); !errors.Is(err, gofs.ErrNotExist) {
 		t.Fatalf("second remove: %v", err)
 	}
 	if _, err := dial(sftp.WithHostKeyPolicy(sftp.HostKeyStrict)); !errors.Is(err, sftp.ErrHostKey) {

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"math"
 	"slices"
 	"strings"
@@ -15,7 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
@@ -128,24 +128,24 @@ func TestStat(t *testing.T) {
 		size    int64
 		isDir   bool
 		base    string
-		mode    fs.FileMode
+		mode    gofs.FileMode
 		wantErr error
 	}{
 		{"file", "hello.txt", 13, false, "hello.txt", 0o644, nil},
 		{"nested", "dir/sub/deep.txt", 5, false, "deep.txt", 0o644, nil},
-		{"dir", "dir", 0, true, "dir", fs.ModeDir | 0o755, nil},
-		{"root", ".", 0, true, ".", fs.ModeDir | 0o755, nil},
+		{"dir", "dir", 0, true, "dir", gofs.ModeDir | 0o755, nil},
+		{"root", ".", 0, true, ".", gofs.ModeDir | 0o755, nil},
 		{"through symlink", "link", 13, false, "link", 0o644, nil},
-		{"missing", "nope", 0, false, "", 0, fs.ErrNotExist},
-		{"invalid", "/abs", 0, false, "", 0, fs.ErrInvalid},
-		{"dotdot", "dir/../hello.txt", 0, false, "", 0, fs.ErrInvalid},
+		{"missing", "nope", 0, false, "", 0, gofs.ErrNotExist},
+		{"invalid", "/abs", 0, false, "", 0, gofs.ErrInvalid},
+		{"dotdot", "dir/../hello.txt", 0, false, "", 0, gofs.ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fi, err := fsys.Stat(tt.path)
 			if tt.wantErr != nil {
-				var pe *fs.PathError
+				var pe *gofs.PathError
 				if !errors.Is(err, tt.wantErr) || !errors.As(err, &pe) || pe.Op != "stat" || pe.Path != tt.path {
 					t.Fatalf("Stat error = %v, want PathError wrapping %v", err, tt.wantErr)
 				}
@@ -175,10 +175,10 @@ func TestStatTypedAndInterfaces(t *testing.T) {
 	if err != nil || ti.FSType() != "nfs" {
 		t.Errorf("StatTyped = %v, %v", ti, err)
 	}
-	if _, err := fsys.StatTyped("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := fsys.StatTyped("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("StatTyped error = %v", err)
 	}
-	if ti, err := pfs.StatTyped(fsys, "dir"); err != nil || ti.FSType() != "nfs" {
+	if ti, err := fs.StatTyped(fsys, "dir"); err != nil || ti.FSType() != "nfs" {
 		t.Errorf("pfs.StatTyped = %v, %v", ti, err)
 	}
 }
@@ -187,13 +187,13 @@ func TestStatSpecialFile(t *testing.T) {
 	t.Parallel()
 	fsys := mount(t, newFake())
 	fi, err := fsys.Stat("fifo")
-	if err != nil || fi.Mode().Type() != fs.ModeIrregular {
+	if err != nil || fi.Mode().Type() != gofs.ModeIrregular {
 		t.Errorf("Stat(fifo) = %v, %v", fi, err)
 	}
-	if _, err := fsys.Open("fifo"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := fsys.Open("fifo"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Open(fifo) error = %v, want ErrInvalid", err)
 	}
-	if _, err := fsys.ReadFile("fifo"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := fsys.ReadFile("fifo"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadFile(fifo) error = %v, want ErrInvalid", err)
 	}
 }
@@ -210,7 +210,7 @@ func TestReadFile(t *testing.T) {
 		{"empty.txt", "", nil},
 		{"dir/sub/deep.txt", "deep\n", nil},
 		{"link", "hello, world\n", nil},
-		{"nope", "", fs.ErrNotExist},
+		{"nope", "", gofs.ErrNotExist},
 		{"dir", "", errIsDir},
 	}
 	for _, tt := range tests {
@@ -261,7 +261,7 @@ func TestReadFileReadError(t *testing.T) {
 	f.failRead = &proto.StatusError{Version: "4.0", Op: "READ", Status: proto.StatusAccess, Text: "NFS4ERR_ACCESS"}
 	_, err := fsys.ReadFile("hello.txt")
 	var ne *Error
-	if !errors.Is(err, fs.ErrPermission) || !errors.As(err, &ne) || ne.Op != "READ" || ne.Version != "4.0" || ne.Status != proto.StatusAccess {
+	if !errors.Is(err, gofs.ErrPermission) || !errors.As(err, &ne) || ne.Op != "READ" || ne.Version != "4.0" || ne.Status != proto.StatusAccess {
 		t.Fatalf("error = %v", err)
 	}
 	if !strings.Contains(ne.Error(), "NFS4ERR_ACCESS") {
@@ -317,7 +317,7 @@ func TestFileReadSeekReadAt(t *testing.T) {
 	for _, tt := range tests {
 		got, err := seeker.Seek(tt.off, tt.whence)
 		if tt.bad {
-			if !errors.Is(err, fs.ErrInvalid) {
+			if !errors.Is(err, gofs.ErrInvalid) {
 				t.Errorf("Seek(%d,%d) error = %v", tt.off, tt.whence, err)
 			}
 			continue
@@ -345,7 +345,7 @@ func TestFileReadSeekReadAt(t *testing.T) {
 		{8, 5, "orld\n", nil},
 		{8, 20, "orld\n", io.EOF},
 		{13, 1, "", io.EOF},
-		{-1, 1, "", fs.ErrInvalid},
+		{-1, 1, "", gofs.ErrInvalid},
 	} {
 		p := make([]byte, tt.size)
 		n, err := ra.ReadAt(p, tt.off)
@@ -366,28 +366,28 @@ func TestFileClose(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Close(); !errors.Is(err, fs.ErrClosed) {
+	if err := file.Close(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("second Close = %v, want ErrClosed", err)
 	}
 	if f.opens.Load() != 0 || len(fsys.c.slots) != 0 {
 		t.Errorf("open files = %d, slots in use = %d after Close", f.opens.Load(), len(fsys.c.slots))
 	}
 	rf := file.(*File)
-	if _, err := rf.Read(make([]byte, 1)); !errors.Is(err, fs.ErrClosed) {
+	if _, err := rf.Read(make([]byte, 1)); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Read after Close = %v", err)
 	}
-	if _, err := rf.ReadAt(make([]byte, 1), 0); !errors.Is(err, fs.ErrClosed) {
+	if _, err := rf.ReadAt(make([]byte, 1), 0); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("ReadAt after Close = %v", err)
 	}
-	if _, err := rf.Seek(0, 0); !errors.Is(err, fs.ErrClosed) {
+	if _, err := rf.Seek(0, 0); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Seek after Close = %v", err)
 	}
-	if _, err := rf.Stat(); !errors.Is(err, fs.ErrClosed) {
+	if _, err := rf.Stat(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after Close = %v", err)
 	}
 	dir, _ := fsys.Open("dir")
 	_ = dir.Close()
-	if _, err := dir.(*File).ReadDir(1); !errors.Is(err, fs.ErrClosed) {
+	if _, err := dir.(*File).ReadDir(1); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("ReadDir after Close = %v", err)
 	}
 }
@@ -454,7 +454,7 @@ func TestReadDir(t *testing.T) {
 			if s := ents[0].(fmt.Stringer).String(); s == "" {
 				t.Error("empty DirEntry string")
 			}
-			if ents[3].Type() != fs.ModeDir || ents[4].Type() != fs.ModeSymlink {
+			if ents[3].Type() != gofs.ModeDir || ents[4].Type() != gofs.ModeSymlink {
 				t.Errorf("types = %v %v", ents[3].Type(), ents[4].Type())
 			}
 		})
@@ -471,7 +471,7 @@ func TestFileReadDirChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close() //nolint:errcheck // test
-	rd := d.(fs.ReadDirFile)
+	rd := d.(gofs.ReadDirFile)
 	var names []string
 	for {
 		ents, err := rd.ReadDir(2)
@@ -540,13 +540,13 @@ func TestReadDirBackendErrors(t *testing.T) {
 		t.Errorf("error = %v, want ErrNoProgress", err)
 	}
 	stuck.fail = true
-	if _, err := fsys.ReadDir("dir"); !errors.Is(err, fs.ErrPermission) {
+	if _, err := fsys.ReadDir("dir"); !errors.Is(err, gofs.ErrPermission) {
 		t.Errorf("error = %v, want ErrPermission", err)
 	}
 	stuck.fail, stuck.failLookup = false, true
 	f.noAttrs = true
 	stuck.stuck = false
-	if _, err := fsys.ReadDir("dir"); !errors.Is(err, fs.ErrPermission) {
+	if _, err := fsys.ReadDir("dir"); !errors.Is(err, gofs.ErrPermission) {
 		t.Errorf("lookup error = %v, want ErrPermission", err)
 	}
 }
@@ -584,7 +584,7 @@ func TestSymlinks(t *testing.T) {
 	}{
 		{"link", "hello, world\n", nil},
 		{"chain", "hello, world\n", nil},
-		{"up", "", fs.ErrInvalid},
+		{"up", "", gofs.ErrInvalid},
 		{"dir/up", "hello, world\n", nil},
 		{"dir/sub/top", "hello, world\n", nil},
 		{"dirlink/a.txt", "a\n", nil},
@@ -594,13 +594,13 @@ func TestSymlinks(t *testing.T) {
 		{"abs-in", "a\n", nil},
 		{"abs-in-dots", "hello, world\n", nil},
 		{"dotted", "a\n", nil},
-		{"escape", "", fs.ErrInvalid},
-		{"abs-out", "", fs.ErrInvalid},
-		{"abs-near", "", fs.ErrInvalid},
-		{"abs-above", "", fs.ErrInvalid},
+		{"escape", "", gofs.ErrInvalid},
+		{"abs-out", "", gofs.ErrInvalid},
+		{"abs-near", "", gofs.ErrInvalid},
+		{"abs-above", "", gofs.ErrInvalid},
 		{"loop", "", errTooMany},
-		{"dangling", "", fs.ErrNotExist},
-		{"empty-target", "", fs.ErrInvalid},
+		{"dangling", "", gofs.ErrNotExist},
+		{"empty-target", "", gofs.ErrInvalid},
 		{"hello.txt/x", "", errNotDirStatus},
 	}
 	for _, tt := range tests {
@@ -651,35 +651,35 @@ func TestSub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := fs.ReadFile(sub, "a.txt"); err != nil || string(got) != "a\n" {
+	if got, err := gofs.ReadFile(sub, "a.txt"); err != nil || string(got) != "a\n" {
 		t.Errorf("ReadFile = %q, %v", got, err)
 	}
-	if got, err := fs.ReadFile(sub, "sub/deep.txt"); err != nil || string(got) != "deep\n" {
+	if got, err := gofs.ReadFile(sub, "sub/deep.txt"); err != nil || string(got) != "deep\n" {
 		t.Errorf("ReadFile deep = %q, %v", got, err)
 	}
 	// "up" links to ../hello.txt, which is outside the view.
-	if _, err := fs.ReadFile(sub, "up"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := gofs.ReadFile(sub, "up"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("escaping the view: error = %v, want ErrInvalid", err)
 	}
 	// Absolute links stay confined to the view too.
-	if got, err := fs.ReadFile(sub, "abs-to-dir/deep.txt"); err != nil || string(got) != "deep\n" {
+	if got, err := gofs.ReadFile(sub, "abs-to-dir/deep.txt"); err != nil || string(got) != "deep\n" {
 		t.Errorf("abs inside view = %q, %v", got, err)
 	}
-	if _, err := fs.ReadFile(sub, "abs-out-of-view"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := gofs.ReadFile(sub, "abs-out-of-view"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("abs outside view: error = %v, want ErrInvalid", err)
 	}
 	// A view of a view.
-	sub2, err := fs.Sub(sub, "sub")
+	sub2, err := gofs.Sub(sub, "sub")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := fs.ReadFile(sub2, "deep.txt"); err != nil || string(got) != "deep\n" {
+	if got, err := gofs.ReadFile(sub2, "deep.txt"); err != nil || string(got) != "deep\n" {
 		t.Errorf("nested view = %q, %v", got, err)
 	}
-	if _, err := fs.ReadFile(sub2, "top"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := gofs.ReadFile(sub2, "top"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("nested escape error = %v", err)
 	}
-	if fi, err := fs.Stat(sub, "."); err != nil || !fi.IsDir() {
+	if fi, err := gofs.Stat(sub, "."); err != nil || !fi.IsDir() {
 		t.Errorf("Stat(.) = %v, %v", fi, err)
 	}
 	// Sub through a symlink.
@@ -687,7 +687,7 @@ func TestSub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := fs.ReadFile(sub3, "deep.txt"); err != nil || string(got) != "deep\n" {
+	if got, err := gofs.ReadFile(sub3, "deep.txt"); err != nil || string(got) != "deep\n" {
 		t.Errorf("view via link = %q, %v", got, err)
 	}
 	same, err := fsys.Sub(".")
@@ -697,7 +697,7 @@ func TestSub(t *testing.T) {
 	for _, bad := range []struct {
 		dir string
 		is  error
-	}{{"nope", fs.ErrNotExist}, {"hello.txt", errNotDir}, {"/x", fs.ErrInvalid}, {"a/../b", fs.ErrInvalid}} {
+	}{{"nope", gofs.ErrNotExist}, {"hello.txt", errNotDir}, {"/x", gofs.ErrInvalid}, {"a/../b", gofs.ErrInvalid}} {
 		if _, err := fsys.Sub(bad.dir); !errors.Is(err, bad.is) {
 			t.Errorf("Sub(%q) error = %v, want %v", bad.dir, err, bad.is)
 		}
@@ -734,11 +734,11 @@ func TestCloseSemantics(t *testing.T) {
 		"ReadFile": func() error { _, err := fsys.ReadFile("hello.txt"); return err },
 		"ReadDir":  func() error { _, err := fsys.ReadDir("dir"); return err },
 		"Sub":      func() error { _, err := fsys.Sub("dir"); return err },
-		"view":     func() error { _, err := fs.Stat(sub, "a.txt"); return err },
+		"view":     func() error { _, err := gofs.Stat(sub, "a.txt"); return err },
 		"file":     func() error { _, err := file.Read(make([]byte, 1)); return err },
 	}
 	for name, call := range checks {
-		if err := call(); !errors.Is(err, fs.ErrClosed) {
+		if err := call(); !errors.Is(err, gofs.ErrClosed) {
 			t.Errorf("%s after Close: error = %v, want ErrClosed", name, err)
 		}
 	}
@@ -755,7 +755,7 @@ func TestMaxOpenFilesBlocks(t *testing.T) {
 		}
 		a, _ := fsys.Open("hello.txt")
 		b, _ := fsys.Open("dir/a.txt")
-		opened := make(chan fs.File)
+		opened := make(chan gofs.File)
 		go func() {
 			c, err := fsys.Open("dir/sub/deep.txt")
 			if err != nil {
@@ -785,7 +785,7 @@ func TestMaxOpenFilesBlocks(t *testing.T) {
 		go func() { _, err := fsys.Open("hello.txt"); errc <- err }()
 		synctest.Wait()
 		_ = fsys.Close()
-		if err := <-errc; !errors.Is(err, fs.ErrClosed) {
+		if err := <-errc; !errors.Is(err, gofs.ErrClosed) {
 			t.Errorf("blocked Open error = %v, want ErrClosed", err)
 		}
 		_, _ = x, y
@@ -836,11 +836,11 @@ func TestPathErrorConversion(t *testing.T) {
 	if err := c.pathError("op", "p", nil); err != nil {
 		t.Errorf("nil became %v", err)
 	}
-	var pe *fs.PathError
+	var pe *gofs.PathError
 	if err := c.pathError("op", "p", plain); !errors.As(err, &pe) || !errors.Is(pe.Err, plain) || pe.Op != "op" {
 		t.Errorf("plain error = %v", err)
 	}
-	inner := &fs.PathError{Op: "x", Path: "y", Err: plain}
+	inner := &gofs.PathError{Op: "x", Path: "y", Err: plain}
 	if err := c.pathError("op", "p", inner); !errors.Is(err, inner) {
 		t.Errorf("PathError rewrapped: %v", err)
 	}
@@ -851,7 +851,7 @@ func TestPathErrorConversion(t *testing.T) {
 	for _, tt := range []struct {
 		status uint32
 		want   error
-	}{{proto.StatusNoEnt, fs.ErrNotExist}, {proto.StatusPerm, fs.ErrPermission}, {proto.StatusInval, fs.ErrInvalid}, {proto.StatusExist, fs.ErrExist}} {
+	}{{proto.StatusNoEnt, gofs.ErrNotExist}, {proto.StatusPerm, gofs.ErrPermission}, {proto.StatusInval, gofs.ErrInvalid}, {proto.StatusExist, gofs.ErrExist}} {
 		if got := (&Error{Status: tt.status}).Unwrap(); !errors.Is(got, tt.want) {
 			t.Errorf("Unwrap(%d) = %v, want %v", tt.status, got, tt.want)
 		}

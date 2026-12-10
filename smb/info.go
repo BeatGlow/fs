@@ -1,11 +1,11 @@
 package smb
 
 import (
-	"io/fs"
+	gofs "io/fs"
 	"strconv"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/smb/internal/client"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
@@ -59,13 +59,13 @@ type Attr struct {
 // fileInfo implements fs.FileInfo, pfs.IdentityInfo and pfs.TypedFileInfo.
 type fileInfo struct {
 	name string
-	mode fs.FileMode
+	mode gofs.FileMode
 	attr Attr
 }
 
 var (
-	_ pfs.IdentityInfo  = (*fileInfo)(nil)
-	_ pfs.TypedFileInfo = (*fileInfo)(nil)
+	_ fs.IdentityInfo  = (*fileInfo)(nil)
+	_ fs.TypedFileInfo = (*fileInfo)(nil)
 )
 
 func newInfo(name string, t *wire.FileTimes, fileID uint64, reparseTag, serial uint32) *fileInfo {
@@ -95,21 +95,21 @@ func infoOf(name string, i *client.Info, serial uint32) *fileInfo {
 
 // modeOf maps attributes to a mode: read-only permission bits, a
 // directory bit, and the symlink bit for IO_REPARSE_TAG_SYMLINK.
-func modeOf(attrs, reparseTag uint32) fs.FileMode {
+func modeOf(attrs, reparseTag uint32) gofs.FileMode {
 	switch {
 	case attrs&wire.AttrReparsePoint != 0 && reparseTag == wire.ReparseTagSymlink:
-		return fs.ModeSymlink | 0o444
+		return gofs.ModeSymlink | 0o444
 	case attrs&wire.AttrDirectory != 0:
-		return fs.ModeDir | 0o555
+		return gofs.ModeDir | 0o555
 	}
 	return 0o444
 }
 
-func (fi *fileInfo) Name() string       { return fi.name }
-func (fi *fileInfo) Size() int64        { return fi.attr.EndOfFile }
-func (fi *fileInfo) ModTime() time.Time { return fi.attr.LastWriteTime }
-func (fi *fileInfo) Mode() fs.FileMode  { return fi.mode }
-func (fi *fileInfo) IsDir() bool        { return fi.mode.IsDir() }
+func (fi *fileInfo) Name() string        { return fi.name }
+func (fi *fileInfo) Size() int64         { return fi.attr.EndOfFile }
+func (fi *fileInfo) ModTime() time.Time  { return fi.attr.LastWriteTime }
+func (fi *fileInfo) Mode() gofs.FileMode { return fi.mode }
+func (fi *fileInfo) IsDir() bool         { return fi.mode.IsDir() }
 
 // Sys returns a copy of the *Attr.
 func (fi *fileInfo) Sys() any {
@@ -153,13 +153,13 @@ func (fi *fileInfo) Version() string {
 // FSType returns "smb".
 func (fi *fileInfo) FSType() string { return kind }
 
-func (fi *fileInfo) String() string { return pfs.FormatFileInfo(fi) }
+func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
 
 // dirEntry adapts a fileInfo to fs.DirEntry.
 type dirEntry struct{ info *fileInfo }
 
-func (e dirEntry) Name() string               { return e.info.name }
-func (e dirEntry) IsDir() bool                { return e.info.IsDir() }
-func (e dirEntry) Type() fs.FileMode          { return e.info.mode.Type() }
-func (e dirEntry) Info() (fs.FileInfo, error) { return e.info, nil }
-func (e dirEntry) String() string             { return pfs.FormatDirEntry(e) }
+func (e dirEntry) Name() string                 { return e.info.name }
+func (e dirEntry) IsDir() bool                  { return e.info.IsDir() }
+func (e dirEntry) Type() gofs.FileMode          { return e.info.mode.Type() }
+func (e dirEntry) Info() (gofs.FileInfo, error) { return e.info, nil }
+func (e dirEntry) String() string               { return fs.FormatDirEntry(e) }

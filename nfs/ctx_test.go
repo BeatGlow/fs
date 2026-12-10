@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 func TestContextMethodsRefuseDoneContext(t *testing.T) {
@@ -39,7 +39,7 @@ func TestContextMethodsRefuseDoneContext(t *testing.T) {
 		"dir ReadDir":     func() error { _, err := dir.ReadDirContext(ctx, 1); return err },
 	}
 	for name, call := range calls {
-		var pe *fs.PathError
+		var pe *gofs.PathError
 		if err := call(); !errors.Is(err, context.Canceled) || !errors.As(err, &pe) {
 			t.Errorf("%s with a done context: error = %v, want PathError wrapping Canceled", name, err)
 		}
@@ -74,11 +74,11 @@ func TestContextCancelsInFlightCall(t *testing.T) {
 
 func TestWithTimeoutComposes(t *testing.T) {
 	t.Parallel()
-	fsys := pfs.WithTimeout(mount(t, newFake()), time.Second)
-	if got, err := pfs.ReadFile(fsys, "dir/a.txt"); err != nil || string(got) != "a\n" {
+	fsys := fs.WithTimeout(mount(t, newFake()), time.Second)
+	if got, err := fs.ReadFile(fsys, "dir/a.txt"); err != nil || string(got) != "a\n" {
 		t.Errorf("ReadFile = %q, %v", got, err)
 	}
-	ti, err := pfs.StatTyped(fsys, "hello.txt")
+	ti, err := fs.StatTyped(fsys, "hello.txt")
 	if err != nil || ti.FSType() != "nfs" {
 		t.Errorf("StatTyped = %v, %v", ti, err)
 	}
@@ -92,10 +92,10 @@ func TestIdentityInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, ok := pfs.FileID(fi); ok && id == "" {
+	if id, ok := fs.FileID(fi); ok && id == "" {
 		t.Error("empty identity")
 	}
-	ii := fi.(pfs.IdentityInfo)
+	ii := fi.(fs.IdentityInfo)
 	if ii.FileID() != "0" || ii.Version() != "" {
 		t.Errorf("FileID = %q, Version = %q", ii.FileID(), ii.Version())
 	}

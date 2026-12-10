@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 )
 
@@ -83,7 +83,7 @@ type Options struct {
 	// credentials and logger discover inherited. An option meant for
 	// another kind than the server's is left out for that server, so
 	// WithOpenOptions(nfs.WithReadAhead(8)) affects only NFS servers.
-	OpenOptions []pfs.OpenOption
+	OpenOptions []fs.OpenOption
 
 	// backends replaces the registered backends in tests.
 	backends []registry.Backend
@@ -131,14 +131,14 @@ func (o Options) resolved() (Options, error) {
 type Option func(*Options)
 
 // ApplyOpen implements [pfs.OpenOption]. A nil Option does nothing.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
 	c.AddProtocolOption(o, optionKind)
 }
 
-var _ pfs.OpenOption = Option(nil)
+var _ fs.OpenOption = Option(nil)
 
 // WithSources sets Options.Sources.
 func WithSources(sources ...Source) Option {
@@ -179,7 +179,7 @@ func WithMaxServers(n int) Option {
 }
 
 // WithOpenOptions appends to Options.OpenOptions.
-func WithOpenOptions(opts ...pfs.OpenOption) Option {
+func WithOpenOptions(opts ...fs.OpenOption) Option {
 	return func(o *Options) { o.OpenOptions = append(o.OpenOptions, opts...) }
 }
 
@@ -191,8 +191,8 @@ func withBackends(b ...registry.Backend) Option {
 // settings applies opts to a new OpenConfig for discover and returns the
 // resolved Options with the config, which carries the credentials and logger
 // the servers inherit. Options of other kinds are an error.
-func settings(opts []pfs.OpenOption) (Options, *pfs.OpenConfig, error) {
-	cfg, err := pfs.NewOpenConfig(optionKind, opts...)
+func settings(opts []fs.OpenOption) (Options, *fs.OpenConfig, error) {
+	cfg, err := fs.NewOpenConfig(optionKind, opts...)
 	if err != nil {
 		return Options{}, nil, err
 	}

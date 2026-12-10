@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 	"github.com/BeatGlow/fs/internal/logx"
 )
@@ -57,14 +57,14 @@ var (
 
 type testOpt string
 
-func (o testOpt) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, testKind) }
+func (o testOpt) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption(o, testKind) }
 
 type otherOpt string
 
-func (o otherOpt) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "othertest") }
+func (o otherOpt) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption(o, "othertest") }
 
 type fakeFS struct {
-	*pfs.Memory
+	*fs.Memory
 	key string
 }
 
@@ -78,13 +78,13 @@ func (f fakeFS) Close() error {
 }
 
 func init() {
-	pfs.Register(testKind, func(_ context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+	fs.Register(testKind, func(_ context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 		key := u.String()
 		fakeMu.Lock()
 		fakeOpens[key]++
 		fakeMu.Unlock()
 		if u.Hostname() == "broken.local" {
-			return nil, pfs.ErrPermission
+			return nil, fs.ErrPermission
 		}
 		fakeCreds.Store(&cfg.Credentials)
 		fakeLog.Store(cfg.Logger)
@@ -98,7 +98,7 @@ func init() {
 			"Albums/a.mp3":    []byte("a"),
 			"Albums/b/c.flac": []byte("cc"),
 		}
-		return fakeFS{Memory: pfs.NewMemory(files), key: key}, nil
+		return fakeFS{Memory: fs.NewMemory(files), key: key}, nil
 	})
 }
 
@@ -124,9 +124,9 @@ func ann(src registry.Source, id, name, host string, addr string) registry.Annou
 }
 
 // browse starts discovery with the given fake backends and extra options.
-func browse(t *testing.T, bs []*fakeBackend, opts ...pfs.OpenOption) *FS {
+func browse(t *testing.T, bs []*fakeBackend, opts ...fs.OpenOption) *FS {
 	t.Helper()
-	var all []pfs.OpenOption
+	var all []fs.OpenOption
 	for _, b := range bs {
 		all = append(all, withBackends(b))
 	}

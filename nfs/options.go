@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/sunrpc"
@@ -271,14 +271,14 @@ type Option func(*Options)
 
 // ApplyOpen implements [pfs.OpenOption]: it hands the option to the nfs
 // opener. Open fails with [pfs.ErrOptionKind] for a URL of another kind.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
 	c.AddProtocolOption(o, "nfs")
 }
 
-var _ pfs.OpenOption = Option(nil)
+var _ fs.OpenOption = Option(nil)
 
 // WithVersions sets [Options.Versions], the protocol versions to try, most
 // preferred first. URL parameter: vers.

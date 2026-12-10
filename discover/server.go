@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
+	gofs "io/fs"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // ServerInfo describes a discovered server. It is a snapshot; Server.Info
@@ -175,16 +175,16 @@ type Server struct {
 	obs  map[obsKey]*observation
 
 	omu     sync.Mutex
-	fsys    pfs.FS
+	fsys    fs.FS
 	opening chan struct{} // non-nil while one caller connects
 	closed  bool
 }
 
 var (
-	_ pfs.FS         = (*Server)(nil)
-	_ pfs.ReadDirFS  = (*Server)(nil)
-	_ pfs.ReadFileFS = (*Server)(nil)
-	_ pfs.StatFS     = (*Server)(nil)
+	_ fs.FS         = (*Server)(nil)
+	_ fs.ReadDirFS  = (*Server)(nil)
+	_ fs.ReadFileFS = (*Server)(nil)
+	_ fs.StatFS     = (*Server)(nil)
 )
 
 // Type returns the file system kind of the server: "nfs", "smb", ...
@@ -211,7 +211,7 @@ func (s *Server) URL() *url.URL {
 
 // Supported reports whether a file system of the server's kind is registered,
 // so file operations can succeed.
-func (s *Server) Supported() bool { return slices.Contains(pfs.Kinds(), s.kind) }
+func (s *Server) Supported() bool { return slices.Contains(fs.Kinds(), s.kind) }
 
 // Close closes the connection, if one was opened. Later file operations fail
 // with an error wrapping fs.ErrClosed. Closing twice is not an error.
@@ -235,11 +235,13 @@ func (s *Server) Close() error {
 // fs returns the connected file system, connecting if needed. The first
 // caller connects with its ctx; others wait for the result or their own ctx.
 // A failed connection is not cached.
-func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
+func (s *Server) fs(ctx context.Context, op, name string) (fs.FS, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	fail := func(err error) (pfs.FS, error) { return nil, &pfs.PathError{Op: op, Path: name, Err: err} }
+	fail := func(err error) (fs.FS, error) {
+		return nil, &fs.PathError{Op: op, Path: name, Err: err}
+	}
 	if !s.Supported() {
 		return fail(errors.ErrUnsupported)
 	}
@@ -248,7 +250,7 @@ func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
 		switch {
 		case s.closed:
 			s.omu.Unlock()
-			return fail(pfs.ErrClosed)
+			return fail(fs.ErrClosed)
 		case s.fsys != nil:
 			f := s.fsys
 			s.omu.Unlock()
@@ -261,7 +263,7 @@ func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
 			s.omu.Lock()
 			s.opening = nil
 			if err == nil && s.closed {
-				err = pfs.ErrClosed
+				err = fs.ErrClosed
 			}
 			if err == nil {
 				s.fsys = f
@@ -269,7 +271,7 @@ func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
 			s.omu.Unlock()
 			close(ch)
 			if err != nil {
-				if f != nil && errors.Is(err, pfs.ErrClosed) {
+				if f != nil && errors.Is(err, fs.ErrClosed) {
 					if c, ok := f.(io.Closer); ok {
 						_ = c.Close()
 					}
@@ -291,12 +293,12 @@ func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
 }
 
 // connect opens the file system for the server's URL.
-func (s *Server) connect(ctx context.Context) (pfs.FS, error) {
-	return pfs.Open(ctx, s.URL().String(), s.tbl.openOptions(s.kind)...)
+func (s *Server) connect(ctx context.Context) (fs.FS, error) {
+	return fs.Open(ctx, s.URL().String(), s.tbl.openOptions(s.kind)...)
 }
 
 // OpenContext opens the named file, connecting first if needed.
-func (s *Server) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+func (s *Server) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	f, err := s.fs(ctx, "open", name)
 	if err != nil {
 		return nil, err
@@ -305,7 +307,7 @@ func (s *Server) OpenContext(ctx context.Context, name string) (pfs.File, error)
 }
 
 // Open opens the named file.
-func (s *Server) Open(name string) (iofs.File, error) {
+func (s *Server) Open(name string) (gofs.File, error) {
 	f, err := s.OpenContext(nil, name) //nolint:staticcheck // a nil context is valid in this module
 	if err != nil {
 		return nil, err
@@ -314,7 +316,7 @@ func (s *Server) Open(name string) (iofs.File, error) {
 }
 
 // StatContext returns the FileInfo of the named file, connecting first if needed.
-func (s *Server) StatContext(ctx context.Context, name string) (pfs.FileInfo, error) {
+func (s *Server) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
 	f, err := s.fs(ctx, "stat", name)
 	if err != nil {
 		return nil, err
@@ -323,10 +325,10 @@ func (s *Server) StatContext(ctx context.Context, name string) (pfs.FileInfo, er
 }
 
 // Stat returns the FileInfo of the named file.
-func (s *Server) Stat(name string) (pfs.FileInfo, error) { return s.StatContext(nil, name) } //nolint:staticcheck // nil context is valid
+func (s *Server) Stat(name string) (fs.FileInfo, error) { return s.StatContext(nil, name) } //nolint:staticcheck // nil context is valid
 
 // ReadDirContext reads the named directory, connecting first if needed.
-func (s *Server) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
+func (s *Server) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	f, err := s.fs(ctx, "readdir", name)
 	if err != nil {
 		return nil, err
@@ -335,7 +337,7 @@ func (s *Server) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntr
 }
 
 // ReadDir reads the named directory.
-func (s *Server) ReadDir(name string) ([]pfs.DirEntry, error) { return s.ReadDirContext(nil, name) } //nolint:staticcheck // nil context is valid
+func (s *Server) ReadDir(name string) ([]fs.DirEntry, error) { return s.ReadDirContext(nil, name) } //nolint:staticcheck // nil context is valid
 
 // ReadFileContext reads the named file, connecting first if needed.
 func (s *Server) ReadFileContext(ctx context.Context, name string) ([]byte, error) {

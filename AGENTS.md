@@ -50,6 +50,14 @@ It formats as gofmt does and also sorts imports into three groups: standard libr
 modules, then this module. The `goimports-check` pre-commit hook and golangci-lint reject
 files formatted any other way.
 
+Name an import only when two imports in the same file would otherwise have the same name.
+Then rename the upstream package and keep this module's own name: `io/fs` next to
+`github.com/BeatGlow/fs` becomes `gofs`, and `net/http` next to our `http` package becomes
+`gohttp`. When both come from outside the module, name the one that reads better
+(`crand "crypto/rand"` next to `math/rand/v2`). The one exception is a path whose last
+element looks like a major version, such as `nfs/internal/v4`: goimports names those imports
+itself, so keep the name it writes.
+
 ## Go rules
 
 - **No `unsafe`.** Ever, in library or test code.

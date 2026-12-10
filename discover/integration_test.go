@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover"
 	_ "github.com/BeatGlow/fs/nfs"
 	"github.com/BeatGlow/fs/sftp"
@@ -34,13 +34,13 @@ func TestDiscoverCompose(t *testing.T) {
 
 	var (
 		mu     sync.Mutex
-		trusts []pfs.TrustRequest
+		trusts []fs.TrustRequest
 	)
-	helper := pfs.NewHelper(pfs.Helper{
-		Credentials: func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-			return pfs.Credentials{Username: "test", Password: "test"}, nil
+	helper := fs.NewHelper(fs.Helper{
+		Credentials: func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			return fs.Credentials{Username: "test", Password: "test"}, nil
 		},
-		Trust: func(_ context.Context, req pfs.TrustRequest) (bool, error) {
+		Trust: func(_ context.Context, req fs.TrustRequest) (bool, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			trusts = append(trusts, req)
@@ -48,13 +48,13 @@ func TestDiscoverCompose(t *testing.T) {
 		},
 	})
 	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
-	opts := []pfs.OpenOption{
-		pfs.WithCredentials(helper),
+	opts := []fs.OpenOption{
+		fs.WithCredentials(helper),
 		discover.WithOpenOptions(sftp.WithKnownHosts(knownHosts)),
 	}
 
 	if os.Getenv("DISCOVER_TEST_DEBUG") == "1" {
-		opts = append(opts, pfs.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+		opts = append(opts, fs.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	}
 
 	servers, err := discover.Scan(ctx, 8*time.Second, opts...)
@@ -124,10 +124,10 @@ func TestDiscoverCompose(t *testing.T) {
 		}
 		// The image holds one small WAV-like file under Music.
 		var wav string
-		err = pfs.WalkDir(s, ".", func(name string, d pfs.DirEntry, err error) error {
+		err = fs.WalkDir(s, ".", func(name string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), "silence") {
 				wav = name
-				return pfs.SkipAll
+				return fs.SkipAll
 			}
 			return err
 		})

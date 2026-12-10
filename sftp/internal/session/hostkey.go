@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 )
 
@@ -25,7 +25,7 @@ func (c *Config) requestURL() *url.URL {
 	if c.User != "" {
 		u.User = url.User(c.User)
 	}
-	return pfs.RequestURL(u)
+	return fs.RequestURL(u)
 }
 
 // hostKey returns the callback to check host keys with and the host key
@@ -56,7 +56,7 @@ func (c *Config) hostKey(ctx context.Context) (ssh.HostKeyCallback, []string, er
 		if slices.Contains(pins, fp) {
 			return nil
 		}
-		ok, err := c.Trust.Trust(ctx, pfs.TrustRequest{URL: u, Type: key.Type(), Raw: key.Marshal(), Fingerprint: fp, Reason: "unknown host key"})
+		ok, err := c.Trust.Trust(ctx, fs.TrustRequest{URL: u, Type: key.Type(), Raw: key.Marshal(), Fingerprint: fp, Reason: "unknown host key"})
 		if err != nil {
 			return err
 		}

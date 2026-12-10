@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/urlopt"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
@@ -26,8 +26,8 @@ func TestDecodeURLParameters(t *testing.T) {
 		{name: "empty"},
 		{
 			name:  "everything",
-			query: "user=bob&domain=HOME&vers=3.0,3.1.1&sign=true&encrypt=true&client=PLAYER&dialtimeout=3s&timeout=4s&dirbuf=8192&maxreadfile=2048",
-			want: Options{User: "bob", Domain: "HOME", Dialects: []string{"3.0", "3.1.1"}, RequireSigning: true, RequireEncryption: true, ClientName: "PLAYER",
+			query: "user=bob&domain=HOME&vers=3.0,3.1.1&sign=true&encrypt=off&client=PLAYER&dialtimeout=3s&timeout=4s&dirbuf=8192&maxreadfile=2048",
+			want: Options{User: "bob", Domain: "HOME", Dialects: []string{"3.0", "3.1.1"}, RequireSigning: true, Encryption: EncryptOff, ClientName: "PLAYER",
 				DialTimeout: 3 * time.Second, CallTimeout: 4 * time.Second, DirBuffer: 8192, MaxReadFile: 2048},
 		},
 		{name: "repeated vers", query: "vers=2.1&vers=3.0", want: Options{Dialects: []string{"2.1", "3.0"}}},
@@ -35,6 +35,9 @@ func TestDecodeURLParameters(t *testing.T) {
 		{name: "repeated parameter", query: "timeout=1s&timeout=2s", err: "timeout"},
 		{name: "bad duration", query: "timeout=soon", err: "timeout"},
 		{name: "bad bool", query: "sign=maybe", err: "sign"},
+		{name: "encrypt on", query: "encrypt=on", want: Options{Encryption: EncryptOn}},
+		{name: "encrypt auto", query: "encrypt=auto", want: Options{Encryption: EncryptAuto}},
+		{name: "bad encryption mode", query: "encrypt=true", err: "encrypt"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,10 +76,10 @@ func TestWithOptions(t *testing.T) {
 	t.Parallel()
 	dl := func(context.Context, string, string) (net.Conn, error) { return nil, nil }
 	o := apply(
-		WithUser("u", "D"), WithDialects("2.1"), WithRequireSigning(), WithRequireEncryption(), WithClientName("C"),
+		WithUser("u", "D"), WithDialects("2.1"), WithRequireSigning(), WithEncryption(EncryptOn), WithClientName("C"),
 		WithTimeouts(time.Second, 2*time.Second), WithDirBuffer(4096), WithMaxReadFile(7), WithDialer(dl),
 	)
-	if o.User != "u" || o.Domain != "D" || !reflect.DeepEqual(o.Dialects, []string{"2.1"}) || !o.RequireSigning || !o.RequireEncryption ||
+	if o.User != "u" || o.Domain != "D" || !reflect.DeepEqual(o.Dialects, []string{"2.1"}) || !o.RequireSigning || o.Encryption != EncryptOn ||
 		o.ClientName != "C" || o.DialTimeout != time.Second || o.CallTimeout != 2*time.Second ||
 		o.DirBuffer != 4096 || o.MaxReadFile != 7 || o.Dialer == nil {
 		t.Errorf("options = %+v", o)
@@ -89,14 +92,14 @@ func TestWithOptions(t *testing.T) {
 
 func TestOptionAppliesOnlyToSMB(t *testing.T) {
 	t.Parallel()
-	if _, err := pfs.NewOpenConfig("smb", WithRequireSigning()); err != nil {
+	if _, err := fs.NewOpenConfig("smb", WithRequireSigning()); err != nil {
 		t.Fatalf("smb: %v", err)
 	}
-	if _, err := pfs.NewOpenConfig("nfs", WithRequireSigning()); !errors.Is(err, pfs.ErrOptionKind) {
+	if _, err := fs.NewOpenConfig("nfs", WithRequireSigning()); !errors.Is(err, fs.ErrOptionKind) {
 		t.Fatalf("nfs: err = %v, want ErrOptionKind", err)
 	}
 	var nilOpt Option
-	if _, err := pfs.NewOpenConfig("nfs", nilOpt); err != nil {
+	if _, err := fs.NewOpenConfig("nfs", nilOpt); err != nil {
 		t.Fatalf("nil option: %v", err)
 	}
 }
@@ -129,7 +132,7 @@ func TestResolved(t *testing.T) {
 		{User: "a\x00b"},
 	}
 	for _, o := range bad {
-		if _, err := o.resolved(); !errors.Is(err, pfs.ErrInvalid) {
+		if _, err := o.resolved(); !errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("resolved(%+v) = %v, want ErrInvalid", o, err)
 		}
 	}
@@ -166,7 +169,7 @@ func FuzzOpenURL(f *testing.F) {
 		refuse := WithDialer(func(context.Context, string, string) (net.Conn, error) {
 			return nil, errors.New("no network in the fuzzer")
 		})
-		cfg, err := pfs.NewOpenConfig("smb", refuse)
+		cfg, err := fs.NewOpenConfig("smb", refuse)
 		if err != nil {
 			t.Fatal(err)
 		}

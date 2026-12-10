@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -26,6 +26,28 @@ const (
 
 	// maxClientName is the NetBIOS name length limit.
 	maxClientName = 15
+)
+
+// EncryptionMode says when requests are encrypted. It reads from the URL
+// parameter encrypt as "auto", "on" or "off".
+type EncryptionMode = session.EncryptionMode
+
+// Encryption modes. Whatever the mode, the client encrypts what the server
+// demands: every request of a session it marks as encrypted, and every
+// request on a share that asks for it.
+const (
+	// EncryptAuto encrypts every request when the connection can: a user
+	// login on SMB 3.0 or later with a cipher both sides support. Guest and
+	// anonymous sessions, and SMB 2.x connections, stay in the clear. It is
+	// the default.
+	EncryptAuto = session.EncryptAuto
+
+	// EncryptOn encrypts every request and fails the dial when that is not
+	// possible.
+	EncryptOn = session.EncryptOn
+
+	// EncryptOff encrypts only what the server demands.
+	EncryptOff = session.EncryptOff
 )
 
 // Options configures [Dial]. Fields with a url tag can also be set from the
@@ -60,13 +82,14 @@ type Options struct {
 	// Default false. Query parameter: sign.
 	RequireSigning bool `url:"sign"`
 
-	// RequireEncryption encrypts every request and fails the dial unless
-	// that is possible: it needs SMB 3.0 or later, a cipher both sides
-	// support, and a user login (guest and anonymous sessions have no
-	// key). Without it the client still encrypts whatever the server asks
-	// to be encrypted, per session or per share. Default false. Query
-	// parameter: encrypt.
-	RequireEncryption bool `url:"encrypt"`
+	// Encryption says when requests are encrypted. The default,
+	// [EncryptAuto], encrypts whenever the connection can. [EncryptOn]
+	// fails the dial when it cannot: that needs SMB 3.0 or later, a cipher
+	// both sides support, and a user login, since guest and anonymous
+	// sessions have no key. [EncryptOff] encrypts only what the server
+	// demands, per session or per share. Query parameter: encrypt (auto,
+	// on or off).
+	Encryption EncryptionMode `url:"encrypt"`
 
 	// ClientName is the workstation name sent in the NTLM login, at most
 	// 15 characters. Default: the host name up to its first dot, upper
@@ -100,7 +123,7 @@ type Options struct {
 	hasPassword bool
 
 	// creds comes from fs.WithCredentials.
-	creds pfs.CredentialsProvider
+	creds fs.CredentialsProvider
 
 	// log is built from fs.WithLogger; the nil Logger logs nothing.
 	log logx.Logger
@@ -114,7 +137,7 @@ type Options struct {
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
@@ -142,10 +165,9 @@ func WithRequireSigning() Option {
 	return func(o *Options) { o.RequireSigning = true }
 }
 
-// WithRequireEncryption sets Options.RequireEncryption (URL parameter
-// encrypt).
-func WithRequireEncryption() Option {
-	return func(o *Options) { o.RequireEncryption = true }
+// WithEncryption sets Options.Encryption (URL parameter encrypt).
+func WithEncryption(m EncryptionMode) Option {
+	return func(o *Options) { o.Encryption = m }
 }
 
 // WithClientName sets Options.ClientName (URL parameter client).
@@ -182,7 +204,7 @@ func WithDialer(f func(ctx context.Context, network, addr string) (net.Conn, err
 }
 
 // errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
-var errInvalidOption = fmt.Errorf("smb: invalid option: %w", pfs.ErrInvalid)
+var errInvalidOption = fmt.Errorf("smb: invalid option: %w", fs.ErrInvalid)
 
 // resolved returns a copy of o with every default applied and every value
 // checked. It is the only place where defaults are chosen.

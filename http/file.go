@@ -7,7 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 )
 
@@ -28,13 +28,13 @@ type file struct {
 }
 
 var (
-	_ pfs.File = (*file)(nil)
+	_ fs.File = (*file)(nil)
 )
 
 // Stat returns the info recorded when the file was opened.
-func (f *file) Stat() (pfs.FileInfo, error) {
+func (f *file) Stat() (fs.FileInfo, error) {
 	if f.closed.Load() {
-		return nil, &pfs.PathError{Op: "stat", Path: f.name, Err: pfs.ErrClosed}
+		return nil, &fs.PathError{Op: "stat", Path: f.name, Err: fs.ErrClosed}
 	}
 	return f.info, nil
 }
@@ -42,7 +42,7 @@ func (f *file) Stat() (pfs.FileInfo, error) {
 // Close releases the file. A second Close returns fs.ErrClosed.
 func (f *file) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
-		return &pfs.PathError{Op: "close", Path: f.name, Err: pfs.ErrClosed}
+		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
 	}
 	f.mu.Lock()
 	f.buf = nil
@@ -52,25 +52,25 @@ func (f *file) Close() error {
 
 func (f *file) check(ctx context.Context, op string) error {
 	if f.closed.Load() || f.fsys.closed.Load() {
-		return &pfs.PathError{Op: op, Path: f.name, Err: pfs.ErrClosed}
+		return &fs.PathError{Op: op, Path: f.name, Err: fs.ErrClosed}
 	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return &pfs.PathError{Op: op, Path: f.name, Err: err}
+			return &fs.PathError{Op: op, Path: f.name, Err: err}
 		}
 	}
 	return nil
 }
 
 // ReadDir fails: a file has no entries.
-func (f *file) ReadDir(n int) ([]pfs.DirEntry, error) { return f.ReadDirContext(noCtx, n) }
+func (f *file) ReadDir(n int) ([]fs.DirEntry, error) { return f.ReadDirContext(noCtx, n) }
 
 // ReadDirContext fails with fs.ErrInvalid.
-func (f *file) ReadDirContext(ctx context.Context, _ int) ([]pfs.DirEntry, error) {
+func (f *file) ReadDirContext(ctx context.Context, _ int) ([]fs.DirEntry, error) {
 	if err := f.check(ctx, "readdir"); err != nil {
 		return nil, err
 	}
-	return nil, &pfs.PathError{Op: "readdir", Path: f.name, Err: pfs.ErrInvalid}
+	return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrInvalid}
 }
 
 // Read implements io.Reader.
@@ -130,7 +130,7 @@ func (f *file) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 		return 0, err
 	}
 	if off < 0 {
-		return 0, &pfs.PathError{Op: "read", Path: f.name, Err: pfs.ErrInvalid}
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrInvalid}
 	}
 	return f.readAt(ctx, p, off)
 }
@@ -184,10 +184,10 @@ func (f *file) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	case io.SeekEnd:
 		base = f.info.size
 	default:
-		return 0, &pfs.PathError{Op: "seek", Path: f.name, Err: pfs.ErrInvalid}
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrInvalid}
 	}
 	if (offset > 0 && base > 1<<62-offset) || base+offset < 0 {
-		return 0, &pfs.PathError{Op: "seek", Path: f.name, Err: pfs.ErrInvalid}
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrInvalid}
 	}
 	f.off = base + offset
 	return f.off, nil
@@ -211,17 +211,17 @@ type dir struct {
 	closed atomic.Bool
 
 	mu      sync.Mutex
-	entries []pfs.DirEntry
+	entries []fs.DirEntry
 	loaded  bool
 	pos     int
 }
 
-var _ pfs.File = (*dir)(nil)
+var _ fs.File = (*dir)(nil)
 
 // Stat returns the directory's info.
-func (d *dir) Stat() (pfs.FileInfo, error) {
+func (d *dir) Stat() (fs.FileInfo, error) {
 	if d.closed.Load() {
-		return nil, &pfs.PathError{Op: "stat", Path: d.name, Err: pfs.ErrClosed}
+		return nil, &fs.PathError{Op: "stat", Path: d.name, Err: fs.ErrClosed}
 	}
 	return d.info, nil
 }
@@ -229,7 +229,7 @@ func (d *dir) Stat() (pfs.FileInfo, error) {
 // Close releases the directory. A second Close returns fs.ErrClosed.
 func (d *dir) Close() error {
 	if !d.closed.CompareAndSwap(false, true) {
-		return &pfs.PathError{Op: "close", Path: d.name, Err: pfs.ErrClosed}
+		return &fs.PathError{Op: "close", Path: d.name, Err: fs.ErrClosed}
 	}
 	d.mu.Lock()
 	d.entries = nil
@@ -239,11 +239,11 @@ func (d *dir) Close() error {
 
 func (d *dir) check(ctx context.Context, op string) error {
 	if d.closed.Load() || d.fsys.closed.Load() {
-		return &pfs.PathError{Op: op, Path: d.name, Err: pfs.ErrClosed}
+		return &fs.PathError{Op: op, Path: d.name, Err: fs.ErrClosed}
 	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return &pfs.PathError{Op: op, Path: d.name, Err: err}
+			return &fs.PathError{Op: op, Path: d.name, Err: err}
 		}
 	}
 	return nil
@@ -253,7 +253,7 @@ func (d *dir) invalid(ctx context.Context, op string) error {
 	if err := d.check(ctx, op); err != nil {
 		return err
 	}
-	return &pfs.PathError{Op: op, Path: d.name, Err: pfs.ErrInvalid}
+	return &fs.PathError{Op: op, Path: d.name, Err: fs.ErrInvalid}
 }
 
 // Read fails: a directory has no bytes.
@@ -283,12 +283,12 @@ func (d *dir) SeekContext(ctx context.Context, _ int64, _ int) (int64, error) {
 }
 
 // ReadDir implements fs.ReadDirFile.
-func (d *dir) ReadDir(n int) ([]pfs.DirEntry, error) { return d.ReadDirContext(noCtx, n) }
+func (d *dir) ReadDir(n int) ([]fs.DirEntry, error) { return d.ReadDirContext(noCtx, n) }
 
 // ReadDirContext follows fs.ReadDirFile: with n <= 0 it returns all
 // remaining entries and a nil error; with n > 0 it returns at most n and
 // io.EOF once none are left.
-func (d *dir) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error) {
+func (d *dir) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
 	if err := d.check(ctx, "readdir"); err != nil {
 		return nil, err
 	}
@@ -304,7 +304,7 @@ func (d *dir) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error)
 	rest := d.entries[d.pos:]
 	if n <= 0 {
 		d.pos = len(d.entries)
-		return append([]pfs.DirEntry(nil), rest...), nil
+		return append([]fs.DirEntry(nil), rest...), nil
 	}
 	if len(rest) == 0 {
 		return nil, io.EOF
@@ -313,5 +313,5 @@ func (d *dir) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error)
 		n = len(rest)
 	}
 	d.pos += n
-	return append([]pfs.DirEntry(nil), rest[:n]...), nil
+	return append([]fs.DirEntry(nil), rest[:n]...), nil
 }

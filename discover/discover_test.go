@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
+	gofs "io/fs"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -14,7 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 )
 
@@ -230,7 +230,7 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !info.IsDir() || info.Mode() != pfs.ModeDir|0o555 || info.Name() != entry {
+		if !info.IsDir() || info.Mode() != fs.ModeDir|0o555 || info.Name() != entry {
 			t.Errorf("entry info = %v %v %q", info.Mode(), info.IsDir(), info.Name())
 		}
 		if opens(u) != 0 {
@@ -240,21 +240,21 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 		if !ok || si.Name != "Music" || si.Kind != testKind {
 			t.Errorf("Sys = %#v", info.Sys())
 		}
-		id, ok := info.(pfs.IdentityInfo)
+		id, ok := info.(fs.IdentityInfo)
 		if !ok || id.FileID() != testKind+":"+si.ID || id.Version() != "1" {
 			t.Errorf("identity = %v, %v", id, ok)
 		}
 		if !info.ModTime().Equal(time.Now()) {
 			t.Errorf("ModTime = %v, want first-seen time %v", info.ModTime(), time.Now())
 		}
-		got, err := pfs.ReadFile(nb, entry+"/hello.txt")
+		got, err := fs.ReadFile(nb, entry+"/hello.txt")
 		if err != nil || string(got) != "hello from nas.local\n" {
 			t.Fatalf("ReadFile = %q, %v", got, err)
 		}
-		if _, err := pfs.ReadFile(nb, entry+"/hello.txt"); err != nil {
+		if _, err := fs.ReadFile(nb, entry+"/hello.txt"); err != nil {
 			t.Fatal(err)
 		}
-		if err := pfs.WalkDir(nb, entry+"/Albums", func(string, iofs.DirEntry, error) error { return nil }); err != nil {
+		if err := fs.WalkDir(nb, entry+"/Albums", func(string, gofs.DirEntry, error) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 		if n := opens(u); n != 1 {
@@ -264,9 +264,9 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 			t.Errorf("open options seen by the server = %v, want only the one for its kind", got)
 		}
 		// Errors name the neighbourhood path.
-		_, err = pfs.ReadFile(nb, entry+"/missing.txt")
-		var pe *pfs.PathError
-		if !errors.Is(err, pfs.ErrNotExist) || !errors.As(err, &pe) || pe.Path != entry+"/missing.txt" {
+		_, err = fs.ReadFile(nb, entry+"/missing.txt")
+		var pe *fs.PathError
+		if !errors.Is(err, fs.ErrNotExist) || !errors.As(err, &pe) || pe.Path != entry+"/missing.txt" {
 			t.Errorf("missing file error = %v", err)
 		}
 		// Open of the entry itself is the server root, with the entry's FileInfo.
@@ -295,7 +295,7 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 		if closes(u) != 1 {
 			t.Errorf("server closed %d times, want 1", closes(u))
 		}
-		if _, err := nb.ReadDir("."); !errors.Is(err, pfs.ErrClosed) {
+		if _, err := nb.ReadDir("."); !errors.Is(err, fs.ErrClosed) {
 			t.Errorf("ReadDir after Close = %v", err)
 		}
 		if err := nb.Close(); err != nil {
@@ -307,15 +307,15 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 func TestInheritedCredentialsAndLogger(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newFakeBackend(registry.MDNS)
-		prov := pfs.StaticCredentials(pfs.Credentials{Username: "u", Password: "p"})
+		prov := fs.StaticCredentials(fs.Credentials{Username: "u", Password: "p"})
 		lg := slog.New(slog.NewTextHandler(io.Discard, nil))
-		nb := browse(t, []*fakeBackend{m}, pfs.WithCredentials(prov), pfs.WithLogger(lg))
+		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov), fs.WithLogger(lg))
 		m.send(ann(registry.MDNS, "x", "Cred", "cred.local", "192.168.1.30:1"))
 		synctest.Wait()
-		if _, err := pfs.ReadFile(nb, "Cred (disctest)/hello.txt"); err != nil {
+		if _, err := fs.ReadFile(nb, "Cred (disctest)/hello.txt"); err != nil {
 			t.Fatal(err)
 		}
-		if p, ok := fakeCreds.Load().(*pfs.CredentialsProvider); !ok || *p == nil {
+		if p, ok := fakeCreds.Load().(*fs.CredentialsProvider); !ok || *p == nil {
 			t.Error("the server did not inherit the credentials provider")
 		}
 		if l, _ := fakeLog.Load().(*slog.Logger); l != lg {
@@ -350,7 +350,7 @@ func TestUnsupportedKind(t *testing.T) {
 		}
 		for name, fn := range checks {
 			err := fn()
-			var pe *pfs.PathError
+			var pe *fs.PathError
 			if !errors.Is(err, errors.ErrUnsupported) || !errors.As(err, &pe) {
 				t.Errorf("%s = %v, want a *PathError wrapping ErrUnsupported", name, err)
 			}
@@ -368,7 +368,7 @@ func TestFailedConnectIsNotCached(t *testing.T) {
 		m.send(ann(registry.MDNS, "x", "Broken", "broken.local", "192.168.1.50:1"))
 		synctest.Wait()
 		for range 2 {
-			if _, err := nb.ReadDir("Broken (disctest)"); !errors.Is(err, pfs.ErrPermission) {
+			if _, err := nb.ReadDir("Broken (disctest)"); !errors.Is(err, fs.ErrPermission) {
 				t.Errorf("ReadDir = %v, want the opener's error", err)
 			}
 		}
@@ -432,12 +432,12 @@ func TestPathErrors(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		nb := browse(t, []*fakeBackend{newFakeBackend(registry.MDNS)})
 		for _, name := range []string{"/abs", "a/../b", "", "x/"} {
-			if _, err := nb.Stat(name); !errors.Is(err, pfs.ErrInvalid) {
+			if _, err := nb.Stat(name); !errors.Is(err, fs.ErrInvalid) {
 				t.Errorf("Stat(%q) = %v, want ErrInvalid", name, err)
 			}
 		}
 		for _, name := range []string{"nothing here", "nothing/a"} {
-			if _, err := nb.Stat(name); !errors.Is(err, pfs.ErrNotExist) {
+			if _, err := nb.Stat(name); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("Stat(%q) = %v, want ErrNotExist", name, err)
 			}
 		}
@@ -448,7 +448,7 @@ func TestPathErrors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rf := root.(pfs.File)
+		rf := root.(fs.File)
 		if _, err := rf.Read(make([]byte, 1)); err == nil {
 			t.Error("Read on a directory succeeded")
 		}
@@ -462,10 +462,10 @@ func TestPathErrors(t *testing.T) {
 			t.Errorf("ReadDir(1) on an empty root = %v, want EOF", err)
 		}
 		_ = rf.Close()
-		if err := rf.Close(); !errors.Is(err, pfs.ErrClosed) {
+		if err := rf.Close(); !errors.Is(err, fs.ErrClosed) {
 			t.Errorf("second Close = %v", err)
 		}
-		if _, err := rf.Stat(); !errors.Is(err, pfs.ErrClosed) {
+		if _, err := rf.Stat(); !errors.Is(err, fs.ErrClosed) {
 			t.Errorf("Stat after Close = %v", err)
 		}
 		if nb.Type() != "discover" {
@@ -575,7 +575,7 @@ func TestOptions(t *testing.T) {
 	})
 	t.Run("applied in order", func(t *testing.T) {
 		t.Parallel()
-		o, _, err := settings([]pfs.OpenOption{
+		o, _, err := settings([]fs.OpenOption{
 			WithSources(MDNS), WithKinds("NFS", "smb"), WithInterfaces("en0"), WithScanInterval(10 * time.Second),
 			WithTTLLimits(5*time.Second, time.Minute), WithTTLLimits(0, 2*time.Minute), WithMaxServers(5),
 			WithOpenOptions(testOpt("a")), WithOpenOptions(testOpt("b")), WithMaxServers(7), nil, Option(nil),
@@ -590,7 +590,7 @@ func TestOptions(t *testing.T) {
 	})
 	t.Run("invalid", func(t *testing.T) {
 		t.Parallel()
-		bad := map[string][]pfs.OpenOption{
+		bad := map[string][]fs.OpenOption{
 			"unknown source":   {WithSources("carrier-pigeon")},
 			"short interval":   {WithScanInterval(time.Millisecond)},
 			"long interval":    {WithScanInterval(24 * time.Hour)},
@@ -604,7 +604,7 @@ func TestOptions(t *testing.T) {
 				t.Errorf("%s: no error", name)
 			}
 		}
-		if _, _, err := settings([]pfs.OpenOption{testOpt("x")}); !errors.Is(err, pfs.ErrOptionKind) {
+		if _, _, err := settings([]fs.OpenOption{testOpt("x")}); !errors.Is(err, fs.ErrOptionKind) {
 			t.Errorf("foreign option error = %v, want ErrOptionKind", err)
 		}
 		if _, err := Open(context.Background(), WithMaxServers(-1)); err == nil {
@@ -618,7 +618,7 @@ func TestOptions(t *testing.T) {
 	})
 	t.Run("registered backends", func(t *testing.T) {
 		t.Parallel()
-		o, _, err := settings([]pfs.OpenOption{WithSources(MDNS)})
+		o, _, err := settings([]fs.OpenOption{WithSources(MDNS)})
 		if err != nil {
 			t.Fatal(err)
 		}

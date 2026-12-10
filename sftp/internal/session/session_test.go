@@ -23,7 +23,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/sftp/internal/client"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
@@ -220,18 +220,18 @@ func TestKeyFileAuth(t *testing.T) {
 	enc := writeKey(t, priv, "s3cret")
 	srv := newServer(t, &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
 
-	passphrase := func(want string) pfs.CredentialsProvider {
-		return pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+	passphrase := func(want string) fs.CredentialsProvider {
+		return fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 			if req.Realm != "key:"+ssh.FingerprintSHA256(signer.PublicKey()) {
 				t.Errorf("realm = %q", req.Realm)
 			}
-			return pfs.Credentials{Password: want}, nil
+			return fs.Credentials{Password: want}, nil
 		})
 	}
 	tests := []struct {
 		name    string
 		files   []string
-		creds   pfs.CredentialsProvider
+		creds   fs.CredentialsProvider
 		wantErr string
 	}{
 		{"plain key", []string{plain}, nil, ""},
@@ -331,15 +331,15 @@ func TestCredentialsProvider(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)
 	var mu sync.Mutex
-	var reqs []pfs.CredentialRequest
+	var reqs []fs.CredentialRequest
 	answers := []string{"wrong", "also wrong", sftptest.DefaultPassword}
 	cfg := baseConfig(srv)
 	cfg.Password, cfg.Kind = "", "sftp"
-	cfg.Creds = pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+	cfg.Creds = fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		reqs = append(reqs, req)
-		return pfs.Credentials{Password: answers[len(reqs)-1]}, nil
+		return fs.Credentials{Password: answers[len(reqs)-1]}, nil
 	})
 	dial(t, cfg)
 	if len(reqs) != 3 {
@@ -357,18 +357,18 @@ func TestCredentialsGiveUp(t *testing.T) {
 	srv := newServer(t, nil)
 	tests := []struct {
 		name  string
-		creds pfs.CredentialsProvider
+		creds fs.CredentialsProvider
 		pw    string
 		want  string
 	}{
-		{"no credentials", pfs.CredentialsFunc(func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-			return pfs.Credentials{}, pfs.ErrNoCredentials
+		{"no credentials", fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			return fs.Credentials{}, fs.ErrNoCredentials
 		}), "", "no credentials"},
-		{"provider error", pfs.CredentialsFunc(func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-			return pfs.Credentials{}, errors.New("keychain locked")
+		{"provider error", fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			return fs.Credentials{}, errors.New("keychain locked")
 		}), "", "keychain locked"},
-		{"always wrong", pfs.CredentialsFunc(func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-			return pfs.Credentials{Password: "x"}, nil
+		{"always wrong", fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			return fs.Credentials{Password: "x"}, nil
 		}), "", "authentication failed"},
 		{"static is used once", nil, "wrong", "rejected"},
 	}

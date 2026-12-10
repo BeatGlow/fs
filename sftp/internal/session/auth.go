@@ -17,7 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 )
 
@@ -93,7 +93,7 @@ func (a *auth) agentMethod() (ssh.AuthMethod, error) {
 }
 
 // request builds the credentials request for an attempt.
-func (a *auth) request(realm string, attempt int) pfs.CredentialRequest {
+func (a *auth) request(realm string, attempt int) fs.CredentialRequest {
 	kind := a.cfg.Kind
 	if kind == "" {
 		kind = "sftp"
@@ -102,7 +102,7 @@ func (a *auth) request(realm string, attempt int) pfs.CredentialRequest {
 	if a.cfg.User != "" {
 		u.User = url.User(a.cfg.User)
 	}
-	return pfs.CredentialRequest{URL: pfs.RequestURL(u), Realm: realm, Attempt: attempt}
+	return fs.CredentialRequest{URL: fs.RequestURL(u), Realm: realm, Attempt: attempt}
 }
 
 // password returns the password for the next attempt.
@@ -116,7 +116,7 @@ func (a *auth) password() (string, error) {
 	}
 	if a.cfg.Creds != nil {
 		cr, err := a.cfg.Creds.Credentials(a.ctx, a.request("", attempt))
-		if errors.Is(err, pfs.ErrNoCredentials) && attempt == 1 && a.cfg.Password != "" {
+		if errors.Is(err, fs.ErrNoCredentials) && attempt == 1 && a.cfg.Password != "" {
 			// A helper that only supplies keys or trust still lets the
 			// password of the URL through.
 			return a.cfg.Password, nil
@@ -133,7 +133,7 @@ func (a *auth) password() (string, error) {
 }
 
 func credErr(err error) error {
-	if errors.Is(err, pfs.ErrNoCredentials) {
+	if errors.Is(err, fs.ErrNoCredentials) {
 		return fmt.Errorf("%w: no credentials: %w", ErrAuth, err)
 	}
 	return fmt.Errorf("sftp: credentials: %w", err)

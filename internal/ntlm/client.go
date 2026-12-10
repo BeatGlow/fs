@@ -5,7 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rc4" //nolint:gosec // MS-NLMP requires RC4; it stays inside this package
-	encasn1 "encoding/asn1"
+	"encoding/asn1"
 	"errors"
 	"fmt"
 	"io"
@@ -182,7 +182,7 @@ func (c *Client) GoString() string {
 }
 
 // OID returns the NTLM mechanism OID.
-func (c *Client) OID() encasn1.ObjectIdentifier {
+func (c *Client) OID() asn1.ObjectIdentifier {
 	return oidNTLM
 }
 

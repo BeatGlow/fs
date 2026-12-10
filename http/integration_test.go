@@ -9,14 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	iofs "io/fs"
+	gofs "io/fs"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 )
 
@@ -99,14 +99,14 @@ func TestIntegration_StatAndRead(t *testing.T) {
 			if err != nil || fi.Size() != 13 || fi.IsDir() {
 				t.Fatalf("Stat(hello.txt) = %v, %v", fi, err)
 			}
-			if v := pfs.Version(fi); v == "" {
+			if v := fs.Version(fi); v == "" {
 				t.Error("empty Version")
 			}
 			di, err := f.Stat("dir")
 			if err != nil || !di.IsDir() {
 				t.Fatalf("Stat(dir) = %v, %v", di, err)
 			}
-			if _, err := f.Stat("nope"); !errors.Is(err, iofs.ErrNotExist) {
+			if _, err := f.Stat("nope"); !errors.Is(err, gofs.ErrNotExist) {
 				t.Fatalf("Stat(nope) = %v", err)
 			}
 			b, err := f.ReadFile("hello.txt")
@@ -142,7 +142,7 @@ func TestIntegration_BigFileChecksum(t *testing.T) {
 	}
 	defer func() { _ = h.Close() }()
 	sum := sha256.New()
-	n, err := io.Copy(sum, pfs.NewReader(t.Context(), h))
+	n, err := io.Copy(sum, fs.NewReader(t.Context(), h))
 	if err != nil || n != 5<<20 {
 		t.Fatalf("Copy = %d, %v", n, err)
 	}
@@ -221,7 +221,7 @@ func TestIntegration_FSTest(t *testing.T) {
 }
 
 func TestIntegration_Registry(t *testing.T) {
-	fsys, err := pfs.Open(t.Context(), serverURL(t, "HTTP_TEST_APACHE_URL")+"?format=html&tz=UTC")
+	fsys, err := fs.Open(t.Context(), serverURL(t, "HTTP_TEST_APACHE_URL")+"?format=html&tz=UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestIntegration_ApacheAttr(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range ents {
-		a := e.(pfs.FileInfo).Sys().(*http.Attr)
+		a := e.(fs.FileInfo).Sys().(*http.Attr)
 		if e.Name() == "big.bin" && a.SizeExact {
 			t.Errorf("big.bin shows 5.0M and must not be exact: %+v", a)
 		}

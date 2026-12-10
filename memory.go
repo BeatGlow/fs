@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -82,7 +82,7 @@ func NewMemoryFromFiles(files map[string]*MemoryFile) *Memory {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		if !iofs.ValidPath(name) || name == "." {
+		if !fs.ValidPath(name) || name == "." {
 			panic(fmt.Sprintf("fs: NewMemory: invalid file name %q", name))
 		}
 		f := files[name]
@@ -163,7 +163,7 @@ func (m *Memory) full(name string) string {
 }
 
 func (m *Memory) lookup(op, name string) (string, *memNode, error) {
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return "", nil, &PathError{Op: op, Path: name, Err: ErrInvalid}
 	}
 	full := m.full(name)
@@ -175,7 +175,7 @@ func (m *Memory) lookup(op, name string) (string, *memNode, error) {
 }
 
 // Open opens the named file or directory.
-func (m *Memory) Open(name string) (iofs.File, error) { return openPlain(m, name) }
+func (m *Memory) Open(name string) (fs.File, error) { return openPlain(m, name) }
 
 // OpenContext is like Open but returns a File and honours ctx.
 func (m *Memory) OpenContext(ctx context.Context, name string) (File, error) {
@@ -256,7 +256,7 @@ func (m *Memory) StatContext(ctx context.Context, name string) (FileInfo, error)
 }
 
 // Sub returns a view of the subtree rooted at dir, itself a *Memory.
-func (m *Memory) Sub(dir string) (iofs.FS, error) {
+func (m *Memory) Sub(dir string) (fs.FS, error) {
 	full, n, err := m.lookup("sub", dir)
 	if err != nil {
 		return nil, err
@@ -292,7 +292,7 @@ func (e *memDirEntry) Name() string            { return e.info.name }
 func (e *memDirEntry) IsDir() bool             { return e.info.n.isDir() }
 func (e *memDirEntry) Type() FileMode          { return e.info.n.mode.Type() }
 func (e *memDirEntry) Info() (FileInfo, error) { return e.info, nil }
-func (e *memDirEntry) String() string          { return iofs.FormatDirEntry(e) }
+func (e *memDirEntry) String() string          { return fs.FormatDirEntry(e) }
 
 // memFile is an open regular file. A single handle is not safe for
 // concurrent use, matching os.File semantics for the offset.

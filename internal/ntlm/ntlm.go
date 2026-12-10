@@ -1,13 +1,13 @@
 package ntlm
 
 import (
-	encasn1 "encoding/asn1"
+	"encoding/asn1"
 	"errors"
 )
 
 // oidNTLM identifies NTLM as a GSS-API mechanism inside SPNEGO
 // (1.3.6.1.4.1.311.2.2.10).
-var oidNTLM = encasn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 2, 10}
+var oidNTLM = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 2, 10}
 
 var (
 	// errMalformed reports a server message that does not follow the

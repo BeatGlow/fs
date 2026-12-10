@@ -2,14 +2,14 @@ package fs
 
 import (
 	"context"
-	iofs "io/fs"
+	"io/fs"
 )
 
 // Sub returns an FS for the subtree of f rooted at dir. If f has its own Sub
 // method it is used and the Type of f is preserved. Otherwise the result maps
 // names under dir to f and passes each context through.
 func Sub(f FS, dir string) (FS, error) {
-	if !iofs.ValidPath(dir) {
+	if !fs.ValidPath(dir) {
 		return nil, &PathError{Op: "sub", Path: dir, Err: ErrInvalid}
 	}
 	if sf, ok := f.(SubFS); ok {
@@ -41,7 +41,7 @@ var (
 func (s *subFS) Type() string { return s.parent.Type() }
 
 func (s *subFS) full(op, name string) (string, error) {
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return "", invalid(op, name)
 	}
 	if name == "." {
@@ -59,7 +59,7 @@ func (s *subFS) fixPath(err error, name string) error {
 	return err
 }
 
-func (s *subFS) Open(name string) (iofs.File, error) { return openPlain(s, name) }
+func (s *subFS) Open(name string) (fs.File, error) { return openPlain(s, name) }
 
 func (s *subFS) OpenContext(ctx context.Context, name string) (File, error) {
 	full, err := s.full("open", name)
@@ -113,19 +113,19 @@ func ReadDir(f FS, name string) ([]DirEntry, error) { return f.ReadDirContext(no
 func Stat(f FS, name string) (FileInfo, error) { return f.StatContext(noCtx, name) }
 
 // Glob returns the names of all files in f matching pattern. See io/fs.Glob.
-func Glob(f FS, pattern string) ([]string, error) { return iofs.Glob(f, pattern) }
+func Glob(f FS, pattern string) ([]string, error) { return fs.Glob(f, pattern) }
 
 // WalkDir walks the file tree rooted at root in f. See io/fs.WalkDir.
-func WalkDir(f FS, root string, fn WalkDirFunc) error { return iofs.WalkDir(f, root, fn) }
+func WalkDir(f FS, root string, fn WalkDirFunc) error { return fs.WalkDir(f, root, fn) }
 
 // ValidPath reports whether name is a valid io/fs path.
-func ValidPath(name string) bool { return iofs.ValidPath(name) }
+func ValidPath(name string) bool { return fs.ValidPath(name) }
 
 // FileInfoToDirEntry returns a DirEntry that returns information from info.
-func FileInfoToDirEntry(info FileInfo) DirEntry { return iofs.FileInfoToDirEntry(info) }
+func FileInfoToDirEntry(info FileInfo) DirEntry { return fs.FileInfoToDirEntry(info) }
 
 // FormatFileInfo returns a formatted version of info for human readability.
-func FormatFileInfo(info FileInfo) string { return iofs.FormatFileInfo(info) }
+func FormatFileInfo(info FileInfo) string { return fs.FormatFileInfo(info) }
 
 // FormatDirEntry returns a formatted version of dir for human readability.
-func FormatDirEntry(dir DirEntry) string { return iofs.FormatDirEntry(dir) }
+func FormatDirEntry(dir DirEntry) string { return fs.FormatDirEntry(dir) }

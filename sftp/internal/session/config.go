@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/sftp/internal/client"
 )
@@ -156,12 +156,12 @@ type Config struct {
 	Policy          HostKeyPolicy
 	HostKeyCallback ssh.HostKeyCallback
 	Pins            []string
-	Trust           pfs.TrustProvider
+	Trust           fs.TrustProvider
 
 	// Creds supplies the password and key passphrases lazily. Keys supplies
 	// private keys to offer.
-	Creds pfs.CredentialsProvider
-	Keys  pfs.KeyProvider
+	Creds fs.CredentialsProvider
+	Keys  fs.KeyProvider
 
 	// Password is used when Creds is nil, once.
 	Password string

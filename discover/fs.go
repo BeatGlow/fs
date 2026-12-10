@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
+	gofs "io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // FS is the neighbourhood: a read-only file system whose root lists the
@@ -40,10 +40,10 @@ type FS struct {
 }
 
 var (
-	_ pfs.FS         = (*FS)(nil)
-	_ pfs.ReadDirFS  = (*FS)(nil)
-	_ pfs.ReadFileFS = (*FS)(nil)
-	_ pfs.StatFS     = (*FS)(nil)
+	_ fs.FS         = (*FS)(nil)
+	_ fs.ReadDirFS  = (*FS)(nil)
+	_ fs.ReadFileFS = (*FS)(nil)
+	_ fs.StatFS     = (*FS)(nil)
 )
 
 // Open starts a live browser and returns the neighbourhood. ctx bounds only
@@ -55,7 +55,7 @@ var (
 // Open returns at once; servers appear in the root as they are found. A
 // source that cannot run (no usable interface, say) is logged through the
 // logger and leaves the others running.
-func Open(ctx context.Context, opts ...pfs.OpenOption) (*FS, error) {
+func Open(ctx context.Context, opts ...fs.OpenOption) (*FS, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -102,13 +102,13 @@ func split(name string) (entry, rest string) {
 
 func (f *FS) check(ctx context.Context, op, name string) error {
 	if ctx != nil && ctx.Err() != nil {
-		return &pfs.PathError{Op: op, Path: name, Err: ctx.Err()}
+		return &fs.PathError{Op: op, Path: name, Err: ctx.Err()}
 	}
 	if f.closed.Load() {
-		return &pfs.PathError{Op: op, Path: name, Err: pfs.ErrClosed}
+		return &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
 	}
-	if !iofs.ValidPath(name) {
-		return &pfs.PathError{Op: op, Path: name, Err: pfs.ErrInvalid}
+	if !gofs.ValidPath(name) {
+		return &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
 	}
 	return nil
 }
@@ -121,21 +121,21 @@ func (f *FS) route(op, name string) (*Server, string, error) {
 	}
 	s := f.b.tbl.lookup(entry)
 	if s == nil {
-		return nil, "", &pfs.PathError{Op: op, Path: name, Err: pfs.ErrNotExist}
+		return nil, "", &fs.PathError{Op: op, Path: name, Err: fs.ErrNotExist}
 	}
 	return s, rest, nil
 }
 
 // fixPath rewrites the path of a *PathError to the name the caller used.
 func fixPath(err error, name string) error {
-	if pe, ok := err.(*pfs.PathError); ok { //nolint:errorlint // exact type on purpose: wrapped errors keep their own context
-		return &pfs.PathError{Op: pe.Op, Path: name, Err: pe.Err}
+	if pe, ok := err.(*fs.PathError); ok { //nolint:errorlint // exact type on purpose: wrapped errors keep their own context
+		return &fs.PathError{Op: pe.Op, Path: name, Err: pe.Err}
 	}
 	return err
 }
 
 // Open opens the named file.
-func (f *FS) Open(name string) (iofs.File, error) {
+func (f *FS) Open(name string) (gofs.File, error) {
 	file, err := f.OpenContext(nil, name) //nolint:staticcheck // a nil context is valid in this module
 	if err != nil {
 		return nil, err
@@ -145,7 +145,7 @@ func (f *FS) Open(name string) (iofs.File, error) {
 
 // OpenContext opens the named file, connecting to the server it is on if
 // needed.
-func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	if err := f.check(ctx, "open", name); err != nil {
 		return nil, err
 	}
@@ -167,11 +167,11 @@ func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
 }
 
 // Stat returns the FileInfo of the named file.
-func (f *FS) Stat(name string) (pfs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil context is valid
+func (f *FS) Stat(name string) (fs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil context is valid
 
 // StatContext returns the FileInfo of the named file. The root and the
 // server directories are answered without connecting.
-func (f *FS) StatContext(ctx context.Context, name string) (pfs.FileInfo, error) {
+func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
 	if err := f.check(ctx, "stat", name); err != nil {
 		return nil, err
 	}
@@ -190,11 +190,11 @@ func (f *FS) StatContext(ctx context.Context, name string) (pfs.FileInfo, error)
 }
 
 // ReadDir reads the named directory.
-func (f *FS) ReadDir(name string) ([]pfs.DirEntry, error) { return f.ReadDirContext(nil, name) } //nolint:staticcheck // nil context is valid
+func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) { return f.ReadDirContext(nil, name) } //nolint:staticcheck // nil context is valid
 
 // ReadDirContext reads the named directory, sorted by name. The root lists
 // the servers found so far.
-func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
+func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	if err := f.check(ctx, "readdir", name); err != nil {
 		return nil, err
 	}
@@ -222,18 +222,18 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		return nil, err
 	}
 	if s == nil || rest == "." {
-		return nil, &pfs.PathError{Op: "read", Path: name, Err: errIsDir}
+		return nil, &fs.PathError{Op: "read", Path: name, Err: errIsDir}
 	}
 	b, err := s.ReadFileContext(ctx, rest)
 	return b, fixPath(err, name)
 }
 
 // entries returns the root listing.
-func (f *FS) entries() []pfs.DirEntry {
+func (f *FS) entries() []fs.DirEntry {
 	servers := f.b.tbl.sorted()
-	out := make([]pfs.DirEntry, len(servers))
+	out := make([]fs.DirEntry, len(servers))
 	for i, s := range servers {
-		out[i] = iofs.FileInfoToDirEntry(entryInfo(s))
+		out[i] = gofs.FileInfoToDirEntry(entryInfo(s))
 	}
 	return out
 }
@@ -243,7 +243,7 @@ type rootInfo struct{}
 
 func (rootInfo) Name() string       { return "." }
 func (rootInfo) Size() int64        { return 0 }
-func (rootInfo) Mode() pfs.FileMode { return pfs.ModeDir | 0o555 }
+func (rootInfo) Mode() fs.FileMode  { return fs.ModeDir | 0o555 }
 func (rootInfo) ModTime() time.Time { return time.Time{} }
 func (rootInfo) IsDir() bool        { return true }
 func (rootInfo) Sys() any           { return nil }
@@ -255,7 +255,7 @@ type serverEntry struct {
 	info ServerInfo
 }
 
-var _ pfs.IdentityInfo = serverEntry{}
+var _ fs.IdentityInfo = serverEntry{}
 
 func entryInfo(s *Server) serverEntry {
 	return serverEntry{name: s.entry, info: s.Info()}
@@ -263,7 +263,7 @@ func entryInfo(s *Server) serverEntry {
 
 func (e serverEntry) Name() string       { return e.name }
 func (serverEntry) Size() int64          { return 0 }
-func (serverEntry) Mode() pfs.FileMode   { return pfs.ModeDir | 0o555 }
+func (serverEntry) Mode() fs.FileMode    { return fs.ModeDir | 0o555 }
 func (e serverEntry) ModTime() time.Time { return e.info.FirstSeen }
 func (serverEntry) IsDir() bool          { return true }
 func (e serverEntry) Sys() any           { c := e.info.clone(); return &c }
@@ -273,31 +273,31 @@ func (e serverEntry) Version() string    { return strconv.FormatUint(e.info.Vers
 // entryFile is the root of a server opened as a directory. Its Stat reports
 // the neighbourhood entry, as Stat of the entry does.
 type entryFile struct {
-	pfs.File
+	fs.File
 	info serverEntry
 }
 
-func (e *entryFile) Stat() (pfs.FileInfo, error) { return e.info, nil }
+func (e *entryFile) Stat() (fs.FileInfo, error) { return e.info, nil }
 
 // ReadDir lists the server's root directory; it makes entryFile an
 // fs.ReadDirFile.
-func (e *entryFile) ReadDir(n int) ([]pfs.DirEntry, error) {
+func (e *entryFile) ReadDir(n int) ([]fs.DirEntry, error) {
 	return e.File.ReadDirContext(nil, n) //nolint:staticcheck // a nil context is valid in this module
 }
 
 // rootDir is the open root directory: a snapshot of the listing.
 type rootDir struct {
 	fs      *FS
-	entries []pfs.DirEntry
+	entries []fs.DirEntry
 	off     int
 	closed  bool
 }
 
-func (d *rootDir) Stat() (pfs.FileInfo, error) { return rootInfo{}, d.err("stat") }
+func (d *rootDir) Stat() (fs.FileInfo, error) { return rootInfo{}, d.err("stat") }
 
 func (d *rootDir) err(op string) error {
 	if d.closed {
-		return &pfs.PathError{Op: op, Path: ".", Err: pfs.ErrClosed}
+		return &fs.PathError{Op: op, Path: ".", Err: fs.ErrClosed}
 	}
 	return nil
 }
@@ -306,18 +306,18 @@ func (d *rootDir) Read([]byte) (int, error) {
 	if err := d.err("read"); err != nil {
 		return 0, err
 	}
-	return 0, &pfs.PathError{Op: "read", Path: ".", Err: errIsDir}
+	return 0, &fs.PathError{Op: "read", Path: ".", Err: errIsDir}
 }
 
 func (d *rootDir) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if ctx != nil && ctx.Err() != nil {
-		return 0, &pfs.PathError{Op: "read", Path: ".", Err: ctx.Err()}
+		return 0, &fs.PathError{Op: "read", Path: ".", Err: ctx.Err()}
 	}
 	return d.Read(p)
 }
 
 func (d *rootDir) ReadAt([]byte, int64) (int, error) {
-	return 0, &pfs.PathError{Op: "read", Path: ".", Err: pfs.ErrInvalid}
+	return 0, &fs.PathError{Op: "read", Path: ".", Err: fs.ErrInvalid}
 }
 
 func (d *rootDir) ReadAtContext(_ context.Context, p []byte, off int64) (int, error) {
@@ -325,7 +325,7 @@ func (d *rootDir) ReadAtContext(_ context.Context, p []byte, off int64) (int, er
 }
 
 func (d *rootDir) Seek(int64, int) (int64, error) {
-	return 0, &pfs.PathError{Op: "seek", Path: ".", Err: pfs.ErrInvalid}
+	return 0, &fs.PathError{Op: "seek", Path: ".", Err: fs.ErrInvalid}
 }
 
 func (d *rootDir) SeekContext(_ context.Context, off int64, whence int) (int64, error) {
@@ -340,11 +340,11 @@ func (d *rootDir) Close() error {
 	return nil
 }
 
-func (d *rootDir) ReadDir(n int) ([]pfs.DirEntry, error) { return d.ReadDirContext(nil, n) } //nolint:staticcheck // nil context is valid
+func (d *rootDir) ReadDir(n int) ([]fs.DirEntry, error) { return d.ReadDirContext(nil, n) } //nolint:staticcheck // nil context is valid
 
-func (d *rootDir) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error) {
+func (d *rootDir) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
 	if ctx != nil && ctx.Err() != nil {
-		return nil, &pfs.PathError{Op: "readdir", Path: ".", Err: ctx.Err()}
+		return nil, &fs.PathError{Op: "readdir", Path: ".", Err: ctx.Err()}
 	}
 	if err := d.err("readdir"); err != nil {
 		return nil, err

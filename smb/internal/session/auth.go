@@ -162,7 +162,7 @@ func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcryp
 		case encryptData:
 			// No key, so nothing to encrypt with.
 			return fmt.Errorf("session setup: %w", ErrEncryptionRequired)
-		case c.cfg.RequireEncryption:
+		case c.cfg.Encryption == EncryptOn:
 			return ErrEncryptionUnavailable
 		}
 		if c.cfg.RequireSigning {
@@ -212,7 +212,7 @@ func (c *Conn) startEncryption(s *Session, encryptData bool, sessionKey, fullKey
 		switch {
 		case encryptData:
 			return fmt.Errorf("session setup: %w", ErrEncryptionRequired)
-		case c.cfg.RequireEncryption:
+		case c.cfg.Encryption == EncryptOn:
 			return ErrEncryptionUnavailable
 		}
 		return nil
@@ -222,7 +222,7 @@ func (c *Conn) startEncryption(s *Session, encryptData bool, sessionKey, fullKey
 	if err != nil {
 		return err
 	}
-	s.Encrypted = encryptData || c.cfg.RequireEncryption
+	s.Encrypted = encryptData || c.cfg.Encryption != EncryptOff
 	s.Cipher = n.Cipher
 	c.setCrypto(s.ID, cr, s.Encrypted)
 	return nil

@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/ntlm"
 	"github.com/BeatGlow/fs/internal/spnego"
@@ -56,7 +56,7 @@ func (l *login) connect(ctx context.Context, conn *session.Conn) (*session.Sessi
 	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		c, err := l.credentials(ctx, attempt)
-		if errors.Is(err, pfs.ErrNoCredentials) {
+		if errors.Is(err, fs.ErrNoCredentials) {
 			break
 		}
 		if err != nil {
@@ -91,14 +91,14 @@ func (l *login) credentials(ctx context.Context, attempt int) (ntlm.Credentials,
 	if l.o.creds == nil {
 		switch {
 		case attempt > 1 || c.User == "":
-			return c, pfs.ErrNoCredentials
+			return c, fs.ErrNoCredentials
 		case !l.o.hasPassword && !strings.EqualFold(c.User, guestUser):
 			return c, fmt.Errorf("%w: no password for %q (pass fs.WithCredentials)", ErrAuth, c.User)
 		}
 		return c, nil
 	}
-	ru := pfs.RequestURL(l.u)
-	got, err := l.o.creds.Credentials(ctx, pfs.CredentialRequest{URL: ru, Attempt: attempt})
+	ru := fs.RequestURL(l.u)
+	got, err := l.o.creds.Credentials(ctx, fs.CredentialRequest{URL: ru, Attempt: attempt})
 	if err != nil {
 		return c, err
 	}
@@ -160,7 +160,7 @@ func (e *loginError) Unwrap() error { return e.err }
 // enough here", so that other credentials might work. For an anonymous or
 // guest session a missing share counts too: some servers (TrueNAS among
 // them) answer STATUS_BAD_NETWORK_NAME when the user cannot enter the
-// share's directory. Encryption that the server or RequireEncryption asks
+// share's directory. Encryption that the server or EncryptOn asks
 // for counts only after such a session, which has no keys: a user session
 // that cannot encrypt (a 2.x dialect, no shared cipher) will not encrypt
 // with other credentials either.

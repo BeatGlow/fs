@@ -1,14 +1,14 @@
 package webdav
 
 import (
-	"io/fs"
+	gofs "io/fs"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // Attr holds the WebDAV properties of a file or collection. It is the Sys
-// value of the [fs.FileInfo] that [FS] returns: use a type assertion to
+// value of the [gofs.FileInfo] that [FS] returns: use a type assertion to
 // *Attr.
 type Attr struct {
 	// ETag is DAV:getetag verbatim, including the quotes and any W/
@@ -44,7 +44,7 @@ type fileInfo struct {
 	attr Attr
 }
 
-var _ pfs.IdentityInfo = (*fileInfo)(nil)
+var _ fs.IdentityInfo = (*fileInfo)(nil)
 
 func (fi *fileInfo) Name() string { return fi.name }
 
@@ -57,9 +57,9 @@ func (fi *fileInfo) IsDir() bool        { return fi.dir }
 
 // Mode returns ModeDir|0555 for collections and 0444 for files. WebDAV has
 // no permission bits.
-func (fi *fileInfo) Mode() fs.FileMode {
+func (fi *fileInfo) Mode() gofs.FileMode {
 	if fi.dir {
-		return fs.ModeDir | 0o555
+		return gofs.ModeDir | 0o555
 	}
 	return 0o444
 }
@@ -73,7 +73,7 @@ func (fi *fileInfo) FileID() string { return fi.attr.FileID }
 // Version returns the ETag verbatim, or "" when there is none.
 func (fi *fileInfo) Version() string { return fi.attr.ETag }
 
-func (fi *fileInfo) String() string { return pfs.FormatFileInfo(fi) }
+func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
 
 // dirEntry adapts a fileInfo to fs.DirEntry. err is a problem with the
 // entry's property values, reported by Info.
@@ -82,13 +82,13 @@ type dirEntry struct {
 	err  error
 }
 
-func (e dirEntry) Name() string      { return e.info.name }
-func (e dirEntry) IsDir() bool       { return e.info.dir }
-func (e dirEntry) Type() fs.FileMode { return e.info.Mode().Type() }
-func (e dirEntry) Info() (fs.FileInfo, error) {
+func (e dirEntry) Name() string        { return e.info.name }
+func (e dirEntry) IsDir() bool         { return e.info.dir }
+func (e dirEntry) Type() gofs.FileMode { return e.info.Mode().Type() }
+func (e dirEntry) Info() (gofs.FileInfo, error) {
 	if e.err != nil {
-		return nil, &fs.PathError{Op: "info", Path: e.info.name, Err: e.err}
+		return nil, &gofs.PathError{Op: "info", Path: e.info.name, Err: e.err}
 	}
 	return e.info, nil
 }
-func (e dirEntry) String() string { return pfs.FormatDirEntry(e) }
+func (e dirEntry) String() string { return fs.FormatDirEntry(e) }

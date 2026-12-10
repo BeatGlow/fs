@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 	"github.com/BeatGlow/fs/internal/logx"
 )
@@ -73,7 +73,7 @@ func domainPriority(s registry.Source) int {
 // table merges the announcements of all backends into servers.
 type table struct {
 	opts Options
-	cfg  *pfs.OpenConfig
+	cfg  *fs.OpenConfig
 	log  logx.Logger
 
 	mu      sync.RWMutex
@@ -85,7 +85,7 @@ type table struct {
 	wake    chan struct{}        // nudges the reaper
 }
 
-func newTable(opts Options, cfg *pfs.OpenConfig) *table {
+func newTable(opts Options, cfg *fs.OpenConfig) *table {
 	return &table{
 		opts:    opts,
 		cfg:     cfg,
@@ -131,16 +131,16 @@ func (t *table) notify() {
 // openOptions returns the options for opening a server of kind: the
 // credentials and logger discover was given, then OpenOptions that apply to
 // that kind.
-func (t *table) openOptions(kind string) []pfs.OpenOption {
-	var out []pfs.OpenOption
+func (t *table) openOptions(kind string) []fs.OpenOption {
+	var out []fs.OpenOption
 	if t.cfg.Credentials != nil {
-		out = append(out, pfs.WithCredentials(t.cfg.Credentials))
+		out = append(out, fs.WithCredentials(t.cfg.Credentials))
 	}
 	if t.cfg.Logger != nil {
-		out = append(out, pfs.WithLogger(t.cfg.Logger))
+		out = append(out, fs.WithLogger(t.cfg.Logger))
 	}
 	for _, o := range t.opts.OpenOptions {
-		if _, err := pfs.NewOpenConfig(kind, o); err == nil {
+		if _, err := fs.NewOpenConfig(kind, o); err == nil {
 			out = append(out, o)
 		}
 	}

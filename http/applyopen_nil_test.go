@@ -3,7 +3,7 @@ package http
 import (
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // TestApplyOpenL1NilOption checks that a nil Option does not panic when
@@ -11,5 +11,5 @@ import (
 func TestApplyOpenL1NilOption(t *testing.T) {
 	t.Parallel()
 	var o Option
-	o.ApplyOpen(&pfs.OpenConfig{})
+	o.ApplyOpen(&fs.OpenConfig{})
 }

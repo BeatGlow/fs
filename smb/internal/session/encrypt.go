@@ -9,7 +9,7 @@ import (
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
-// ErrEncryptionUnavailable means Config.RequireEncryption is set but the
+// ErrEncryptionUnavailable means Config.Encryption is EncryptOn but the
 // session cannot be encrypted: a 2.x dialect, no shared cipher, or a guest
 // or anonymous session, which has no key.
 var ErrEncryptionUnavailable = errors.New("smb session: encryption required but not available")
@@ -19,7 +19,7 @@ var ErrEncryptionUnavailable = errors.New("smb session: encryption required but 
 // trees are encrypted.
 type sessionCrypto struct {
 	c     *smbcrypto.Crypter
-	all   bool            // Session.EncryptData, or Config.RequireEncryption
+	all   bool            // Session.EncryptData, or Config.Encryption is not EncryptOff
 	trees map[uint32]bool // TreeConnect.EncryptData; guarded by Conn.mu
 }
 

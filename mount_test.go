@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"testing"
 	"testing/fstest"
 )
@@ -107,7 +107,7 @@ func TestMountRouting(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			b, err := iofs.ReadFile(m, tc.name)
+			b, err := fs.ReadFile(m, tc.name)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,15 +118,15 @@ func TestMountRouting(t *testing.T) {
 	}
 	// "a/bc" must not be captured by the "a/b" mount; "a" is shadowed so the
 	// base file is gone.
-	if _, err := iofs.ReadFile(m, "a/bc/f"); !errors.Is(err, ErrNotExist) {
+	if _, err := fs.ReadFile(m, "a/bc/f"); !errors.Is(err, ErrNotExist) {
 		t.Errorf("a/bc/f: err = %v, want ErrNotExist", err)
 	}
 	m2 := Mount(base, "a/b", mountMem(fstest.MapFS{"f": mfile("Y")}))
-	b, err := iofs.ReadFile(m2, "a/bc/f")
+	b, err := fs.ReadFile(m2, "a/bc/f")
 	if err != nil || string(b) != "base" {
 		t.Errorf("a/bc/f = %q, %v; want base", b, err)
 	}
-	b, err = iofs.ReadFile(m2, "a/f")
+	b, err = fs.ReadFile(m2, "a/f")
 	if err != nil || string(b) != "base-a" {
 		t.Errorf("a/f = %q, %v; want base-a", b, err)
 	}
@@ -156,13 +156,13 @@ func TestMountInvalidOpen(t *testing.T) {
 			if _, err := m.Open(name); !errors.Is(err, ErrInvalid) {
 				t.Errorf("Open: err = %v, want ErrInvalid", err)
 			}
-			if _, err := iofs.Stat(m, name); !errors.Is(err, ErrInvalid) {
+			if _, err := fs.Stat(m, name); !errors.Is(err, ErrInvalid) {
 				t.Errorf("Stat: err = %v, want ErrInvalid", err)
 			}
-			if _, err := iofs.ReadFile(m, name); !errors.Is(err, ErrInvalid) {
+			if _, err := fs.ReadFile(m, name); !errors.Is(err, ErrInvalid) {
 				t.Errorf("ReadFile: err = %v, want ErrInvalid", err)
 			}
-			if _, err := iofs.ReadDir(m, name); !errors.Is(err, ErrInvalid) {
+			if _, err := fs.ReadDir(m, name); !errors.Is(err, ErrInvalid) {
 				t.Errorf("ReadDir: err = %v, want ErrInvalid", err)
 			}
 		})
@@ -190,11 +190,11 @@ func TestMountErrorPaths(t *testing.T) {
 			}
 			_, err := m.Open(name)
 			check("Open", err)
-			_, err = iofs.Stat(m, name)
+			_, err = fs.Stat(m, name)
 			check("Stat", err)
-			_, err = iofs.ReadFile(m, name)
+			_, err = fs.ReadFile(m, name)
 			check("ReadFile", err)
-			_, err = iofs.ReadDir(m, name)
+			_, err = fs.ReadDir(m, name)
 			check("ReadDir", err)
 		})
 	}
@@ -203,21 +203,21 @@ func TestMountErrorPaths(t *testing.T) {
 func TestMountSynthetic(t *testing.T) {
 	t.Parallel()
 	m := Mount(mountMem(fstest.MapFS{"top": mfile("t")}), "p/q", mountMem(fstest.MapFS{"f": mfile("f")}))
-	info, err := iofs.Stat(m, "p")
+	info, err := fs.Stat(m, "p")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !info.IsDir() || info.Mode() != ModeDir|0o555 || !info.ModTime().IsZero() || info.Name() != "p" {
 		t.Errorf("unexpected synthetic info: %v %v %v", info.Name(), info.Mode(), info.ModTime())
 	}
-	ents, err := iofs.ReadDir(m, ".")
+	ents, err := fs.ReadDir(m, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(ents) != 2 || ents[0].Name() != "p" || ents[1].Name() != "top" {
 		t.Errorf("root entries = %v", ents)
 	}
-	q, err := iofs.Stat(m, "p/q")
+	q, err := fs.Stat(m, "p/q")
 	if err != nil || q.Name() != "q" || !q.IsDir() {
 		t.Errorf("mount root stat = %v, %v", q, err)
 	}
@@ -275,27 +275,27 @@ func TestMountSub(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.dir+"|"+tc.name, func(t *testing.T) {
 			t.Parallel()
-			sub, err := iofs.Sub(m, tc.dir)
+			sub, err := fs.Sub(m, tc.dir)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if f, ok := sub.(FS); !ok || f.Type() != "memory" {
 				t.Errorf("Sub result %T not an FS of type memory", sub)
 			}
-			b, err := iofs.ReadFile(sub, tc.name)
+			b, err := fs.ReadFile(sub, tc.name)
 			if err != nil || string(b) != tc.want {
 				t.Errorf("ReadFile = %q, %v; want %q", b, err, tc.want)
 			}
 		})
 	}
-	sub, err := iofs.Sub(m, "a")
+	sub, err := fs.Sub(m, "a")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := fstest.TestFS(sub, "x", "m/f", "m/d/g"); err != nil {
 		t.Error(err)
 	}
-	if _, err := iofs.Sub(m, "/bad"); !errors.Is(err, ErrInvalid) {
+	if _, err := fs.Sub(m, "/bad"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("Sub invalid: err = %v", err)
 	}
 }
@@ -305,7 +305,7 @@ func FuzzMountPath(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, p string) {
-		if !iofs.ValidPath(p) {
+		if !fs.ValidPath(p) {
 			return
 		}
 		base := mountMem(fstest.MapFS{"base.txt": mfile("base"), "dir/inner": mfile("i")})
@@ -317,20 +317,20 @@ func FuzzMountPath(f *testing.F) {
 			}
 			return p + "/" + n
 		}
-		if b, err := iofs.ReadFile(m, join("file")); err != nil || string(b) != "hello" {
+		if b, err := fs.ReadFile(m, join("file")); err != nil || string(b) != "hello" {
 			t.Fatalf("ReadFile(%q) = %q, %v", join("file"), b, err)
 		}
-		if _, err := iofs.Stat(m, join("sub/deep")); err != nil {
+		if _, err := fs.Stat(m, join("sub/deep")); err != nil {
 			t.Fatalf("Stat deep: %v", err)
 		}
 		for _, n := range []string{p, ".", "base.txt", "dir", "nope"} {
 			if f, err := m.Open(n); err == nil {
 				_ = f.Close()
 			}
-			_, _ = iofs.Stat(m, n)
-			_, _ = iofs.ReadDir(m, n)
+			_, _ = fs.Stat(m, n)
+			_, _ = fs.ReadDir(m, n)
 		}
-		info, err := iofs.Stat(m, p)
+		info, err := fs.Stat(m, p)
 		if err != nil || !info.IsDir() {
 			t.Fatalf("Stat(%q) = %v, %v", p, info, err)
 		}

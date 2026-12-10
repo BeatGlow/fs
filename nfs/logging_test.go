@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
@@ -53,7 +53,7 @@ func TestLoggerRouting(t *testing.T) {
 	swapDefault(t, &def)
 	l := slog.New(slog.NewTextHandler(&own, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	dial := func(opts ...pfs.OpenOption) {
+	dial := func(opts ...fs.OpenOption) {
 		t.Helper()
 		f, err := Dial(t.Context(), "nfs://example:2049/export", append(opts, withBackend(logProbe()))...)
 		if err != nil {
@@ -69,7 +69,7 @@ func TestLoggerRouting(t *testing.T) {
 		t.Errorf("without fs.WithLogger the default logger received %q", def.String())
 	}
 
-	dial(pfs.WithLogger(nil))
+	dial(fs.WithLogger(nil))
 	got := def.String()
 	for _, want := range []string{"probe", "fs.kind=nfs", "host=example:2049"} {
 		if !strings.Contains(got, want) {
@@ -80,7 +80,7 @@ func TestLoggerRouting(t *testing.T) {
 	def.mu.Lock()
 	def.b.Reset()
 	def.mu.Unlock()
-	dial(pfs.WithLogger(l))
+	dial(fs.WithLogger(l))
 	if def.String() != "" {
 		t.Errorf("fs.WithLogger(l) also wrote to the default logger: %q", def.String())
 	}
@@ -92,7 +92,7 @@ func TestLoggerRouting(t *testing.T) {
 func TestLoggerRoutingViaOpen(t *testing.T) {
 	var own lockedBuffer
 	l := slog.New(slog.NewTextHandler(&own, nil))
-	var cfg pfs.OpenConfig
+	var cfg fs.OpenConfig
 	cfg.Logger = l
 	f, err := openConfig(t.Context(), mustURL(t, "nfs://h/export"), &cfg, logProbe())
 	if err != nil {

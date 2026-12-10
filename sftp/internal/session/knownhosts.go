@@ -21,7 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // DefaultKnownHosts is the known_hosts file used when none is given.
@@ -35,16 +35,16 @@ var khMu sync.Mutex
 // See sftp.KnownHosts for the documented behavior.
 type KnownHosts struct {
 	files []string
-	ask   pfs.TrustProvider
+	ask   fs.TrustProvider
 }
 
-var _ pfs.ManagedTrustProvider = (*KnownHosts)(nil)
+var _ fs.ManagedTrustProvider = (*KnownHosts)(nil)
 
 // NewKnownHosts returns a KnownHosts over files. The first file is the one
 // that is created, appended to and rewritten; the others are only read. An
 // empty list means [DefaultKnownHosts]. A nil ask declines every key that
 // the files do not list.
-func NewKnownHosts(files []string, ask pfs.TrustProvider) *KnownHosts {
+func NewKnownHosts(files []string, ask fs.TrustProvider) *KnownHosts {
 	if len(files) == 0 {
 		files = []string{DefaultKnownHosts}
 	}
@@ -92,7 +92,7 @@ var probeRemote = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 22}
 // is accepted without asking. Otherwise Trust asks, and on acceptance
 // records the key: an unknown host gets a new hashed line, a changed key
 // replaces the lines of that host. A decline is a [*HostKeyError].
-func (k *KnownHosts) Trust(ctx context.Context, req pfs.TrustRequest) (bool, error) {
+func (k *KnownHosts) Trust(ctx context.Context, req fs.TrustRequest) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -375,7 +375,7 @@ func entryID(l line) string {
 // of the first file. Host is the line's first host pattern, or "" when the
 // line is hashed. Lines with @revoked or @cert-authority are listed with an
 // ID that starts with "R" and cannot be removed.
-func (k *KnownHosts) TrustEntries(ctx context.Context) ([]pfs.TrustEntry, error) {
+func (k *KnownHosts) TrustEntries(ctx context.Context) ([]fs.TrustEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -392,12 +392,12 @@ func (k *KnownHosts) TrustEntries(ctx context.Context) ([]pfs.TrustEntry, error)
 	if err != nil {
 		return nil, err
 	}
-	var out []pfs.TrustEntry
+	var out []fs.TrustEntry
 	for _, l := range lines {
 		if l.key == nil {
 			continue
 		}
-		e := pfs.TrustEntry{ID: entryID(l), Type: l.key.Type(), Fingerprint: ssh.FingerprintSHA256(l.key)}
+		e := fs.TrustEntry{ID: entryID(l), Type: l.key.Type(), Fingerprint: ssh.FingerprintSHA256(l.key)}
 		if len(l.hosts) > 0 && !strings.HasPrefix(l.hosts[0], "|") {
 			e.Host = l.hosts[0]
 		}
@@ -429,9 +429,9 @@ func (k *KnownHosts) RemoveTrust(ctx context.Context, id string) error {
 			continue
 		}
 		if l.marker != "" {
-			return fmt.Errorf("sftp: known_hosts entry %s is read-only (@%s): %w", id, l.marker, pfs.ErrPermission)
+			return fmt.Errorf("sftp: known_hosts entry %s is read-only (@%s): %w", id, l.marker, fs.ErrPermission)
 		}
 		return writeAtomic(files[0], render(slices.Delete(lines, i, i+1)))
 	}
-	return fmt.Errorf("sftp: known_hosts entry %q: %w", id, pfs.ErrNotExist)
+	return fmt.Errorf("sftp: known_hosts entry %q: %w", id, fs.ErrNotExist)
 }

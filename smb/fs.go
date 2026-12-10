@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"net"
 	"path"
 	"slices"
@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/smb/internal/client"
 	"github.com/BeatGlow/fs/smb/internal/session"
@@ -54,7 +54,7 @@ type core struct {
 }
 
 // FS is a read-only file system on one SMB share. It implements
-// [pfs.FS], [pfs.TypedStatFS], [io/fs.SubFS] and [io/fs.ReadFileFS]. It is
+// [fs.FS], [fs.TypedStatFS], [io/fs.SubFS] and [io/fs.ReadFileFS]. It is
 // safe for concurrent use. Call [FS.Close] to disconnect.
 type FS struct {
 	c    *core
@@ -62,9 +62,9 @@ type FS struct {
 }
 
 var (
-	_ pfs.FS          = (*FS)(nil)
-	_ pfs.TypedStatFS = (*FS)(nil)
-	_ fs.SubFS        = (*FS)(nil)
+	_ fs.FS          = (*FS)(nil)
+	_ fs.TypedStatFS = (*FS)(nil)
+	_ gofs.SubFS     = (*FS)(nil)
 )
 
 // dial connects to addr, logs in and connects to the share named by l.
@@ -86,11 +86,11 @@ func dial(ctx context.Context, o *Options, l *login, addr, root string) (_ *FS, 
 		return nil, err
 	}
 	conn := session.NewConn(nc, session.Config{
-		ServerName:        l.host,
-		Logger:            o.log,
-		Dialects:          dialects,
-		RequireSigning:    o.RequireSigning,
-		RequireEncryption: o.RequireEncryption,
+		ServerName:     l.host,
+		Logger:         o.log,
+		Dialects:       dialects,
+		RequireSigning: o.RequireSigning,
+		Encryption:     o.Encryption,
 	})
 	defer func() {
 		if err != nil {
@@ -120,7 +120,7 @@ func dial(ctx context.Context, o *Options, l *login, addr, root string) (_ *FS, 
 		return nil, err
 	}
 	if !fi.IsDir() {
-		return nil, &fs.PathError{Op: "open", Path: root, Err: errNotDir}
+		return nil, &gofs.PathError{Op: "open", Path: root, Err: errNotDir}
 	}
 	if !stop() {
 		return nil, ctx.Err()
@@ -169,10 +169,10 @@ func (c *core) begin(ctx context.Context, op, name string) (context.Context, con
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return ctx, func() {}, &fs.PathError{Op: op, Path: name, Err: err}
+		return ctx, func() {}, &gofs.PathError{Op: op, Path: name, Err: err}
 	}
 	if c.closed.Load() {
-		return ctx, func() {}, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+		return ctx, func() {}, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.callTimeout)
 	return ctx, cancel, nil
@@ -181,8 +181,8 @@ func (c *core) begin(ctx context.Context, op, name string) (context.Context, con
 // check validates name: an io/fs path without characters SMB cannot
 // carry in a name (backslash, colon, NUL).
 func check(op, name string) error {
-	if !fs.ValidPath(name) || !utf8.ValidString(name) || strings.ContainsAny(name, "\\:\x00") {
-		return &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
+	if !gofs.ValidPath(name) || !utf8.ValidString(name) || strings.ContainsAny(name, "\\:\x00") {
+		return &gofs.PathError{Op: op, Path: name, Err: gofs.ErrInvalid}
 	}
 	return nil
 }
@@ -206,10 +206,10 @@ func baseName(name string) string {
 }
 
 // Stat returns file info for name, following symbolic links.
-func (f *FS) Stat(name string) (fs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil means no cancellation
+func (f *FS) Stat(name string) (gofs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil means no cancellation
 
 // StatContext is Stat with a context. It costs one round trip.
-func (f *FS) StatContext(ctx context.Context, name string) (pfs.FileInfo, error) {
+func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
 	fi, err := f.stat(ctx, name)
 	if err != nil {
 		return nil, err
@@ -233,13 +233,13 @@ func (f *FS) stat(ctx context.Context, name string) (*fileInfo, error) {
 	return infoOf(baseName(name), info, f.c.cl.VolumeSerial()), nil
 }
 
-// StatTyped is Stat returning a [pfs.TypedFileInfo].
-func (f *FS) StatTyped(name string) (pfs.TypedFileInfo, error) {
+// StatTyped is Stat returning a [fs.TypedFileInfo].
+func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
 // StatTypedContext is StatTyped with a context.
-func (f *FS) StatTypedContext(ctx context.Context, name string) (pfs.TypedFileInfo, error) {
+func (f *FS) StatTypedContext(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	fi, err := f.stat(ctx, name)
 	if err != nil {
 		return nil, err
@@ -248,13 +248,13 @@ func (f *FS) StatTypedContext(ctx context.Context, name string) (pfs.TypedFileIn
 }
 
 // ReadDir reads the named directory, sorted by name.
-func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
+func (f *FS) ReadDir(name string) ([]gofs.DirEntry, error) {
 	return f.ReadDirContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
 // ReadDirContext is ReadDir with a context. A directory whose listing
 // fits in one buffer costs one round trip; the CLOSE is not waited for.
-func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
+func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	ctx, cancel, err := f.c.begin(ctx, "readdir", name)
 	defer cancel()
 	if err != nil {
@@ -270,14 +270,14 @@ func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, e
 	return f.c.entries(ents), nil
 }
 
-func (c *core) entries(ents []wire.DirEntry) []pfs.DirEntry {
-	out := make([]pfs.DirEntry, 0, len(ents))
+func (c *core) entries(ents []wire.DirEntry) []fs.DirEntry {
+	out := make([]fs.DirEntry, 0, len(ents))
 	serial := c.cl.VolumeSerial()
 	for i := range ents {
 		e := &ents[i]
 		out = append(out, dirEntry{newInfo(e.Name, &e.FileTimes, e.FileID, e.ReparseTag, serial)})
 	}
-	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	slices.SortFunc(out, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return out
 }
 
@@ -295,12 +295,12 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	}
 	defer func() { _ = file.Close() }()
 	if file.info.IsDir() {
-		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errIsDir}
+		return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errIsDir}
 	}
 	size := file.info.Size()
 	maxReadFile := f.c.maxReadFile
 	if size > maxReadFile {
-		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errTooBig}
+		return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errTooBig}
 	}
 	buf := make([]byte, 0, min(size, readFilePrealloc)+1)
 	for {
@@ -310,7 +310,7 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		n, err := file.ReadContext(ctx, buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
 		if int64(len(buf)) > maxReadFile {
-			return nil, &fs.PathError{Op: "readfile", Path: name, Err: errTooBig}
+			return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errTooBig}
 		}
 		if errors.Is(err, io.EOF) {
 			return buf, nil
@@ -322,7 +322,7 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 }
 
 // Sub returns a view of the subtree at dir, sharing the connection.
-func (f *FS) Sub(dir string) (fs.FS, error) {
+func (f *FS) Sub(dir string) (gofs.FS, error) {
 	if err := check("sub", dir); err != nil {
 		return nil, err
 	}
@@ -334,13 +334,13 @@ func (f *FS) Sub(dir string) (fs.FS, error) {
 		return nil, err
 	}
 	if !fi.IsDir() {
-		return nil, &fs.PathError{Op: "sub", Path: dir, Err: errNotDir}
+		return nil, &gofs.PathError{Op: "sub", Path: dir, Err: errNotDir}
 	}
 	return &FS{c: f.c, root: f.full(dir)}, nil
 }
 
 // Open opens the named file or directory for reading.
-func (f *FS) Open(name string) (fs.File, error) {
+func (f *FS) Open(name string) (gofs.File, error) {
 	file, err := f.open(nil, "open", name) //nolint:staticcheck // nil means no cancellation
 	if err != nil {
 		return nil, err
@@ -349,7 +349,7 @@ func (f *FS) Open(name string) (fs.File, error) {
 }
 
 // OpenContext is Open with a context. It costs one round trip.
-func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	file, err := f.open(ctx, "open", name)
 	if err != nil {
 		return nil, err

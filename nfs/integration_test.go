@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"log/slog"
 	"math/rand/v2"
 	"net/url"
@@ -22,7 +22,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs"
 )
 
@@ -46,7 +46,7 @@ func serverURL(addr, export string) string {
 var versions = []string{"4.2", "4.1", "4.0"}
 
 // mount dials the test server with exactly version v.
-func mount(t *testing.T, v string, opts ...pfs.OpenOption) *nfs.FS {
+func mount(t *testing.T, v string, opts ...fs.OpenOption) *nfs.FS {
 	t.Helper()
 	addr, export := server(t)
 	fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), append(opts, nfs.WithVersions(v))...)
@@ -106,7 +106,7 @@ func testStat(t *testing.T, v string) {
 			t.Errorf("Stat(%q).Sys() = %T", tt.name, fi.Sys())
 		}
 	}
-	if _, err := fsys.Stat("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := fsys.Stat("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Stat(nope) error = %v", err)
 	}
 	ti, err := fsys.StatTyped("hello.txt")
@@ -137,7 +137,7 @@ func testReadDirPaging(t *testing.T, v string) {
 	defer d.Close() //nolint:errcheck // test
 	seen := map[string]bool{}
 	for {
-		part, err := d.(fs.ReadDirFile).ReadDir(100)
+		part, err := d.(gofs.ReadDirFile).ReadDir(100)
 		for _, e := range part {
 			seen[e.Name()] = true
 		}
@@ -155,7 +155,7 @@ func testReadDirPaging(t *testing.T, v string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := map[string]fs.FileMode{}
+	names := map[string]gofs.FileMode{}
 	for _, e := range root {
 		names[e.Name()] = e.Type()
 	}
@@ -164,7 +164,7 @@ func testReadDirPaging(t *testing.T, v string) {
 			t.Errorf("root listing lacks %q", want)
 		}
 	}
-	if names["link"] != fs.ModeSymlink || names["dir"] != fs.ModeDir {
+	if names["link"] != gofs.ModeSymlink || names["dir"] != gofs.ModeDir {
 		t.Errorf("types: link=%v dir=%v", names["link"], names["dir"])
 	}
 	if ents, err := fsys.ReadDir("empty"); err != nil || len(ents) != 0 {
@@ -181,7 +181,7 @@ func testSymlinks(t *testing.T, v string) {
 	if err == nil {
 		t.Fatalf("escape resolved to %d bytes: %q", len(got), got[:min(len(got), 40)])
 	}
-	if !errors.Is(err, fs.ErrInvalid) && !errors.Is(err, fs.ErrNotExist) {
+	if !errors.Is(err, gofs.ErrInvalid) && !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("escape error = %v, want ErrInvalid or ErrNotExist", err)
 	}
 	if strings.Contains(string(got), "root:") {
@@ -330,7 +330,7 @@ func testRegistry(t *testing.T, v string) {
 		{"explicit export and subdir", fmt.Sprintf("nfs://%s/dir?vers=%s&export=%s", addr, v, export)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			fsys, err := pfs.Open(t.Context(), tt.url)
+			fsys, err := fs.Open(t.Context(), tt.url)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -342,7 +342,7 @@ func testRegistry(t *testing.T, v string) {
 			if strings.Contains(tt.name, "subdir") {
 				name = "a.txt"
 			}
-			if b, err := fs.ReadFile(fsys, name); err != nil || len(b) == 0 {
+			if b, err := gofs.ReadFile(fsys, name); err != nil || len(b) == 0 {
 				t.Errorf("ReadFile(%s) = %q, %v", name, b, err)
 			}
 		})
@@ -361,26 +361,26 @@ func testClose(t *testing.T, v string) {
 	if err := fsys.Close(); err != nil {
 		t.Errorf("second Close: %v", err)
 	}
-	if _, err := fsys.Stat("hello.txt"); !errors.Is(err, fs.ErrClosed) {
+	if _, err := fsys.Stat("hello.txt"); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after Close = %v", err)
 	}
-	if _, err := f.Read(make([]byte, 1)); !errors.Is(err, fs.ErrClosed) {
+	if _, err := f.Read(make([]byte, 1)); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Read after Close = %v", err)
 	}
 }
 
 func testErrors(t *testing.T, v string) {
 	fsys := mount(t, v)
-	var pe *fs.PathError
+	var pe *gofs.PathError
 	var ne *nfs.Error
 	_, err := fsys.Open("dir/missing")
-	if !errors.As(err, &pe) || !errors.As(err, &ne) || ne.Op != "LOOKUP" || ne.Version != v || !errors.Is(err, fs.ErrNotExist) {
+	if !errors.As(err, &pe) || !errors.As(err, &ne) || ne.Op != "LOOKUP" || ne.Version != v || !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Open(missing) error = %v", err)
 	}
 	if _, err := fsys.Open("hello.txt/x"); err == nil {
 		t.Error("opening below a file succeeded")
 	}
-	if _, err := nfs.Dial(t.Context(), serverURL(os.Getenv("NFS_TEST_ADDR"), "/no/such/export"), nfs.WithVersions(v)); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := nfs.Dial(t.Context(), serverURL(os.Getenv("NFS_TEST_ADDR"), "/no/such/export"), nfs.WithVersions(v)); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Dial(bad export) error = %v", err)
 	}
 }
@@ -468,9 +468,9 @@ func testIdentityInfo(t *testing.T, v string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, ok := pfs.FileID(fi)
-	if !ok || strings.Contains(id, ":") || pfs.Version(fi) == "" {
-		t.Errorf("FileID = %q, %v; Version = %q", id, ok, pfs.Version(fi))
+	id, ok := fs.FileID(fi)
+	if !ok || strings.Contains(id, ":") || fs.Version(fi) == "" {
+		t.Errorf("FileID = %q, %v; Version = %q", id, ok, fs.Version(fi))
 	}
 	ents, err := fsys.ReadDir(".")
 	if err != nil {
@@ -484,8 +484,8 @@ func testIdentityInfo(t *testing.T, v string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := pfs.FileID(info); got != id || pfs.Version(info) != pfs.Version(fi) {
-			t.Errorf("DirEntry.Info identity %q/%q differs from Stat %q/%q", got, pfs.Version(info), id, pfs.Version(fi))
+		if got, _ := fs.FileID(info); got != id || fs.Version(info) != fs.Version(fi) {
+			t.Errorf("DirEntry.Info identity %q/%q differs from Stat %q/%q", got, fs.Version(info), id, fs.Version(fi))
 		}
 	}
 }
@@ -579,7 +579,7 @@ func TestIntegrationLeaseRenewal(t *testing.T) {
 			t.Parallel()
 			var logs syncWriter
 			fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), nfs.WithVersions(v),
-				pfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
+				fs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -630,7 +630,7 @@ func TestIntegrationServerRestart(t *testing.T) {
 			var logs syncWriter
 			fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), nfs.WithVersions(v),
 				nfs.WithTimeouts(0, 0, 4*time.Minute),
-				pfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
+				fs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 			if err != nil {
 				t.Fatal(err)
 			}

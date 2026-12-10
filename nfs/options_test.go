@@ -18,7 +18,7 @@ import (
 	"context"
 	"errors"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 func TestOptionsDefaults(t *testing.T) {
@@ -188,14 +188,14 @@ func TestOpenURL(t *testing.T) {
 func TestRegistered(t *testing.T) {
 	t.Parallel()
 	found := false
-	for _, k := range pfs.Kinds() {
+	for _, k := range fs.Kinds() {
 		found = found || k == "nfs"
 	}
 	if !found {
 		t.Fatal(`"nfs" is not registered`)
 	}
-	_, err := pfs.Open(t.Context(), "nfs:///x")
-	if err == nil || errors.Is(err, pfs.ErrUnknownKind) {
+	_, err := fs.Open(t.Context(), "nfs:///x")
+	if err == nil || errors.Is(err, fs.ErrUnknownKind) {
 		t.Errorf("Open error = %v, want the opener's error", err)
 	}
 }

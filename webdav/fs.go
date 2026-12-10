@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"net/http"
 	"net/url"
 	"path"
@@ -13,7 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
 )
@@ -53,19 +53,19 @@ type FS struct {
 // with Depth 0 instead. ctx bounds only this probe. Call [FS.Close] to
 // release idle connections.
 //
-// Dial treats URL and options as [pfs.Open] does: the query parameters are
+// Dial treats URL and options as [fs.Open] does: the query parameters are
 // the url tags of [Options], and opts apply after them in the order given.
-// opts mix this package's [Option] values with [pfs.WithCredentials] and
-// [pfs.WithLogger]; an option for another kind of file system fails with
-// [pfs.ErrOptionKind].
-func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {
+// opts mix this package's [Option] values with [fs.WithCredentials] and
+// [fs.WithLogger]; an option for another kind of file system fails with
+// [fs.ErrOptionKind].
+func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("webdav: bad URL: %w", errors.Unwrap(err))
 	}
 	// Options of this package list "webdav" and "webdavs"; Dial also takes
 	// http and https URLs, so it always checks against "webdav".
-	cfg, err := pfs.NewOpenConfig("webdav", opts...)
+	cfg, err := fs.NewOpenConfig("webdav", opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error)
 	}
 	if o.creds == nil && u.User != nil {
 		if pw, ok := u.User.Password(); ok {
-			o.creds = pfs.StaticCredentials(pfs.Credentials{Username: u.User.Username(), Password: pw})
+			o.creds = fs.StaticCredentials(fs.Credentials{Username: u.User.Username(), Password: pw})
 		}
 	}
 	client, err := httpx.New(o.httpConfig())
@@ -208,13 +208,13 @@ func drain(resp *http.Response) {
 // fails without doing work when the file system is closed or ctx is done.
 func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
 	if c.closed.Load() {
-		return nil, nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+		return nil, nil, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
+		return nil, nil, &gofs.PathError{Op: op, Path: name, Err: err}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(c.ctx, cancel)
@@ -268,8 +268,8 @@ func (f *FS) urlFor(name string, collection bool) *url.URL {
 
 // check validates name for op.
 func check(op, name string) error {
-	if !fs.ValidPath(name) {
-		return &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
+	if !gofs.ValidPath(name) {
+		return &gofs.PathError{Op: op, Path: name, Err: gofs.ErrInvalid}
 	}
 	return nil
 }

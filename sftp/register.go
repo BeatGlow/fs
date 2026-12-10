@@ -9,17 +9,17 @@ import (
 	"os"
 	"strings"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
 func init() {
-	pfs.Register("sftp", open)
+	fs.Register("sftp", open)
 }
 
 // open implements the registry opener.
-func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 	f, err := openConfig(ctx, u, cfg)
 	if err != nil {
 		return nil, err // not f: a nil *FS in an interface is not nil
@@ -28,7 +28,7 @@ func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) 
 }
 
 // openConfig is the code path of the registry opener and of Dial.
-func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, error) {
+func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error) {
 	host := u.Hostname()
 	if host == "" {
 		return nil, errNoHost
@@ -99,7 +99,7 @@ func rootArg(p string) string {
 // an option for another kind of file system fails with [pfs.ErrOptionKind].
 //
 // ctx bounds connecting only. Call [FS.Close] to release the connection.
-func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {
+func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		var ue *url.Error
@@ -111,7 +111,7 @@ func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, erro
 	if !strings.EqualFold(u.Scheme, "sftp") {
 		return nil, fmt.Errorf("sftp: URL scheme %q, want sftp", u.Scheme)
 	}
-	cfg, err := pfs.NewOpenConfig("sftp", opts...)
+	cfg, err := fs.NewOpenConfig("sftp", opts...)
 	if err != nil {
 		return nil, err
 	}

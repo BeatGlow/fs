@@ -13,21 +13,21 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 )
 
-func dialNoHostOpts(srv *sftptest.Server, opts ...pfs.OpenOption) (*FS, error) {
-	return Dial(context.Background(), urlFor(srv, "/"), append([]pfs.OpenOption{WithAgent(AgentOff)}, opts...)...)
+func dialNoHostOpts(srv *sftptest.Server, opts ...fs.OpenOption) (*FS, error) {
+	return Dial(context.Background(), urlFor(srv, "/"), append([]fs.OpenOption{WithAgent(AgentOff)}, opts...)...)
 }
 
 func TestAcceptNewProvider(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	if ok, err := AcceptNew.Trust(ctx, pfs.TrustRequest{}); !ok || err != nil {
+	if ok, err := AcceptNew.Trust(ctx, fs.TrustRequest{}); !ok || err != nil {
 		t.Fatalf("unknown: %v, %v", ok, err)
 	}
-	if ok, err := AcceptNew.Trust(ctx, pfs.TrustRequest{Changed: true}); ok || err != nil {
+	if ok, err := AcceptNew.Trust(ctx, fs.TrustRequest{Changed: true}); ok || err != nil {
 		t.Fatalf("changed: %v, %v", ok, err)
 	}
 }
@@ -84,21 +84,21 @@ func TestApplicationTrustProvider(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
 	other, _ := newKey(t)
-	var reqs []pfs.TrustRequest
+	var reqs []fs.TrustRequest
 	answer := false
-	helper := pfs.NewHelper(pfs.Helper{
-		Credentials: func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-			return pfs.Credentials{Username: sftptest.DefaultUser, Password: sftptest.DefaultPassword}, nil
+	helper := fs.NewHelper(fs.Helper{
+		Credentials: func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			return fs.Credentials{Username: sftptest.DefaultUser, Password: sftptest.DefaultPassword}, nil
 		},
-		Trust: func(_ context.Context, req pfs.TrustRequest) (bool, error) {
+		Trust: func(_ context.Context, req fs.TrustRequest) (bool, error) {
 			reqs = append(reqs, req)
 			return answer, nil
 		},
 	})
 	kh := filepath.Join(t.TempDir(), "known_hosts")
-	open := func(opts ...pfs.OpenOption) (*FS, error) {
+	open := func(opts ...fs.OpenOption) (*FS, error) {
 		return Dial(context.Background(), noPasswordURL(srv, "", "/"),
-			append([]pfs.OpenOption{WithAgent(AgentOff), WithKnownHosts(kh), pfs.WithCredentials(helper)}, opts...)...)
+			append([]fs.OpenOption{WithAgent(AgentOff), WithKnownHosts(kh), fs.WithCredentials(helper)}, opts...)...)
 	}
 
 	// The application declines an unknown host; nothing is recorded.
@@ -168,11 +168,11 @@ func TestTrustFingerprintPin(t *testing.T) {
 	srv := start(t, testTree(), nil)
 	kh := filepath.Join(t.TempDir(), "known_hosts")
 	asked := false
-	helper := pfs.NewHelper(pfs.Helper{Trust: func(context.Context, pfs.TrustRequest) (bool, error) { asked = true; return false, nil }})
-	opts := func(extra ...pfs.OpenOption) []pfs.OpenOption {
-		return append([]pfs.OpenOption{WithKnownHosts(kh), WithHostKeyPolicy(HostKeyStrict)}, extra...)
+	helper := fs.NewHelper(fs.Helper{Trust: func(context.Context, fs.TrustRequest) (bool, error) { asked = true; return false, nil }})
+	opts := func(extra ...fs.OpenOption) []fs.OpenOption {
+		return append([]fs.OpenOption{WithKnownHosts(kh), WithHostKeyPolicy(HostKeyStrict)}, extra...)
 	}
-	f, err := dialNoHostOpts(srv, opts(pfs.TrustFingerprints(ssh.FingerprintSHA256(srv.HostKey())), pfs.WithCredentials(helper))...)
+	f, err := dialNoHostOpts(srv, opts(fs.TrustFingerprints(ssh.FingerprintSHA256(srv.HostKey())), fs.WithCredentials(helper))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestTrustFingerprintPin(t *testing.T) {
 	if asked {
 		t.Fatal("a pinned key was asked about")
 	}
-	if _, err := dialNoHostOpts(srv, opts(pfs.TrustFingerprints("SHA256:"+strings.Repeat("A", 43)))...); !errors.Is(err, ErrHostKey) {
+	if _, err := dialNoHostOpts(srv, opts(fs.TrustFingerprints("SHA256:"+strings.Repeat("A", 43)))...); !errors.Is(err, ErrHostKey) {
 		t.Fatalf("wrong pin: err = %v", err)
 	}
 }
@@ -222,16 +222,16 @@ func TestKeyProviderLogin(t *testing.T) {
 	signer, priv := newKey(t)
 	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
 	var asked atomic.Int32
-	helper := pfs.NewHelper(pfs.Helper{
-		Keys: func(_ context.Context, u *url.URL) ([]pfs.Key, error) {
+	helper := fs.NewHelper(fs.Helper{
+		Keys: func(_ context.Context, u *url.URL) ([]fs.Key, error) {
 			asked.Add(1)
 			if u.User.Username() != "alice" || u.Scheme != "sftp" {
 				t.Errorf("Keys URL = %v", u)
 			}
-			return []pfs.Key{{Signer: priv}}, nil
+			return []fs.Key{{Signer: priv}}, nil
 		},
 	})
-	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(AgentOff), pfs.WithCredentials(helper))
+	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(helper))
 	if err != nil {
 		t.Fatal(err)
 	}

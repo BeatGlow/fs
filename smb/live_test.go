@@ -16,7 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
@@ -145,7 +145,7 @@ func TestLiveGuestRead(t *testing.T) {
 			clean := url.URL{Scheme: "smb", Host: u.Host, Path: u.Path}
 			start := time.Now()
 			f, err := Dial(ctx, clean.String())
-			if errors.Is(err, ErrAuth) || errors.Is(err, fs.ErrNotExist) {
+			if errors.Is(err, ErrAuth) || errors.Is(err, gofs.ErrNotExist) {
 				t.Skipf("%s: anonymous access refused: %v", addr, err)
 			}
 			if err != nil {
@@ -159,20 +159,20 @@ func TestLiveGuestRead(t *testing.T) {
 
 // liveCredentials returns the credentials in SMB_LIVE_USER and
 // SMB_LIVE_PASSWORD, or skips the test. SMB_LIVE_USER may be DOMAIN;user.
-func liveCredentials(t *testing.T) pfs.Credentials {
+func liveCredentials(t *testing.T) fs.Credentials {
 	t.Helper()
 	user := os.Getenv("SMB_LIVE_USER")
 	if user == "" {
 		t.Skip("SMB_LIVE_USER is not set")
 	}
 	domain, user := splitUser(user)
-	return pfs.Credentials{Username: user, Domain: domain, Password: os.Getenv("SMB_LIVE_PASSWORD")}
+	return fs.Credentials{Username: user, Domain: domain, Password: os.Getenv("SMB_LIVE_PASSWORD")}
 }
 
 // TestLiveUserRead logs in to each URL that names a share with the
 // SMB_LIVE_USER credentials, reports dialect, signing and encryption, and
 // walks and prints checksums as TestLiveGuestRead does. The URL's query is
-// kept, so ?encrypt=true checks that the server can encrypt. Then it dials
+// kept, so ?encrypt=off or ?encrypt=on can be checked too. Then it dials
 // once more with a wrong password, which must fail with ErrAuth after two
 // credentials requests: the wrong answer, then the provider giving up.
 func TestLiveUserRead(t *testing.T) {
@@ -192,7 +192,7 @@ func TestLiveUserRead(t *testing.T) {
 			// WithUser skips the anonymous attempt, so the user login runs
 			// even on shares that allow anonymous access.
 			asUser := WithUser(creds.Username, creds.Domain)
-			f, err := Dial(ctx, clean.String(), asUser, pfs.WithCredentials(pfs.StaticCredentials(creds)))
+			f, err := Dial(ctx, clean.String(), asUser, fs.WithCredentials(fs.StaticCredentials(creds)))
 			if err != nil {
 				t.Fatalf("dial %s as %s: %v", addr, creds.Username, err)
 			}
@@ -210,14 +210,14 @@ func TestLiveUserRead(t *testing.T) {
 			bad := creds
 			bad.Password += "-wrong"
 			var asked atomic.Int32
-			provider := pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+			provider := fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 				asked.Add(1)
 				if req.Attempt > 1 {
-					return pfs.Credentials{}, pfs.ErrNoCredentials
+					return fs.Credentials{}, fs.ErrNoCredentials
 				}
 				return bad, nil
 			})
-			_, err = Dial(ctx, clean.String(), asUser, pfs.WithCredentials(provider))
+			_, err = Dial(ctx, clean.String(), asUser, fs.WithCredentials(provider))
 			t.Logf("%-28s wrong password: %v (%d credentials requests)", addr, err, asked.Load())
 			if !errors.Is(err, ErrAuth) || asked.Load() != 2 {
 				t.Errorf("%s: wrong password gave %v after %d requests, want ErrAuth after 2 (one answer, one give-up)", addr, err, asked.Load())
@@ -233,7 +233,7 @@ func liveWalk(ctx context.Context, t *testing.T, f *FS, addr string, dialed time
 	var files, dirs int
 	var flacs, others []string
 	start := time.Now()
-	err := fs.WalkDir(f, ".", func(p string, d fs.DirEntry, err error) error {
+	err := gofs.WalkDir(f, ".", func(p string, d gofs.DirEntry, err error) error {
 		if err != nil {
 			t.Logf("%s: %v", p, err)
 			return nil

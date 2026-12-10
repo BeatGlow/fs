@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -82,7 +82,7 @@ func (r *Root) Close() error {
 }
 
 // Open opens the named file. name must be a valid io/fs path.
-func (r *Root) Open(name string) (iofs.File, error) { return openPlain(r, name) }
+func (r *Root) Open(name string) (fs.File, error) { return openPlain(r, name) }
 
 // OpenContext is like Open but returns a File and honours ctx.
 // A cancelled ctx stops the call before it starts; it cannot interrupt a
@@ -103,7 +103,7 @@ func (r *Root) openOS(ctx context.Context, name string) (*os.File, FileInfo, err
 	if err := checkCtx(ctx, "open", name); err != nil {
 		return nil, nil, err
 	}
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return nil, nil, invalid("open", name)
 	}
 	f, err := r.root.OpenFile(r.full(name), openFlags, 0)
@@ -171,7 +171,7 @@ func (r *Root) StatContext(ctx context.Context, name string) (FileInfo, error) {
 
 // Lstat returns file info for name without following a final symlink.
 func (r *Root) Lstat(name string) (FileInfo, error) {
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return nil, invalid("lstat", name)
 	}
 	info, err := r.root.Lstat(r.full(name))
@@ -180,7 +180,7 @@ func (r *Root) Lstat(name string) (FileInfo, error) {
 
 // Readlink returns the destination of the named symbolic link.
 func (r *Root) Readlink(name string) (string, error) {
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return "", invalid("readlink", name)
 	}
 	dest, err := r.root.Readlink(r.full(name))
@@ -190,7 +190,7 @@ func (r *Root) Readlink(name string) (string, error) {
 // OpenRoot opens the named directory as a new Root with its own descriptor,
 // confined to it. The caller must Close it.
 func (r *Root) OpenRoot(name string) (*Root, error) {
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return nil, invalid("openroot", name)
 	}
 	sub, err := r.root.OpenRoot(r.full(name))
@@ -203,8 +203,8 @@ func (r *Root) OpenRoot(name string) (*Root, error) {
 // Sub returns a *Root confined to the named directory. It shares the
 // descriptor of r, so it costs no file descriptor; closing it does nothing and
 // it stays usable until r is closed. Use OpenRoot for an independent Root.
-func (r *Root) Sub(dir string) (iofs.FS, error) {
-	if !iofs.ValidPath(dir) {
+func (r *Root) Sub(dir string) (fs.FS, error) {
+	if !fs.ValidPath(dir) {
 		return nil, &PathError{Op: "sub", Path: dir, Err: ErrInvalid}
 	}
 	if dir == "." {
@@ -218,7 +218,7 @@ func (r *Root) Sub(dir string) (iofs.FS, error) {
 		return nil, &PathError{Op: "sub", Path: dir, Err: errNotDir}
 	}
 	prefix := path.Join(r.prefix, dir)
-	sub, err := iofs.Sub(r.root.FS(), prefix)
+	sub, err := fs.Sub(r.root.FS(), prefix)
 	if err != nil {
 		return nil, err
 	}

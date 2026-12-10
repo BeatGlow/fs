@@ -2,7 +2,7 @@ package spnego
 
 import (
 	"bytes"
-	encasn1 "encoding/asn1"
+	"encoding/asn1"
 	"errors"
 	"testing"
 )
@@ -61,7 +61,7 @@ type stubMech struct {
 	inputs  []string
 }
 
-func (m *stubMech) OID() encasn1.ObjectIdentifier { return oidNTLMSSP }
+func (m *stubMech) OID() asn1.ObjectIdentifier { return oidNTLMSSP }
 
 func (m *stubMech) Start() ([]byte, error) { return m.start, nil }
 

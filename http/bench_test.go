@@ -3,7 +3,7 @@ package http_test
 import (
 	"fmt"
 	"io"
-	nethttp "net/http"
+	gohttp "net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 	"github.com/BeatGlow/fs/http/internal/idxtest"
 )
@@ -31,7 +31,7 @@ func bigTree(n int) fstest.MapFS {
 // cachedListings returns Intercept hooks that answer GETs of directory URLs
 // from memory, so a benchmark measures the client and not the fake server's
 // listing generator. The first request for a URL renders it through gen.
-func cachedListings(b *testing.B, flavor idxtest.Flavor, fsys fstest.MapFS) func(nethttp.ResponseWriter, *nethttp.Request) bool {
+func cachedListings(b *testing.B, flavor idxtest.Flavor, fsys fstest.MapFS) func(gohttp.ResponseWriter, *gohttp.Request) bool {
 	b.Helper()
 	gen := idxtest.New(fsys, idxtest.Options{Flavor: flavor})
 	b.Cleanup(gen.Close)
@@ -41,14 +41,14 @@ func cachedListings(b *testing.B, flavor idxtest.Flavor, fsys fstest.MapFS) func
 		body []byte
 	}
 	pages := map[string]page{}
-	return func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
-		if r.Method != nethttp.MethodGet || !strings.HasSuffix(r.URL.Path, "/") {
+	return func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
+		if r.Method != gohttp.MethodGet || !strings.HasSuffix(r.URL.Path, "/") {
 			return false
 		}
 		mu.Lock()
 		pg, ok := pages[r.URL.Path]
 		if !ok {
-			resp, err := nethttp.Get(gen.URL + r.URL.Path) //nolint:gosec // URL of the local test server
+			resp, err := gohttp.Get(gen.URL + r.URL.Path) //nolint:gosec // URL of the local test server
 			if err != nil {
 				mu.Unlock()
 				return false
@@ -66,12 +66,12 @@ func cachedListings(b *testing.B, flavor idxtest.Flavor, fsys fstest.MapFS) func
 	}
 }
 
-func benchFS(b *testing.B, flavor idxtest.Flavor, n int, opts ...pfs.OpenOption) *http.FS {
+func benchFS(b *testing.B, flavor idxtest.Flavor, n int, opts ...fs.OpenOption) *http.FS {
 	b.Helper()
 	fsys := bigTree(n)
 	srv := idxtest.New(fsys, idxtest.Options{Flavor: flavor, Intercept: cachedListings(b, flavor, fsys)})
 	b.Cleanup(srv.Close)
-	f, err := http.Dial(b.Context(), srv.URL+"/", append([]pfs.OpenOption{http.WithProxy(func(*nethttp.Request) (*url.URL, error) { return nil, nil })}, opts...)...)
+	f, err := http.Dial(b.Context(), srv.URL+"/", append([]fs.OpenOption{http.WithProxy(func(*gohttp.Request) (*url.URL, error) { return nil, nil })}, opts...)...)
 	if err != nil {
 		b.Fatal(err)
 	}

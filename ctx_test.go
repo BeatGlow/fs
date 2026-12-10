@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -340,7 +340,7 @@ func TestCancelledContextDoesNoWork(t *testing.T) {
 // adapt it.
 type plainView struct{ f FS }
 
-func (p *plainView) Open(name string) (iofs.File, error) { return p.f.Open(name) }
+func (p *plainView) Open(name string) (fs.File, error) { return p.f.Open(name) }
 
 func TestContextPassesToLayers(t *testing.T) {
 	t.Parallel()
@@ -657,7 +657,7 @@ func (e errStatFile) Close() error           { *e.closed = true; return nil }
 // bareFS opens the files named f (regular), d (directory), s (stat fails).
 type bareFS struct{ closed *bool }
 
-func (b bareFS) Open(name string) (iofs.File, error) {
+func (b bareFS) Open(name string) (fs.File, error) {
 	switch name {
 	case "f":
 		return bareFile{bytes.NewReader([]byte("data"))}, nil

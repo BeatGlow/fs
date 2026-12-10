@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
@@ -26,13 +26,13 @@ func testTree() fstest.MapFS {
 		"dir/b.txt":        {Data: []byte("b\n")},
 		"dir/sub/deep.txt": {Data: []byte("deep\n")},
 		"a/b/c/d/e/f.txt":  {Data: []byte("f\n")},
-		"empty":            {Mode: fs.ModeDir | 0o755},
+		"empty":            {Mode: gofs.ModeDir | 0o755},
 		"ünïcödé.txt":      {Data: []byte("unicode\n")},
-		"links/rel":        {Data: []byte("../hello.txt"), Mode: fs.ModeSymlink},
-		"links/dir":        {Data: []byte("../dir"), Mode: fs.ModeSymlink},
-		"links/escape":     {Data: []byte("../../etc/passwd"), Mode: fs.ModeSymlink},
-		"links/abs":        {Data: []byte("/etc/passwd"), Mode: fs.ModeSymlink},
-		"links/sub/up":     {Data: []byte("../../dir/a.txt"), Mode: fs.ModeSymlink},
+		"links/rel":        {Data: []byte("../hello.txt"), Mode: gofs.ModeSymlink},
+		"links/dir":        {Data: []byte("../dir"), Mode: gofs.ModeSymlink},
+		"links/escape":     {Data: []byte("../../etc/passwd"), Mode: gofs.ModeSymlink},
+		"links/abs":        {Data: []byte("/etc/passwd"), Mode: gofs.ModeSymlink},
+		"links/sub/up":     {Data: []byte("../../dir/a.txt"), Mode: gofs.ModeSymlink},
 	}
 	// chain/l0 reaches hello.txt after 41 links, one more than the client
 	// follows; chain/l1 after 40. (MapFS cannot hold a real loop: it
@@ -42,7 +42,7 @@ func testTree() fstest.MapFS {
 		if i == 40 {
 			target = "../hello.txt"
 		}
-		m[fmt.Sprintf("chain/l%d", i)] = &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink}
+		m[fmt.Sprintf("chain/l%d", i)] = &fstest.MapFile{Data: []byte(target), Mode: gofs.ModeSymlink}
 	}
 	for _, f := range m {
 		f.ModTime = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -51,10 +51,10 @@ func testTree() fstest.MapFS {
 }
 
 // dialFake starts a fake server sharing tree as "share" and dials it.
-func dialFake(t *testing.T, opts smbtest.Options, tree fs.FS) (*FS, *smbtest.Server) {
+func dialFake(t *testing.T, opts smbtest.Options, tree gofs.FS) (*FS, *smbtest.Server) {
 	t.Helper()
 	if opts.Shares == nil {
-		opts.Shares = map[string]fs.FS{"share": tree}
+		opts.Shares = map[string]gofs.FS{"share": tree}
 	}
 	if opts.Credits == 0 {
 		opts.Credits = 64
@@ -95,8 +95,8 @@ func TestFakeTestFS(t *testing.T) {
 func TestReadOnlyOps(t *testing.T) {
 	t.Parallel()
 	f, srv := dialFake(t, smbtest.Options{}, testTree())
-	err := fs.WalkDir(f, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || d.Type()&fs.ModeSymlink != 0 {
+	err := gofs.WalkDir(f, ".", func(p string, d gofs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Type()&gofs.ModeSymlink != 0 {
 			return err
 		}
 		_, err = f.ReadFile(p)
@@ -184,7 +184,7 @@ func TestRoundTrips(t *testing.T) {
 }
 
 func ignoreNotExist(err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, gofs.ErrNotExist) {
 		return nil
 	}
 	return err
@@ -213,21 +213,21 @@ func TestErrors(t *testing.T) {
 		name string
 		want error
 	}{
-		{"missing", fs.ErrNotExist},
-		{"dir/missing/x", fs.ErrNotExist},
-		{"hello.txt/x", fs.ErrNotExist},
-		{"denied", fs.ErrPermission},
-		{"sharing", fs.ErrPermission},
+		{"missing", gofs.ErrNotExist},
+		{"dir/missing/x", gofs.ErrNotExist},
+		{"hello.txt/x", gofs.ErrNotExist},
+		{"denied", gofs.ErrPermission},
+		{"sharing", gofs.ErrPermission},
 		{"dfs", errors.ErrUnsupported},
-		{`a\b`, fs.ErrInvalid},
-		{"a:b", fs.ErrInvalid},
-		{"a\x00b", fs.ErrInvalid},
-		{"/abs", fs.ErrInvalid},
-		{"a/../b", fs.ErrInvalid},
-		{"bad\xffutf8", fs.ErrInvalid},
-		{"links/escape", fs.ErrInvalid},
-		{"links/abs", fs.ErrInvalid},
-		{"chain/l0", fs.ErrInvalid},
+		{`a\b`, gofs.ErrInvalid},
+		{"a:b", gofs.ErrInvalid},
+		{"a\x00b", gofs.ErrInvalid},
+		{"/abs", gofs.ErrInvalid},
+		{"a/../b", gofs.ErrInvalid},
+		{"bad\xffutf8", gofs.ErrInvalid},
+		{"links/escape", gofs.ErrInvalid},
+		{"links/abs", gofs.ErrInvalid},
+		{"chain/l0", gofs.ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -236,7 +236,7 @@ func TestErrors(t *testing.T) {
 			if !errors.Is(err, tt.want) {
 				t.Errorf("Stat(%q) = %v, want %v", tt.name, err, tt.want)
 			}
-			var pe *fs.PathError
+			var pe *gofs.PathError
 			if !errors.As(err, &pe) || pe.Path != tt.name {
 				t.Errorf("Stat(%q) = %#v, want a PathError for the name", tt.name, err)
 			}
@@ -250,7 +250,7 @@ func TestErrors(t *testing.T) {
 	if _, err := f.ReadFile("dir"); err == nil {
 		t.Error("ReadFile(dir) succeeded")
 	}
-	if _, err := f.ReadDir("hello.txt"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.ReadDir("hello.txt"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("ReadDir(file) = %v", err)
 	}
 }
@@ -279,7 +279,7 @@ func TestSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range ents {
-		if e.Name() != "sub" && e.Type() != fs.ModeSymlink {
+		if e.Name() != "sub" && e.Type() != gofs.ModeSymlink {
 			t.Errorf("%s: type %v, want symlink", e.Name(), e.Type())
 		}
 		if a, ok := mustInfo(t, e).Sys().(*Attr); !ok || (e.Name() != "sub" && a.ReparseTag != ReparseTagSymlink) {
@@ -290,12 +290,12 @@ func TestSymlinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, err := fs.ReadFile(sub, "rel"); err != nil || string(b) != "hello, world\n" {
+	if b, err := gofs.ReadFile(sub, "rel"); err != nil || string(b) != "hello, world\n" {
 		t.Errorf("Sub(links) rel = %q, %v", b, err)
 	}
 }
 
-func mustInfo(t *testing.T, e fs.DirEntry) fs.FileInfo {
+func mustInfo(t *testing.T, e gofs.DirEntry) gofs.FileInfo {
 	t.Helper()
 	fi, err := e.Info()
 	if err != nil {
@@ -328,14 +328,14 @@ func TestIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var listed fs.FileInfo
+			var listed gofs.FileInfo
 			for _, e := range ents {
 				if e.Name() == "hello.txt" {
 					listed = mustInfo(t, e)
 				}
 			}
-			for _, info := range []fs.FileInfo{fi, listed} {
-				id, _ := pfs.FileID(info)
+			for _, info := range []gofs.FileInfo{fi, listed} {
+				id, _ := fs.FileID(info)
 				switch {
 				case tt.wantID && !strings.HasPrefix(id, "smb:"):
 					t.Errorf("FileID = %q", id)
@@ -345,7 +345,7 @@ func TestIdentity(t *testing.T) {
 				if tt.opts.VolumeSerial != 0 && !strings.HasPrefix(id, "smb:abcd:") {
 					t.Errorf("FileID = %q, want volume serial abcd", id)
 				}
-				v := pfs.Version(info)
+				v := fs.Version(info)
 				parts := strings.Split(v, ":")
 				if len(parts) != 4 || parts[0] != "smb1" || parts[3] != "13" {
 					t.Errorf("Version = %q", v)
@@ -358,8 +358,8 @@ func TestIdentity(t *testing.T) {
 					t.Errorf("Attr = %+v, mode %v", a, info.Mode())
 				}
 			}
-			id1, _ := pfs.FileID(fi)
-			id2, _ := pfs.FileID(listed)
+			id1, _ := fs.FileID(fi)
+			id2, _ := fs.FileID(listed)
 			if id1 != id2 {
 				t.Errorf("Stat FileID %q != listing FileID %q", id1, id2)
 			}
@@ -393,34 +393,34 @@ func TestFileReads(t *testing.T) {
 	if b, err := io.ReadAll(r); err != nil || string(b) != string(want[len(want)-10:]) {
 		t.Errorf("tail = %q, %v", b, err)
 	}
-	if _, err := r.Seek(-1, io.SeekStart); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := r.Seek(-1, io.SeekStart); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Seek(-1) = %v", err)
 	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Close(); !errors.Is(err, fs.ErrClosed) {
+	if err := r.Close(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("second Close = %v", err)
 	}
-	if _, err := r.Read(buf); !errors.Is(err, fs.ErrClosed) {
+	if _, err := r.Read(buf); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Read after Close = %v", err)
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Stat("hello.txt"); !errors.Is(err, fs.ErrClosed) {
+	if _, err := f.Stat("hello.txt"); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after FS Close = %v", err)
 	}
 }
 
 func TestDial(t *testing.T) {
 	t.Parallel()
-	srv, err := smbtest.NewServer(smbtest.Options{Credits: 64, DenyAnonymous: true, Shares: map[string]fs.FS{"share": testTree()}})
+	srv, err := smbtest.NewServer(smbtest.Options{Credits: 64, DenyAnonymous: true, Shares: map[string]gofs.FS{"share": testTree()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	open, err := smbtest.NewServer(smbtest.Options{Credits: 64, Shares: map[string]fs.FS{"share": testTree()}})
+	open, err := smbtest.NewServer(smbtest.Options{Credits: 64, Shares: map[string]gofs.FS{"share": testTree()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,13 +430,13 @@ func TestDial(t *testing.T) {
 		want error
 	}{
 		{"smb://" + srv.Addr() + "/share", ErrAuth},
-		{"smb://" + open.Addr() + "/nope", fs.ErrNotExist},
+		{"smb://" + open.Addr() + "/nope", gofs.ErrNotExist},
 		{"smb://" + open.Addr() + "/share/hello.txt", nil},
-		{"smb://" + open.Addr() + "/share/missing", fs.ErrNotExist},
+		{"smb://" + open.Addr() + "/share/missing", gofs.ErrNotExist},
 		{"smb://" + open.Addr() + "/", errors.ErrUnsupported},
 		{"smb://user@" + open.Addr() + "/share", ErrAuth},
 		{"smb://" + open.Addr() + "/share?x=1", nil},
-		{"smb://" + open.Addr() + "/share?timeout=-1s", fs.ErrInvalid},
+		{"smb://" + open.Addr() + "/share?timeout=-1s", gofs.ErrInvalid},
 		{"smb:///share", nil},
 		{"http://" + open.Addr() + "/share", nil},
 	}
@@ -456,7 +456,7 @@ func TestDial(t *testing.T) {
 			}
 		})
 	}
-	f, err := pfs.Open(t.Context(), "smb://"+open.Addr()+"/share/dir")
+	f, err := fs.Open(t.Context(), "smb://"+open.Addr()+"/share/dir")
 	if err != nil {
 		t.Fatalf("fs.Open: %v", err)
 	}
@@ -464,7 +464,7 @@ func TestDial(t *testing.T) {
 	if f.Type() != "smb" {
 		t.Errorf("Type = %q", f.Type())
 	}
-	if b, err := fs.ReadFile(f, "sub/deep.txt"); err != nil || string(b) != "deep\n" {
+	if b, err := gofs.ReadFile(f, "sub/deep.txt"); err != nil || string(b) != "deep\n" {
 		t.Errorf("deep.txt = %q, %v", b, err)
 	}
 }
@@ -485,24 +485,24 @@ func TestFSMisc(t *testing.T) {
 			t.Errorf("Sub(%q) succeeded", name)
 		}
 	}
-	if s, err := f.Sub("."); err != nil || s != fs.FS(f) {
+	if s, err := f.Sub("."); err != nil || s != gofs.FS(f) {
 		t.Errorf("Sub(.) = %v, %v", s, err)
 	}
 	d, err := f.Open("dir")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.(*File).ReadAt(make([]byte, 1), 0); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := d.(*File).ReadAt(make([]byte, 1), 0); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadAt(dir) = %v", err)
 	}
 	if _, err := d.Read(make([]byte, 1)); err == nil {
 		t.Error("Read(dir) succeeded")
 	}
-	if _, err := d.(*File).Seek(0, io.SeekStart); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := d.(*File).Seek(0, io.SeekStart); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Seek(dir) = %v", err)
 	}
 	_ = d.Close()
-	if _, err := d.Stat(); !errors.Is(err, fs.ErrClosed) {
+	if _, err := d.Stat(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after Close = %v", err)
 	}
 	file, err := f.Open("hello.txt")
@@ -510,13 +510,13 @@ func TestFSMisc(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if _, err := file.(*File).ReadDir(-1); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := file.(*File).ReadDir(-1); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadDir(file) = %v", err)
 	}
-	if _, err := file.(*File).ReadAt(make([]byte, 1), -1); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := file.(*File).ReadAt(make([]byte, 1), -1); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadAt(-1) = %v", err)
 	}
-	if _, err := file.(*File).Seek(0, 7); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := file.(*File).Seek(0, 7); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Seek whence 7 = %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -540,10 +540,10 @@ func TestErrorIs(t *testing.T) {
 		{wire.StatusLogonFailure, ErrAuth},
 		{wire.StatusAccountLockedOut, ErrAuth},
 		{wire.StatusPasswordExpired, ErrAuth},
-		{wire.StatusBadNetworkName, fs.ErrNotExist},
-		{wire.StatusNotADirectory, fs.ErrNotExist},
-		{wire.StatusNetworkAccessDenied, fs.ErrPermission},
-		{wire.StatusObjectNameInvalid, fs.ErrInvalid},
+		{wire.StatusBadNetworkName, gofs.ErrNotExist},
+		{wire.StatusNotADirectory, gofs.ErrNotExist},
+		{wire.StatusNetworkAccessDenied, gofs.ErrPermission},
+		{wire.StatusObjectNameInvalid, gofs.ErrInvalid},
 		{wire.StatusNotSupported, errors.ErrUnsupported},
 	}
 	for _, tt := range tests {

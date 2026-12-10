@@ -4,15 +4,15 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"sync"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/smb/internal/client"
 )
 
 // File is an open file or directory on an SMB share. It implements
-// [pfs.File], [io.ReaderAt], [io.Seeker] and [io/fs.ReadDirFile]. Reads at
+// [fs.File], [io.ReaderAt], [io.Seeker] and [io/fs.ReadDirFile]. Reads at
 // an offset (ReadAt) are safe for concurrent use; Read, Seek and ReadDir
 // share the file offset and listing position and must not be used
 // concurrently.
@@ -26,14 +26,14 @@ type File struct {
 	off     int64
 	closed  bool
 	listed  bool
-	pending []pfs.DirEntry
+	pending []fs.DirEntry
 }
 
 var (
-	_ pfs.File       = (*File)(nil)
-	_ io.ReaderAt    = (*File)(nil)
-	_ io.Seeker      = (*File)(nil)
-	_ fs.ReadDirFile = (*File)(nil)
+	_ fs.File          = (*File)(nil)
+	_ io.ReaderAt      = (*File)(nil)
+	_ io.Seeker        = (*File)(nil)
+	_ gofs.ReadDirFile = (*File)(nil)
 )
 
 // PreferredReadSize returns the size of one READ request: reads of this
@@ -41,7 +41,7 @@ var (
 func (f *File) PreferredReadSize() int { return f.c.cl.ReadChunk() }
 
 // Stat returns the file's info as of Open.
-func (f *File) Stat() (fs.FileInfo, error) {
+func (f *File) Stat() (gofs.FileInfo, error) {
 	if err := f.check("stat"); err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (f *File) check(op string) error {
 	closed := f.closed
 	f.mu.Unlock()
 	if closed || f.c.closed.Load() {
-		return &fs.PathError{Op: op, Path: f.name, Err: fs.ErrClosed}
+		return &gofs.PathError{Op: op, Path: f.name, Err: gofs.ErrClosed}
 	}
 	return nil
 }
@@ -64,7 +64,7 @@ func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //no
 // ReadContext is Read with a context.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.info.IsDir() {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
 	ctx, cancel, err := f.c.begin(ctx, "read", f.name)
 	defer cancel()
@@ -74,7 +74,7 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrClosed}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: gofs.ErrClosed}
 	}
 	if len(p) == 0 {
 		return 0, nil
@@ -102,10 +102,10 @@ func (f *File) ReadAt(p []byte, off int64) (int, error) {
 // ReadAtContext is ReadAt with a context.
 func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.info.IsDir() {
-		return 0, &fs.PathError{Op: "readat", Path: f.name, Err: fs.ErrInvalid}
+		return 0, &gofs.PathError{Op: "readat", Path: f.name, Err: gofs.ErrInvalid}
 	}
 	if off < 0 {
-		return 0, &fs.PathError{Op: "readat", Path: f.name, Err: fs.ErrInvalid}
+		return 0, &gofs.PathError{Op: "readat", Path: f.name, Err: gofs.ErrInvalid}
 	}
 	ctx, cancel, err := f.c.begin(ctx, "readat", f.name)
 	defer cancel()
@@ -131,7 +131,7 @@ func (f *File) Seek(offset int64, whence int) (int64, error) {
 // SeekContext is Seek with a context. It sends nothing to the server.
 func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.info.IsDir() {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrInvalid}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: gofs.ErrInvalid}
 	}
 	_, cancel, err := f.c.begin(ctx, "seek", f.name)
 	cancel()
@@ -141,7 +141,7 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrClosed}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: gofs.ErrClosed}
 	}
 	var abs int64
 	switch whence {
@@ -152,25 +152,25 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	case io.SeekEnd:
 		abs = f.info.Size() + offset
 	default:
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrInvalid}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: gofs.ErrInvalid}
 	}
 	if abs < 0 {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrInvalid}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: gofs.ErrInvalid}
 	}
 	f.off = abs
 	return abs, nil
 }
 
 // ReadDir reads directory entries, like [io/fs.ReadDirFile].
-func (f *File) ReadDir(n int) ([]fs.DirEntry, error) {
+func (f *File) ReadDir(n int) ([]gofs.DirEntry, error) {
 	return f.ReadDirContext(nil, n) //nolint:staticcheck // nil means no cancellation
 }
 
 // ReadDirContext is ReadDir with a context. Entries come in the server's
 // order. The listing is fetched on the first call.
-func (f *File) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error) {
+func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
 	if !f.info.IsDir() {
-		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrInvalid}
+		return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: gofs.ErrInvalid}
 	}
 	ctx, cancel, err := f.c.begin(ctx, "readdir", f.name)
 	defer cancel()
@@ -180,10 +180,10 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
-		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrClosed}
+		return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: gofs.ErrClosed}
 	}
 	if !f.listed {
-		var all []pfs.DirEntry
+		var all []fs.DirEntry
 		restart := true
 		for {
 			batch, err := f.c.cl.ReadDir(ctx, f.h, restart)
@@ -202,7 +202,7 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error
 		out := f.pending
 		f.pending = nil
 		if out == nil {
-			out = []pfs.DirEntry{}
+			out = []fs.DirEntry{}
 		}
 		return out, nil
 	}
@@ -221,7 +221,7 @@ func (f *File) Close() error {
 	f.mu.Lock()
 	if f.closed {
 		f.mu.Unlock()
-		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
+		return &gofs.PathError{Op: "close", Path: f.name, Err: gofs.ErrClosed}
 	}
 	f.closed = true
 	f.mu.Unlock()

@@ -31,21 +31,20 @@
 //
 // # Encryption
 //
-// On SMB 3.0 and later, user sessions get encryption keys. The client
-// encrypts every request of a session the server marks as encrypted, and
-// every request on a share that asks for it, with the cipher the
-// connection negotiated: AES-128-CCM on 3.0 and 3.0.2, and on 3.1.1
-// AES-128-GCM, AES-128-CCM, AES-256-GCM or AES-256-CCM, in that order of
-// preference. Responses to encrypted requests must come back encrypted,
-// and any that fail to decrypt close the connection. Encrypted messages
-// are not signed as well; encryption authenticates them.
+// On SMB 3.0 and later, user sessions get encryption keys, and by default
+// the client encrypts every request with them ([EncryptAuto]). It uses the
+// cipher the connection negotiated: AES-128-CCM on 3.0 and 3.0.2, and on
+// 3.1.1 AES-128-GCM, AES-128-CCM, AES-256-GCM or AES-256-CCM, in that
+// order of preference. Responses to encrypted requests must come back
+// encrypted, and any that fail to decrypt close the connection. Encrypted
+// messages are not signed as well; encryption authenticates them.
 //
-// Guest and anonymous sessions have no keys, so they stay in the clear
-// even on a server that encrypts its user sessions. With
-// [Options].RequireEncryption (?encrypt=true) the client encrypts every
-// request. An anonymous login then counts as refused, so the client moves
-// on to the credentials provider, and a connection that cannot be
-// encrypted at all (SMB 2.x, or no cipher in common) fails.
+// Guest and anonymous sessions have no keys, and neither do SMB 2.x
+// connections, so they stay in the clear. ?encrypt=on ([EncryptOn])
+// refuses them instead: an anonymous login then counts as refused, so the
+// client moves on to the credentials provider, and a connection that
+// cannot be encrypted at all fails. ?encrypt=off ([EncryptOff]) encrypts
+// only what the server demands, a session or share it marks as encrypted.
 //
 // Share listing (smb://host/) and reconnects come later.
 //

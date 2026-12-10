@@ -2,7 +2,7 @@ package spnego
 
 import (
 	"bytes"
-	encasn1 "encoding/asn1"
+	"encoding/asn1"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -37,7 +37,7 @@ var msSPNGExample = mustHex(
 		"31373840706c656173655f69676e6f72" +
 		"65")
 
-var oidNEGOEX = encasn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 2, 30}
+var oidNEGOEX = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 2, 30}
 
 func mustHex(s string) []byte {
 	b, err := hex.DecodeString(s)
@@ -59,14 +59,14 @@ func TestHintMechs(t *testing.T) {
 	tests := []struct {
 		name  string
 		token []byte
-		want  []encasn1.ObjectIdentifier
+		want  []asn1.ObjectIdentifier
 	}{
 		{name: "empty", token: nil, want: nil},
-		{name: "MS-SPNG section 4 example", token: msSPNGExample, want: []encasn1.ObjectIdentifier{oidNEGOEX, oidNTLMSSP}},
+		{name: "MS-SPNG section 4 example", token: msSPNGExample, want: []asn1.ObjectIdentifier{oidNEGOEX, oidNTLMSSP}},
 		{
 			name:  "NTLM only with negHints",
 			token: gssWrap(tlv(0xa0, tlv(0x30, tlv(0xa0, tlv(0x30, oidNTLMDER)), hintName))),
-			want:  []encasn1.ObjectIdentifier{oidNTLMSSP},
+			want:  []asn1.ObjectIdentifier{oidNTLMSSP},
 		},
 		{
 			name:  "no mechTypes",
@@ -76,7 +76,7 @@ func TestHintMechs(t *testing.T) {
 		{
 			name:  "all fields and an extension",
 			token: gssWrap(tlv(0xa0, tlv(0x30, tlv(0xa0, tlv(0x30, oidNTLMDER)), tlv(0xa1, tlv(0x03, []byte{0x00})), tlv(0xa2, tlv(0x04, []byte{1})), hintName, tlv(0xa4, tlv(0x04, []byte{2})), tlv(0xa9, nil)))),
-			want:  []encasn1.ObjectIdentifier{oidNTLMSSP},
+			want:  []asn1.ObjectIdentifier{oidNTLMSSP},
 		},
 	}
 	for _, tt := range tests {
@@ -86,7 +86,7 @@ func TestHintMechs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("HintMechs() error = %v", err)
 			}
-			if !slices.EqualFunc(got, tt.want, encasn1.ObjectIdentifier.Equal) {
+			if !slices.EqualFunc(got, tt.want, asn1.ObjectIdentifier.Equal) {
 				t.Errorf("HintMechs() = %v, want %v", got, tt.want)
 			}
 		})

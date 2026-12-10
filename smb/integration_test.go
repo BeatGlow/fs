@@ -7,7 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io/fs"
+	gofs "io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -16,7 +16,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -169,9 +169,9 @@ func TestIntegrationGuestRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, ok := pfs.FileID(fi)
-	t.Logf("hello.txt: %v id %q (%v) version %q", fi, id, ok, pfs.Version(fi))
-	if _, err := f.Stat("missing"); !errors.Is(err, fs.ErrNotExist) {
+	id, ok := fs.FileID(fi)
+	t.Logf("hello.txt: %v id %q (%v) version %q", fi, id, ok, fs.Version(fi))
+	if _, err := f.Stat("missing"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Stat(missing) = %v", err)
 	}
 	if _, err := f.ReadFile("escape"); err == nil {
@@ -191,13 +191,13 @@ func TestIntegrationPrivateRefusesAnonymous(t *testing.T) {
 
 // countingCreds answers with c and records the requests.
 type countingCreds struct {
-	c        pfs.Credentials
+	c        fs.Credentials
 	mu       sync.Mutex
 	attempts []int
 	urls     []string
 }
 
-func (p *countingCreds) Credentials(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+func (p *countingCreds) Credentials(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.attempts = append(p.attempts, req.Attempt)
@@ -210,30 +210,30 @@ func signingMandatory() bool { return os.Getenv("SMB_TEST_SIGNING") == "mandator
 func TestIntegrationLogin(t *testing.T) {
 	t.Parallel()
 	addr := testAddr(t)
-	alice := pfs.Credentials{Username: "alice", Password: "alice"}
+	alice := fs.Credentials{Username: "alice", Password: "alice"}
 	tests := []struct {
 		name     string
 		url      string
 		creds    *countingCreds
-		opts     []pfs.OpenOption
+		opts     []fs.OpenOption
 		want     error // nil: success
 		attempts []int
 		guest    bool
 	}{
 		{name: "provider", url: "/private", creds: &countingCreds{c: alice}, attempts: []int{1}},
-		{name: "provider with domain", url: "/private", creds: &countingCreds{c: pfs.Credentials{Username: "alice", Password: "alice", Domain: "WORKGROUP"}}, attempts: []int{1}},
+		{name: "provider with domain", url: "/private", creds: &countingCreds{c: fs.Credentials{Username: "alice", Password: "alice", Domain: "WORKGROUP"}}, attempts: []int{1}},
 		{name: "url password", url: "//alice:alice@" + addr + "/private"},
 		{name: "url domain", url: "//WORKGROUP;alice:alice@" + addr + "/private"},
-		{name: "wrong password", url: "/private", creds: &countingCreds{c: pfs.Credentials{Username: "alice", Password: "nope"}}, want: ErrAuth, attempts: []int{1, 2, 3}},
+		{name: "wrong password", url: "/private", creds: &countingCreds{c: fs.Credentials{Username: "alice", Password: "nope"}}, want: ErrAuth, attempts: []int{1, 2, 3}},
 		{name: "wrong url password", url: "//alice:nope@" + addr + "/private", want: ErrAuth},
 		{name: "user without password", url: "//alice@" + addr + "/private", want: ErrAuth},
-		{name: "user not allowed on share", url: "/private", creds: &countingCreds{c: pfs.Credentials{Username: "bob", Password: "bob"}}, want: ErrAuth, attempts: []int{1, 2, 3}},
+		{name: "user not allowed on share", url: "/private", creds: &countingCreds{c: fs.Credentials{Username: "bob", Password: "bob"}}, want: ErrAuth, attempts: []int{1, 2, 3}},
 		{name: "anonymous refused, then provider", url: "/private", creds: &countingCreds{c: alice}, attempts: []int{1}},
 		// Samba answers ACCESS_DENIED here; the NAS-style BAD_NETWORK_NAME
 		// is covered against the fake server.
 		{name: "nas-like share anonymous", url: "/music", want: ErrAuth},
 		{name: "nas-like share with provider", url: "/music", creds: &countingCreds{c: alice}, attempts: []int{1}},
-		{name: "missing share with user", url: "//alice:alice@" + addr + "/nope", want: fs.ErrNotExist},
+		{name: "missing share with user", url: "//alice:alice@" + addr + "/nope", want: gofs.ErrNotExist},
 		{name: "guest", url: "//guest@" + addr + "/public", guest: true},
 		{name: "require signing anonymous", url: "/public?sign=true", want: ErrAuth},
 		{name: "require signing user", url: "/private?sign=true", creds: &countingCreds{c: alice}, attempts: []int{1}},
@@ -250,7 +250,7 @@ func TestIntegrationLogin(t *testing.T) {
 			}
 			opts := tt.opts
 			if tt.creds != nil {
-				opts = append(opts, pfs.WithCredentials(tt.creds))
+				opts = append(opts, fs.WithCredentials(tt.creds))
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
@@ -298,7 +298,7 @@ func TestIntegrationLogin(t *testing.T) {
 
 func TestIntegrationSignedTestFS(t *testing.T) {
 	t.Parallel()
-	f, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private", pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Username: "alice", Password: "alice"})))
+	f, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private", fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,17 +340,18 @@ func skipGuestWhenEncrypted(t *testing.T) {
 func TestIntegrationEncryption(t *testing.T) {
 	t.Parallel()
 	addr, top := testAddr(t), maxDialect(t)
-	alice := pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Username: "alice", Password: "alice"}))
+	alice := fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"}))
 	tests := []struct {
 		name string
 		url  string
 		// tree: the share asks for encryption; session: every request is
-		// encrypted.
-		tree, session bool
+		// encrypted on 3.x; needs3: the dial fails on 2.x.
+		tree, session, needs3 bool
 	}{
-		{name: "share requires encryption", url: "/secure", tree: true, session: encryptionRequired()},
-		{name: "client requires encryption", url: "/private?encrypt=true", session: true},
-		{name: "server encrypts the session", url: "/private", session: encryptionRequired()},
+		{name: "share requires encryption", url: "/secure?encrypt=off", tree: true, session: encryptionRequired(), needs3: true},
+		{name: "client requires encryption", url: "/private?encrypt=on", session: true, needs3: true},
+		{name: "encrypted by default", url: "/private", session: true},
+		{name: "off, server decides", url: "/private?encrypt=off", session: encryptionRequired()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -358,8 +359,8 @@ func TestIntegrationEncryption(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			f, err := Dial(ctx, "smb://"+addr+tt.url, alice)
-			if !top.Is3() {
-				if (tt.tree || tt.session) && err == nil {
+			if !top.Is3() && tt.needs3 {
+				if err == nil {
 					_ = f.Close()
 					t.Fatalf("encryption on %v succeeded", top)
 				}
@@ -371,11 +372,12 @@ func TestIntegrationEncryption(t *testing.T) {
 			defer func() { _ = f.Close() }()
 			s, tr := f.c.sess, f.c.tree
 			t.Logf("dialect %v, cipher %#x, session encrypted %v, tree encrypted %v", f.c.conn.Negotiated().Dialect, s.Cipher, s.Encrypted, tr.Encrypted)
-			// A server that requires encryption marks every share too.
-			if s.Encrypted != tt.session || tr.Encrypted != (tt.tree || encryptionRequired()) {
+			// A server that requires encryption marks every share too; 2.x
+			// encrypts nothing.
+			if s.Encrypted != (tt.session && top.Is3()) || tr.Encrypted != (tt.tree || encryptionRequired()) {
 				t.Errorf("session encrypted %v, tree encrypted %v; want %v, %v", s.Encrypted, tr.Encrypted, tt.session, tt.tree)
 			}
-			if want := os.Getenv("SMB_TEST_CIPHER"); want != "" && wire.CipherName(s.Cipher) != want {
+			if want := os.Getenv("SMB_TEST_CIPHER"); want != "" && top.Is3() && wire.CipherName(s.Cipher) != want {
 				t.Errorf("cipher %s, want %s", wire.CipherName(s.Cipher), want)
 			}
 			b, err := f.ReadFile("big.bin")

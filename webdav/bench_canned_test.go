@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // The canned server replies from prebuilt bodies and does no per-request
@@ -65,7 +65,7 @@ const benchFileProps = `<?xml version="1.0" encoding="utf-8"?>
 	`<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`
 
 // benchCannedFS dials a canned server for the tree the benchmarks above use.
-func benchCannedFS(b *testing.B, opts ...pfs.OpenOption) *FS {
+func benchCannedFS(b *testing.B, opts ...fs.OpenOption) *FS {
 	b.Helper()
 	listing := benchListing(1500)
 	syncBody := benchSyncBody(1000)

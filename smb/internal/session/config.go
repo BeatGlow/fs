@@ -1,6 +1,8 @@
 package session
 
 import (
+	"fmt"
+
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
@@ -15,10 +17,10 @@ type Config struct {
 	// SIGNING_ENABLED.
 	RequireSigning bool
 
-	// RequireEncryption encrypts every request of a user session and
-	// refuses sessions that cannot be encrypted (2.x dialects, no shared
-	// cipher, guest or anonymous) with ErrEncryptionUnavailable.
-	RequireEncryption bool
+	// Encryption says when requests are encrypted beyond what the server
+	// demands. The zero value, EncryptAuto, encrypts every request of a
+	// session that has keys.
+	Encryption EncryptionMode
 
 	// ClientGUID identifies the client. Zero means a random one per
 	// connection.
@@ -62,4 +64,57 @@ func (c Config) resolved() Config {
 	}
 	c.maxFrame = min(c.maxFrame, maxFrameLength)
 	return c
+}
+
+// EncryptionMode says when a session's requests are encrypted. Whatever
+// the mode, the client encrypts what the server demands: every request of
+// a session it marks as encrypted, and every request on a share that asks
+// for it.
+type EncryptionMode int
+
+// Encryption modes. The zero value is [EncryptAuto].
+const (
+	// EncryptAuto encrypts every request of a session that has keys: a
+	// user session on SMB 3.x with a cipher both sides support. Guest and
+	// anonymous sessions, and 2.x connections, stay in the clear.
+	EncryptAuto EncryptionMode = iota
+
+	// EncryptOn encrypts every request and refuses sessions that cannot be
+	// encrypted (2.x dialects, no shared cipher, guest or anonymous) with
+	// ErrEncryptionUnavailable.
+	EncryptOn
+
+	// EncryptOff encrypts only what the server demands.
+	EncryptOff
+)
+
+// String returns the mode name used in URLs.
+func (m EncryptionMode) String() string {
+	switch m {
+	case EncryptAuto:
+		return "auto"
+	case EncryptOn:
+		return "on"
+	case EncryptOff:
+		return "off"
+	}
+	return fmt.Sprintf("EncryptionMode(%d)", int(m))
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (m EncryptionMode) MarshalText() ([]byte, error) { return []byte(m.String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (m *EncryptionMode) UnmarshalText(b []byte) error {
+	switch string(b) {
+	case "auto":
+		*m = EncryptAuto
+	case "on":
+		*m = EncryptOn
+	case "off":
+		*m = EncryptOff
+	default:
+		return fmt.Errorf("unknown encryption mode %q (want auto, on or off)", b)
+	}
+	return nil
 }

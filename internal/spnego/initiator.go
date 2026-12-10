@@ -1,7 +1,7 @@
 package spnego
 
 import (
-	encasn1 "encoding/asn1"
+	"encoding/asn1"
 	"errors"
 	"fmt"
 )
@@ -42,7 +42,7 @@ func (i *Initiator) InitToken() ([]byte, error) {
 	if i.started {
 		return nil, errors.New("spnego: InitToken called twice")
 	}
-	types, err := marshalMechTypes([]encasn1.ObjectIdentifier{i.mech.OID()})
+	types, err := marshalMechTypes([]asn1.ObjectIdentifier{i.mech.OID()})
 	if err != nil {
 		return nil, fmt.Errorf("spnego: encoding mechTypes: %w", err)
 	}

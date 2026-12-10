@@ -1,7 +1,7 @@
 package spnego
 
 import (
-	encasn1 "encoding/asn1"
+	"encoding/asn1"
 	"errors"
 	"fmt"
 )
@@ -10,11 +10,11 @@ import (
 var (
 	// oidSPNEGO identifies SPNEGO itself (1.3.6.1.5.5.2, RFC 4178 section
 	// 4.2). It frames the initial token.
-	oidSPNEGO = encasn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 2}
+	oidSPNEGO = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 2}
 
 	// oidNTLMSSP identifies the NTLM mechanism (MS-SPNG section 4,
 	// 1.3.6.1.4.1.311.2.2.10).
-	oidNTLMSSP = encasn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 2, 10}
+	oidNTLMSSP = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 2, 10}
 )
 
 var (
@@ -48,7 +48,7 @@ var (
 // RFC 4178 section 5. Implementations need not be safe for concurrent use.
 type Mechanism interface {
 	// OID returns the mechanism's object identifier, offered in mechTypes.
-	OID() encasn1.ObjectIdentifier
+	OID() asn1.ObjectIdentifier
 
 	// Start returns the first mechanism token, sent as the optimistic
 	// NegTokenInit.mechToken.

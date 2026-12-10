@@ -79,6 +79,8 @@ func TestSigning(t *testing.T) {
 			tt.opts.Shares = testShares
 			tt.opts.Credits = 8
 			tt.opts.Users = map[string]string{"alice": alice.Password}
+			// Encrypted requests are not signed; these cases test signing.
+			tt.cfg.Encryption = EncryptOff
 			c, srv := dialFake(t, tt.opts, tt.cfg)
 			ctx := t.Context()
 			if _, err := c.Negotiate(ctx); err != nil {

@@ -10,14 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/webdav"
 )
 
@@ -32,9 +32,9 @@ func serverURL(t *testing.T, env string) string {
 	return u
 }
 
-func dial(t *testing.T, env string, o *webdav.Options, extra ...pfs.OpenOption) *webdav.FS {
+func dial(t *testing.T, env string, o *webdav.Options, extra ...fs.OpenOption) *webdav.FS {
 	t.Helper()
-	f, err := webdav.Dial(context.Background(), serverURL(t, env), append([]pfs.OpenOption{use(o)}, extra...)...)
+	f, err := webdav.Dial(context.Background(), serverURL(t, env), append([]fs.OpenOption{use(o)}, extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestApacheBasics(t *testing.T) {
 		t.Fatalf("hello.txt = %q, %v", b, err)
 	}
 	fi, err := f.Stat("hello.txt")
-	if err != nil || fi.Size() != 13 || fi.IsDir() || pfs.Version(fi) == "" {
+	if err != nil || fi.Size() != 13 || fi.IsDir() || fs.Version(fi) == "" {
 		t.Errorf("Stat = %v %v", fi, err)
 	}
 	// Apache answers a slash-less collection with a 301.
@@ -57,7 +57,7 @@ func TestApacheBasics(t *testing.T) {
 	if err != nil || !d.IsDir() {
 		t.Errorf("Stat(dir) = %v %v", d, err)
 	}
-	if _, err := f.Stat("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.Stat("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("missing: %v", err)
 	}
 	if b, err := f.ReadFile("ünïcödé.txt"); err != nil || string(b) != "unicode\n" {
@@ -97,7 +97,7 @@ func TestApacheWalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	var files []string
-	err = fs.WalkDir(sub, ".", func(p string, d fs.DirEntry, err error) error {
+	err = gofs.WalkDir(sub, ".", func(p string, d gofs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			files = append(files, p)
 		}
@@ -130,7 +130,7 @@ func TestApacheBigChecksum(t *testing.T) {
 	}
 	// Sequential Read.
 	h := sha256.New()
-	if _, err := io.Copy(h, pfs.NewReader(context.Background(), file.(pfs.File))); err != nil {
+	if _, err := io.Copy(h, fs.NewReader(context.Background(), file.(fs.File))); err != nil {
 		t.Fatal(err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
@@ -180,11 +180,11 @@ func TestApacheAuth(t *testing.T) {
 	for _, env := range []string{"WEBDAV_TEST_AUTH_URL", "WEBDAV_TEST_DIGEST_URL"} {
 		t.Run(env, func(t *testing.T) {
 			var attempts []int
-			prov := pfs.CredentialsFunc(func(_ context.Context, r pfs.CredentialRequest) (pfs.Credentials, error) {
+			prov := fs.CredentialsFunc(func(_ context.Context, r fs.CredentialRequest) (fs.Credentials, error) {
 				attempts = append(attempts, r.Attempt)
-				return pfs.Credentials{Username: "test", Password: "test"}, nil
+				return fs.Credentials{Username: "test", Password: "test"}, nil
 			})
-			f := dial(t, env, &webdav.Options{AllowInsecureAuth: true}, pfs.WithCredentials(prov))
+			f := dial(t, env, &webdav.Options{AllowInsecureAuth: true}, fs.WithCredentials(prov))
 			for i := 0; i < 3; i++ {
 				if b, err := f.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
 					t.Fatalf("ReadFile = %q %v", b, err)
@@ -193,9 +193,9 @@ func TestApacheAuth(t *testing.T) {
 			if fmt.Sprint(attempts) != "[1]" {
 				t.Errorf("attempts = %v, want [1]", attempts)
 			}
-			bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "wrong"})
-			_, err := webdav.Dial(context.Background(), serverURL(t, env), use(&webdav.Options{AllowInsecureAuth: true}), pfs.WithCredentials(bad))
-			if !errors.Is(err, fs.ErrPermission) {
+			bad := fs.StaticCredentials(fs.Credentials{Username: "test", Password: "wrong"})
+			_, err := webdav.Dial(context.Background(), serverURL(t, env), use(&webdav.Options{AllowInsecureAuth: true}), fs.WithCredentials(bad))
+			if !errors.Is(err, gofs.ErrPermission) {
 				t.Errorf("wrong password: %v", err)
 			}
 		})
@@ -204,7 +204,7 @@ func TestApacheAuth(t *testing.T) {
 
 func TestApacheOpenViaRegistry(t *testing.T) {
 	u := strings.Replace(serverURL(t, "WEBDAV_TEST_URL"), "http://", "webdav://", 1)
-	f, err := pfs.Open(context.Background(), u)
+	f, err := fs.Open(context.Background(), u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestApacheOpenViaRegistry(t *testing.T) {
 }
 
 // use turns an Options struct into an Option, for tests that set several fields.
-func use(o *webdav.Options) pfs.OpenOption {
+func use(o *webdav.Options) fs.OpenOption {
 	if o == nil {
 		return webdav.Option(func(*webdav.Options) {})
 	}
