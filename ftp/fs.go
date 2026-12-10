@@ -81,6 +81,13 @@ type core struct {
 
 	plain atomic.Bool // TLS failed in the default mode on an anonymous login
 
+	// proven is set once TLS has worked in full: a password login that was
+	// encrypted with protected data connections, or, for an anonymous
+	// login, a protected transfer that started. From then on a connection
+	// that can't be encrypted is an error and not a fallback, which stops
+	// an on-path attacker from stripping AUTH TLS from a later login.
+	proven atomic.Bool
+
 	credMu   sync.Mutex
 	pass     string
 	passOK   bool
@@ -274,7 +281,10 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	case TLSNone:
 		mode = ctrl.TLSNone
 	case TLSPrefer:
-		if c.plain.Load() {
+		switch {
+		case c.proven.Load():
+			mode = ctrl.TLSExplicit
+		case c.plain.Load():
 			mode = ctrl.TLSNone
 		}
 	case TLSExplicit, TLSRequired:
@@ -307,15 +317,20 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 		return nil, err
 	}
 	pass := o.AnonymousPassword
+	switch {
+	case !cc.Secure() && o.RequireTLS:
+		return fail(fmt.Errorf("%w: requiretls is set", ErrPlainLogin))
+	case !cc.Secure() && !c.anon && o.TLS != TLSNone:
+		// The server offered no TLS, refused it, or an attacker removed
+		// it. Decided before the credentials provider is asked, so that
+		// neither the user name nor the password leaves the client.
+		return fail(fmt.Errorf("%w: set tls=none to allow a plain-text password", ErrPlainLogin))
+	case !cc.Secure() && !c.anon:
+		c.warnOnce.Do(func() {
+			c.log.Warn(ctx, "ftp password login over plain text", slog.String("user", c.user))
+		})
+	}
 	if !c.anon {
-		if !cc.Secure() {
-			if o.RequireTLS {
-				return fail(ErrPlainLogin)
-			}
-			c.warnOnce.Do(func() {
-				c.log.Warn(ctx, "ftp password login over plain text", slog.String("user", c.user))
-			})
-		}
 		if pass, err = c.password(dctx, attempt); err != nil {
 			return fail(err)
 		}
@@ -327,6 +342,9 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 		c.credMu.Lock()
 		c.passOK = true
 		c.credMu.Unlock()
+	}
+	if !c.anon && cc.Secure() && cc.Protected() {
+		c.proven.Store(true)
 	}
 	setup := ctrl.SetupOptions{UTF8: !o.DisableUTF8 && !c.noUTF8.Load()}
 	if !o.DisableMLSD {
@@ -549,9 +567,11 @@ func (c *core) get(ctx context.Context) (*conn, error) {
 // must be safe to repeat.
 // fallBack reports whether err, a TLS failure in the default mode, lets
 // the file system go on in plain text: only for anonymous logins, whose
-// data is public and which send no password. Later logins skip TLS.
+// data is public and which send no password. Later logins skip TLS. Once
+// TLS has worked on this file system (see core.proven) a failure is an
+// error, since a server that encrypted before has no reason to stop.
 func (c *core) fallBack(ctx context.Context, err error) bool {
-	if !c.anon || c.opts.TLS != TLSPrefer ||
+	if !c.anon || c.opts.TLS != TLSPrefer || c.opts.RequireTLS || c.proven.Load() ||
 		!errors.Is(err, ctrl.ErrHandshake) && !errors.Is(err, data.ErrDial) && !errors.Is(err, data.ErrReuse) {
 		return false
 	}
@@ -571,6 +591,9 @@ func (c *core) open(ctx context.Context, cn *conn, r data.Request) (*data.Transf
 	}
 	if err != nil && cn.Protected() && c.fallBack(ctx, err) {
 		cn.MarkBroken()
+	}
+	if err == nil && c.anon && cn.Protected() {
+		c.proven.Store(true)
 	}
 	return tr, err
 }

@@ -21,9 +21,11 @@ var (
 	// PBSZ or PROT P.
 	ErrNoTLS = ctrl.ErrNoTLS
 
-	// ErrPlainLogin means a password would have gone over plain text while
-	// [Options.RequireTLS] was set.
-	ErrPlainLogin = errors.New("ftp: password login without TLS refused (RequireTLS)")
+	// ErrPlainLogin means a login would have gone over plain text: a
+	// password login on a connection without TLS and without tls=none, or
+	// any login while [Options.RequireTLS] was set. It is raised before
+	// the credentials provider is asked and before USER is sent.
+	ErrPlainLogin = errors.New("ftp: login without TLS refused")
 
 	// ErrForeign means a PASV reply named an address other than the
 	// server's and foreign addresses are not allowed.

@@ -90,6 +90,11 @@ type Options struct {
 	// can't once the control connection is encrypted.
 	BlockProtectedData bool
 
+	// BlockData is called for every passive data connection under PROT P,
+	// after BlockProtectedData; when it returns true the connection fails
+	// as with BlockProtectedData. A test uses it to break one transfer.
+	BlockData func() bool
+
 	// PASVAddr is the address reported in PASV replies. The zero value
 	// reports 127.0.0.1.
 	PASVAddr netip.Addr

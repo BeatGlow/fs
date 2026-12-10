@@ -20,18 +20,22 @@
 //
 // ftp:// upgrades with AUTH TLS (RFC 4217) when the server lists it, and
 // otherwise stays in plain text; tls=explicit makes TLS mandatory, and
-// tls=none turns it off. When the upgrade fails on an anonymous login, the
+// tls=none turns it off. A login with a password needs TLS and otherwise
+// fails with [ErrPlainLogin] before anything is sent, so that an attacker
+// who strips AUTH TLS learns nothing; tls=none is the opt-in to a
+// plain-text password. When the upgrade fails on an anonymous login, the
 // file system warns and goes on in plain text: public mirrors with a
 // certificate for another name, or a firewall that blocks TLS data
-// connections, are common. A login with a password fails instead. ftps:// is implicit TLS on port 990. TLS 1.2 is
-// the minimum (RFC 8996), certificates are verified against the system
+// connections, are common. Once TLS has worked on a file system, later
+// connections must use it. requiretls forbids the anonymous fallback too.
+// ftps:// is implicit TLS on port 990. TLS 1.2 is the minimum (RFC 8996), certificates are verified against the system
 // roots or fs.WithRootCAs, with fs.TrustFingerprints pins and the
 // credentials helper's trust provider for certificates that fail, as in the
 // http and webdav packages. Data connections use TLS too (PROT P) and resume
 // the control connection's TLS session, which many servers insist on. A
 // server that refuses the resumed session on TLS 1.3 may work with
-// tlsmax=1.2. A password login over plain text logs a warning, or fails
-// with [ErrPlainLogin] under requiretls.
+// tlsmax=1.2. A password login over plain text under tls=none logs a
+// warning.
 //
 // # Data connections
 //

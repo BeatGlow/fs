@@ -68,16 +68,22 @@ const (
 	// TLSDefault is TLSPrefer for ftp:// and TLSImplicit for ftps://.
 	TLSDefault TLSMode = iota
 
-	// TLSNone never uses TLS.
+	// TLSNone never uses TLS. It is also the opt-in to sending a password
+	// over plain text, with a logged warning.
 	TLSNone
 
 	// TLSPrefer upgrades with AUTH TLS (RFC 4217) when the server lists it
 	// in FEAT, and stays in plain text when it does not or refuses AUTH.
-	// When TLS then fails (a certificate that doesn't verify, or TLS data
-	// connections that can't be made), an anonymous login goes on in plain
-	// text with a warning, and later logins skip TLS; a password login
-	// fails. It can't stop an attacker who removes AUTH from the FEAT
-	// reply: use TLSExplicit for that.
+	// A password login needs TLS: when the server offers none, refuses AUTH
+	// or an attacker removes it from the FEAT reply, the login fails with
+	// [ErrPlainLogin] before any user name or password is sent. TLSNone
+	// opts in to plain-text passwords. An anonymous login goes on in plain
+	// text with a warning when TLS fails (a certificate that doesn't
+	// verify, or TLS data connections that can't be made), and later logins
+	// skip TLS. Once an encrypted password login, or an anonymous one with
+	// a protected transfer, has worked, later connections must use TLS
+	// too (as in TLSExplicit), so a later strip is an error and not a
+	// downgrade. [Options.RequireTLS] forbids the anonymous fallback.
 	TLSPrefer
 
 	// TLSExplicit always sends AUTH TLS and fails if the server refuses.
@@ -188,9 +194,12 @@ type Options struct {
 	// parameter: tls.
 	TLS TLSMode `url:"tls"`
 
-	// RequireTLS makes a login with a password over plain text an error
-	// instead of a logged warning. Anonymous logins are allowed either
-	// way. Default false. Query parameter: requiretls.
+	// RequireTLS makes any login over plain text an error ([ErrPlainLogin]),
+	// anonymous logins included: they may not fall back to plain text
+	// when TLS fails, and tls=none fails to log in. Without it, a
+	// password login over plain text fails unless TLS is tls=none, and an
+	// anonymous login may fall back. Default false. Query parameter:
+	// requiretls.
 	RequireTLS bool `url:"requiretls"`
 
 	// TLSConfig is the base TLS configuration. MinVersion is raised to TLS
