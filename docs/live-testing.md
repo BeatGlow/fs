@@ -87,7 +87,7 @@ Later cold runs never came close.
 
 | Measure | Result |
 |---|---|
-| Walk | 20,201 entries in 4.6 s (second walk): about 4,400 entries/s, a quarter of the NFS rate |
+| Walk | 20,201 entries in 2.2 s: about 9,200 entries/s (4.6 s and 4,400 entries/s before the fix below) |
 | FileID / Version | FileID is empty, since SFTP v3 has no inode numbers. Version is stable between walks |
 | Tag reads | 42.5 ms per file over 200 files, close to the NFS cold rate |
 | Full read, 268 MB FLAC | 2.77 s, 97 MB/s |
@@ -99,6 +99,36 @@ and readable ones are group 3002. The NAS account is not in group 3001. NFS read
 because it authenticates as the client's uid 501, which the share apparently maps to a
 NAS user with wider access. The client reports the error correctly and the walk carries
 on, so nothing here needs a fix.
+
+### Why the SFTP walk was slow, and the fix
+
+Every listing first resolved its path from the root of the view, one LSTAT per
+component, each waiting for the previous answer: about 0.44 ms per component on this
+network, and 7 components at album depth. After that the listing itself cost four
+round trips (OPENDIR, two READDIRs, CLOSE). NFS does a lookup of any depth in one
+request.
+
+Measured on the NAS, warm cache, before and after:
+
+| Operation | Before | After | NFS |
+|---|---|---|---|
+| Stat at depth 1, 5, 7 | 0.92, 2.77, 3.56 ms | 0.44, 0.49, 0.53 ms | 0.38, 0.42, 0.49 ms |
+| ReadDir of an album (depth 7) | 6.09 ms | 2.22 ms | 1.04 ms |
+| Walk of `artist` (813 directories) | 4.61 s | 1.96 s | 0.99 s |
+
+Two changes made the difference:
+
+- The resolver sends the LSTATs for a path's components together and uses the
+  answers in order, as before. At the first symbolic link it cancels the rest, never
+  looks at their answers (the server resolved those through the link), and follows
+  the link as it did before. A request it cancels keeps its in-flight slot until the
+  server answers.
+- A listing sends its CLOSE without waiting for the reply. The request keeps an
+  in-flight slot until the reply arrives, so `maxinflight` also bounds the closes
+  still pending.
+
+The rest of the gap to NFS is in the protocol: an SFTP listing needs at least three
+round trips, an NFS one needs one.
 
 ### Content check
 
