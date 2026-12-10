@@ -4,10 +4,10 @@ package discover_test
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +17,7 @@ import (
 	"github.com/BeatGlow/fs/discover"
 	_ "github.com/BeatGlow/fs/nfs"
 	"github.com/BeatGlow/fs/sftp"
+	_ "github.com/BeatGlow/fs/smb"
 	_ "github.com/BeatGlow/fs/upnp"
 	_ "github.com/BeatGlow/fs/webdav"
 )
@@ -87,7 +88,8 @@ func TestDiscoverCompose(t *testing.T) {
 		{"nfs", "Test NFS", "nfs://nfs.local/export", true},
 		{"webdav", "Test WebDAV", "webdav://dav.local/dav/", true},
 		{"sftp", "Test SFTP", "sftp://test@sftp.local/home/test/export", true},
-		{"smb", "Fake SMB", "smb://fakesmb.local/", false},
+		{"smb", "Test SMB", "smb://smb.local/", true},
+		{"smb", "Fake SMB", "smb://fakesmb.local/", true},
 	}
 	for _, c := range cases {
 		t.Run("found/"+c.typ, func(t *testing.T) {
@@ -153,14 +155,27 @@ func TestDiscoverCompose(t *testing.T) {
 		}
 	})
 
-	t.Run("smb unsupported", func(t *testing.T) {
-		s := find("smb", "Fake SMB")
+	// The Samba entry has no share in its URL: its root lists the shares
+	// (anonymously, as smb.conf allows), hidden ones left out.
+	t.Run("smb shares", func(t *testing.T) {
+		s := find("smb", "Test SMB")
 		if s == nil {
-			t.Skip("smb server not found")
+			t.Fatal(`no smb server named "Test SMB"`)
 		}
-		_, err := s.ReadDir(".")
-		if !errors.Is(err, errors.ErrUnsupported) {
-			t.Errorf("ReadDir error = %v, want ErrUnsupported", err)
+		ents, err := s.ReadDir(".")
+		if err != nil {
+			t.Fatalf("ReadDir: %v", err)
+		}
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		if want := []string{"music", "private", "public", "secure"}; !slices.Equal(names, want) {
+			t.Errorf("shares = %q, want %q", names, want)
+		}
+		data, err := s.ReadFile("public/hello.txt")
+		if err != nil || string(data) != "hello, world\n" {
+			t.Errorf("ReadFile(public/hello.txt) = %q, %v", data, err)
 		}
 	})
 

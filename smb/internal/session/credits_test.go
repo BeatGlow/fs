@@ -334,3 +334,25 @@ func TestPost(t *testing.T) {
 		}
 	})
 }
+
+// TestCreditBeforeResult has every response grant exactly the one credit
+// the next request needs. The caller sends that request as soon as it has
+// its result, so the credit must be counted before the result is handed
+// over: otherwise the window is empty with nothing in flight and the
+// request fails with ErrNoCredits.
+func TestCreditBeforeResult(t *testing.T) {
+	t.Parallel()
+	const calls = 500
+	c, srv := pipeConn(t, Config{})
+	go func() {
+		for range calls {
+			h := srv.readRequest()
+			srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: h.MessageID, Credits: 1}))
+		}
+	}()
+	for i := range calls {
+		if _, _, err := c.roundTrip(context.Background(), echoReq()); err != nil {
+			t.Fatalf("echo %d: %v", i, err)
+		}
+	}
+}

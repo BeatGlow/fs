@@ -27,6 +27,7 @@ func decodeFileID(b []byte) FileID {
 // same value as FILE_READ_DATA.
 const (
 	AccessReadData       uint32 = 0x00000001
+	AccessWriteData      uint32 = 0x00000002
 	AccessListDirectory  uint32 = 0x00000001
 	AccessReadAttributes uint32 = 0x00000080
 	AccessSynchronize    uint32 = 0x00100000
@@ -46,7 +47,8 @@ const (
 
 // CreateOptions bits the client uses.
 const (
-	OptDirectoryFile uint32 = 0x00000001
+	OptDirectoryFile    uint32 = 0x00000001
+	OptNonDirectoryFile uint32 = 0x00000040
 )
 
 // impersonationImpersonation is the impersonation level clients send.

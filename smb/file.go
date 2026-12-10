@@ -19,9 +19,11 @@ import (
 // concurrently.
 type File struct {
 	c    *core
+	cl   *client.Client // nil for the host root
 	name string
 	h    *client.Handle
-	info *fileInfo
+	info fs.TypedFileInfo
+	root bool // the host root, whose entries are shares
 
 	mu      sync.Mutex
 	off     int64
@@ -46,7 +48,10 @@ func (f *File) PreferredReadSize() int {
 	if f.c.readAhead > 0 {
 		return int(min(f.c.readAhead, math.MaxInt32))
 	}
-	return f.c.cl.ReadChunk()
+	if f.cl == nil {
+		return DefaultReadAhead
+	}
+	return f.cl.ReadChunk()
 }
 
 // Stat returns the file's info as of Open.
@@ -96,13 +101,13 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	window := f.c.readAhead
 	if window <= 0 || int64(len(p)) >= window {
 		// Large reads go straight into p, one pipelined ReadAt.
-		n, err := f.c.cl.ReadAt(ctx, f.h, p, f.off)
+		n, err := f.cl.ReadAt(ctx, f.h, p, f.off)
 		f.off += int64(n)
 		return f.readResult(n, err)
 	}
 	// Fill the read-ahead buffer up to the size seen at Open; past it
 	// one READ still goes out, in case the file grew.
-	want := min(window, int64(f.c.cl.ReadChunk()))
+	want := min(window, int64(f.cl.ReadChunk()))
 	if left := f.info.Size() - f.off; left > 0 {
 		want = min(window, left)
 	}
@@ -110,7 +115,7 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 		f.buf = make([]byte, want)
 	}
 	buf := f.buf[:want]
-	n, err := f.c.cl.ReadAt(ctx, f.h, buf, f.off)
+	n, err := f.cl.ReadAt(ctx, f.h, buf, f.off)
 	f.buf, f.bufOff = buf[:n], f.off
 	m := copy(p, f.buf)
 	f.off += int64(m)
@@ -155,7 +160,7 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	if err := f.check("readat"); err != nil {
 		return 0, err
 	}
-	n, err := f.c.cl.ReadAt(ctx, f.h, p, off)
+	n, err := f.cl.ReadAt(ctx, f.h, p, off)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return n, f.c.pathError("readat", f.name, err)
 	}
@@ -222,18 +227,25 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 	if f.closed {
 		return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: gofs.ErrClosed}
 	}
+	if !f.listed && f.root {
+		all, err := f.c.listShares(ctx)
+		if err != nil {
+			return nil, f.c.pathError("readdir", f.name, err)
+		}
+		f.pending, f.listed = all, true
+	}
 	if !f.listed {
 		var all []fs.DirEntry
 		restart := true
 		for {
-			batch, err := f.c.cl.ReadDir(ctx, f.h, restart)
+			batch, err := f.cl.ReadDir(ctx, f.h, restart)
 			if errors.Is(err, io.EOF) {
 				break
 			}
 			if err != nil {
 				return nil, f.c.pathError("readdir", f.name, err)
 			}
-			all = append(all, f.c.entries(batch)...)
+			all = append(all, entries(f.cl, batch)...)
 			restart = false
 		}
 		f.pending, f.listed = all, true
@@ -267,6 +279,9 @@ func (f *File) Close() error {
 	f.closed = true
 	f.buf = nil
 	f.mu.Unlock()
+	if f.root {
+		return nil
+	}
 	<-f.c.slots
 	if f.c.closed.Load() {
 		return nil
@@ -274,6 +289,6 @@ func (f *File) Close() error {
 	// The CLOSE goes out without waiting for the answer, so closing
 	// costs no round trip (as for listings). Nothing the server says
 	// about it could change what the caller does next.
-	f.c.cl.CloseDetached(f.h)
+	f.cl.CloseDetached(f.h)
 	return nil
 }

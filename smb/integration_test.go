@@ -476,3 +476,98 @@ func TestIntegrationConcurrentReaders(t *testing.T) {
 		})
 	}
 }
+
+// TestIntegrationShares opens the server without a share: the root lists
+// the disk shares, secret$ only with hidden=true, and a share that refuses
+// the anonymous session asks the provider once and then opens.
+func TestIntegrationShares(t *testing.T) {
+	t.Parallel()
+	addr := testAddr(t)
+	alice := fs.Credentials{Username: "alice", Password: "alice"}
+	names := func(f *FS) []string {
+		t.Helper()
+		ents, err := f.ReadDir(".")
+		if err != nil {
+			t.Fatalf("ReadDir(.): %v", err)
+		}
+		var out []string
+		for _, e := range ents {
+			s, ok := mustInfo(t, e).Sys().(*Share)
+			if !ok || s.Name != e.Name() || !e.IsDir() {
+				t.Errorf("entry %v: Sys() = %v", e, mustInfo(t, e).Sys())
+			}
+			out = append(out, e.Name())
+		}
+		return out
+	}
+	tests := []struct {
+		name  string
+		query string
+		creds *countingCreds
+		want  []string
+	}{
+		{name: "anonymous", want: []string{"music", "private", "public", "secure"}},
+		{name: "hidden", query: "?hidden=true", want: []string{"music", "private", "public", "secret$", "secure"}},
+		{name: "user", creds: &countingCreds{c: alice}, want: []string{"music", "private", "public", "secure"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if tt.creds == nil {
+				skipGuestWhenEncrypted(t)
+			}
+			var opts []fs.OpenOption
+			if tt.creds != nil {
+				opts = append(opts, fs.WithCredentials(tt.creds))
+			}
+			f, err := Dial(t.Context(), "smb://"+addr+"/"+tt.query, opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = f.Close() }()
+			if got := names(f); !slices.Equal(got, tt.want) {
+				t.Errorf("shares = %q, want %q", got, tt.want)
+			}
+			if tt.creds == nil {
+				data, err := f.ReadFile("public/hello.txt")
+				if err != nil || string(data) != "hello, world\n" {
+					t.Errorf("ReadFile(public/hello.txt) = %q, %v", data, err)
+				}
+				// No provider: the private share stays closed.
+				if _, err := f.Stat("private"); !errors.Is(err, ErrAuth) {
+					t.Errorf("Stat(private) = %v, want ErrAuth", err)
+				}
+				return
+			}
+			data, err := f.ReadFile("private/hello.txt")
+			if err != nil || string(data) != "hello, world\n" {
+				t.Errorf("ReadFile(private/hello.txt) = %q, %v", data, err)
+			}
+			sub, err := fs.Sub(f, "private/dir")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data, err := gofs.ReadFile(sub, "sub/deep.txt"); err != nil || string(data) != "deep\n" {
+				t.Errorf("ReadFile(private/dir/sub/deep.txt) = %q, %v", data, err)
+			}
+		})
+	}
+	t.Run("upgrade", func(t *testing.T) {
+		t.Parallel()
+		skipGuestWhenEncrypted(t)
+		creds := &countingCreds{c: alice}
+		f, err := Dial(t.Context(), "smb://"+addr+"/", fs.WithCredentials(creds))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		for _, p := range []string{"public/hello.txt", "private/hello.txt", "music/hello.txt"} {
+			if _, err := f.ReadFile(p); err != nil {
+				t.Errorf("ReadFile(%s) = %v", p, err)
+			}
+		}
+		if !slices.Equal(creds.attempts, []int{1}) {
+			t.Errorf("provider attempts = %v, want [1]", creds.attempts)
+		}
+	})
+}

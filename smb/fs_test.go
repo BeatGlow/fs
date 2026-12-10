@@ -433,7 +433,6 @@ func TestDial(t *testing.T) {
 		{"smb://" + open.Addr() + "/nope", gofs.ErrNotExist},
 		{"smb://" + open.Addr() + "/share/hello.txt", nil},
 		{"smb://" + open.Addr() + "/share/missing", gofs.ErrNotExist},
-		{"smb://" + open.Addr() + "/", errors.ErrUnsupported},
 		{"smb://user@" + open.Addr() + "/share", ErrAuth},
 		{"smb://" + open.Addr() + "/share?x=1", nil},
 		{"smb://" + open.Addr() + "/share?timeout=-1s", gofs.ErrInvalid},

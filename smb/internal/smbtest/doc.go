@@ -48,9 +48,23 @@
 //     3.3.5.16): [Options.Pend] picks requests that get an interim
 //     STATUS_PENDING response and a delayed final one, or none until a
 //     CANCEL answers them with STATUS_CANCELLED.
+//   - Share enumeration as Windows and Samba serve it. Every server has an
+//     IPC$ share (ShareType PIPE) whose only pipe is srvsvc; other pipe
+//     names fail with STATUS_OBJECT_NAME_NOT_FOUND. The pipe takes
+//     connection-oriented DCE/RPC PDUs ([C706] 12.6, [MS-RPCE]) through
+//     WRITE and FSCTL_PIPE_TRANSCEIVE and returns the answers one PDU per
+//     message through the transceive output and READ, with
+//     STATUS_BUFFER_OVERFLOW while a message has more to read. It
+//     accepts a bind of srvsvc 3.0 with NDR 2.0 (any other context is
+//     rejected in the bind_ack), alter_context, and requests for
+//     NetrShareEnum ([MS-SRVS] 3.1.4.8): level 1 returns
+//     [Options.ShareList], other levels ERROR_INVALID_LEVEL, other opnums
+//     a nca_s_op_rng_error fault. Responses are split into fragments of
+//     the size the bind negotiated or [Options.RPCMaxFrag]. Only
+//     little-endian PDUs without authentication are accepted.
 //
-// WRITE and SET_INFO fail with STATUS_ACCESS_DENIED; FLUSH, LOCK,
-// CHANGE_NOTIFY, OPLOCK_BREAK and other IOCTLs fail with
+// WRITE and SET_INFO fail with STATUS_ACCESS_DENIED on disk shares;
+// FLUSH, LOCK, CHANGE_NOTIFY, OPLOCK_BREAK and other IOCTLs fail with
 // STATUS_NOT_SUPPORTED.
 //
 // File metadata comes from the fs.FS: all four timestamps are the

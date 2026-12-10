@@ -188,6 +188,9 @@ type client struct {
 	// lastEncrypted reports whether the last response arrived encrypted.
 	crypt         *tCrypt
 	lastEncrypted bool
+
+	// verify, when set, is called with every response do returns.
+	verify func(r resp)
 }
 
 func dialClient(t *testing.T, s *Server, dialect uint16) *client {
@@ -220,7 +223,11 @@ func (k *client) msg(cmd uint16, body []byte) []byte {
 
 func (k *client) do(cmd uint16, body []byte) resp {
 	k.t.Helper()
-	return decodeResp(k.t, k.exchange(k.msg(cmd, body)))
+	r := decodeResp(k.t, k.exchange(k.msg(cmd, body)))
+	if k.verify != nil {
+		k.verify(r)
+	}
+	return r
 }
 
 // exchange sends one frame, encrypted if k.crypt.on, and returns the

@@ -20,11 +20,10 @@ var (
 	// protocol.
 	ErrProtocol = session.ErrProtocol
 
-	errNoHost  = errors.New("smb: URL has no host")
-	errNoShare = fmt.Errorf("smb: URL has no share (listing a server's shares is not supported yet): %w", errors.ErrUnsupported)
-	errIsDir   = errors.New("is a directory")
-	errNotDir  = errors.New("not a directory")
-	errTooBig  = fmt.Errorf("file exceeds the ReadFile limit: %w", fs.ErrInvalid)
+	errNoHost = errors.New("smb: URL has no host")
+	errIsDir  = errors.New("is a directory")
+	errNotDir = errors.New("not a directory")
+	errTooBig = fmt.Errorf("file exceeds the ReadFile limit: %w", fs.ErrInvalid)
 )
 
 // Error is a failure the server reported as an NTSTATUS code. Every [FS]

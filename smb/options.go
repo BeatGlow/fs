@@ -105,6 +105,12 @@ type Options struct {
 	// case. Query parameter: client.
 	ClientName string `url:"client"`
 
+	// HiddenShares lists, in the share list of a URL without a share,
+	// the shares that servers mark as hidden or administrative: names
+	// ending in "$" (C$, ADMIN$, private ones such as backup$) and shares
+	// with the special flag. Default false. Query parameter: hidden.
+	HiddenShares bool `url:"hidden"`
+
 	// DialTimeout bounds TCP connect, negotiation and login. Default 15s.
 	// Query parameter: dialtimeout.
 	DialTimeout time.Duration `url:"dialtimeout"`
@@ -194,6 +200,11 @@ func WithDialects(dialects ...string) Option {
 // WithRequireSigning sets Options.RequireSigning (URL parameter sign).
 func WithRequireSigning() Option {
 	return func(o *Options) { o.RequireSigning = true }
+}
+
+// WithHiddenShares sets Options.HiddenShares (URL parameter hidden).
+func WithHiddenShares() Option {
+	return func(o *Options) { o.HiddenShares = true }
 }
 
 // WithEncryption sets Options.Encryption (URL parameter encrypt).

@@ -61,6 +61,8 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzDecrypt -fuzztime 30s -parallel 2 ./smb/internal/smbcrypto
 	go test -run '^$$' -fuzz FuzzOpen -fuzztime 30s -parallel 2 ./internal/ccm
 	go test -run '^$$' -fuzz FuzzOpenURL -fuzztime 30s -parallel 2 ./smb
+	go test -run '^$$' -fuzz FuzzPDU -fuzztime 30s -parallel 2 ./internal/dcerpc
+	go test -run '^$$' -fuzz FuzzShareEnumResponse -fuzztime 30s -parallel 2 ./smb/internal/client
 
 .PHONY: check
 check: fmt-check pure-go vet lint race

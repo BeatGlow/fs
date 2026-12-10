@@ -1,7 +1,7 @@
 // Package smb is a read-only file system on an SMB 2 or 3 server,
 // registered for smb:// URLs:
 //
-//	smb://[[DOMAIN;]user[:password]@]host[:port]/share[/path][?param=value...]
+//	smb://[[DOMAIN;]user[:password]@]host[:port][/share[/path]][?param=value...]
 //
 // [Dial] and [io/fs] operations work as for the other file systems of this
 // module: listings carry full file information, a stat costs one round
@@ -64,7 +64,30 @@
 // long. A request that times out, or whose context ends, is cancelled on
 // the server with SMB2 CANCEL, and the call returns at once.
 //
-// Share listing (smb://host/) and reconnects come later.
+// # Browsing a server
+//
+// A URL without a share (smb://host/, as package discover finds servers)
+// opens the whole server. Its root lists the disk shares as directories,
+// and each entry's Info().Sys() is a [*Share] with the server's remark.
+// Shares whose names end in "$" and administrative shares are left out
+// unless [Options].HiddenShares is set (?hidden=true). Paths below the
+// root start with a share name, and each share is connected when a path
+// first uses it.
+//
+// The list comes from the server service (MS-SRVS NetrShareEnum over
+// DCE/RPC on the srvsvc pipe of IPC$). Opening that pipe needs write
+// access to the pipe, the one open with write access the client sends;
+// a check under every request allows it for srvsvc on IPC$ only. A
+// server without the service gives an error matching
+// [errors.ErrUnsupported] for the root listing, while shares named in a
+// path still open. With a share in the URL, IPC$ is never used.
+//
+// The login follows the rules above with IPC$ in place of the share.
+// When a share or the list refuses an anonymous or guest session, the
+// client asks the credentials provider and logs in again; shares
+// connected after that use the new session.
+//
+// Reconnects come later.
 //
 // The client is a clean-room implementation: see the SMB paragraph in
 // AGENTS.md for the references it may be written from.

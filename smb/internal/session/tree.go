@@ -119,7 +119,6 @@ func (t *Tree) validateNegotiate(ctx context.Context) error {
 			MaxOutputResponse: wire.ValidateNegotiateResponseSize,
 		})
 	})
-	req.ctl = wire.FsctlValidateNegotiateInfo
 	// The response is verified like every response of a signed session,
 	// so an unsigned or forged one has already failed the connection.
 	resps, err := t.Compound(ctx, req)
@@ -166,7 +165,7 @@ func (c *Conn) downgrade(why string) error {
 
 // Request returns a request on this tree.
 func (t *Tree) Request(cmd wire.Command, body func(b []byte, base int) ([]byte, error)) *Request {
-	return &Request{Command: cmd, SessionID: t.sess.ID, TreeID: t.ID, Body: body}
+	return &Request{Command: cmd, SessionID: t.sess.ID, TreeID: t.ID, Body: body, pipe: t.Type == wire.ShareTypePipe}
 }
 
 // Post sends reqs, which must be on this tree, as one related chain

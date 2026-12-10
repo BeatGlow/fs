@@ -88,6 +88,7 @@ type open struct {
 	granted    uint32
 
 	scan *dirScan // QUERY_DIRECTORY state
+	pipe *pipe    // the srvsvc pipe of an open on IPC$; nil on disk shares
 }
 
 // fileMeta is what the server reports about a file.
@@ -465,7 +466,7 @@ func (c *conn) closeFile(ctx *reqCtx, sess *session) result {
 
 	b := make([]byte, 60)
 	le.PutUint16(b[0:], 60)
-	if le.Uint16(ctx.body[2:])&0x0001 != 0 { // SMB2_CLOSE_FLAG_POSTQUERY_ATTRIB
+	if le.Uint16(ctx.body[2:])&0x0001 != 0 && o.pipe == nil { // SMB2_CLOSE_FLAG_POSTQUERY_ATTRIB
 		if m, err := c.meta(o.tree, o.path); err == nil {
 			le.PutUint16(b[2:], 0x0001)
 			t := c.times(m)

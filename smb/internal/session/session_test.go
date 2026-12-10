@@ -245,21 +245,75 @@ func TestAllowList(t *testing.T) {
 			t.Errorf("checkCommand(%v) = %v", cmd, err)
 		}
 	}
+	create := func(name string, access, disposition, options uint32) []byte {
+		msg, err := wire.AppendCreateRequest(make([]byte, wire.HeaderSize), 0, &wire.CreateRequest{
+			DesiredAccess: access, CreateDisposition: disposition, CreateOptions: options, Name: name,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	ioctl := func(code uint32) []byte {
+		msg, err := wire.AppendIoctlRequest(make([]byte, wire.HeaderSize), 0, &wire.IoctlRequest{CtlCode: code})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	const read = wire.AccessReadData | wire.AccessReadAttributes | wire.AccessSynchronize
+	const pipeAccess = read | wire.AccessWriteData
 	tests := []struct {
-		code uint32
+		name string
+		cmd  wire.Command
+		pipe bool
+		msg  []byte
 		ok   bool
 	}{
-		{wire.FsctlPipeTransceive, true},
-		{wire.FsctlGetReparsePoint, true},
-		{wire.FsctlValidateNegotiateInfo, true},
-		{0x000900A4, false}, // FSCTL_SET_REPARSE_POINT
-		{0x001440F2, false}, // FSCTL_SRV_COPYCHUNK
-		{0, false},
+		{"read a file", wire.CmdCreate, false, create(`dir\a.flac`, read, wire.FileOpen, 0), true},
+		{"srvsvc on IPC$", wire.CmdCreate, true, create("srvsvc", pipeAccess, wire.FileOpen, wire.OptNonDirectoryFile), true},
+		{"SRVSVC on IPC$", wire.CmdCreate, true, create("SRVSVC", pipeAccess, wire.FileOpen, 0), true},
+		{"read another pipe", wire.CmdCreate, true, create("lsarpc", read, wire.FileOpen, 0), true},
+		{"write another pipe", wire.CmdCreate, true, create("lsarpc", pipeAccess, wire.FileOpen, 0), false},
+		{"srvsvc file on a disk share", wire.CmdCreate, false, create("srvsvc", pipeAccess, wire.FileOpen, 0), false},
+		{"write data", wire.CmdCreate, false, create("a", wire.AccessWriteData, wire.FileOpen, 0), false},
+		{"append data", wire.CmdCreate, false, create("a", 0x4, wire.FileOpen, 0), false},
+		{"write attributes", wire.CmdCreate, false, create("a", 0x100, wire.FileOpen, 0), false},
+		{"delete", wire.CmdCreate, false, create("a", 0x10000, wire.FileOpen, 0), false},
+		{"write DAC", wire.CmdCreate, false, create("a", 0x40000, wire.FileOpen, 0), false},
+		{"maximum allowed", wire.CmdCreate, false, create("a", 0x02000000, wire.FileOpen, 0), false},
+		{"generic write", wire.CmdCreate, false, create("a", 0x40000000, wire.FileOpen, 0), false},
+		{"generic all", wire.CmdCreate, false, create("a", 0x10000000, wire.FileOpen, 0), false},
+		{"create a file", wire.CmdCreate, false, create("a", read, 2, 0), false},
+		{"overwrite", wire.CmdCreate, false, create("a", read, 4, 0), false},
+		{"delete on close", wire.CmdCreate, false, create("a", read, wire.FileOpen, 0x1000), false},
+		{"srvsvc delete on close", wire.CmdCreate, true, create("srvsvc", pipeAccess, wire.FileOpen, 0x1000), false},
+		{"short CREATE", wire.CmdCreate, false, make([]byte, wire.HeaderSize+10), false},
+		{"short message", wire.CmdCreate, false, make([]byte, 10), false},
+		{"transceive on IPC$", wire.CmdIoctl, true, ioctl(wire.FsctlPipeTransceive), true},
+		{"transceive on a disk share", wire.CmdIoctl, false, ioctl(wire.FsctlPipeTransceive), false},
+		{"reparse point", wire.CmdIoctl, false, ioctl(wire.FsctlGetReparsePoint), true},
+		{"reparse point on IPC$", wire.CmdIoctl, true, ioctl(wire.FsctlGetReparsePoint), false},
+		{"validate negotiate", wire.CmdIoctl, false, ioctl(wire.FsctlValidateNegotiateInfo), true},
+		{"validate negotiate on IPC$", wire.CmdIoctl, true, ioctl(wire.FsctlValidateNegotiateInfo), true},
+		{"set reparse point", wire.CmdIoctl, false, ioctl(0x000900A4), false},
+		{"copy chunk", wire.CmdIoctl, false, ioctl(0x001440F2), false},
+		{"short IOCTL", wire.CmdIoctl, false, make([]byte, wire.HeaderSize+4), false},
+		{"read", wire.CmdRead, false, make([]byte, wire.HeaderSize), true},
 	}
 	for _, tt := range tests {
-		if err := checkIoctl(tt.code); (err == nil) != tt.ok {
-			t.Errorf("checkIoctl(%#x) = %v", tt.code, err)
+		err := checkMessage(&Request{Command: tt.cmd, pipe: tt.pipe}, tt.msg)
+		if (err == nil) != tt.ok || (err != nil && !errors.Is(err, errNotAllowed)) {
+			t.Errorf("%s: checkMessage = %v", tt.name, err)
 		}
+	}
+	if createName(create("x", 0, 1, 0), make([]byte, 56)) != "" {
+		t.Error("createName read a name from a body with no name offset")
+	}
+	bad := create("ab", 0, 1, 0)
+	bad[len(bad)-1] = 0xD8 // unpaired surrogate
+	if n := createName(bad, bad[wire.HeaderSize:]); n != "" {
+		t.Errorf("createName(bad UTF-16) = %q", n)
 	}
 
 	// A denied command never reaches the transport.

@@ -210,10 +210,12 @@ func (c *Conn) handleResponse(r *Response) error {
 		return fmt.Errorf("%w: %v message without SERVER_TO_REDIR", ErrProtocol, h.Command)
 	}
 	// Credits granted by any response, interim or final, count (section
-	// 3.2.5.1.4). They are added on return, after the request has left
-	// the pending table, so a waiter that sees no credits and nothing in
-	// flight has seen the last grant.
-	defer c.win.grant(h.Credits)
+	// 3.2.5.1.4). They are added before the caller gets its result, so
+	// a request it sends next finds them. Waiters are woken on return,
+	// after the request has left the pending table, so a waiter that
+	// sees no credits and nothing in flight has seen the last grant.
+	c.win.add(h.Credits)
+	defer c.win.grant(0)
 	if h.MessageID == wire.UnsolicitedMessageID {
 		// Only OPLOCK_BREAK is valid here, and this client never asks
 		// for oplocks or leases; anything else is discarded as invalid
@@ -280,9 +282,9 @@ func (c *Conn) handleResponse(r *Response) error {
 type Request struct {
 	Command wire.Command
 
-	// ctl is the FSCTL code of an IOCTL request, checked against the
-	// allow-list.
-	ctl uint32
+	// pipe is set for requests on a named pipe share (IPC$), where the
+	// allow-list lets the srvsvc pipe be opened for writing.
+	pipe bool
 
 	SessionID uint64
 	TreeID    uint32
@@ -376,11 +378,6 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 		if err := checkCommand(r.Command); err != nil {
 			return nil, nil, err
 		}
-		if r.Command == wire.CmdIoctl {
-			if err := checkIoctl(r.ctl); err != nil {
-				return nil, nil, err
-			}
-		}
 	}
 	if err := c.deadErr(); err != nil {
 		return nil, nil, err
@@ -445,6 +442,9 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 		}
 		b = wire.AppendHeader(b, &h)
 		if b, err = r.Body(b, starts[i]); err != nil {
+			return nil, nil, err
+		}
+		if err := checkMessage(r, b[starts[i]:]); err != nil {
 			return nil, nil, err
 		}
 	}

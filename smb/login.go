@@ -27,33 +27,49 @@ const guestUser = "guest"
 // when the server refuses, at most maxAttempts tries, and the credentials
 // that worked kept for the life of the FS.
 type login struct {
-	o     *Options
-	u     *url.URL // the URL being opened, for credential requests
-	host  string
-	share string
-	log   logx.Logger
+	o    *Options
+	u    *url.URL // the URL being opened, for credential requests
+	host string
+	log  logx.Logger
 
 	// accepted are the credentials of the current session, once a user
 	// login succeeded.
 	accepted *ntlm.Credentials
 }
 
-// connect logs in on conn and connects to the share.
-func (l *login) connect(ctx context.Context, conn *session.Conn) (*session.Session, *session.Tree, error) {
-	var lastErr error
+// connect logs in on conn and connects to share.
+func (l *login) connect(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
 	if l.o.User == "" {
-		s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true)
+		s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, share)
 		if err == nil {
 			return s, t, nil
 		}
 		if !retryable(err, true) {
-			return nil, nil, l.final(err, false)
+			return nil, nil, l.final(err, share, false)
 		}
-		lastErr = err
 		if l.o.creds == nil {
-			return nil, nil, l.final(err, true)
+			return nil, nil, l.final(err, share, true)
 		}
+		return l.users(ctx, conn, share, err)
 	}
+	return l.users(ctx, conn, share, nil)
+}
+
+// upgrade replaces a refused anonymous or guest session: it logs in with
+// credentials from the provider on conn and connects to share. refused
+// is the error of the weak session. Without a provider, or when the URL
+// named a user (whose login is already in use), it returns refused
+// converted as connect would.
+func (l *login) upgrade(ctx context.Context, conn *session.Conn, share string, refused error) (*session.Session, *session.Tree, error) {
+	if l.o.creds == nil || l.o.User != "" || !retryable(refused, true) {
+		return nil, nil, l.final(refused, share, l.o.creds == nil)
+	}
+	return l.users(ctx, conn, share, refused)
+}
+
+// users runs the credentials loop for share. lastErr is the refusal that
+// led here, if any.
+func (l *login) users(ctx context.Context, conn *session.Conn, share string, lastErr error) (*session.Session, *session.Tree, error) {
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		c, err := l.credentials(ctx, attempt)
 		if errors.Is(err, fs.ErrNoCredentials) {
@@ -63,13 +79,13 @@ func (l *login) connect(ctx context.Context, conn *session.Conn) (*session.Sessi
 			return nil, nil, err
 		}
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
-		s, t, err := l.try(ctx, conn, ntlm.NewClient(c, l.o.ClientName), guest)
+		s, t, err := l.try(ctx, conn, ntlm.NewClient(c, l.o.ClientName), guest, share)
 		if err == nil {
 			l.accepted = &c
 			return s, t, nil
 		}
 		if !retryable(err, guest) {
-			return nil, nil, l.final(err, false)
+			return nil, nil, l.final(err, share, false)
 		}
 		lastErr = err
 		l.log.Debug(ctx, "smb login refused", slog.Int("attempt", attempt), slog.Any(logx.KeyErr, err))
@@ -80,7 +96,7 @@ func (l *login) connect(ctx context.Context, conn *session.Conn) (*session.Sessi
 	if lastErr == nil {
 		return nil, nil, fmt.Errorf("%w: no credentials for %s", ErrAuth, l.host)
 	}
-	return nil, nil, l.final(lastErr, false)
+	return nil, nil, l.final(lastErr, share, false)
 }
 
 // credentials returns the credentials for one attempt: from the provider
@@ -118,7 +134,7 @@ func (l *login) credentials(ctx context.Context, attempt int) (ntlm.Credentials,
 // try runs one SESSION_SETUP and TREE_CONNECT. A session whose tree
 // connect fails is logged off. weak marks anonymous and guest logins,
 // for which a missing share may only mean "not for you".
-func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechanism, weak bool) (*session.Session, *session.Tree, error) {
+func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechanism, weak bool, share string) (*session.Session, *session.Tree, error) {
 	s, err := conn.SessionSetup(ctx, mech)
 	if err != nil {
 		return nil, nil, &loginError{stage: "login", err: err}
@@ -134,7 +150,7 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 	if s.IsGuest() || s.IsAnonymous() || !s.Signed() {
 		weak = true
 	}
-	t, err := s.TreeConnect(ctx, l.host, l.share)
+	t, err := s.TreeConnect(ctx, l.host, share)
 	if err != nil {
 		_ = s.Logoff(ctx)
 		return nil, nil, &loginError{stage: "share", err: err, weak: weak}
@@ -188,17 +204,17 @@ func retryable(err error, weak bool) bool {
 // final turns the last refusal into the error Dial returns: one that
 // names the share and matches io/fs.ErrNotExist for a share that does not
 // exist, one that matches ErrAuth for a refusal, and err itself otherwise.
-func (l *login) final(err error, anonymous bool) error {
+func (l *login) final(err error, share string, anonymous bool) error {
 	var se *session.StatusError
 	if errors.As(err, &se) && se.Status == wire.StatusBadNetworkName {
 		hint := ""
 		if anonymous {
 			hint = " (or it refuses anonymous access; pass fs.WithCredentials)"
 		}
-		return fmt.Errorf("smb: share %q not found%s: %w", l.share, hint, convert(err))
+		return fmt.Errorf("smb: share %q not found%s: %w", share, hint, convert(err))
 	}
 	if !retryable(err, true) {
 		return err
 	}
-	return fmt.Errorf("%w: share %q: %w", ErrAuth, l.share, convert(err))
+	return fmt.Errorf("%w: share %q: %w", ErrAuth, share, convert(err))
 }

@@ -76,6 +76,7 @@ func DecodeEmpty4(msg []byte) error {
 // Share types (MS-SMB2 section 2.2.10).
 const (
 	ShareTypeDisk uint8 = 0x01
+	ShareTypePipe uint8 = 0x02
 )
 
 // ShareFlags bits the client acts on (MS-SMB2 section 2.2.10).

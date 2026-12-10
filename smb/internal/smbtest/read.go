@@ -50,6 +50,9 @@ func (c *conn) read(ctx *reqCtx, sess *session) result {
 	if c.dialect >= Dialect300 && channel != 0 {
 		return fail(StatusInvalidParameter) // RDMA channels need an RDMA transport
 	}
+	if o.pipe != nil {
+		return pipeRead(o, length, minCount)
+	}
 	if o.isDir {
 		return fail(StatusInvalidDeviceRequest)
 	}
@@ -110,8 +113,8 @@ func readAt(fsys fs.FS, name string, off uint64, n uint32) ([]byte, error) {
 	return buf[:k], nil
 }
 
-// ioctl processes IOCTL (3.3.5.15). Only FSCTL_GET_REPARSE_POINT is
-// implemented.
+// ioctl processes IOCTL (3.3.5.15). Only FSCTL_GET_REPARSE_POINT and, on
+// a pipe, FSCTL_PIPE_TRANSCEIVE are implemented.
 func (c *conn) ioctl(ctx *reqCtx, sess *session) result {
 	body := ctx.body
 	if !checkBody(body, 57) {
@@ -153,6 +156,13 @@ func (c *conn) ioctl(ctx *reqCtx, sess *session) result {
 	}
 	if !c.checkCharge(ctx.h, max(uint64(inCount)+uint64(outCount), uint64(maxIn)+uint64(maxOut))) {
 		return fail(StatusInvalidParameter)
+	}
+	if ctl == fsctlPipeTransceive {
+		if o.pipe == nil {
+			return fail(StatusNotSupported) // 3.3.5.15.3: not a named pipe share
+		}
+		in, _ := span(ctx.msg, int(inOff), int(inCount))
+		return c.pipeTransceive(o, fid, in, maxOut)
 	}
 	if ctl != fsctlGetReparsePoint {
 		return fail(StatusNotSupported)

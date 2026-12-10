@@ -263,7 +263,6 @@ func TestTreeConnect(t *testing.T) {
 		{name: "exact", path: `\\127.0.0.1\Music`},
 		{name: "case-insensitive", path: `\\server\mUSIC`},
 		{name: "unknown share", path: `\\server\Video`, want: StatusBadNetworkName},
-		{name: "IPC$", path: `\\server\IPC$`, want: StatusBadNetworkName},
 		{name: "no share", path: `\\server`, want: StatusInvalidParameter},
 		{name: "no host", path: `\\\Music`, want: StatusInvalidParameter},
 		{name: "not UNC", path: `Music`, want: StatusInvalidParameter},

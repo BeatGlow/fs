@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -173,8 +174,43 @@ type Options struct {
 
 	// Shares maps share names to their contents. A TREE_CONNECT to
 	// \\host\NAME connects to the share whose key matches NAME ignoring
-	// case; the host part is not checked. Default: no shares.
+	// case; the host part is not checked. Default: no shares. A key that
+	// matches IPC$ is rejected: every server has an IPC$ pipe share, open
+	// to every session unless DenyAnonymousIPC or ShareUsers say otherwise,
+	// whose one pipe, srvsvc, serves share enumeration (see the package
+	// documentation).
 	Shares map[string]fs.FS
+
+	// ShareList, if non-nil, is the list NetrShareEnum returns at level 1,
+	// in order, so that tests can list shares that do not exist, hidden
+	// shares such as secret$, printers or odd names. Default: one
+	// STypeDiskTree entry with an empty remark per Shares key, sorted by
+	// name, then IPC$ as STypeIPC|STypeSpecial with the remark
+	// "IPC Service". An empty non-nil list returns no shares.
+	ShareList []ShareInfo
+
+	// DenyShareEnum makes a CREATE of the srvsvc pipe fail with
+	// STATUS_ACCESS_DENIED, like a server that forbids share enumeration.
+	DenyShareEnum bool
+
+	// DenyAnonymousIPC makes a TREE_CONNECT to IPC$ by an anonymous session
+	// fail with STATUS_ACCESS_DENIED. Guest sessions are not affected.
+	DenyAnonymousIPC bool
+
+	// RPCMaxFrag, if non-zero, caps the size in bytes of the DCE/RPC
+	// fragments the server sends on the srvsvc pipe below what the client
+	// can receive (max_recv_frag of its bind), to make responses span
+	// several fragments. The bind_ack announces the cap as max_xmit_frag.
+	// Default 0: the server sends fragments of up to the client's
+	// max_recv_frag, at most 4280 bytes. Values below 32 are rejected.
+	RPCMaxFrag uint16
+
+	// MutateRPC, if set, is called with every DCE/RPC PDU the server
+	// writes to the srvsvc pipe, after fragmentation and before the PDU is
+	// queued for reading. Its result is queued instead; it may modify,
+	// extend or truncate the slice, and an empty result queues nothing.
+	// The concurrency rules of Mutate apply.
+	MutateRPC func(pdu []byte) []byte
 
 	// DenyAnonymous makes an anonymous NTLM AUTHENTICATE fail with
 	// STATUS_ACCESS_DENIED instead of creating a null session.
@@ -297,6 +333,14 @@ func (o Options) resolved() (Options, error) {
 	if o.VolumeSerial == 0 {
 		o.VolumeSerial = DefaultVolumeSerial
 	}
+	for name := range o.Shares {
+		if strings.EqualFold(name, ipcShare) {
+			return Options{}, errors.New("smbtest: Shares must not hold IPC$")
+		}
+	}
+	if o.RPCMaxFrag != 0 && o.RPCMaxFrag < rpcResponseSize+8 {
+		return Options{}, fmt.Errorf("smbtest: RPCMaxFrag %d below %d", o.RPCMaxFrag, rpcResponseSize+8)
+	}
 	return o, nil
 }
 
@@ -403,6 +447,11 @@ type Request struct {
 
 	// Path is the TREE_CONNECT path, decoded from UTF-16.
 	Path string
+
+	// IPC reports that the request's TreeId (the previous operation's in a
+	// related compound chain) named a tree connect to IPC$ when the request
+	// arrived.
+	IPC bool
 }
 
 // Server is an in-process SMB2 server on a loopback TCP port that serves
@@ -517,9 +566,9 @@ func (s *Server) serveConn(c *conn) {
 }
 
 // record appends a request to the op log and returns the logged entry.
-func (s *Server) record(connIndex, frame int, h header, msg []byte, sigOK, encrypted bool) Request {
+func (s *Server) record(connIndex, frame int, h header, msg []byte, sigOK, encrypted, ipc bool) Request {
 	r := decodeRequest(h, msg)
-	r.Conn, r.Frame, r.SignatureOK, r.Encrypted = connIndex, frame, sigOK, encrypted
+	r.Conn, r.Frame, r.SignatureOK, r.Encrypted, r.IPC = connIndex, frame, sigOK, encrypted, ipc
 	s.mu.Lock()
 	s.log = append(s.log, r)
 	s.mu.Unlock()

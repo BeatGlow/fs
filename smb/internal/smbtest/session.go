@@ -236,7 +236,8 @@ func (c *conn) logoff(ctx *reqCtx, sess *session) result {
 }
 
 // treeConnect processes TREE_CONNECT (3.3.5.7). The host part of the path
-// is not checked; the share name is matched ignoring case.
+// is not checked; the share name is matched ignoring case. IPC$ is a pipe
+// share (see pipeCreate) that every server has.
 func (c *conn) treeConnect(ctx *reqCtx, sess *session) result {
 	if !checkBody(ctx.body, 9) {
 		return fail(StatusInvalidParameter)
@@ -252,40 +253,59 @@ func (c *conn) treeConnect(ctx *reqCtx, sess *session) result {
 		return fail(StatusInvalidParameter)
 	}
 	o := &c.s.opts
-	for name, fsys := range o.Shares {
-		if !strings.EqualFold(name, share) {
-			continue
-		}
-		// 3.3.5.7: with RejectUnencryptedAccess, a share that requires
-		// encryption (or any share under global EncryptData) refuses a
-		// connection that cannot encrypt.
-		encrypt := o.shareEncrypted(name)
-		if (o.EncryptData || encrypt) && !o.AllowUnencrypted && o.implements3x() && c.cipher == 0 {
-			return fail(StatusAccessDenied)
-		}
-		if !o.shareAllows(name, sess) {
-			if o.HideDeniedShares {
-				return fail(StatusBadNetworkName)
+	tr := &tree{server: host}
+	switch {
+	case strings.EqualFold(share, ipcShare):
+		tr.share, tr.ipc = ipcShare, true
+	default:
+		for name, fsys := range o.Shares {
+			if strings.EqualFold(name, share) {
+				tr.share, tr.fsys = name, fsys
+				break
 			}
-			return fail(StatusAccessDenied)
 		}
-		sess.nextTree++
-		tr := &tree{id: sess.nextTree, server: host, share: name, fsys: fsys, encrypt: encrypt}
-		sess.trees[tr.id] = tr
-		ctx.treeID = tr.id
-
-		b := make([]byte, 16)
-		le.PutUint16(b[0:], 16)
-		b[2] = shareTypeDisk
-		// ShareFlags: manual caching, plus ENCRYPT_DATA on 3.x for a share
-		// with Share.EncryptData. Capabilities 0.
-		if encrypt && c.dialect >= Dialect300 {
-			le.PutUint32(b[4:], shareFlagEncryptData)
+		if tr.share == "" {
+			return fail(StatusBadNetworkName)
 		}
-		le.PutUint32(b[12:], maximalAccess)
-		return ok(b)
 	}
-	return fail(StatusBadNetworkName)
+	// 3.3.5.7: with RejectUnencryptedAccess, a share that requires
+	// encryption (or any share under global EncryptData) refuses a
+	// connection that cannot encrypt.
+	tr.encrypt = o.shareEncrypted(tr.share)
+	if (o.EncryptData || tr.encrypt) && !o.AllowUnencrypted && o.implements3x() && c.cipher == 0 {
+		return fail(StatusAccessDenied)
+	}
+	if tr.ipc && o.DenyAnonymousIPC && sess.anonymous {
+		return fail(StatusAccessDenied)
+	}
+	if !o.shareAllows(tr.share, sess) {
+		if o.HideDeniedShares {
+			return fail(StatusBadNetworkName)
+		}
+		return fail(StatusAccessDenied)
+	}
+	sess.nextTree++
+	tr.id = sess.nextTree
+	sess.trees[tr.id] = tr
+	ctx.treeID = tr.id
+
+	b := make([]byte, 16)
+	le.PutUint16(b[0:], 16)
+	// ShareFlags: manual caching on disk shares and no caching on IPC$,
+	// plus ENCRYPT_DATA on 3.x for a share with Share.EncryptData.
+	// Capabilities 0.
+	var flags uint32
+	b[2] = shareTypeDisk
+	access := maximalAccess
+	if tr.ipc {
+		b[2], flags, access = shareTypePipe, shareFlagNoCaching, pipeAccess
+	}
+	if tr.encrypt && c.dialect >= Dialect300 {
+		flags |= shareFlagEncryptData
+	}
+	le.PutUint32(b[4:], flags)
+	le.PutUint32(b[12:], access)
+	return ok(b)
 }
 
 // treeDisconnect processes TREE_DISCONNECT (3.3.5.8).

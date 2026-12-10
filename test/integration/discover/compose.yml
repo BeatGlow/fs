@@ -39,6 +39,13 @@ services:
     networks:
       lan: {ipv4_address: 172.29.77.12}
 
+  smb:
+    build: ../samba
+    image: beatglow/fs-samba:latest
+    hostname: smb
+    networks:
+      lan: {ipv4_address: 172.29.77.13}
+
   avahi:
     build: ./avahi
     image: beatglow/fs-discover-avahi:latest
@@ -86,5 +93,6 @@ services:
       - "nfs.local:172.29.77.10"
       - "dav.local:172.29.77.11"
       - "sftp.local:172.29.77.12"
+      - "smb.local:172.29.77.13"
     networks:
       lan: {ipv4_address: 172.29.77.99}

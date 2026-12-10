@@ -128,6 +128,9 @@ func (c *conn) fileInfo(o *open, class byte) (data []byte, fixed int, status uin
 		}
 		return nil, 0, StatusInvalidInfoClass
 	}
+	if o.pipe != nil {
+		return nil, 0, StatusNotSupported // a pipe has no file metadata here
+	}
 	m, err := c.meta(o.tree, o.path)
 	if err != nil {
 		return nil, 0, statusFor(err, StatusFileClosed)

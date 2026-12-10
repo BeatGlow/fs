@@ -71,8 +71,8 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 	if err != nil {
 		return nil, err
 	}
-	l := &login{o: &r, u: u, host: host, share: share, log: r.log}
-	return dial(ctx, &r, l, addr, root)
+	l := &login{o: &r, u: u, host: host, log: r.log}
+	return dial(ctx, &r, l, addr, share, root)
 }
 
 // splitUser splits the URL user DOMAIN;user (or the escaped form
@@ -85,11 +85,12 @@ func splitUser(s string) (domain, user string) {
 }
 
 // splitPath splits the URL path /share/dir/... into the share name and a
-// slash-separated path inside it ("." for the share root).
+// slash-separated path inside it ("." for the share root). An empty path
+// gives an empty share: the server's share list.
 func splitPath(p string) (share, root string, err error) {
 	p = strings.Trim(p, "/")
 	if p == "" {
-		return "", "", errNoShare
+		return "", ".", nil
 	}
 	share, rest, _ := strings.Cut(p, "/")
 	if strings.ContainsAny(share, `\:*?"<>|`+"\x00") {
@@ -109,9 +110,14 @@ func splitPath(p string) (share, root string, err error) {
 //
 //	smb://[[DOMAIN;]user[:password]@]host[:port]/share[/path][?param=value...]
 //
-// The path must name a directory. A URL without a share fails with an
-// error that matches [errors.ErrUnsupported]: listing a server's shares
-// comes later.
+// The path must name a directory. A URL without a share opens the whole
+// server: the root lists its disk shares (see [Share] and
+// Options.HiddenShares), and each share is a directory below it,
+// connected on first use. Listing the root needs the server's share list
+// (MS-SRVS NetrShareEnum over the srvsvc pipe of IPC$); a server without
+// one gives an error that matches [errors.ErrUnsupported] there, while
+// paths below a share still work. With a share in the URL, IPC$ is never
+// used.
 //
 // Without a user name the client logs in anonymously first. When the
 // server refuses (or answers that the share does not exist, which some NAS

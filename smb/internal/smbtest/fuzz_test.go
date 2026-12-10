@@ -150,3 +150,39 @@ func FuzzCCM(f *testing.F) {
 		_, _ = a.Open(nil, nonce, msg, ad) // arbitrary input
 	})
 }
+
+// FuzzRPC writes arbitrary bytes to a srvsvc pipe, before and after a
+// bind, and feeds them to the NetrShareEnum decoder. Every PDU the server
+// queues must carry its own length and fit the negotiated fragment size.
+func FuzzRPC(f *testing.F) {
+	bind := tBind(11, 1, 4280, 100, tCtx{abstract: tSyntax(f, tSrvsvcUUID, 3, 0), transfers: [][]byte{tSyntax(f, tNDRUUID, 2, 0)}})
+	f.Add(bind, true)
+	f.Add(tRequest(2, 3, 0, 15, tEnumStub(`\\h`, 1, true)), true)
+	f.Add(tRequest(2, 1, 0, 15, tEnumStub("", 1, false)), true)
+	f.Add(tEnumStub(`\\server`, 2, false), false)
+	f.Fuzz(func(t *testing.T, b []byte, bound bool) {
+		o, err := Options{Shares: map[string]fs.FS{"data": testShare()}, RPCMaxFrag: 64}.resolved()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &conn{s: &Server{opts: o}}
+		op := &open{pipe: &pipe{}}
+		if bound {
+			c.pipeWrite(op, bind)
+		}
+		c.pipeWrite(op, b)
+		c.pipeWrite(op, b)
+		for _, m := range slices.Concat([][]byte{op.pipe.cur}, op.pipe.out) {
+			if len(m) == 0 {
+				continue
+			}
+			if len(m) < 16 || int(le16.Uint16(m[8:])) != len(m) || len(m) > 4280 {
+				t.Fatalf("queued PDU %x", m)
+			}
+			if m[2] == 2 && len(m) > 64 {
+				t.Fatalf("response fragment of %d bytes over RPCMaxFrag", len(m))
+			}
+		}
+		_, _ = decodeShareEnum(b)
+	})
+}

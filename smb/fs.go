@@ -42,9 +42,8 @@ const (
 // core is the state shared by an FS, its Sub views and its files.
 type core struct {
 	conn        *session.Conn
-	sess        *session.Session
-	tree        *session.Tree
-	cl          *client.Client
+	l           *login
+	cfg         client.Config
 	log         logx.Logger
 	maxReadFile int64
 	readAhead   int64
@@ -53,6 +52,24 @@ type core struct {
 	closed      atomic.Bool
 	once        sync.Once
 	errC        error
+
+	// Share mode (a share in the URL): the one tree and its client.
+	tree *session.Tree
+	cl   *client.Client
+
+	// Host mode (no share in the URL): shares are connected on first
+	// use, and ipc lists them.
+	host   bool
+	hidden bool
+
+	upMu     sync.Mutex // serialises session upgrades
+	mu       sync.Mutex // guards the fields below
+	sess     *session.Session
+	weak     bool                  // sess is anonymous, guest or unsigned
+	sessions []*session.Session    // every session, logged off by Close
+	ipc      *session.Tree         // host mode
+	shares   map[string]*shareConn // host mode, by lower-case name
+	known    map[string]Share      // host mode: the last share list
 }
 
 // FS is a read-only file system on one SMB share. It implements
@@ -69,8 +86,9 @@ var (
 	_ gofs.SubFS     = (*FS)(nil)
 )
 
-// dial connects to addr, logs in and connects to the share named by l.
-func dial(ctx context.Context, o *Options, l *login, addr, root string) (_ *FS, err error) {
+// dial connects to addr, logs in and connects to share. An empty share
+// opens the server in host mode: the root lists the shares.
+func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (_ *FS, err error) {
 	ctx, cancel := context.WithTimeout(ctx, o.DialTimeout)
 	defer cancel()
 	dialer := o.Dialer
@@ -107,24 +125,37 @@ func dial(ctx context.Context, o *Options, l *login, addr, root string) (_ *FS, 
 	if _, err := conn.Negotiate(ctx); err != nil {
 		return nil, err
 	}
-	sess, tree, err := l.connect(ctx, conn)
+	c := &core{
+		conn: conn, l: l, log: o.log,
+		cfg: client.Config{
+			DirBuffer: uint32(o.DirBuffer), //nolint:gosec // at most 1 MiB
+			ReadSize:  uint32(o.ReadSize),  //nolint:gosec // at most 8 MiB
+			Pipeline:  o.MaxInFlight,
+			Log:       o.log,
+		},
+		maxReadFile: o.MaxReadFile, readAhead: o.ReadAhead,
+		slots: make(chan struct{}, o.MaxOpenFiles), done: make(chan struct{}),
+		host: share == "", hidden: o.HiddenShares,
+	}
+	connectTo := share
+	if c.host {
+		connectTo = ipcShare
+	}
+	sess, tree, err := l.connect(ctx, conn, connectTo)
 	if err != nil {
 		return nil, convertLogin(err)
 	}
-	cl, err := client.New(ctx, tree, client.Config{
-		DirBuffer: uint32(o.DirBuffer), //nolint:gosec // at most 1 MiB
-		ReadSize:  uint32(o.ReadSize),  //nolint:gosec // at most 8 MiB
-		Pipeline:  o.MaxInFlight,
-		Log:       o.log,
-	})
-	if err != nil {
-		return nil, err
+	c.sess, c.sessions = sess, []*session.Session{sess}
+	c.weak = sess.IsGuest() || sess.IsAnonymous() || !sess.Signed()
+	if c.host {
+		c.ipc, c.shares = tree, make(map[string]*shareConn)
+	} else {
+		c.tree = tree
+		if c.cl, err = client.New(ctx, tree, c.cfg); err != nil {
+			return nil, err
+		}
 	}
-	f := &FS{c: &core{
-		conn: conn, sess: sess, tree: tree, cl: cl, log: o.log,
-		maxReadFile: o.MaxReadFile, readAhead: o.ReadAhead,
-		slots: make(chan struct{}, o.MaxOpenFiles), done: make(chan struct{}),
-	}, root: root}
+	f := &FS{c: c, root: root}
 	fi, err := f.stat(ctx, ".")
 	if err != nil {
 		return nil, err
@@ -162,8 +193,25 @@ func (f *FS) Close() error {
 		close(c.done)
 		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		defer cancel()
-		_ = c.tree.Disconnect(ctx)
-		_ = c.sess.Logoff(ctx)
+		c.mu.Lock()
+		trees := []*session.Tree{c.tree, c.ipc}
+		for _, sc := range c.shares {
+			select {
+			case <-sc.ready:
+				trees = append(trees, sc.tree)
+			default: // still connecting; the logoff ends it
+			}
+		}
+		sessions := c.sessions
+		c.mu.Unlock()
+		for _, t := range trees {
+			if t != nil {
+				_ = t.Disconnect(ctx)
+			}
+		}
+		for _, s := range sessions {
+			_ = s.Logoff(ctx)
+		}
 		c.errC = c.conn.Close()
 		if errors.Is(c.errC, session.ErrClosed) {
 			c.errC = nil
@@ -228,7 +276,7 @@ func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) 
 	return fi, nil
 }
 
-func (f *FS) stat(ctx context.Context, name string) (*fileInfo, error) {
+func (f *FS) stat(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	ctx, cancel, err := f.c.begin(ctx, "stat", name)
 	defer cancel()
 	if err != nil {
@@ -237,11 +285,23 @@ func (f *FS) stat(ctx context.Context, name string) (*fileInfo, error) {
 	if err := check("stat", name); err != nil {
 		return nil, err
 	}
-	info, err := f.c.cl.Stat(ctx, f.full(name))
+	full := f.full(name)
+	if f.c.host && full == "." {
+		return rootInfo(baseName(name)), nil
+	}
+	cl, p, share, err := f.c.target(ctx, full)
 	if err != nil {
 		return nil, f.c.pathError("stat", name, err)
 	}
-	return infoOf(baseName(name), info, f.c.cl.VolumeSerial()), nil
+	if share != "" && p == "." {
+		// Connecting proved the share exists and admits this session.
+		return f.c.shareRootInfo(baseName(name), share), nil
+	}
+	info, err := cl.Stat(ctx, p)
+	if err != nil {
+		return nil, f.c.pathError("stat", name, err)
+	}
+	return infoOf(baseName(name), info, cl.VolumeSerial()), nil
 }
 
 // StatTyped is Stat returning a [fs.TypedFileInfo].
@@ -274,16 +334,29 @@ func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, er
 	if err := check("readdir", name); err != nil {
 		return nil, err
 	}
-	ents, err := f.c.cl.List(ctx, f.full(name))
+	full := f.full(name)
+	if f.c.host && full == "." {
+		ents, err := f.c.listShares(ctx)
+		if err != nil {
+			return nil, f.c.pathError("readdir", name, err)
+		}
+		return ents, nil
+	}
+	cl, p, _, err := f.c.target(ctx, full)
 	if err != nil {
 		return nil, f.c.pathError("readdir", name, err)
 	}
-	return f.c.entries(ents), nil
+	ents, err := cl.List(ctx, p)
+	if err != nil {
+		return nil, f.c.pathError("readdir", name, err)
+	}
+	return entries(cl, ents), nil
 }
 
-func (c *core) entries(ents []wire.DirEntry) []fs.DirEntry {
+// entries converts a listing from cl, sorted by name.
+func entries(cl *client.Client, ents []wire.DirEntry) []fs.DirEntry {
 	out := make([]fs.DirEntry, 0, len(ents))
-	serial := c.cl.VolumeSerial()
+	serial := cl.VolumeSerial()
 	for i := range ents {
 		e := &ents[i]
 		out = append(out, dirEntry{newInfo(e.Name, &e.FileTimes, e.FileID, e.ReparseTag, serial)})
@@ -377,6 +450,15 @@ func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
 	if err := check(op, name); err != nil {
 		return nil, err
 	}
+	full := f.full(name)
+	if f.c.host && full == "." {
+		// The host root lists shares; it holds no handle and no slot.
+		return &File{c: f.c, name: name, info: rootInfo(baseName(name)), root: true}, nil
+	}
+	cl, p, share, err := f.c.target(ctx, full)
+	if err != nil {
+		return nil, f.c.pathError(op, name, err)
+	}
 	select {
 	case f.c.slots <- struct{}{}:
 	case <-ctx.Done():
@@ -384,15 +466,14 @@ func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
 	case <-f.c.done:
 		return nil, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
 	}
-	h, err := f.c.cl.Open(ctx, f.full(name))
+	h, err := cl.Open(ctx, p)
 	if err != nil {
 		<-f.c.slots
 		return nil, f.c.pathError(op, name, err)
 	}
-	return &File{
-		c:    f.c,
-		name: name,
-		h:    h,
-		info: infoOf(baseName(name), &h.Info, f.c.cl.VolumeSerial()),
-	}, nil
+	var info fs.TypedFileInfo = infoOf(baseName(name), &h.Info, cl.VolumeSerial())
+	if share != "" && p == "." {
+		info = f.c.shareRootInfo(baseName(name), share)
+	}
+	return &File{c: f.c, cl: cl, name: name, h: h, info: info}, nil
 }

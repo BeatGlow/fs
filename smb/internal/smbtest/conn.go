@@ -136,6 +136,7 @@ type tree struct {
 	fsys   fs.FS
 
 	encrypt bool // Share.EncryptData, from Options.EncryptShares
+	ipc     bool // the tree connect is to IPC$; fsys is nil
 }
 
 // reqCtx is one request being processed.
@@ -260,7 +261,7 @@ func (c *conn) handleNegotiate(msg []byte, frame int) ([]byte, bool) {
 	if !valid {
 		return nil, false
 	}
-	req := c.s.record(c.index, frame, h, msg, false, false)
+	req := c.s.record(c.index, frame, h, msg, false, false, false)
 	if h.command != CommandNegotiate {
 		return nil, false // 3.3.5.2.2: disconnect without a reply
 	}
@@ -370,7 +371,11 @@ func (c *conn) handleFrame(msg []byte, frame int, tsess *session) (resp []byte, 
 		if tsess == nil {
 			sigOK, sigStatus, verified = c.checkSignature(p, h, sid)
 		}
-		req := c.s.record(c.index, frame, h, p, sigOK, tsess != nil)
+		tid := h.treeID
+		if isRelated {
+			tid = ch.treeID
+		}
+		req := c.s.record(c.index, frame, h, p, sigOK, tsess != nil, c.isIPC(sid, tid))
 		if h.command == CommandNegotiate || h.command > CommandOplockBreak {
 			return nil, nil, false // 3.3.5.4 and 3.3.5.2.6
 		}
@@ -474,6 +479,16 @@ func (c *conn) handleFrame(msg []byte, frame int, tsess *session) (resp []byte, 
 		b = append(b, r...)
 	}
 	return b, enc, true
+}
+
+// isIPC reports whether tid names a tree connect to IPC$ in session sid.
+func (c *conn) isIPC(sid uint64, tid uint32) bool {
+	if sess := c.sessions[sid]; sess != nil {
+		if tr := sess.trees[tid]; tr != nil {
+			return tr.ipc
+		}
+	}
+	return false
 }
 
 // checkSignature applies 3.3.5.2.4 to the request msg of session sid. ok
@@ -611,6 +626,12 @@ func (c *conn) dispatch(ctx *reqCtx) result {
 	}
 	if c.treeDenied(tr, ctx.encrypted) {
 		return fail(StatusAccessDenied)
+	}
+	switch {
+	case tr.ipc && cmd == CommandCreate:
+		return c.pipeCreate(ctx, sess, tr)
+	case tr.ipc && cmd == CommandWrite:
+		return c.pipeWriteReq(ctx, sess)
 	}
 	switch cmd {
 	case CommandTreeDisconnect:

@@ -61,6 +61,14 @@ func (w *window) grant(n uint16) {
 	w.mu.Unlock()
 }
 
+// add adds n credits to the window without waking the waiters; a
+// grant must follow.
+func (w *window) add(n uint16) {
+	w.mu.Lock()
+	w.limit = min(w.limit+uint64(n), w.next+maxCredits)
+	w.mu.Unlock()
+}
+
 // available returns the number of unused message ids.
 func (w *window) available() uint64 {
 	w.mu.Lock()

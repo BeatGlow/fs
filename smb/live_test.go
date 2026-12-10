@@ -6,7 +6,9 @@
 // Each delivery of the client adds checks here: D0 connects, D1 negotiates,
 // D2 walks and reads shares that allow anonymous access, D3 logs in with
 // SMB_LIVE_USER and SMB_LIVE_PASSWORD (passed as fs.StaticCredentials, never
-// in a URL) and checks that a wrong password gives ErrAuth.
+// in a URL) and checks that a wrong password gives ErrAuth, D6 lists the
+// shares of each host (and, with SMB_LIVE_DISCOVER=1, of every SMB server
+// package discover finds).
 
 package smb
 
@@ -26,6 +28,7 @@ import (
 	"time"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/discover"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
@@ -299,4 +302,111 @@ func liveSum(ctx context.Context, f *FS, name string) (string, int64, time.Durat
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, time.Since(start), nil
+}
+
+// TestLiveShares opens each host of SMB_LIVE_URLS without a share and
+// lists its shares: anonymously first (the provider, with the
+// SMB_LIVE_USER credentials when set, is asked only if the server
+// refuses), then as SMB_LIVE_USER. It reads one directory of the first
+// share listed.
+func TestLiveShares(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	for _, u := range liveURLs(t) {
+		if seen[u.Host] {
+			continue
+		}
+		seen[u.Host] = true
+		host := url.URL{Scheme: "smb", Host: u.Host, Path: "/"}
+		t.Run(liveAddr(u), func(t *testing.T) {
+			t.Parallel()
+			var opts []fs.OpenOption
+			creds, haveCreds := liveCredentialsIfSet()
+			if haveCreds {
+				opts = append(opts, fs.WithCredentials(fs.StaticCredentials(creds)))
+			}
+			liveListShares(t, host.String(), "default", opts...)
+			if haveCreds {
+				liveListShares(t, host.String(), "as user", WithUser(creds.Username, creds.Domain), opts[0])
+			}
+		})
+	}
+}
+
+// TestLiveDiscoverShares scans the network with package discover and lists
+// the shares of every SMB server it finds. It runs only with
+// SMB_LIVE_DISCOVER=1, since it sends discovery traffic to the whole local
+// network.
+func TestLiveDiscoverShares(t *testing.T) {
+	if os.Getenv("SMB_LIVE_DISCOVER") != "1" {
+		t.Skip("SMB_LIVE_DISCOVER is not 1")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	servers, err := discover.Scan(ctx, 8*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opts []fs.OpenOption
+	if creds, ok := liveCredentialsIfSet(); ok {
+		opts = append(opts, fs.WithCredentials(fs.StaticCredentials(creds)))
+	}
+	n := 0
+	for _, s := range servers {
+		if s.Type() != kind {
+			_ = s.Close()
+			continue
+		}
+		n++
+		t.Logf("found %q at %s", s.Info().Name, s.URL())
+		liveListShares(t, s.URL().String(), "discovered", opts...)
+		_ = s.Close()
+	}
+	if n == 0 {
+		t.Error("no SMB server found")
+	}
+}
+
+// liveCredentialsIfSet is liveCredentials without the skip.
+func liveCredentialsIfSet() (fs.Credentials, bool) {
+	user := os.Getenv("SMB_LIVE_USER")
+	if user == "" {
+		return fs.Credentials{}, false
+	}
+	domain, user := splitUser(user)
+	return fs.Credentials{Username: user, Domain: domain, Password: os.Getenv("SMB_LIVE_PASSWORD")}, true
+}
+
+// liveListShares dials rawURL (a URL without a share), logs its shares and
+// lists the root of the first one.
+func liveListShares(t *testing.T, rawURL, label string, opts ...fs.OpenOption) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	start := time.Now()
+	f, err := Dial(ctx, rawURL, opts...)
+	if err != nil {
+		t.Errorf("%s %s: dial: %v", rawURL, label, err)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	ents, err := f.ReadDirContext(ctx, ".")
+	if err != nil {
+		t.Errorf("%s %s: share list: %v", rawURL, label, err)
+		return
+	}
+	f.c.mu.Lock()
+	weak := f.c.weak
+	f.c.mu.Unlock()
+	t.Logf("%-28s %-10s %d shares in %v (anonymous or guest session: %v)", f.c.l.host, label, len(ents), time.Since(start).Round(time.Millisecond), weak)
+	for _, e := range ents {
+		s, _ := mustInfo(t, e).Sys().(*Share)
+		t.Logf("%-28s %-10s   %-24s type %#x  %q", f.c.l.host, label, e.Name(), s.Type, s.Remark)
+	}
+	if len(ents) == 0 {
+		return
+	}
+	first := ents[0].Name()
+	inner, err := f.ReadDirContext(ctx, first)
+	t.Logf("%-28s %-10s   %s/: %d entries, %v", f.c.l.host, label, first, len(inner), err)
 }

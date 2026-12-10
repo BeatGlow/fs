@@ -37,21 +37,21 @@ func (c *Client) ReadAt(ctx context.Context, h *Handle, p []byte, off int64) (in
 		return finish(segs, p, chunk)
 	}
 
-	ictx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// A failed segment stops the claiming of later ones, but segments
+	// before it run to the end: their bytes count towards n.
 	var (
 		next   atomic.Int64
 		eofAt  atomic.Int64 // smallest offset known to be at or past the end
-		failMu sync.Mutex
-		fail   error
+		failAt atomic.Int64 // smallest index of a failed segment
 		wg     sync.WaitGroup
 	)
 	eofAt.Store(math.MaxInt64)
+	failAt.Store(math.MaxInt64)
 	for range min(nseg, c.pipeline) {
 		wg.Go(func() {
 			for {
 				i := int(next.Add(1) - 1)
-				if i >= nseg {
+				if i >= nseg || int64(i) > failAt.Load() {
 					return
 				}
 				lo := i * chunk
@@ -61,27 +61,18 @@ func (c *Client) ReadAt(ctx context.Context, h *Handle, p []byte, off int64) (in
 					segs[i].err = io.EOF
 					continue
 				}
-				c.readSegment(ictx, h.ID, p[lo:hi], start, &segs[i])
+				c.readSegment(ctx, h.ID, p[lo:hi], start, &segs[i])
 				switch err := segs[i].err; {
 				case segs[i].filled < hi-lo && (err == nil || errors.Is(err, io.EOF)):
 					lower(&eofAt, start+int64(segs[i].filled))
 				case err != nil:
-					failMu.Lock()
-					if fail == nil && (ictx.Err() == nil || ctx.Err() != nil) {
-						fail = err
-					}
-					failMu.Unlock()
-					cancel()
+					lower(&failAt, int64(i))
 				}
 			}
 		})
 	}
 	wg.Wait()
-	n, err := finish(segs, p, chunk)
-	if fail != nil && err != nil && !errors.Is(err, io.EOF) {
-		err = fail
-	}
-	return n, err
+	return finish(segs, p, chunk)
 }
 
 // lower sets v to x if x is smaller.
