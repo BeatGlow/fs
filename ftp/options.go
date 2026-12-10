@@ -11,6 +11,7 @@ import (
 	"time"
 
 	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/portrange"
 )
@@ -22,18 +23,16 @@ const (
 
 	DefaultAnonymousPassword = "anonymous@"
 
-	// Timeout defaults. Call, Retry and KeepAlive equal the shared
-	// internal/defaults values (CallTimeout, RetryTimeout, KeepAlive) and
-	// are to be set from them once that package exists. Dial and Data
-	// differ on purpose: a connect, greeting and optional AUTH TLS round
-	// trip needs more than the shared 10s on slow servers, and a data
-	// connection that sends nothing for 15s is better restarted than
-	// waited on for the shared 30s stall.
+	// Timeout defaults. Call, Retry and KeepAlive are the shared ones.
+	// Dial and Data differ on purpose: a connect, greeting and optional
+	// AUTH TLS round trip needs more than the shared 10s on slow servers,
+	// and a data connection that sends nothing for 15s is better
+	// restarted than waited on for the shared 30s stall.
 	DefaultDialTimeout  = 15 * time.Second
-	DefaultCallTimeout  = 30 * time.Second
+	DefaultCallTimeout  = defaults.CallTimeout
 	DefaultDataTimeout  = 15 * time.Second
-	DefaultRetryTimeout = time.Minute
-	DefaultKeepAlive    = 30 * time.Second
+	DefaultRetryTimeout = defaults.RetryTimeout
+	DefaultKeepAlive    = defaults.KeepAlive
 	DefaultMaxIdle      = time.Minute
 	DefaultStreamIdle   = 10 * time.Second
 
@@ -45,10 +44,9 @@ const (
 
 	DefaultMaxConns = 4
 
-	// Shared limits: MaxDirEntries and MaxReadFile equal internal/defaults
-	// MaxEntries and MaxReadFile, and are to be set from them.
-	DefaultMaxDirEntries       = 100000
-	DefaultMaxReadFile   int64 = 256 << 20
+	// Shared limits.
+	DefaultMaxDirEntries       = defaults.MaxEntries
+	DefaultMaxReadFile   int64 = defaults.MaxReadFile
 
 	// Limits that follow from FTP itself stay here: listing bytes, reply
 	// lines, and the read strategy.
