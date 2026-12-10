@@ -63,6 +63,9 @@ type ReplyError struct {
 
 	// Msg is the reply text. It comes from the server and is not trusted.
 	Msg string
+
+	// broken is set when the reply also ended the connection.
+	broken bool
 }
 
 // Error implements error.
@@ -72,6 +75,9 @@ func (e *ReplyError) Error() string {
 
 // Is makes a 421 reply match ErrBroken and a 530 reply match ErrAuth.
 func (e *ReplyError) Is(target error) bool {
+	if e.broken && target == ErrBroken {
+		return true
+	}
 	switch target {
 	case ErrBroken:
 		return e.Code == 421
@@ -414,11 +420,17 @@ func (c *Conn) Read(ctx context.Context) (Reply, error) {
 	if err = c.ioErr(ctx, stop, err); err != nil {
 		return Reply{}, err
 	}
-	if r.Code == 421 {
+	if r.Code == 421 || fatal(r) {
 		c.broken = true
-		return r, &ReplyError{Cmd: "reply", Code: r.Code, Msg: r.Msg()}
+		return r, &ReplyError{Cmd: "reply", Code: r.Code, Msg: r.Msg(), broken: true}
 	}
 	return r, nil
+}
+
+// fatal reports a vsftpd fatal error ("500 OOPS: ..."), after which the
+// server closes the connection.
+func fatal(r Reply) bool {
+	return r.Code == 500 && strings.HasPrefix(r.Msg(), "OOPS:")
 }
 
 // arm sets the deadline for one exchange: CallTimeout, or ctx's deadline

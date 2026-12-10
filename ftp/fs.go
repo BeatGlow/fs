@@ -1,0 +1,972 @@
+package ftp
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/ftp/internal/ctrl"
+	"github.com/BeatGlow/fs/ftp/internal/data"
+	"github.com/BeatGlow/fs/ftp/internal/list"
+	"github.com/BeatGlow/fs/ftp/internal/pool"
+	"github.com/BeatGlow/fs/internal/logx"
+)
+
+const (
+	// maxRetries bounds the runs of one operation on fresh connections.
+	maxRetries = 3
+	// maxLoginAttempts bounds the passwords asked for at Dial.
+	maxLoginAttempts = 3
+	// quitTimeout bounds the QUIT sent when a connection is closed.
+	quitTimeout = 2 * time.Second
+	// readFilePrealloc caps the buffer ReadFile allocates up front, since
+	// the size it is based on comes from the server.
+	readFilePrealloc = 16 << 20
+)
+
+// mlstFacts are the facts selected with OPTS MLST.
+var mlstFacts = []string{"type", "size", "modify", "unique", "perm", "unix.mode", "unix.owner", "unix.group"}
+
+// conn is a pooled control connection with what it learned about the
+// server's data commands.
+type conn struct {
+	*ctrl.Conn
+	st data.State
+}
+
+// Close sends QUIT and closes the connection.
+func (c *conn) Close() error { return c.Quit(quitTimeout) }
+
+// core is the state shared by an FS, its views and its files.
+type core struct {
+	opts Options
+	log  logx.Logger
+	addr string // host:port
+	host string
+	user string // login name; "anonymous" for anonymous logins
+	anon bool
+	tls  *tls.Config
+	data data.Config
+	pool *pool.Pool[*conn]
+
+	ctx    context.Context //nolint:containedctx // cancelled by Close to stop calls in flight
+	cancel context.CancelFunc
+	closed atomic.Bool
+	once   sync.Once
+
+	noREST atomic.Bool // the server refused REST
+
+	credMu   sync.Mutex
+	pass     string
+	passOK   bool
+	warnOnce sync.Once
+
+	filesMu sync.Mutex
+	files   map[*File]struct{} // open files with a stream, closed by shutdown
+
+	dirMu sync.Mutex
+	dirs  map[string]cachedDir // LIST results, for Stat without MLST
+}
+
+// cachedDir is a recent LIST result.
+type cachedDir struct {
+	ents []list.Entry
+	at   time.Time
+}
+
+const (
+	// dirCacheTTL is how long a LIST result answers Stat calls.
+	dirCacheTTL = 5 * time.Second
+	// dirCacheMax bounds the cached listings.
+	dirCacheMax = 64
+)
+
+// cacheDir stores a LIST result.
+func (c *core) cacheDir(dir string, ents []list.Entry) {
+	c.dirMu.Lock()
+	defer c.dirMu.Unlock()
+	if c.dirs == nil {
+		c.dirs = map[string]cachedDir{}
+	}
+	if len(c.dirs) >= dirCacheMax {
+		now := time.Now()
+		for k, v := range c.dirs {
+			if now.Sub(v.at) > dirCacheTTL || len(c.dirs) >= dirCacheMax {
+				delete(c.dirs, k)
+			}
+		}
+	}
+	c.dirs[dir] = cachedDir{ents: ents, at: time.Now()}
+}
+
+// cachedEntry looks name up in a recent listing of dir.
+func (c *core) cachedEntry(dir, name string) (list.Entry, bool, bool) {
+	c.dirMu.Lock()
+	defer c.dirMu.Unlock()
+	d, ok := c.dirs[dir]
+	if !ok || time.Since(d.at) > dirCacheTTL {
+		return list.Entry{}, false, false
+	}
+	for _, e := range d.ents {
+		if e.Name == name {
+			return e, true, true
+		}
+	}
+	return list.Entry{}, false, true
+}
+
+// FS is a read-only view of a directory on an FTP or FTPS server. It
+// implements [io/fs.FS], [io/fs.ReadFileFS], [io/fs.ReadDirFS],
+// [io/fs.StatFS] and [io/fs.SubFS], and the github.com/BeatGlow/fs
+// interfaces on top of them. All methods are safe for concurrent use.
+// Create one with [Dial] or fs.Open.
+type FS struct {
+	c    *core
+	root string // absolute path on the server
+	sub  bool   // a Sub view: Close does nothing
+}
+
+var (
+	_ pfs.FS          = (*FS)(nil)
+	_ pfs.TypedStatFS = (*FS)(nil)
+	_ pfs.File        = (*File)(nil)
+	_ fs.ReadFileFS   = (*FS)(nil)
+	_ fs.ReadDirFS    = (*FS)(nil)
+	_ fs.StatFS       = (*FS)(nil)
+	_ fs.SubFS        = (*FS)(nil)
+)
+
+// dialOptions is Dial with the options collected.
+func dialOptions(ctx context.Context, opts Options, addr, host, rootPath string, rootCAs tlsRoots) (*FS, error) {
+	o, err := opts.resolved()
+	if err != nil {
+		return nil, err
+	}
+	bg, cancel := context.WithCancel(context.Background())
+	c := &core{
+		opts: o, log: o.log, addr: addr, host: host, user: o.User,
+		ctx: bg, cancel: cancel, files: map[*File]struct{}{},
+	}
+	if c.user == "" || strings.EqualFold(c.user, "anonymous") || strings.EqualFold(c.user, "ftp") {
+		c.anon = true
+		if c.user == "" {
+			c.user = "anonymous"
+		}
+	}
+	if o.TLS != TLSNone {
+		c.tls = rootCAs.config(o, host)
+	}
+	c.data = data.Config{
+		Dialer:       o.Dialer,
+		Timeout:      o.DataTimeout,
+		DisableEPSV:  o.DisableEPSV,
+		Policy:       data.PassivePolicy(o.PassiveAddress),
+		AllowForeign: o.AllowForeignPassive,
+		Active:       o.Active,
+		Ports:        o.Ports,
+		ActiveAddr:   o.activeAddr,
+		Log:          o.log,
+	}
+	c.pool = pool.New(pool.Config[*conn]{
+		Dial:      c.dial,
+		Check:     func(ctx context.Context, cn *conn) error { return noop(ctx, cn, o.CallTimeout) },
+		IsLimit:   isLimit,
+		Max:       o.MaxConns,
+		KeepAlive: max(o.KeepAlive, 0),
+		MaxIdle:   o.MaxIdle,
+	})
+
+	// The first login may ask the credentials provider again after a
+	// refused password.
+	cn, err := c.firstLogin(ctx)
+	if err != nil {
+		c.shutdown()
+		return nil, err
+	}
+	c.pool.Adopt(cn)
+	root, err := c.resolveRoot(ctx, cn, rootPath)
+	c.pool.Put(cn)
+	if err != nil {
+		c.shutdown()
+		return nil, err
+	}
+	c.log.Debug(ctx, "ftp ready", slog.String(logx.KeyPath, root))
+	return &FS{c: c, root: root}, nil
+}
+
+// firstLogin makes the first connection, asking for the password again
+// when the server refuses it.
+func (c *core) firstLogin(ctx context.Context) (*conn, error) {
+	for attempt := 1; ; attempt++ {
+		cn, err := c.login(ctx, attempt)
+		if err == nil {
+			return cn, nil
+		}
+		if c.anon || c.opts.creds == nil || !errors.Is(err, ErrAuth) || attempt >= maxLoginAttempts ||
+			errors.Is(err, pfs.ErrNoCredentials) {
+			return nil, err
+		}
+		c.credMu.Lock()
+		c.passOK = false
+		c.credMu.Unlock()
+	}
+}
+
+// dial makes a new logged-in connection for the pool.
+func (c *core) dial(ctx context.Context) (*conn, error) { return c.login(ctx, 0) }
+
+// login connects and logs in. attempt is the credentials request number,
+// or 0 to use the cached password.
+func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
+	if c.closed.Load() {
+		return nil, fs.ErrClosed
+	}
+	o := &c.opts
+	mode := ctrl.TLSPrefer
+	switch o.TLS {
+	case TLSNone:
+		mode = ctrl.TLSNone
+	case TLSExplicit, TLSRequired:
+		mode = ctrl.TLSExplicit
+	case TLSImplicit:
+		mode = ctrl.TLSImplicit
+	}
+	dctx, cancel := context.WithTimeout(ctx, o.DialTimeout)
+	defer cancel()
+	cc, err := ctrl.Dial(dctx, ctrl.Config{
+		Addr:        c.addr,
+		Host:        c.host,
+		Dialer:      o.Dialer,
+		DialTimeout: o.DialTimeout,
+		CallTimeout: o.CallTimeout,
+		Mode:        mode,
+		TLS:         c.tls,
+		MaxLines:    o.MaxReplyLines,
+		Log:         c.log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	cn := &conn{Conn: cc}
+	fail := func(err error) (*conn, error) {
+		_ = cc.Close()
+		return nil, err
+	}
+	pass := o.AnonymousPassword
+	if !c.anon {
+		if !cc.Secure() {
+			if o.RequireTLS {
+				return fail(ErrPlainLogin)
+			}
+			c.warnOnce.Do(func() {
+				c.log.Warn(ctx, "ftp password login over plain text", slog.String("user", c.user))
+			})
+		}
+		if pass, err = c.password(dctx, attempt); err != nil {
+			return fail(err)
+		}
+	}
+	if err := cc.Login(dctx, c.user, pass); err != nil {
+		return fail(err)
+	}
+	if !c.anon {
+		c.credMu.Lock()
+		c.passOK = true
+		c.credMu.Unlock()
+	}
+	setup := ctrl.SetupOptions{UTF8: !o.DisableUTF8}
+	if !o.DisableMLSD {
+		setup.Facts = mlstFacts
+	}
+	if err := cc.Setup(dctx, setup); err != nil {
+		return fail(err)
+	}
+	return cn, nil
+}
+
+// password returns the password for the login, asking the credentials
+// provider once and caching the answer for the life of the FS.
+func (c *core) password(ctx context.Context, attempt int) (string, error) {
+	c.credMu.Lock()
+	defer c.credMu.Unlock()
+	if c.passOK || (attempt == 0 && c.pass != "") {
+		return c.pass, nil
+	}
+	if c.opts.creds == nil {
+		c.pass = c.opts.password
+		return c.pass, nil
+	}
+	if attempt == 0 {
+		attempt = 1
+	}
+	scheme := "ftp"
+	if c.opts.implicit {
+		scheme = "ftps"
+	}
+	u := &url.URL{Scheme: scheme, Host: c.addr, User: url.User(c.user)}
+	cr, err := c.opts.creds.Credentials(ctx, pfs.CredentialRequest{URL: pfs.RequestURL(u), Attempt: attempt})
+	switch {
+	case errors.Is(err, pfs.ErrNoCredentials) && attempt == 1 && c.opts.password != "":
+		c.pass = c.opts.password
+		return c.pass, nil
+	case err != nil:
+		return "", fmt.Errorf("%w: %w", ErrAuth, err)
+	}
+	c.pass = cr.Password
+	return c.pass, nil
+}
+
+// noop tests an idle connection.
+func noop(ctx context.Context, cn *conn, d time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	r, err := cn.Cmd(ctx, "NOOP")
+	if err != nil {
+		return err
+	}
+	if r.Class() != 2 {
+		cn.MarkBroken()
+		return &ctrl.ReplyError{Cmd: "NOOP", Code: r.Code, Msg: r.Msg()}
+	}
+	return nil
+}
+
+// resolveRoot turns the URL path into an absolute server path and checks
+// that it is a directory. "" and "/~" are the login directory and "/~/x"
+// is x inside it.
+func (c *core) resolveRoot(ctx context.Context, cn *conn, p string) (string, error) {
+	rctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+	defer cancel()
+	var rel string
+	switch {
+	case p == "" || p == "/~":
+	case strings.HasPrefix(p, "/~/"):
+		rel = strings.Trim(p[3:], "/")
+	default:
+		root := path.Clean("/" + p)
+		if err := ctrl.ValidArg(root); err != nil {
+			return "", fmt.Errorf("ftp: root %q: %w", p, errBadName)
+		}
+		return root, c.checkDir(rctx, cn, root, p)
+	}
+	r, err := cn.Cmd(rctx, "PWD")
+	if err != nil {
+		return "", err
+	}
+	home, ok := parsePWD(r)
+	if !ok {
+		return "", fmt.Errorf("ftp: PWD: unexpected reply %q", r.String())
+	}
+	root := path.Clean(home + "/" + rel)
+	if err := ctrl.ValidArg(root); err != nil {
+		return "", fmt.Errorf("ftp: root %q: %w", p, errBadName)
+	}
+	return root, c.checkDir(rctx, cn, root, p)
+}
+
+func (c *core) checkDir(ctx context.Context, cn *conn, root, p string) error {
+	e, err := c.statPath(ctx, cn, root)
+	if err == nil && e.Type != list.TypeDir {
+		err = errNotDir
+	}
+	if err != nil {
+		return fmt.Errorf("ftp: root %q: %w", p, c.pathError("stat", p, err).(*fs.PathError).Err) //nolint:errorlint,forcetypeassert // pathError always returns a *PathError
+	}
+	return nil
+}
+
+// parsePWD reads the directory from a 257 reply: the first quoted string,
+// with "" standing for one quote (RFC 959 Appendix II).
+func parsePWD(r ctrl.Reply) (string, bool) {
+	if r.Code != 257 {
+		return "", false
+	}
+	s := r.Msg()
+	i := strings.IndexByte(s, '"')
+	if i < 0 {
+		return "", false
+	}
+	var b strings.Builder
+	for j := i + 1; j < len(s); j++ {
+		if s[j] != '"' {
+			b.WriteByte(s[j])
+			continue
+		}
+		if j+1 < len(s) && s[j+1] == '"' {
+			b.WriteByte('"')
+			j++
+			continue
+		}
+		d := b.String()
+		if !strings.HasPrefix(d, "/") {
+			return "", false
+		}
+		return d, true
+	}
+	return "", false
+}
+
+func (c *core) shutdown() {
+	c.once.Do(func() {
+		c.closed.Store(true)
+		c.cancel()
+		c.filesMu.Lock()
+		files := make([]*File, 0, len(c.files))
+		for f := range c.files {
+			files = append(files, f)
+		}
+		c.filesMu.Unlock()
+		for _, f := range files {
+			f.dropStream(true)
+		}
+		c.pool.Close()
+	})
+}
+
+// Type returns "ftp".
+func (f *FS) Type() string { return "ftp" }
+
+// Close closes the connections, sending QUIT on idle ones and cutting
+// transfers in progress. It is safe to call more than once; later calls on
+// the FS, its views and its files fail with [io/fs.ErrClosed]. Closing a
+// view made by [FS.Sub] does nothing.
+func (f *FS) Close() error {
+	if !f.sub {
+		f.c.shutdown()
+	}
+	return nil
+}
+
+// begin prepares one operation. The returned context ends when ctx ends or
+// the file system is closed; a nil ctx means no cancellation of its own.
+func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
+	if c.closed.Load() {
+		return nil, nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.ctx, cancel)
+	return ctx, func() { stop(); cancel() }, nil
+}
+
+// get takes a connection from the pool, waiting at most CallTimeout for a
+// free one beyond the dial time.
+func (c *core) get(ctx context.Context) (*conn, error) {
+	gctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout+c.opts.DialTimeout)
+	defer cancel()
+	cn, err := c.pool.Get(gctx)
+	if err != nil {
+		if errors.Is(err, pool.ErrClosed) || c.closed.Load() {
+			return nil, fs.ErrClosed
+		}
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return nil, fmt.Errorf("ftp: no connection free within %v: %w", c.opts.CallTimeout+c.opts.DialTimeout, err)
+		}
+		return nil, err
+	}
+	return cn, nil
+}
+
+// call runs fn on a pooled connection. When fn fails in a way that may
+// pass (a lost connection, a transient reply), call runs it again on
+// another connection, up to maxRetries times and RetryTimeout in all, so fn
+// must be safe to repeat.
+func (c *core) call(ctx context.Context, fn func(ctx context.Context, cn *conn) error) error {
+	start := time.Now()
+	for attempt := 1; ; attempt++ {
+		cn, err := c.get(ctx)
+		if err == nil {
+			err = fn(ctx, cn)
+			c.pool.Put(cn)
+			if err == nil {
+				return nil
+			}
+		}
+		if !c.retry(ctx, err, attempt, start) {
+			return err
+		}
+	}
+}
+
+// retry decides whether to run an operation again after err, and waits a
+// little before it does.
+func (c *core) retry(ctx context.Context, err error, attempt int, start time.Time) bool {
+	if ctx.Err() != nil || c.closed.Load() || c.opts.RetryTimeout <= 0 || attempt >= maxRetries ||
+		time.Since(start) >= c.opts.RetryTimeout || !retryable(err) {
+		return false
+	}
+	c.log.Debug(ctx, "ftp retry", slog.Int(logx.KeyAttempt, attempt), slog.Any(logx.KeyErr, err))
+	t := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// join returns the server path of name, a valid io/fs path below the root.
+func (f *FS) join(name string) string {
+	if name == "." {
+		return f.root
+	}
+	if f.root == "/" {
+		return "/" + name
+	}
+	return f.root + "/" + name
+}
+
+func baseName(name string) string {
+	if name == "." {
+		return "."
+	}
+	return path.Base(name)
+}
+
+func check(op, name string) error {
+	if !fs.ValidPath(name) {
+		return &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
+	}
+	if ctrl.ValidArg(name) != nil {
+		return &fs.PathError{Op: op, Path: name, Err: errBadName}
+	}
+	return nil
+}
+
+// statPath describes the server path p. With MLST it is one command;
+// without it a directory is found with CWD and a file with SIZE and MDTM,
+// and as a last resort the parent is listed.
+func (c *core) statPath(ctx context.Context, cn *conn, p string) (list.Entry, error) {
+	if p == "/" {
+		return list.Entry{Name: "/", Type: list.TypeDir}, nil
+	}
+	if !c.opts.DisableMLSD && cn.Features().Has("MLST") {
+		r, err := cn.Cmd(ctx, "MLST", p)
+		if err != nil {
+			return list.Entry{}, err
+		}
+		if r.Code == 250 {
+			e, err := list.ParseMLST(r.Lines)
+			if err == nil && e.Type != list.TypeLink && e.Type != list.TypeUnknown {
+				return e, nil
+			}
+		} else if r.Class() != 5 || !isUnsupportedCode(r.Code) {
+			return list.Entry{}, &ctrl.ReplyError{Cmd: "MLST", Code: r.Code, Msg: r.Msg()}
+		}
+	}
+	if e, err := c.statFromParent(ctx, cn, p, false); err == nil || cn.Broken() || retryable(err) {
+		return e, err
+	}
+	// Not in the listing (hidden names, an unreadable parent): ask
+	// directly.
+	return c.probe(ctx, cn, p)
+}
+
+func isUnsupportedCode(code int) bool { return code == 500 || code == 502 || code == 504 }
+
+// probe finds out what p is without MLST.
+func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error) {
+	r, err := cn.Cmd(ctx, "CWD", p)
+	if err != nil {
+		return list.Entry{}, err
+	}
+	if r.Class() == 2 {
+		return list.Entry{Name: path.Base(p), Type: list.TypeDir}, nil
+	}
+	e := list.Entry{Name: path.Base(p), Type: list.TypeFile}
+	r, err = cn.Cmd(ctx, "SIZE", p)
+	if err != nil {
+		return list.Entry{}, err
+	}
+	switch {
+	case r.Code == 213:
+		n, perr := strconv.ParseInt(strings.TrimSpace(r.Msg()), 10, 64)
+		if perr != nil || n < 0 {
+			return list.Entry{}, fmt.Errorf("ftp: SIZE: unexpected reply %q", r.String())
+		}
+		e.Size, e.HasSize = n, true
+	case isUnsupportedCode(r.Code):
+		// No SIZE: a name in the parent's listing, even a bare NLST name,
+		// is a file of unknown size.
+		pe, err := c.statFromParent(ctx, cn, p, true)
+		if err == nil && pe.Type == list.TypeUnknown {
+			pe.Type = list.TypeFile
+		}
+		return pe, err
+	default:
+		return list.Entry{}, &ctrl.ReplyError{Cmd: "SIZE", Code: r.Code, Msg: r.Msg()}
+	}
+	r, err = cn.Cmd(ctx, "MDTM", p)
+	if err != nil {
+		return list.Entry{}, err
+	}
+	if r.Code == 213 {
+		raw := strings.TrimSpace(r.Msg())
+		if t, err := list.ParseTime(raw); err == nil {
+			e.ModTime, e.ModRaw = t, raw
+		}
+	}
+	return e, nil
+}
+
+// statFromParent picks p's entry from a listing of its parent, so that
+// Stat agrees with ReadDir on servers without MLST. A listing made in the
+// last few seconds is used again.
+// With anyType set, an entry of unknown type (an NLST name) counts.
+func (c *core) statFromParent(ctx context.Context, cn *conn, p string, anyType bool) (list.Entry, error) {
+	dir, base := path.Dir(p), path.Base(p)
+	notFound := &ctrl.ReplyError{Cmd: "LIST", Code: 550, Msg: "not in the parent's listing"}
+	if e, found, ok := c.cachedEntry(dir, base); ok {
+		if !found {
+			return list.Entry{}, notFound
+		}
+		return e, nil
+	}
+	ents, err := c.listDir(ctx, cn, dir)
+	if err != nil {
+		return list.Entry{}, err
+	}
+	for _, e := range ents {
+		if e.Name == base && (anyType || e.Type != list.TypeUnknown) {
+			return e, nil
+		}
+	}
+	return list.Entry{}, notFound
+}
+
+// listDir lists the server directory dir. With MLSD the facts come with
+// the names. With LIST it changes into dir first, so that names starting
+// with "-" are not taken for options, and falls back to NLST names when no
+// line could be parsed.
+func (c *core) listDir(ctx context.Context, cn *conn, dir string) ([]list.Entry, error) {
+	if !c.opts.DisableMLSD && cn.Features().Has("MLST") {
+		b, err := c.fetch(ctx, cn, data.Request{Cmd: "MLSD", Arg: dir})
+		if err == nil {
+			ents, skipped, err := list.ParseMLSD(b, c.opts.MaxDirEntries)
+			if skipped > 0 {
+				c.log.Debug(ctx, "ftp MLSD lines skipped", slog.Int("count", skipped))
+			}
+			return ents, err
+		}
+		if !unsupported(err) {
+			return nil, err
+		}
+	}
+	r, err := cn.Cmd(ctx, "CWD", dir)
+	if err != nil {
+		return nil, err
+	}
+	if r.Class() != 2 {
+		return nil, &ctrl.ReplyError{Cmd: "CWD", Code: r.Code, Msg: r.Msg()}
+	}
+	b, err := c.fetch(ctx, cn, data.Request{Cmd: "LIST"})
+	if err != nil {
+		return nil, err
+	}
+	ents, skipped, err := list.ParseList(b, time.Now(), c.opts.MaxDirEntries)
+	if err != nil || len(ents) > 0 || skipped == 0 {
+		if err == nil {
+			c.cacheDir(dir, ents)
+		}
+		return ents, err
+	}
+	c.log.Debug(ctx, "ftp LIST format not understood, using NLST", slog.Int("lines", skipped))
+	b, err = c.fetch(ctx, cn, data.Request{Cmd: "NLST"})
+	if err != nil {
+		return nil, err
+	}
+	return list.ParseNames(b, c.opts.MaxDirEntries)
+}
+
+// fetch runs a transfer and returns its data, at most MaxListBytes.
+func (c *core) fetch(ctx context.Context, cn *conn, r data.Request) ([]byte, error) {
+	tr, err := data.Open(ctx, cn.Conn, &c.data, &cn.st, r)
+	if err != nil {
+		return nil, err
+	}
+	b, err := readAll(ctx, tr, c.opts.MaxListBytes)
+	if !tr.Close() {
+		cn.MarkBroken()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// readAll reads a transfer to its end, failing with ErrTooMany after
+// limit bytes.
+func readAll(ctx context.Context, tr *data.Transfer, limit int64) ([]byte, error) {
+	buf := make([]byte, 0, 32<<10)
+	for {
+		if len(buf) == cap(buf) {
+			if int64(len(buf)) > limit {
+				return nil, list.ErrTooMany
+			}
+			buf = slices.Grow(buf, len(buf))
+		}
+		n, err := tr.Read(ctx, buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if errors.Is(err, io.EOF) {
+			if int64(len(buf)) > limit {
+				return nil, list.ErrTooMany
+			}
+			return buf, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+// Stat returns the file info of name.
+func (f *FS) Stat(name string) (fs.FileInfo, error) {
+	return f.StatContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// StatContext is like Stat and honours ctx.
+func (f *FS) StatContext(ctx context.Context, name string) (pfs.FileInfo, error) {
+	fi, err := f.stat(ctx, "stat", name)
+	if err != nil {
+		return nil, err // not fi: a nil *fileInfo in an interface is not nil
+	}
+	return fi, nil
+}
+
+func (f *FS) stat(ctx context.Context, op, name string) (*fileInfo, error) {
+	if err := check(op, name); err != nil {
+		return nil, err
+	}
+	ctx, done, err := f.c.begin(ctx, op, name)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var e list.Entry
+	err = f.c.call(ctx, func(ctx context.Context, cn *conn) error {
+		cctx, cancel := context.WithTimeout(ctx, f.c.opts.CallTimeout)
+		defer cancel()
+		e, err = f.c.statPath(cctx, cn, f.join(name))
+		return err
+	})
+	if err != nil {
+		return nil, f.c.pathError(op, name, err)
+	}
+	return newInfo(baseName(name), e), nil
+}
+
+// StatTyped is like Stat but also reports the file system type, "ftp".
+func (f *FS) StatTyped(name string) (pfs.TypedFileInfo, error) {
+	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// StatTypedContext is like StatTyped and honours ctx.
+func (f *FS) StatTypedContext(ctx context.Context, name string) (pfs.TypedFileInfo, error) {
+	fi, err := f.stat(ctx, "stat", name)
+	if err != nil {
+		return nil, err
+	}
+	return fi, nil
+}
+
+// ReadDir lists the directory name, sorted by file name.
+func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return f.ReadDirContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// ReadDirContext is like ReadDir and honours ctx. It uses MLSD when the
+// server offers it and LIST otherwise; see the package documentation for
+// what LIST can't tell. Names that are not valid UTF-8, or that hold a
+// slash, are left out.
+func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
+	if err := check("readdir", name); err != nil {
+		return nil, err
+	}
+	ctx, done, err := f.c.begin(ctx, "readdir", name)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	out, err := f.c.readDir(ctx, f.join(name))
+	if err != nil {
+		return nil, f.c.pathError("readdir", name, err)
+	}
+	return out, nil
+}
+
+// readDir lists the server directory dir as sorted entries. A failed
+// listing is told apart from a file with a stat.
+func (c *core) readDir(ctx context.Context, dir string) ([]pfs.DirEntry, error) {
+	var ents []list.Entry
+	err := c.call(ctx, func(ctx context.Context, cn *conn) error {
+		var err error
+		ents, err = c.listDir(ctx, cn, dir)
+		if err != nil && !cn.Broken() && !retryable(err) {
+			sctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+			e, serr := c.statPath(sctx, cn, dir)
+			cancel()
+			if serr == nil && e.Type != list.TypeDir {
+				return errNotDir
+			}
+		}
+		if err == nil {
+			ents, err = c.resolveUnknown(ctx, cn, dir, ents)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]pfs.DirEntry, 0, len(ents))
+	for _, e := range ents {
+		if !utf8.ValidString(e.Name) || strings.ContainsAny(e.Name, "/\x00") || e.Name == "." || e.Name == ".." {
+			c.log.Debug(ctx, "ftp entry with unusable name skipped", slog.String(logx.KeyPath, dir))
+			continue
+		}
+		out = append(out, dirEntry{info: newInfo(e.Name, e)})
+	}
+	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	out = slices.CompactFunc(out, func(a, b pfs.DirEntry) bool { return a.Name() == b.Name() })
+	return out, nil
+}
+
+// resolveUnknown stats the entries whose type the listing did not say
+// (NLST names, and links, which the server follows on RETR).
+func (c *core) resolveUnknown(ctx context.Context, cn *conn, dir string, ents []list.Entry) ([]list.Entry, error) {
+	for i, e := range ents {
+		if e.Type != list.TypeUnknown {
+			continue
+		}
+		if ctrl.ValidArg(e.Name) != nil {
+			continue
+		}
+		sctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+		se, err := c.probe(sctx, cn, strings.TrimSuffix(dir, "/")+"/"+e.Name)
+		cancel()
+		if err != nil {
+			if cn.Broken() {
+				return nil, err
+			}
+			continue
+		}
+		se.Name = e.Name
+		ents[i] = se
+	}
+	return ents, nil
+}
+
+// ReadFile returns the contents of the file name, read in one transfer. A
+// file larger than [Options.MaxReadFile] fails with an error that matches
+// [io/fs.ErrInvalid].
+func (f *FS) ReadFile(name string) ([]byte, error) {
+	return f.ReadFileContext(nil, name) //nolint:staticcheck // nil means no cancellation
+}
+
+// ReadFileContext is like ReadFile and honours ctx.
+func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	fi, err := f.stat(ctx, "readfile", name)
+	if err != nil {
+		return nil, err
+	}
+	if fi.IsDir() {
+		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errIsDir}
+	}
+	limit := f.c.opts.MaxReadFile
+	if fi.Size() > limit {
+		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errTooBig}
+	}
+	ctx, done, err := f.c.begin(ctx, "readfile", name)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var out []byte
+	err = f.c.call(ctx, func(ctx context.Context, cn *conn) error {
+		tr, err := data.Open(ctx, cn.Conn, &f.c.data, &cn.st, data.Request{Cmd: "RETR", Arg: f.join(name)})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if !tr.Close() {
+				cn.MarkBroken()
+			}
+		}()
+		buf := make([]byte, 0, min(fi.Size(), limit, readFilePrealloc-1)+1)
+		for {
+			if len(buf) == cap(buf) {
+				if int64(len(buf)) > limit {
+					return errTooBig
+				}
+				buf = slices.Grow(buf, 512)
+			}
+			n, err := tr.Read(ctx, buf[len(buf):cap(buf)])
+			buf = buf[:len(buf)+n]
+			if errors.Is(err, io.EOF) {
+				if int64(len(buf)) > limit {
+					return errTooBig
+				}
+				out = buf
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+	})
+	if err != nil {
+		return nil, f.c.pathError("readfile", name, err)
+	}
+	return out, nil
+}
+
+// Sub returns a view of the directory dir. It shares the connections with
+// f. Closing the view does nothing.
+func (f *FS) Sub(dir string) (fs.FS, error) {
+	fi, err := f.stat(nil, "sub", dir) //nolint:staticcheck // nil means no cancellation
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return nil, &fs.PathError{Op: "sub", Path: dir, Err: errNotDir}
+	}
+	return &FS{c: f.c, root: f.join(dir), sub: true}, nil
+}
+
+// Open opens the named file or directory.
+func (f *FS) Open(name string) (fs.File, error) {
+	file, err := f.OpenContext(nil, name) //nolint:staticcheck // nil means no cancellation
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+// OpenContext is like Open and honours ctx. Opening sends one stat; a
+// regular file holds no connection until it is read.
+func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+	fi, err := f.stat(ctx, "open", name)
+	if err != nil {
+		return nil, err
+	}
+	return &File{c: f.c, name: name, real: f.join(name), info: fi, dir: fi.IsDir()}, nil
+}

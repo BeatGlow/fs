@@ -304,51 +304,74 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 		return nil, err
 	}
 
-	// With TLS the handshake runs while the preliminary reply is read:
-	// some servers send 150 before the handshake and some after.
-	var hs chan error
-	var tc *tls.Conn
+	// The data connection is set up while the preliminary reply is read:
+	// servers send 150 before or after they connect (active mode) and
+	// before or after the TLS handshake.
 	hctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
-	if dc != nil && c.Protected() {
-		tc = tls.Client(dc, c.TLSConfig())
-		hs = make(chan error, 1)
-		go func() { hs <- tc.HandshakeContext(hctx) }()
+	type setup struct {
+		conn    net.Conn
+		resumed bool
+		err     error
 	}
-	rep, rerr := c.Read(ctx)
+	ready := make(chan setup, 1)
+	// A failed setup ends the wait for the reply: some servers send
+	// nothing until the data connection works.
+	rctx, rcancel := context.WithCancel(ctx)
+	defer rcancel()
+	go func() {
+		conn := dc
+		if accept != nil {
+			var err error
+			if conn, err = accept(hctx); err != nil {
+				rcancel()
+				ready <- setup{err: err}
+				return
+			}
+		}
+		if !c.Protected() {
+			ready <- setup{conn: conn}
+			return
+		}
+		tc := tls.Client(conn, c.TLSConfig())
+		if err := tc.HandshakeContext(hctx); err != nil {
+			_ = conn.Close()
+			rcancel()
+			ready <- setup{err: fmt.Errorf("%w: %w", ErrReuse, err)}
+			return
+		}
+		ready <- setup{conn: tc, resumed: tc.ConnectionState().DidResume}
+	}()
+	rep, rerr := c.Read(rctx)
 	if rerr == nil && rep.Class() != 1 && rep.Class() != 2 {
 		rerr = &ctrl.ReplyError{Cmd: r.Cmd, Code: rep.Code, Msg: rep.Msg()}
 	}
+	if rerr != nil && rctx.Err() != nil && ctx.Err() == nil {
+		// The setup failed first; its error says more.
+		su := <-ready
+		c.MarkBroken()
+		dc = nil
+		return nil, su.err
+	}
 	if rerr != nil {
-		if hs != nil {
-			_ = dc.Close() // ends the handshake
-			<-hs           //nolint:errcheck // the reply error is the one to report
+		cancel() // ends an accept or handshake in progress
+		if su := <-ready; su.conn != nil {
+			_ = su.conn.Close()
 		}
 		return nil, rerr
 	}
+	su := <-ready
+	if su.err != nil {
+		// The server is waiting on a data connection that failed.
+		c.MarkBroken()
+		dc = nil // closed by the setup
+		return nil, su.err
+	}
+	if c.Protected() && !su.resumed {
+		cfg.Log.Debug(ctx, "ftp data connection did not resume the TLS session")
+	}
 	t = &Transfer{c: c, timeout: cfg.Timeout, done: rep.Class() == 2}
-	if accept != nil {
-		dc, err = accept(hctx)
-		if err != nil {
-			c.MarkBroken()
-			return nil, err
-		}
-		if c.Protected() {
-			tc = tls.Client(dc, c.TLSConfig())
-			hs = make(chan error, 1)
-			hs <- tc.HandshakeContext(hctx)
-		}
-	}
-	if hs != nil {
-		if err := <-hs; err != nil {
-			c.MarkBroken()
-			return nil, fmt.Errorf("%w: %w", ErrReuse, err)
-		}
-		if cs := tc.ConnectionState(); !cs.DidResume {
-			cfg.Log.Debug(ctx, "ftp data connection did not resume the TLS session")
-		}
-		dc = tc
-	}
+	dc = su.conn
 	t.dc = dc
 	return t, nil
 }
@@ -448,12 +471,17 @@ func (t *Transfer) Close() bool {
 	if err := t.c.Send(ctx, "ABOR"); err != nil {
 		return false
 	}
+	// The transfer's 426, 451 or 226 and ABOR's 225 or 226 follow, in an
+	// order RFC 959 §4.1.3 leaves to the server, and some servers send only
+	// one. NOOP marks the end, but only once the server has answered:
+	// pure-ftpd drops a command that arrives while it is aborting.
+	if _, err := t.c.Read(ctx); err != nil {
+		return false
+	}
 	if err := t.c.Send(ctx, "NOOP"); err != nil {
 		return false
 	}
-	// Expected: the transfer's 426 or 451 or 226, ABOR's 225 or 226, and
-	// NOOP's 200 last. RFC 959 §4.1.3 leaves the order to the server.
-	for range 6 {
+	for range 5 {
 		rep, err := t.c.Read(ctx)
 		if err != nil {
 			return false

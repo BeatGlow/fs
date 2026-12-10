@@ -1,0 +1,485 @@
+package ftp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/ftp/internal/data"
+)
+
+// preferredReadSize is the read size File suggests for io.Copy.
+const preferredReadSize = 64 << 10
+
+// stream is an open RETR transfer at a known offset, with the control
+// connection it runs on.
+type stream struct {
+	cn   *conn
+	tr   *data.Transfer
+	off  int64
+	last time.Time
+}
+
+// File is an open file or directory. A regular file implements
+// [io/fs.File], [io.ReaderAt] and [io.Seeker]; a directory implements
+// [io/fs.ReadDirFile]. All methods are safe for concurrent use.
+//
+// FTP has no random access: a read at an offset is REST and RETR on a new
+// data connection, and the transfer runs until the end of the file. A File
+// keeps one such transfer open between reads, so sequential reads cost one
+// transfer in all. A read that jumps forward by at most
+// [Options.SkipThreshold] reads and discards the gap; any other jump starts
+// a new transfer, which takes a few round trips. Concurrent ReadAt calls
+// that do not continue the open transfer start transfers of their own, each
+// on its own connection from the pool. An open transfer that is not read
+// for [Options.StreamIdle] is ended and its connection returned.
+//
+// A file no larger than [Options.SmallFile] is read whole on first use and
+// served from memory.
+type File struct {
+	c    *core
+	name string
+	real string // server path
+	info *fileInfo
+	dir  bool
+
+	closed atomic.Bool
+
+	mu      sync.Mutex // guards pos and the listing
+	pos     int64
+	listed  bool
+	listing []pfs.DirEntry
+	dirPos  int
+
+	smu   sync.Mutex // guards cur and timer
+	cur   *stream
+	timer *time.Timer
+
+	small     sync.Mutex // guards cache
+	cache     []byte
+	cacheDone bool
+}
+
+// PreferredReadSize is the read size that suits the file; package
+// github.com/BeatGlow/fs uses it as the io.Copy buffer size.
+func (f *File) PreferredReadSize() int { return preferredReadSize }
+
+// Stat returns the file info taken at Open.
+func (f *File) Stat() (fs.FileInfo, error) {
+	if f.closed.Load() || f.c.closed.Load() {
+		return nil, &fs.PathError{Op: "stat", Path: f.name, Err: fs.ErrClosed}
+	}
+	return f.info, nil
+}
+
+func (f *File) begin(ctx context.Context, op string) (context.Context, context.CancelFunc, error) {
+	if f.closed.Load() {
+		return nil, nil, &fs.PathError{Op: op, Path: f.name, Err: fs.ErrClosed}
+	}
+	return f.c.begin(ctx, op, f.name)
+}
+
+// fail wraps err for the caller; io.EOF passes through unchanged.
+func (f *File) fail(op string, err error) error {
+	if err == nil || err == io.EOF { //nolint:errorlint // io.EOF is returned as is by contract
+		return err
+	}
+	if f.closed.Load() {
+		err = fs.ErrClosed
+	}
+	return f.c.pathError(op, f.name, err)
+}
+
+// smallFile reports whether the file is served from memory.
+func (f *File) smallFile() bool {
+	s := f.info.Size()
+	return f.c.opts.SmallFile > 0 && f.info.hasSize() && s > 0 && s <= f.c.opts.SmallFile
+}
+
+// loadSmall reads the whole file into memory once.
+func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
+	f.small.Lock()
+	defer f.small.Unlock()
+	if f.cacheDone {
+		return f.cache, nil
+	}
+	var b []byte
+	err := f.c.call(ctx, func(ctx context.Context, cn *conn) error {
+		tr, err := data.Open(ctx, cn.Conn, &f.c.data, &cn.st, data.Request{Cmd: "RETR", Arg: f.real})
+		if err != nil {
+			return err
+		}
+		b, err = readAll(ctx, tr, f.c.opts.SmallFile)
+		if !tr.Close() {
+			cn.MarkBroken()
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	f.cache, f.cacheDone = b, true
+	return b, nil
+}
+
+// readAt reads into p at off. With full set it fills p unless the file
+// ends (io.ReaderAt); without, it returns what one read of the transfer
+// gives (io.Reader).
+func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if f.smallFile() {
+		b, err := f.loadSmall(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if off >= int64(len(b)) {
+			return 0, io.EOF
+		}
+		n := copy(p, b[off:])
+		if n < len(p) && full {
+			return n, io.EOF
+		}
+		return n, nil
+	}
+	if f.info.hasSize() && off >= f.info.Size() {
+		// Servers disagree on REST past the end (226, 451, 554); the size
+		// already answers.
+		return 0, io.EOF
+	}
+	s, err := f.streamAt(ctx, off)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	for n < len(p) {
+		m, err := s.tr.Read(ctx, p[n:])
+		n += m
+		s.off += int64(m)
+		if errors.Is(err, io.EOF) {
+			f.release(s)
+			return n, io.EOF
+		}
+		if err != nil {
+			f.release(s)
+			return n, err
+		}
+		if !full && m > 0 {
+			break
+		}
+	}
+	s.last = time.Now()
+	f.park(s)
+	return n, nil
+}
+
+// streamAt returns a stream positioned at off: the parked one if it is
+// there or a short skip before it, else a new one.
+func (f *File) streamAt(ctx context.Context, off int64) (*stream, error) {
+	s := f.take()
+	if s != nil {
+		gap := off - s.off
+		if gap < 0 || gap > f.c.opts.SkipThreshold || time.Since(s.last) > f.c.opts.StreamIdle {
+			f.release(s)
+			s = nil
+		}
+	}
+	if s == nil {
+		var err error
+		if s, err = f.start(ctx, off); err != nil {
+			return nil, err
+		}
+	}
+	if err := f.skip(ctx, s, off); err != nil {
+		f.release(s)
+		return nil, err
+	}
+	return s, nil
+}
+
+// skip reads and discards from s up to off.
+func (f *File) skip(ctx context.Context, s *stream, off int64) error {
+	if s.off >= off {
+		return nil
+	}
+	buf := make([]byte, min(off-s.off, 32<<10))
+	for s.off < off {
+		n, err := s.tr.Read(ctx, buf[:min(int64(len(buf)), off-s.off)])
+		s.off += int64(n)
+		if err != nil {
+			return err // io.EOF: the file ends before off
+		}
+	}
+	return nil
+}
+
+// start opens a new transfer at off. Without REST it starts at 0 and the
+// caller skips, which is allowed only up to SkipThreshold.
+func (f *File) start(ctx context.Context, off int64) (*stream, error) {
+	t0 := time.Now()
+	for attempt := 1; ; attempt++ {
+		rest := off
+		if f.c.noREST.Load() {
+			if off > f.c.opts.SkipThreshold {
+				return nil, ErrNoRestart
+			}
+			rest = 0
+		}
+		cn, err := f.c.get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tr, err := data.Open(ctx, cn.Conn, &f.c.data, &cn.st, data.Request{Cmd: "RETR", Arg: f.real, Offset: rest})
+		if err == nil {
+			s := &stream{cn: cn, tr: tr, off: rest, last: time.Now()}
+			f.track(true)
+			return s, nil
+		}
+		f.c.pool.Put(cn)
+		if cn.st.NoREST && rest > 0 {
+			f.c.noREST.Store(true)
+			if off <= f.c.opts.SkipThreshold {
+				continue
+			}
+			return nil, ErrNoRestart
+		}
+		if !f.c.retry(ctx, err, attempt, t0) {
+			return nil, err
+		}
+	}
+}
+
+// track registers the file with the core while it may hold a stream, so
+// that Close of the FS can end it.
+func (f *File) track(on bool) {
+	f.c.filesMu.Lock()
+	defer f.c.filesMu.Unlock()
+	if on {
+		f.c.files[f] = struct{}{}
+	} else {
+		delete(f.c.files, f)
+	}
+}
+
+// take removes the parked stream, if any.
+func (f *File) take() *stream {
+	f.smu.Lock()
+	defer f.smu.Unlock()
+	s := f.cur
+	f.cur = nil
+	if f.timer != nil {
+		f.timer.Stop()
+	}
+	return s
+}
+
+// park keeps s for the next read. If another stream is parked, or the file
+// is closed, s is released instead.
+func (f *File) park(s *stream) {
+	f.smu.Lock()
+	if f.cur != nil || f.closed.Load() || f.c.closed.Load() {
+		f.smu.Unlock()
+		f.release(s)
+		return
+	}
+	f.cur = s
+	if f.timer == nil {
+		f.timer = time.AfterFunc(f.c.opts.StreamIdle, f.expire)
+	} else {
+		f.timer.Reset(f.c.opts.StreamIdle)
+	}
+	f.smu.Unlock()
+}
+
+// expire ends a parked stream that sat idle.
+func (f *File) expire() {
+	f.smu.Lock()
+	s := f.cur
+	if s != nil && time.Since(s.last) < f.c.opts.StreamIdle {
+		s = nil // parked again since the timer was set
+	} else {
+		f.cur = nil
+	}
+	f.smu.Unlock()
+	if s != nil {
+		f.release(s)
+	}
+}
+
+// release ends s and returns its connection to the pool, or closes it when
+// the transfer could not be ended cleanly.
+func (f *File) release(s *stream) {
+	if s.tr.Close() {
+		f.c.pool.Put(s.cn)
+	} else {
+		f.c.pool.Discard(s.cn)
+	}
+	f.smu.Lock()
+	idle := f.cur == nil
+	f.smu.Unlock()
+	if idle {
+		f.track(false)
+	}
+}
+
+// dropStream ends the parked stream. With hard set it cuts the connection
+// instead of aborting the transfer politely.
+func (f *File) dropStream(hard bool) {
+	s := f.take()
+	if s == nil {
+		f.track(false)
+		return
+	}
+	if hard {
+		s.cn.Interrupt()
+	}
+	f.release(s)
+}
+
+// Read reads from the current offset.
+func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //nolint:staticcheck // nil means no cancellation
+
+// ReadContext is like Read and honours ctx.
+func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
+	if f.dir {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
+	}
+	ctx, done, err := f.begin(ctx, "read")
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, err := f.readAt(ctx, p, f.pos, false)
+	f.pos += int64(n)
+	if errors.Is(err, io.EOF) && n > 0 {
+		err = nil
+	}
+	return n, f.fail("read", err)
+}
+
+// ReadAt reads len(p) bytes at offset off without changing the current
+// offset. At the end of the file it returns the bytes read and [io.EOF].
+func (f *File) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext(nil, p, off) } //nolint:staticcheck // nil means no cancellation
+
+// ReadAtContext is like ReadAt and honours ctx.
+func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
+	if f.dir {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errIsDir)}
+	}
+	ctx, done, err := f.begin(ctx, "read")
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	if off < 0 {
+		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", fs.ErrInvalid)}
+	}
+	n, err := f.readAt(ctx, p, off, true)
+	return n, f.fail("read", err)
+}
+
+// Seek sets the offset for the next Read. It sends nothing: the next Read
+// continues the open transfer or starts one. [io.SeekEnd] is relative to
+// the size reported at Open, and fails when the server reported none.
+func (f *File) Seek(offset int64, whence int) (int64, error) {
+	return f.SeekContext(nil, offset, whence) //nolint:staticcheck // nil means no cancellation
+}
+
+// SeekContext is like Seek. ctx only matters if it is already done.
+func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
+	if f.dir {
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errIsDir)}
+	}
+	_, done, err := f.begin(ctx, "seek")
+	if err != nil {
+		return 0, err
+	}
+	done()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var base int64
+	switch whence {
+	case io.SeekStart:
+	case io.SeekCurrent:
+		base = f.pos
+	case io.SeekEnd:
+		if !f.info.hasSize() {
+			return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: the server did not report the size", fs.ErrInvalid)}
+		}
+		base = f.info.Size()
+	default:
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: whence %d", fs.ErrInvalid, whence)}
+	}
+	if offset > 0 && base > math.MaxInt64-offset || base+offset < 0 {
+		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", fs.ErrInvalid)}
+	}
+	f.pos = base + offset
+	return f.pos, nil
+}
+
+// ReadDir reads directory entries like [io/fs.ReadDirFile].
+func (f *File) ReadDir(n int) ([]fs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
+
+// ReadDirContext reads directory entries like [io/fs.ReadDirFile]. The first
+// call lists the whole directory, sorted by name; later calls page through
+// that listing. On a regular file it fails with an error matching
+// [io/fs.ErrInvalid].
+func (f *File) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error) {
+	if !f.dir {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: err}
+			}
+		}
+		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errNotDir)}
+	}
+	ctx, done, err := f.begin(ctx, "readdir")
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.listed {
+		ents, err := f.c.readDir(ctx, f.real)
+		if err != nil {
+			return nil, f.fail("readdir", err)
+		}
+		f.listing, f.listed = ents, true
+	}
+	rest := f.listing[f.dirPos:]
+	if n > 0 {
+		if len(rest) == 0 {
+			return nil, io.EOF
+		}
+		rest = rest[:min(n, len(rest))]
+	}
+	f.dirPos += len(rest)
+	return append([]pfs.DirEntry(nil), rest...), nil
+}
+
+// Close ends the file's transfer, if one is open, and returns its
+// connection. Like os.File, a second Close reports [io/fs.ErrClosed].
+func (f *File) Close() error {
+	if !f.closed.CompareAndSwap(false, true) {
+		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
+	}
+	f.mu.Lock()
+	f.listing = nil
+	f.mu.Unlock()
+	f.small.Lock()
+	f.cache = nil
+	f.small.Unlock()
+	f.dropStream(false)
+	return nil
+}
