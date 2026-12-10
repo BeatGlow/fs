@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"strings"
@@ -91,6 +90,9 @@ func (e *ReplyError) Is(target error) bool {
 	return false
 }
 
+// maxKeptBuf is the largest command buffer kept between commands.
+const maxKeptBuf = 4096
+
 // Config describes how to reach and greet one server.
 type Config struct {
 	// Addr is host:port of the server.
@@ -138,6 +140,8 @@ type Conn struct {
 	utf8      bool
 	broken    bool
 	greeting  Reply
+	wbuf      []byte // command line being sent, kept to avoid allocating
+	kill      func() // moves the deadline to the past, for context.AfterFunc
 
 	// Created is when the connection was made.
 	Created time.Time
@@ -422,30 +426,66 @@ func (c *Conn) expect(ctx context.Context, class int, cmd string, args ...string
 // spaces. A reply code is not an error, except 421, which breaks the
 // connection.
 func (c *Conn) Cmd(ctx context.Context, cmd string, args ...string) (Reply, error) {
-	if err := c.Send(ctx, cmd, args...); err != nil {
+	b, err := c.prepare(ctx, cmd, args)
+	if err != nil {
 		return Reply{}, err
 	}
-	return c.Read(ctx)
+	// One watcher covers the write and the read; each gets its own
+	// deadline.
+	stop := c.watch(ctx)
+	c.setDeadline(ctx)
+	_, err = c.nc.Write(b)
+	if err = c.ioErr(ctx, nil, err); err != nil {
+		disarm(stop)
+		return Reply{}, err
+	}
+	c.setDeadline(ctx)
+	return c.finishRead(ctx, stop)
 }
 
 // Send writes one command without reading the reply.
 func (c *Conn) Send(ctx context.Context, cmd string, args ...string) error {
-	if c.broken {
-		return ErrBroken
-	}
-	line := cmd
-	if len(args) > 0 {
-		line += " " + strings.Join(args, " ")
-	}
-	if err := ValidArg(line); err != nil {
+	b, err := c.prepare(ctx, cmd, args)
+	if err != nil {
 		return err
+	}
+	stop := c.watch(ctx)
+	c.setDeadline(ctx)
+	_, err = c.nc.Write(b)
+	return c.ioErr(ctx, stop, err)
+}
+
+// prepare checks the connection and the command and builds the line to
+// send. The line lives in a buffer kept between commands, which the
+// one-command-at-a-time rule makes safe; it is valid until the next call.
+func (c *Conn) prepare(ctx context.Context, cmd string, args []string) ([]byte, error) {
+	if c.broken {
+		return nil, ErrBroken
+	}
+	if err := ValidArg(cmd); err != nil {
+		return nil, err
+	}
+	for _, a := range args {
+		if err := ValidArg(a); err != nil {
+			return nil, err
+		}
 	}
 	if c.cfg.Log.Enabled(ctx, slog.LevelDebug) && cmd != "PASS" {
 		c.cfg.Log.Debug(ctx, "ftp command", slog.String("cmd", cmd))
 	}
-	stop := c.arm(ctx)
-	_, err := io.WriteString(c.nc, line+"\r\n")
-	return c.ioErr(ctx, stop, err)
+	b := c.wbuf[:0]
+	b = append(b, cmd...)
+	for _, a := range args {
+		b = append(b, ' ')
+		b = append(b, a...)
+	}
+	b = append(b, '\r', '\n')
+	if cap(b) <= maxKeptBuf {
+		c.wbuf = b
+	} else {
+		c.wbuf = nil
+	}
+	return b, nil
 }
 
 // Read reads one reply.
@@ -453,7 +493,13 @@ func (c *Conn) Read(ctx context.Context) (Reply, error) {
 	if c.broken {
 		return Reply{}, ErrBroken
 	}
-	stop := c.arm(ctx)
+	stop := c.watch(ctx)
+	c.setDeadline(ctx)
+	return c.finishRead(ctx, stop)
+}
+
+// finishRead reads a reply under the deadline and watcher already set.
+func (c *Conn) finishRead(ctx context.Context, stop func() bool) (Reply, error) {
 	r, err := ReadReply(c.br, c.cfg.MaxLines)
 	if err = c.ioErr(ctx, stop, err); err != nil {
 		return Reply{}, err
@@ -471,22 +517,44 @@ func fatal(r Reply) bool {
 	return r.Code == 500 && strings.HasPrefix(r.Msg(), "OOPS:")
 }
 
-// arm sets the deadline for one exchange: CallTimeout, or ctx's deadline
-// if sooner. When ctx ends the deadline moves to the past, which unblocks
-// the read or write. The returned function disarms.
-func (c *Conn) arm(ctx context.Context) func() bool {
+// setDeadline sets the deadline for one exchange: CallTimeout, or ctx's
+// deadline if sooner. A ctx that has already ended moves it to the past, in
+// case the watcher fired before this call.
+func (c *Conn) setDeadline(ctx context.Context) {
 	dl := time.Now().Add(c.cfg.CallTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
 		dl = d
 	}
 	_ = c.nc.SetDeadline(dl)
-	return context.AfterFunc(ctx, func() { _ = c.raw.SetDeadline(time.Unix(1, 0)) })
+	if ctx.Done() != nil && ctx.Err() != nil {
+		_ = c.raw.SetDeadline(time.Unix(1, 0))
+	}
+}
+
+// watch moves the deadline to the past when ctx ends, which unblocks the
+// read or write. The returned function disarms; it is nil when ctx can
+// never end, which needs no watcher.
+func (c *Conn) watch(ctx context.Context) func() bool {
+	if ctx.Done() == nil {
+		return nil
+	}
+	if c.kill == nil {
+		c.kill = func() { _ = c.raw.SetDeadline(time.Unix(1, 0)) }
+	}
+	return context.AfterFunc(ctx, c.kill)
+}
+
+// disarm stops a watcher from watch.
+func disarm(stop func() bool) {
+	if stop != nil {
+		stop()
+	}
 }
 
 // ioErr disarms and turns an I/O error into one that matches ErrBroken,
 // and ctx's error if ctx ended.
 func (c *Conn) ioErr(ctx context.Context, stop func() bool, err error) error {
-	stop()
+	disarm(stop)
 	if err == nil {
 		return nil
 	}
