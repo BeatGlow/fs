@@ -244,7 +244,7 @@ func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 	cause := c.cur.conn.Err()
 	c.mu.Unlock()
 	if c.retryTimeout <= 0 {
-		return nil, fmt.Errorf("smb: connection lost and reconnecting is disabled: %w", cause)
+		return nil, fmt.Errorf("%w and reconnecting is disabled: %w", ErrConnLost, cause)
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
@@ -269,8 +269,11 @@ func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 			// the refused dial.
 			return nil, fmt.Errorf("smb: reconnect: %w: %w", cerr, err)
 		}
-		if permanent(err) || time.Until(deadline) < backoff {
+		if permanent(err) {
 			return nil, fmt.Errorf("smb: reconnect: %w", err)
+		}
+		if time.Until(deadline) < backoff {
+			return nil, fmt.Errorf("%w: reconnect: %w", ErrConnLost, err)
 		}
 		c.log.Debug(ctx, "smb reconnect failed", slog.Int(logx.KeyAttempt, attempt), slog.Any(logx.KeyErr, err))
 		t := time.NewTimer(backoff)

@@ -3,11 +3,14 @@ package smb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	gofs "io/fs"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -557,5 +560,45 @@ func TestMaxEntries(t *testing.T) {
 	}
 	if ents, err := f.ReadDir("links/sub"); err != nil || len(ents) != 1 {
 		t.Errorf("a short listing = %d entries, %v", len(ents), err)
+	}
+}
+
+// TestServerCloseIsConnLost checks that a connection the server closed
+// is reported as ErrConnLost, and not as a closed FS, when reconnecting
+// is disabled.
+func TestServerCloseIsConnLost(t *testing.T) {
+	t.Parallel()
+	f, srv := dialOpts(t, smbtest.Options{}, testTree(), "?retrytimeout=-1s")
+	srv.DropConnections()
+	// No wait for the reader: the call that finds the connection down,
+	// or fails with it, must give the same answer.
+	_, err := f.Stat("hello.txt")
+	if err == nil || errors.Is(err, gofs.ErrClosed) || !errors.Is(err, ErrConnLost) {
+		t.Fatalf("Stat after the server closed the connection = %v, want ErrConnLost and not ErrClosed", err)
+	}
+}
+
+// TestConvertTransportErrors checks which failures mean a lost connection.
+func TestConvertTransportErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "read after server close", err: fmt.Errorf("smb session: read: %w", io.ErrUnexpectedEOF), want: true},
+		{name: "write", err: fmt.Errorf("smb session: write: %w", &net.OpError{Op: "write", Err: syscall.EPIPE}), want: true},
+		{name: "closed", err: net.ErrClosed, want: true},
+		{name: "deadline is not a lost connection", err: context.DeadlineExceeded},
+		{name: "canceled", err: context.Canceled},
+		{name: "plain", err: errors.New("x")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := errors.Is(convert(tt.err), ErrConnLost); got != tt.want {
+				t.Errorf("convert(%v) is ErrConnLost = %t, want %t", tt.err, got, tt.want)
+			}
+		})
 	}
 }

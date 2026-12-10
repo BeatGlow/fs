@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	gofs "io/fs"
+	"net"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/smb/internal/client"
@@ -121,6 +122,12 @@ func convert(err error) error {
 		// The FS being closed is handled by pathError; a connection that
 		// was dropped is not a closed FS.
 		return fmt.Errorf("%w: %w", ErrConnLost, err)
+	case errors.Is(err, ErrConnLost):
+		return err
+	case transportDown(err):
+		// The server closed the TCP connection or it broke: the reader
+		// or a write failed and the pending calls got that cause.
+		return fmt.Errorf("%w: %w", ErrConnLost, err)
 	case errors.Is(err, ErrServerChanged):
 		return err // already says what happened
 	case errors.Is(err, client.ErrSymlinkEscapes), errors.Is(err, client.ErrSymlinkLoop), errors.Is(err, client.ErrBadSymlink),
@@ -133,6 +140,14 @@ func convert(err error) error {
 		return &Error{Op: se.Command.String(), Status: uint32(se.Status)}
 	}
 	return err
+}
+
+// transportDown reports whether err says the transport failed: the peer
+// closed the connection, a read or write on it failed, or it was closed
+// locally. Context errors do not count, though they implement net.Error.
+func transportDown(err error) bool {
+	var op *net.OpError
+	return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.As(err, &op)
 }
 
 // pathError wraps err for op on name. Context errors and io.EOF pass
