@@ -28,7 +28,7 @@ func tree() fstest.MapFS {
 }
 
 // login connects to srv and runs the setup the ftp package runs.
-func login(t *testing.T, srv *ftptest.Server, mode ctrl.TLSMode) *ctrl.Conn {
+func login(t testing.TB, srv *ftptest.Server, mode ctrl.TLSMode) *ctrl.Conn {
 	t.Helper()
 	ctx := context.Background()
 	cfg := ctrl.Config{Addr: srv.Addr, DialTimeout: 2 * time.Second, CallTimeout: 2 * time.Second, Mode: mode}
