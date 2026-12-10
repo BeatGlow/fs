@@ -36,7 +36,7 @@ func TestAuth_BasicProvider(t *testing.T) {
 	var calls atomic.Int32
 	prov := pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
 		calls.Add(1)
-		if req.Kind != "http" || req.Realm != "files" {
+		if req.URL == nil || req.URL.Scheme != "http" || req.Realm != "files" {
 			t.Errorf("request = %+v", req)
 		}
 		return pfs.Credentials{Username: "test", Password: "secret"}, nil

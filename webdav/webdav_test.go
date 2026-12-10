@@ -108,7 +108,7 @@ func TestOptionsResolved(t *testing.T) {
 		t.Errorf("oc extension: %v", err)
 	}
 	cfg := r.httpConfig()
-	if cfg.Auth == nil || cfg.Auth.Kind != "webdav" || cfg.UserAgent != DefaultUserAgent {
+	if cfg.Auth == nil || cfg.UserAgent != DefaultUserAgent {
 		t.Errorf("httpConfig = %+v", cfg)
 	}
 }
@@ -336,8 +336,8 @@ func TestOpenerRegistered(t *testing.T) {
 	defer srv.Close()
 	p := pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
 		prov.Add(1)
-		if req.Kind != "webdav" {
-			t.Errorf("Kind = %q", req.Kind)
+		if req.URL == nil || req.URL.Host == "" {
+			t.Errorf("URL = %v", req.URL)
 		}
 		return pfs.Credentials{Username: "u", Password: "p"}, nil
 	})
@@ -1083,5 +1083,51 @@ func TestFileReadBufferedKeepsChecks(t *testing.T) {
 	_ = f.Close()
 	if _, err := file.Read(p); !errors.Is(err, fs.ErrClosed) {
 		t.Errorf("buffered Read after FS.Close = %v, want ErrClosed", err)
+	}
+}
+
+func TestTLSTrust(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("DAV", "1") }))
+	defer srv.Close()
+	ctx := context.Background()
+	u := strings.Replace(srv.URL, "https://", "webdavs://", 1) + "/"
+	fp := pfs.Fingerprint(srv.Certificate().Raw)
+	retry := WithRetryTimeout(-1)
+	open := func(opts ...pfs.OpenOption) error {
+		f, err := pfs.Open(ctx, u, append([]pfs.OpenOption{retry}, opts...)...)
+		if err == nil {
+			_ = f.(*FS).Close()
+		}
+		return err
+	}
+	var unknown x509.UnknownAuthorityError
+	if err := open(); !errors.As(err, &unknown) {
+		t.Errorf("untrusted: error = %v, want unknown authority", err)
+	}
+	if err := open(pfs.TrustFingerprints(fp)); err != nil {
+		t.Errorf("pin: %v", err)
+	}
+	if err := open(pfs.TrustFingerprints(pfs.Fingerprint([]byte("x")))); err == nil {
+		t.Error("wrong pin accepted")
+	}
+	var got pfs.TrustRequest
+	helper := pfs.NewHelper(pfs.Helper{Trust: func(_ context.Context, r pfs.TrustRequest) (bool, error) { got = r; return true, nil }})
+	if err := open(pfs.WithCredentials(helper)); err != nil {
+		t.Errorf("trust provider: %v", err)
+	}
+	if got.Type != "x509" || got.Fingerprint != fp || got.URL == nil || got.URL.Scheme != "webdavs" || !bytes.Equal(got.Raw, srv.Certificate().Raw) {
+		t.Errorf("request = %+v", got)
+	}
+	no := pfs.NewHelper(pfs.Helper{Trust: func(context.Context, pfs.TrustRequest) (bool, error) { return false, nil }})
+	if err := open(pfs.WithCredentials(no)); err == nil {
+		t.Error("declined certificate accepted")
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	asked := false
+	spy := pfs.NewHelper(pfs.Helper{Trust: func(context.Context, pfs.TrustRequest) (bool, error) { asked = true; return false, nil }})
+	if err := open(pfs.WithRootCAs(pool), pfs.WithCredentials(spy)); err != nil || asked {
+		t.Errorf("root CAs: error = %v, asked = %v", err, asked)
 	}
 }

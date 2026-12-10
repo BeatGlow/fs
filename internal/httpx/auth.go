@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -54,9 +55,15 @@ var (
 // (RFC 7617). Basic and Bearer travel over TLS only unless AllowInsecureAuth.
 // The order of preference is Bearer, Digest, Basic. Credentials are cached per origin and realm.
 type Auth struct {
-	// Kind is the file system kind, passed to Credentials as
-	// fs.CredentialRequest.Kind.
-	Kind string
+	// URL is the URL the file system was opened with, passed to Credentials
+	// as fs.CredentialRequest.URL after its password is removed (the user
+	// name is replaced by the one found in the request URL, if any). Nil:
+	// the request URL is used.
+	URL *url.URL
+
+	// Name is the advertised server name, passed on as
+	// fs.CredentialRequest.Name. Empty unless opened through discovery.
+	Name string
 
 	// Credentials supplies the user name and password for Basic and Digest.
 	// It is called when the server asks, with Attempt counting from 1 for
@@ -315,6 +322,20 @@ func (a *authState) respondBearer(ctx context.Context, origin, realm string, use
 	return s, nil
 }
 
+// requestURL returns the URL for a credentials request: the opened URL (or
+// the request's) without a password, carrying userHint as user name.
+func (a *authState) requestURL(wire *url.URL, userHint string) *url.URL {
+	base := a.cfg.URL
+	if base == nil {
+		base = wire
+	}
+	u := fs.RequestURL(base)
+	if userHint != "" {
+		u.User = url.User(userHint)
+	}
+	return u
+}
+
 // respondPassword runs with the realm's gate held and mu free.
 func (a *authState) respondPassword(ctx context.Context, origin string, r *http.Request, userHint string, pl plan, used *session) (*session, error) {
 	realm := pl.realm
@@ -352,11 +373,10 @@ func (a *authState) respondPassword(ctx context.Context, origin string, r *http.
 	a.mu.Unlock()
 
 	creds, err := a.cfg.Credentials.Credentials(ctx, fs.CredentialRequest{
-		Kind:     a.cfg.Kind,
-		Host:     r.URL.Host,
-		Realm:    realm,
-		Username: userHint,
-		Attempt:  attempt,
+		URL:     a.requestURL(r.URL, userHint),
+		Name:    a.cfg.Name,
+		Realm:   realm,
+		Attempt: attempt,
 	})
 	if err != nil {
 		if errors.Is(err, fs.ErrNoCredentials) {

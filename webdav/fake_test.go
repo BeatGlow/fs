@@ -520,7 +520,7 @@ func TestFakeAuth(t *testing.T) {
 			var calls int
 			prov := pfs.CredentialsFunc(func(_ context.Context, r pfs.CredentialRequest) (pfs.Credentials, error) {
 				calls++
-				if r.Realm != "davtest" || r.Kind != "webdav" {
+				if r.Realm != "davtest" || r.URL == nil || r.URL.User != nil && func() bool { _, ok := r.URL.User.Password(); return ok }() {
 					t.Errorf("request = %+v", r)
 				}
 				return pfs.Credentials{Username: "user", Password: "secret"}, nil
