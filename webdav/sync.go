@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 
+	"personal/fs/internal/logx"
 	"personal/fs/webdav/internal/dav"
 )
 
@@ -268,7 +270,9 @@ func (f *FS) syncOnce(ctx context.Context, u *url.URL, token string, changed map
 		}
 		ref, err := base.Resolve(r.Href)
 		if err != nil {
-			f.c.log.Debug("webdav: ignoring href", "href", clipHref(r.Href), "err", err)
+			if f.c.log.Enabled(ctx, slog.LevelDebug) {
+				f.c.log.Debug(ctx, "webdav: ignoring href", slog.String("href", clipHref(r.Href)), slog.Any(logx.KeyErr, err))
+			}
 			continue
 		}
 		if ref.Name == "." || strings.Contains(ref.Name, "/") {

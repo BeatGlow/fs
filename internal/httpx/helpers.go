@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"personal/fs/internal/logx"
 )
 
 // ParseHTTPDate parses an HTTP date in any of the three formats RFC 9110
@@ -221,15 +224,26 @@ func (l *limitedBody) Read(p []byte) (int, error) {
 // InsecureTLSMessage is the text of the warning WarnInsecureTLS logs.
 const InsecureTLSMessage = "TLS certificate verification is disabled"
 
+// InsecureAuthMessage is the text of the warning WarnInsecureAuth logs.
+const InsecureAuthMessage = "Basic and Bearer authentication are allowed over plain http"
+
+// WarnInsecureAuth logs the warning that a file system may send a password or
+// token without TLS. Callers log it once per file system. The nil Logger logs
+// nothing.
+func WarnInsecureAuth(ctx context.Context, log logx.Logger) {
+	log.Warn(ctx, InsecureAuthMessage)
+}
+
 // WarnInsecureTLS logs the warning that a file system skips verification of
 // the server's TLS certificate. The callers (the http and webdav packages)
 // log it once per file system, so both packages word it the same. u is the
-// server URL; the log gets it redacted. A nil log discards the message.
-func WarnInsecureTLS(log *slog.Logger, u *url.URL) {
-	if log == nil {
+// server URL; the log gets it without userinfo, query and fragment. A nil
+// Logger logs nothing.
+func WarnInsecureTLS(ctx context.Context, log logx.Logger, u *url.URL) {
+	if !log.Enabled(ctx, slog.LevelWarn) {
 		return
 	}
 	c := *u
 	c.User, c.RawQuery, c.Fragment = nil, "", ""
-	log.Warn(InsecureTLSMessage, "url", c.Redacted())
+	log.Warn(ctx, InsecureTLSMessage, slog.String(logx.KeyURL, c.Redacted()))
 }

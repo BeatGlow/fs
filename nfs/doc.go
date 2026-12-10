@@ -1,7 +1,7 @@
 // Package nfs is a read-only NFS client that implements [io/fs.FS].
 //
-// [Dial] connects to a server and mounts one export; the returned [*FS]
-// serves io/fs paths relative to that export. The package speaks NFSv4 and
+// [Dial] connects to the server in an nfs:// URL and mounts its export; the
+// returned [*FS] serves io/fs paths relative to that export. The package speaks NFSv4 and
 // is registered with the personal/fs registry as "nfs", so
 // fs.Open(ctx, "nfs://host/export/dir") works after importing this package.
 //
@@ -25,7 +25,7 @@
 //
 // # URLs
 //
-// The registered opener accepts
+// [Dial] and the registered opener accept
 //
 //	nfs://host[:port]/export/path?vers=4.1,4.0&uid=1000&gid=1000&timeout=10s&rsize=65536
 //

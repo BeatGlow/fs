@@ -10,6 +10,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	pfs "personal/fs"
+
 	"personal/fs/webdav/internal/davtest"
 )
 
@@ -32,7 +34,7 @@ func benchTree() fstest.MapFS {
 	return tree
 }
 
-func benchFS(b *testing.B, so *davtest.Options, opts ...Option) (*FS, *davtest.Server) {
+func benchFS(b *testing.B, so *davtest.Options, opts ...pfs.OpenOption) (*FS, *davtest.Server) {
 	b.Helper()
 	if so == nil {
 		so = &davtest.Options{}

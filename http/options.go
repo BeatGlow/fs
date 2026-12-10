@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"log/slog"
 	nethttp "net/http"
 	"net/url"
 	"time"
 
 	pfs "personal/fs"
 	"personal/fs/http/internal/index"
+	"personal/fs/internal/logx"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -61,10 +61,10 @@ type Options struct {
 	// "UTC". Query parameter: tz.
 	HTMLTimeZone string `url:"tz"`
 
-	// Credentials answers authentication challenges. Nil means only the
-	// user name and password in the URL, if any, are used. Not settable
-	// from a URL.
-	Credentials pfs.CredentialsProvider
+	// creds answers authentication challenges. It comes from
+	// fs.WithCredentials; nil means only the user name and password in the
+	// URL, if any, are used.
+	creds pfs.CredentialsProvider
 
 	// BearerToken returns a token for servers that ask for Bearer
 	// authentication. Default nil: Bearer is not offered. Not settable
@@ -88,7 +88,7 @@ type Options struct {
 	// of it gets the flag; otherwise the client uses a new configuration
 	// with TLS 1.2 as the minimum. Ignored when Transport is set. A warning
 	// ("TLS certificate verification is disabled", with the redacted URL)
-	// goes to Logger once per Dial. Not settable from a URL, so a pasted
+	// goes to the logger of fs.WithLogger once per Dial, if there is one. Not settable from a URL, so a pasted
 	// link cannot turn it on.
 	InsecureSkipVerify bool
 
@@ -101,9 +101,8 @@ type Options struct {
 	// settable from a URL.
 	Transport nethttp.RoundTripper
 
-	// Logger receives debug messages. Nil discards them. Not settable
-	// from a URL.
-	Logger *slog.Logger
+	// log is built from fs.WithLogger; the nil Logger logs nothing.
+	log logx.Logger
 
 	// DialTimeout bounds establishing a connection. Default 10s. Query
 	// parameter: dialtimeout.
@@ -176,9 +175,8 @@ type Options struct {
 // the kinds "http" and "https"; fs.Open rejects it for any other kind with
 // fs.ErrOptionKind.
 //
-// With fs.Open, [WithCredentials] and [WithLogger] take precedence over
-// fs.WithCredentials and fs.WithLogger regardless of order, because the opener
-// copies the fs values first and applies the http options after them.
+// Credentials and the logger are not options of this package: pass
+// fs.WithCredentials and fs.WithLogger.
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
@@ -197,18 +195,6 @@ func (o *Options) apply(opts []Option) {
 		}
 	}
 }
-
-// WithCredentials sets Credentials, the provider called when the server asks
-// for a login. It has no URL parameter. With fs.Open it takes precedence over
-// fs.WithCredentials regardless of order.
-func WithCredentials(p pfs.CredentialsProvider) Option {
-	return func(o *Options) { o.Credentials = p }
-}
-
-// WithLogger sets Logger, which receives debug messages. It has no URL
-// parameter. With fs.Open it takes precedence over fs.WithLogger regardless
-// of order.
-func WithLogger(l *slog.Logger) Option { return func(o *Options) { o.Logger = l } }
 
 // WithFormat sets Format, the listing format. URL parameter: format.
 func WithFormat(f Format) Option { return func(o *Options) { o.Format = f } }

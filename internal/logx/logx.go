@@ -27,6 +27,8 @@ const (
 	KeyErr     = "err"     // error value
 	KeyAttempt = "attempt" // retry attempt, starting at 1
 	KeyVersion = "version" // protocol version, e.g. "4.2"
+	KeyStatus  = "status"  // HTTP status code
+	KeyURL     = "url"     // URL with userinfo, query and fragment removed
 )
 
 // Logger is a nil-safe logger. A nil Logger (the zero value) logs nothing.

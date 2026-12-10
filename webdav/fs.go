@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -16,13 +15,14 @@ import (
 
 	pfs "personal/fs"
 	"personal/fs/internal/httpx"
+	"personal/fs/internal/logx"
 )
 
 // core is the state shared by an FS and its views.
 type core struct {
 	client *httpx.Client
 	opts   Options
-	log    *slog.Logger
+	log    logx.Logger
 	base   *url.URL // wire URL of the root collection; the path ends in "/"
 
 	ctx    context.Context // ends when the FS is closed
@@ -42,8 +42,8 @@ type FS struct {
 	sub    bool   // a view made by Sub; closing it does nothing
 }
 
-// Dial connects to the collection at baseURL and returns a file system
-// whose root is that collection. baseURL has the scheme webdav, webdavs,
+// Dial connects to the collection at rawURL and returns a file system
+// whose root is that collection. rawURL has the scheme webdav, webdavs,
 // http or https; webdav and http use plain HTTP, webdavs and https use TLS.
 // Userinfo in the URL names the user for the credentials provider and, with
 // a password and no provider, supplies a static credential.
@@ -51,14 +51,25 @@ type FS struct {
 // Dial sends OPTIONS to the base URL and requires a DAV header that lists
 // class 1. A server that rejects OPTIONS with 405 or 501 gets a PROPFIND
 // with Depth 0 instead. ctx bounds only this probe. Call [FS.Close] to
-// release idle connections. Options apply in the order given; the query of
-// baseURL is ignored (only fs.Open reads it).
-func Dial(ctx context.Context, baseURL string, opts ...Option) (*FS, error) {
-	var o Options
-	for _, opt := range opts {
-		opt(&o)
+// release idle connections.
+//
+// Dial treats URL and options as [pfs.Open] does: the query parameters are
+// the url tags of [Options], and opts apply after them in the order given.
+// opts mix this package's [Option] values with [pfs.WithCredentials] and
+// [pfs.WithLogger]; an option for another kind of file system fails with
+// [pfs.ErrOptionKind].
+func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("webdav: bad URL: %w", errors.Unwrap(err))
 	}
-	return dialOptions(ctx, baseURL, o)
+	// Options of this package list "webdav" and "webdavs"; Dial also takes
+	// http and https URLs, so it always checks against "webdav".
+	cfg, err := pfs.NewOpenConfig("webdav", opts...)
+	if err != nil {
+		return nil, err
+	}
+	return openKind(ctx, u, cfg, "webdav")
 }
 
 // dialOptions is Dial with the options already collected.
@@ -75,21 +86,21 @@ func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error)
 	if err != nil {
 		return nil, err
 	}
-	if o.Credentials == nil && u.User != nil {
+	if o.creds == nil && u.User != nil {
 		if pw, ok := u.User.Password(); ok {
-			o.Credentials = pfs.StaticCredentials(pfs.Credentials{Username: u.User.Username(), Password: pw})
+			o.creds = pfs.StaticCredentials(pfs.Credentials{Username: u.User.Username(), Password: pw})
 		}
 	}
 	client, err := httpx.New(o.httpConfig())
 	if err != nil {
 		return nil, fmt.Errorf("webdav: %w", err)
 	}
-	c := &core{client: client, opts: o, base: base, log: o.Logger}
-	if c.log == nil {
-		c.log = slog.New(slog.DiscardHandler)
-	}
+	c := &core{client: client, opts: o, base: base, log: o.log}
 	if o.InsecureSkipVerify {
-		httpx.WarnInsecureTLS(c.log, base)
+		httpx.WarnInsecureTLS(ctx, c.log, base)
+	}
+	if o.AllowInsecureAuth {
+		httpx.WarnInsecureAuth(ctx, c.log)
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	if err := c.probe(ctx); err != nil {

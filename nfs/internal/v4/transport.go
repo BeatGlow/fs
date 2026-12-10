@@ -3,6 +3,7 @@ package v4
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -146,9 +147,7 @@ func (t *transport) reconnect(ctx context.Context) error {
 				_ = rpc.Close()
 				return errClosed
 			}
-			if t.cfg.Logger != nil {
-				t.cfg.Logger.Info("nfs: reconnected", "addr", t.cfg.Addr)
-			}
+			t.cfg.Logger.Debug(ctx, "nfs: reconnected", slog.String("addr", t.cfg.Addr))
 			return nil
 		}
 		if t.life.Err() != nil {

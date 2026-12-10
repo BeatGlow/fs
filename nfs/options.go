@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 	"slices"
 	"time"
 
 	pfs "personal/fs"
+	"personal/fs/internal/logx"
 	"personal/fs/internal/sunrpc"
 	"personal/fs/nfs/internal/proto"
 )
@@ -107,9 +107,8 @@ type Options struct {
 	// from a URL.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
-	// Logger receives debug messages. Default: discard. Not available from
-	// a URL.
-	Logger *slog.Logger
+	// log is built from the fs.WithLogger option; the nil Logger logs nothing.
+	log logx.Logger
 
 	// dialBackend replaces the backend dialer in tests.
 	dialBackend backendDialer
@@ -185,9 +184,6 @@ func (o *Options) resolved() (Options, error) {
 	case r.ReadAhead > 64:
 		return r, errors.New("nfs: Options.ReadAhead exceeds 64")
 	}
-	if r.Logger == nil {
-		r.Logger = slog.New(slog.DiscardHandler)
-	}
 	return r, nil
 }
 
@@ -240,7 +236,7 @@ func (o *Options) config(addr, export string) proto.Config {
 		MaxReadSize:   uint32(o.MaxReadSize),   //nolint:gosec // range checked in resolved
 		MaxRecordSize: uint32(o.MaxRecordSize), //nolint:gosec // range checked in resolved
 		Dialer:        o.Dialer,
-		Logger:        o.Logger,
+		Logger:        o.log,
 	}
 }
 
@@ -333,9 +329,6 @@ func WithReadAhead(n int) Option { return func(o *Options) { o.ReadAhead = n } }
 func WithDialer(d func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
 	return func(o *Options) { o.Dialer = d }
 }
-
-// WithLogger sets [Options.Logger]. It has no URL parameter.
-func WithLogger(l *slog.Logger) Option { return func(o *Options) { o.Logger = l } }
 
 // withBackend replaces the backend dialer in tests.
 func withBackend(d backendDialer) Option { return func(o *Options) { o.dialBackend = d } }

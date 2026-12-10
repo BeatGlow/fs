@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"log/slog"
 	nethttp "net/http"
 	"net/url"
 	"reflect"
@@ -165,8 +164,6 @@ func TestWithOptionsSetFields(t *testing.T) {
 		{"WithListingLimits", WithListingLimits(10, 20), func(o Options) bool { return o.MaxListingBytes == 10 && o.MaxEntries == 20 }},
 		{"WithProbeJSONQuery", WithProbeJSONQuery(), func(o Options) bool { return o.ProbeJSONQuery }},
 		{"WithHTMLTimeZone", WithHTMLTimeZone("UTC"), func(o Options) bool { return o.HTMLTimeZone == "UTC" }},
-		{"WithCredentials", WithCredentials(pfs.StaticCredentials(pfs.Credentials{})), func(o Options) bool { return o.Credentials != nil }},
-		{"WithLogger", WithLogger(slog.New(slog.DiscardHandler)), func(o Options) bool { return o.Logger != nil }},
 		{"WithStatMissing", WithStatMissing(), func(o Options) bool { return o.StatMissing }},
 		{"WithBearerToken", WithBearerToken(token), func(o Options) bool { return o.BearerToken != nil }},
 		{"WithInsecureAuth", WithInsecureAuth(), func(o Options) bool { return o.AllowInsecureAuth }},

@@ -3,8 +3,6 @@ package nfs
 import (
 	"context"
 	"errors"
-	"io"
-	"log/slog"
 	"net"
 	"net/url"
 	"slices"
@@ -18,7 +16,6 @@ import (
 func TestWithOptionsSetFields(t *testing.T) {
 	t.Parallel()
 	dialer := func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("unused") }
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tests := []struct {
 		name string
 		opt  Option
@@ -35,7 +32,6 @@ func TestWithOptionsSetFields(t *testing.T) {
 		{"max read file", WithMaxReadFile(9), Options{MaxReadFile: 9}},
 		{"read-ahead", WithReadAhead(-1), Options{ReadAhead: -1}},
 		{"dialer", WithDialer(dialer), Options{Dialer: dialer}},
-		{"logger", WithLogger(logger), Options{Logger: logger}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -47,7 +43,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 				got.DialTimeout != tt.want.DialTimeout || got.CallTimeout != tt.want.CallTimeout || got.RetryTimeout != tt.want.RetryTimeout ||
 				got.MaxOpenFiles != tt.want.MaxOpenFiles || got.MaxInFlight != tt.want.MaxInFlight ||
 				got.MaxReadSize != tt.want.MaxReadSize || got.MaxReadFile != tt.want.MaxReadFile || got.MaxRecordSize != tt.want.MaxRecordSize ||
-				got.ReadAhead != tt.want.ReadAhead || (got.Dialer == nil) != (tt.want.Dialer == nil) || got.Logger != tt.want.Logger {
+				got.ReadAhead != tt.want.ReadAhead || (got.Dialer == nil) != (tt.want.Dialer == nil) {
 				t.Errorf("options = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -92,7 +88,7 @@ func TestOpenOptionPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fsys.(io.Closer).Close() //nolint:errcheck // test
+	defer fsys.Close() //nolint:errcheck // test
 	if got.CallTimeout != 9*time.Second {
 		t.Errorf("CallTimeout = %v, want the option's 9s over the URL's 5s", got.CallTimeout)
 	}
@@ -144,7 +140,7 @@ func TestOpenURLAloneAndOptionsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = f.(io.Closer).Close()
+	_ = f.Close()
 	if got.CallTimeout != 5*time.Second || got.MaxOpenFiles != 3 {
 		t.Errorf("URL values lost: CallTimeout %v, MaxOpenFiles %d", got.CallTimeout, got.MaxOpenFiles)
 	}
@@ -154,35 +150,9 @@ func TestOpenURLAloneAndOptionsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = f.(io.Closer).Close()
+	_ = f.Close()
 	if !got.Anonymous {
 		t.Error("WithAnonymous had no effect")
-	}
-}
-
-func TestOpenLoggerFromConfig(t *testing.T) {
-	t.Parallel()
-	l := slog.New(slog.NewTextHandler(io.Discard, nil))
-	var got proto.Config
-	f, err := openConfig(t.Context(), mustURL(t, "nfs://host/export"), &pfs.OpenConfig{Logger: l}, capture(&got))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = f.(io.Closer).Close()
-	if got.Logger != l {
-		t.Error("the logger of fs.WithLogger did not reach the backend")
-	}
-	l2 := slog.New(slog.NewTextHandler(io.Discard, nil))
-	var cfg pfs.OpenConfig
-	cfg.Logger = l
-	WithLogger(l2).ApplyOpen(&cfg)
-	f, err = openConfig(t.Context(), mustURL(t, "nfs://host/export"), &cfg, capture(&got))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = f.(io.Closer).Close()
-	if got.Logger != l2 {
-		t.Error("nfs.WithLogger should win over fs.WithLogger")
 	}
 }
 
@@ -216,7 +186,7 @@ func TestDialOptionsFromWith(t *testing.T) {
 		got = c
 		return dialFake(f, "4.1")(ctx, c, v)
 	}
-	fsys, err := Dial(t.Context(), "host", "/export", WithVersions("4.1"), WithIdentity(3, 4), WithLimits(2, 0), withBackend(d))
+	fsys, err := Dial(t.Context(), "nfs://host/export", WithVersions("4.1"), WithIdentity(3, 4), WithLimits(2, 0), withBackend(d))
 	if err != nil {
 		t.Fatal(err)
 	}

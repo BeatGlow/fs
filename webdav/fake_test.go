@@ -32,7 +32,7 @@ func fakeTree() fstest.MapFS {
 }
 
 // fakeFS starts a fake server serving fakeTree at /dav and dials it.
-func fakeFS(t *testing.T, so *davtest.Options, o *Options) (*FS, *davtest.Server) {
+func fakeFS(t *testing.T, so *davtest.Options, o *Options, extra ...pfs.OpenOption) (*FS, *davtest.Server) {
 	t.Helper()
 	if so == nil {
 		so = &davtest.Options{}
@@ -42,7 +42,7 @@ func fakeFS(t *testing.T, so *davtest.Options, o *Options) (*FS, *davtest.Server
 	if o == nil {
 		o = &Options{}
 	}
-	f, err := Dial(context.Background(), srv.URL(), use(o))
+	f, err := Dial(context.Background(), srv.URL(), append([]pfs.OpenOption{use(o)}, extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +525,7 @@ func TestFakeAuth(t *testing.T) {
 				}
 				return pfs.Credentials{Username: "user", Password: "secret"}, nil
 			})
-			f, srv := fakeFS(t, &davtest.Options{Auth: mode.auth, DigestAlgorithm: mode.alg}, &Options{Credentials: prov, AllowInsecureAuth: true})
+			f, srv := fakeFS(t, &davtest.Options{Auth: mode.auth, DigestAlgorithm: mode.alg}, &Options{AllowInsecureAuth: true}, pfs.WithCredentials(prov))
 			for i := 0; i < 3; i++ {
 				if b, err := f.ReadFile("a.txt"); err != nil || string(b) != "0123456789" {
 					t.Fatalf("ReadFile = %q %v", b, err)
@@ -539,8 +539,8 @@ func TestFakeAuth(t *testing.T) {
 			}
 		})
 	}
-	_, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "secret"}), AllowInsecureAuth: true})
-	if _, err := Dial(context.Background(), srv.URL(), use(&Options{Credentials: pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "wrong"}), AllowInsecureAuth: true})); !errors.Is(err, fs.ErrPermission) {
+	_, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{AllowInsecureAuth: true}, pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "secret"})))
+	if _, err := Dial(context.Background(), srv.URL(), use(&Options{AllowInsecureAuth: true}), pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "wrong"}))); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("wrong password: %v", err)
 	}
 }

@@ -32,9 +32,9 @@ func serverURL(t *testing.T, env string) string {
 	return u
 }
 
-func dial(t *testing.T, env string, o *webdav.Options) *webdav.FS {
+func dial(t *testing.T, env string, o *webdav.Options, extra ...pfs.OpenOption) *webdav.FS {
 	t.Helper()
-	f, err := webdav.Dial(context.Background(), serverURL(t, env), use(o))
+	f, err := webdav.Dial(context.Background(), serverURL(t, env), append([]pfs.OpenOption{use(o)}, extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestApacheAuth(t *testing.T) {
 				attempts = append(attempts, r.Attempt)
 				return pfs.Credentials{Username: "test", Password: "test"}, nil
 			})
-			f := dial(t, env, &webdav.Options{Credentials: prov, AllowInsecureAuth: true})
+			f := dial(t, env, &webdav.Options{AllowInsecureAuth: true}, pfs.WithCredentials(prov))
 			for i := 0; i < 3; i++ {
 				if b, err := f.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
 					t.Fatalf("ReadFile = %q %v", b, err)
@@ -194,7 +194,7 @@ func TestApacheAuth(t *testing.T) {
 				t.Errorf("attempts = %v, want [1]", attempts)
 			}
 			bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "wrong"})
-			_, err := webdav.Dial(context.Background(), serverURL(t, env), use(&webdav.Options{Credentials: bad, AllowInsecureAuth: true}))
+			_, err := webdav.Dial(context.Background(), serverURL(t, env), use(&webdav.Options{AllowInsecureAuth: true}), pfs.WithCredentials(bad))
 			if !errors.Is(err, fs.ErrPermission) {
 				t.Errorf("wrong password: %v", err)
 			}
@@ -215,12 +215,12 @@ func TestApacheOpenViaRegistry(t *testing.T) {
 }
 
 // use turns an Options struct into an Option, for tests that set several fields.
-func use(o *webdav.Options) webdav.Option {
+func use(o *webdav.Options) pfs.OpenOption {
 	if o == nil {
-		return func(*webdav.Options) {}
+		return webdav.Option(func(*webdav.Options) {})
 	}
 	c := *o
-	return func(d *webdav.Options) { *d = c }
+	return webdav.Option(func(d *webdav.Options) { *d = c })
 }
 
 // Apache mod_dav does not implement sync-collection, so Changes must report

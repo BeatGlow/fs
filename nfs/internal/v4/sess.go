@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
+	"personal/fs/internal/logx"
 	"personal/fs/nfs/internal/nfs4"
 	"personal/fs/nfs/internal/proto"
 	"personal/fs/nfs/internal/v4/session"
@@ -54,22 +56,20 @@ func (c *Client) startSession(ctx context.Context) error {
 // client holds no server state beyond the session itself (reads are
 // stateless), so the hooks only log.
 func (c *Client) recoveryHooks() session.Hooks {
-	log := func(msg string, args ...any) {
-		if c.cfg.Logger != nil {
-			c.cfg.Logger.Warn(msg, args...)
-		}
+	log := func(msg string, attrs ...slog.Attr) {
+		c.cfg.Logger.Warn(context.Background(), msg, attrs...)
 	}
 	return session.Hooks{
 		StateRevoked: func(flags uint32) {
 			c.epoch.Add(1) // open files open again on their next read
-			log("nfs: server revoked state", "flags", fmt.Sprintf("%#x", flags))
+			log("nfs: server revoked state", slog.String("flags", fmt.Sprintf("%#x", flags)))
 		},
 		SessionReplaced: func() { log("nfs: session replaced") },
 		ClientIDReplaced: func() {
 			c.epoch.Add(1)
 			log("nfs: client ID replaced; open files open again on their next read")
 		},
-		RecoveryFailed: func(err error) { log("nfs: session recovery failed", "err", err) },
+		RecoveryFailed: func(err error) { log("nfs: session recovery failed", slog.Any(logx.KeyErr, err)) },
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,6 +12,7 @@ import (
 
 	pfs "personal/fs"
 	"personal/fs/internal/httpx"
+	"personal/fs/internal/logx"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -39,13 +39,13 @@ const (
 // of a webdav:// or webdavs:// URL passed to fs.Open; the others only from
 // Go code.
 type Options struct {
-	// Credentials supplies the user name and password when the server
-	// answers 401 with a Basic or Digest challenge. It is called lazily,
-	// with Attempt counting from 1 for each host and realm, and the result
-	// is cached for the life of the FS. The client gives up after
-	// fs.ErrNoCredentials or 3 attempts. Default: none. Not available from
-	// a URL; a password in the URL is the static alternative.
-	Credentials pfs.CredentialsProvider
+	// creds supplies the user name and password when the server answers
+	// 401 with a Basic or Digest challenge. It comes from
+	// fs.WithCredentials. It is called lazily, with Attempt counting from 1
+	// for each host and realm, and the result is cached for the life of the
+	// FS. The client gives up after fs.ErrNoCredentials or 3 attempts.
+	// Default: none; a password in the URL is the static alternative.
+	creds pfs.CredentialsProvider
 
 	// BearerToken returns the token for "Authorization: Bearer". It is
 	// called again after a 401 on a request that used a cached token, so
@@ -159,14 +159,15 @@ type Options struct {
 	// Query parameter: useragent.
 	UserAgent string `url:"useragent"`
 
-	// Logger receives debug and retry messages. Default: discard. Not
-	// available from a URL.
-	Logger *slog.Logger
+	// log is built from fs.WithLogger; the nil Logger logs nothing.
+	log logx.Logger
 }
 
 // Option sets one or more fields of [Options]. Pass options to [Dial] or to
 // fs.Open; as an fs.OpenOption an Option applies only to the kinds "webdav"
 // and "webdavs". Options apply in the order given, after the URL query.
+// Credentials and the logger are not options of this package: pass
+// fs.WithCredentials and fs.WithLogger.
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
@@ -175,11 +176,6 @@ func (o Option) ApplyOpen(c *pfs.OpenConfig) {
 		return
 	}
 	c.AddProtocolOption(o, "webdav", "webdavs")
-}
-
-// WithCredentials sets Options.Credentials.
-func WithCredentials(p pfs.CredentialsProvider) Option {
-	return func(o *Options) { o.Credentials = p }
 }
 
 // WithBearerToken sets Options.BearerToken.
@@ -310,11 +306,6 @@ func WithNoSync() Option {
 	return func(o *Options) { o.DisableSync = true }
 }
 
-// WithLogger sets Options.Logger.
-func WithLogger(l *slog.Logger) Option {
-	return func(o *Options) { o.Logger = l }
-}
-
 // resolved returns a copy of o with every default applied and every value
 // checked. It is the only place where defaults are chosen.
 func (o *Options) resolved() (Options, error) {
@@ -424,10 +415,10 @@ func (o *Options) httpConfig() httpx.Config {
 		MaxRedirects:          o.MaxRedirects,
 		AllowCrossOrigin:      o.AllowCrossOriginRedirects,
 		UserAgent:             o.UserAgent,
-		Logger:                o.Logger,
+		Logger:                o.log,
 		Auth: &httpx.Auth{
 			Kind:              "webdav",
-			Credentials:       o.Credentials,
+			Credentials:       o.creds,
 			Bearer:            o.BearerToken,
 			AllowInsecureAuth: o.AllowInsecureAuth,
 		},

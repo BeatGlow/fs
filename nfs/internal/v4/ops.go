@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"sync"
 
 	"personal/fs/nfs/internal/nfs4"
@@ -182,11 +183,11 @@ func (c *Client) readDirPage(ctx context.Context, dir proto.Handle, cookie uint6
 		last = uint64(e.Cookie)
 		name := string(e.Name)
 		if nfs4.ValidName(name) != nil {
-			c.debug("nfs: readdir: dropping entry with an invalid name", "name", name)
+			c.cfg.Logger.Debug(ctx, "nfs: readdir: dropping entry with an invalid name", slog.String("name", name))
 			continue
 		}
 		if _, dup := names[name]; dup {
-			c.debug("nfs: readdir: dropping repeated name", "name", name)
+			c.cfg.Logger.Debug(ctx, "nfs: readdir: dropping repeated name", slog.String("name", name))
 			continue
 		}
 		if names == nil {
@@ -209,13 +210,6 @@ func (c *Client) readDirPage(ctx context.Context, dir proto.Handle, cookie uint6
 		ents = append(ents, de)
 	}
 	return ents, last, [8]byte(ok.Cookieverf), ok.Reply.Eof, nil
-}
-
-// debug logs at debug level when the client has a logger.
-func (c *Client) debug(msg string, args ...any) {
-	if c.cfg.Logger != nil {
-		c.cfg.Logger.Debug(msg, args...)
-	}
 }
 
 // ReadLink implements [proto.Backend].
@@ -265,9 +259,7 @@ func (c *Client) readWith(ctx context.Context, h proto.Handle, st nfs4.Stateid4,
 	}
 	if verify && len(data) > 0 {
 		c.noReadPlus.Store(true)
-		if c.cfg.Logger != nil {
-			c.cfg.Logger.Warn("nfs: server answers READ_PLUS without data; using READ")
-		}
+		c.cfg.Logger.Warn(ctx, "nfs: server answers READ_PLUS without data; using READ")
 	}
 	return data, eof, nil
 }

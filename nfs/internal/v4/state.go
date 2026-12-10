@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
 
+	"personal/fs/internal/logx"
 	"personal/fs/nfs/internal/nfs4"
 	"personal/fs/nfs/internal/proto"
 )
@@ -109,9 +111,7 @@ func (c *Client) reestablish40(ctx context.Context, failed uint64) error {
 	if c.cid.Load() != failed {
 		return nil
 	}
-	if c.cfg.Logger != nil {
-		c.cfg.Logger.Warn("nfs: server forgot the client ID; establishing a new one")
-	}
+	c.cfg.Logger.Warn(ctx, "nfs: server forgot the client ID; establishing a new one")
 	return c.establish40(ctx)
 }
 
@@ -133,8 +133,8 @@ func (c *Client) renewLoop(ctx context.Context, interval time.Duration) {
 			timer.Reset(interval - idle)
 			continue
 		}
-		if err := c.renew40(ctx); err != nil && ctx.Err() == nil && c.cfg.Logger != nil {
-			c.cfg.Logger.Warn("nfs: lease renewal failed", "err", err)
+		if err := c.renew40(ctx); err != nil && ctx.Err() == nil {
+			c.cfg.Logger.Warn(ctx, "nfs: lease renewal failed", slog.Any(logx.KeyErr, err))
 		}
 		timer.Reset(interval)
 	}
@@ -236,8 +236,8 @@ func (c *Client) Open(ctx context.Context, h proto.Handle) (proto.OpenFile, erro
 		// Close has taken its snapshot of the open files, so nothing would
 		// close this one. Do it here.
 		c.omu.Unlock()
-		if err := f.Close(ctx); err != nil && c.cfg.Logger != nil {
-			c.cfg.Logger.Debug("nfs: closing a file opened while closing", "err", err)
+		if err := f.Close(ctx); err != nil {
+			c.cfg.Logger.Debug(ctx, "nfs: closing a file opened while closing", slog.Any(logx.KeyErr, err))
 		}
 		return nil, fmt.Errorf("v4: open: %w", fs.ErrClosed)
 	}
@@ -307,8 +307,8 @@ func (f *openFile) open(ctx context.Context) error {
 		}
 		return err
 	}
-	if t := ok.Delegation.DelegationType; t != nfs4.OPEN_DELEGATE_NONE && t != nfs4.OPEN_DELEGATE_NONE_EXT && c.cfg.Logger != nil {
-		c.cfg.Logger.Warn("nfs: server granted a delegation although the client has no callback", "type", t.String())
+	if t := ok.Delegation.DelegationType; t != nfs4.OPEN_DELEGATE_NONE && t != nfs4.OPEN_DELEGATE_NONE_EXT {
+		c.cfg.Logger.Warn(ctx, "nfs: server granted a delegation although the client has no callback", slog.String("type", t.String()))
 	}
 	if f.opened && change != f.change {
 		return fmt.Errorf("v4: %q changed on the server while its open state was lost: %w", f.displayName(), errChanged)
@@ -537,8 +537,8 @@ func (c *Client) closeFiles(ctx context.Context) {
 	}
 	c.omu.Unlock()
 	for _, f := range files {
-		if err := f.Close(ctx); err != nil && c.cfg.Logger != nil {
-			c.cfg.Logger.Debug("nfs: closing file", "name", f.name, "err", err)
+		if err := f.Close(ctx); err != nil {
+			c.cfg.Logger.Debug(ctx, "nfs: closing file", slog.String("name", f.name), slog.Any(logx.KeyErr, err))
 		}
 		if ctx.Err() != nil {
 			return

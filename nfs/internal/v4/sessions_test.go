@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"personal/fs/internal/logx"
 	"personal/fs/internal/sunrpc"
 	"personal/fs/nfs/internal/nfs4"
 	"personal/fs/nfs/internal/nfstest"
@@ -413,7 +414,7 @@ func TestReadPlusFallbacks(t *testing.T) {
 			p.replace = tt.reply
 			var logs bytes.Buffer
 			cfg := p.config()
-			cfg.Logger = slog.New(slog.NewTextHandler(&lockedWriter{w: &logs}, nil))
+			cfg.Logger = logx.New(slog.New(slog.NewTextHandler(&lockedWriter{w: &logs}, nil)))
 			b, err := v4.Dial(t.Context(), cfg, "4.2")
 			if err != nil {
 				t.Fatal(err)
@@ -639,7 +640,7 @@ func TestSessionRecoversFromBadSession(t *testing.T) {
 	srv := nfstest.NewServer(t, testFS(), &nfstest.Options{Faults: faults})
 	var logs bytes.Buffer
 	c := mustDial(t, srv, "4.1", func(cfg *proto.Config) {
-		cfg.Logger = slog.New(slog.NewTextHandler(&lockedWriter{w: &logs}, nil))
+		cfg.Logger = logx.New(slog.New(slog.NewTextHandler(&lockedWriter{w: &logs}, nil)))
 	})
 	root, _ := c.Root(t.Context())
 	faults.BadSessionOnce()

@@ -83,29 +83,36 @@ func TestOptions_DialAppliesInOrder(t *testing.T) {
 	_ = f.Close()
 }
 
-func TestOptions_CredentialsAndLoggerOptions(t *testing.T) {
+func TestDial_CredentialsFromFSOptions(t *testing.T) {
 	t.Parallel()
 	srv := basicServer(t)
 	good := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
-	// http.WithCredentials works with Dial and with fs.Open, and beats
-	// fs.WithCredentials whichever of the two is given first.
-	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureAuth()); err != nil {
+	bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "no"})
+	if _, err := http.Dial(t.Context(), srv.URL+"/", pfs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "no"})
-	if _, err := pfs.Open(t.Context(), srv.URL+"/", pfs.WithCredentials(bad), http.WithCredentials(good), http.WithInsecureAuth()); err != nil {
-		t.Fatalf("Open with later http.WithCredentials: %v", err)
+	if _, err := pfs.Open(t.Context(), srv.URL+"/", pfs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
+		t.Fatalf("Open: %v", err)
 	}
-	if _, err := pfs.Open(t.Context(), srv.URL+"/", http.WithCredentials(bad), pfs.WithCredentials(good), http.WithInsecureAuth()); err == nil {
-		t.Fatal("fs.WithCredentials given later must not override http.WithCredentials")
+	// The last fs.WithCredentials wins.
+	if _, err := http.Dial(t.Context(), srv.URL+"/", pfs.WithCredentials(bad), pfs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
+		t.Fatalf("Dial with a later provider: %v", err)
 	}
-	var logged atomic.Int32
-	h := slog.New(countHandler{&logged})
-	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithCredentials(good), http.WithInsecureAuth(), http.WithLogger(h)); err != nil {
-		t.Fatal(err)
+	if _, err := http.Dial(t.Context(), srv.URL+"/", pfs.WithCredentials(good), pfs.WithCredentials(bad), http.WithInsecureAuth()); err == nil {
+		t.Fatal("the earlier provider won")
 	}
-	if logged.Load() == 0 {
-		t.Error("WithLogger received no messages")
+}
+
+type otherKindOption struct{}
+
+func (otherKindOption) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption("x", "nfs") }
+
+func TestDial_RejectsOptionOfAnotherKind(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.New(tree(), idxtest.Options{})
+	t.Cleanup(srv.Close)
+	if _, err := http.Dial(t.Context(), srv.URL+"/", otherKindOption{}); !errors.Is(err, pfs.ErrOptionKind) {
+		t.Errorf("Dial err = %v, want ErrOptionKind", err)
 	}
 }
 
@@ -140,7 +147,7 @@ func TestWithInsecure(t *testing.T) {
 		t.Fatal("untrusted certificate accepted by default")
 	}
 	var warned atomic.Int32
-	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecure(), http.WithLogger(slog.New(countHandler{&warned})))
+	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecure(), pfs.WithLogger(slog.New(countHandler{&warned})))
 	if err != nil {
 		t.Fatalf("WithInsecure: %v", err)
 	}
@@ -183,7 +190,7 @@ func TestInsecureWarningText(t *testing.T) {
 	var log bytes.Buffer
 	l := slog.New(slog.NewTextHandler(&log, nil))
 	u := strings.Replace(srv.URL, "https://", "https://user:hunter2@", 1) + "/"
-	f, err := http.Dial(t.Context(), u, http.WithInsecure(), http.WithLogger(l))
+	f, err := http.Dial(t.Context(), u, http.WithInsecure(), pfs.WithLogger(l))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,9 @@ package fs
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"testing"
 )
 
@@ -24,5 +27,57 @@ func TestOpenL1NilTypedOption(t *testing.T) {
 	f, err := Open(context.Background(), "memory://", o)
 	if err != nil || f == nil {
 		t.Fatalf("Open = %v, %v", f, err)
+	}
+}
+
+type kindOption struct{ kinds []string }
+
+func (o kindOption) ApplyOpen(c *OpenConfig) { c.AddProtocolOption(o, o.kinds...) }
+
+func TestNewOpenConfig(t *testing.T) {
+	t.Parallel()
+	l := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tests := []struct {
+		name     string
+		kind     string
+		opts     []OpenOption
+		wantErr  bool
+		wantLog  *slog.Logger
+		wantOpts int
+	}{
+		{name: "none", kind: "x"},
+		{name: "nil option skipped", kind: "x", opts: []OpenOption{nil}},
+		{name: "logger", kind: "x", opts: []OpenOption{WithLogger(l)}, wantLog: l},
+		{name: "matching kind, case-insensitive", kind: "X", opts: []OpenOption{kindOption{[]string{"x", "y"}}}, wantOpts: 1},
+		{name: "other kind", kind: "x", opts: []OpenOption{kindOption{[]string{"y"}}}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := NewOpenConfig(tt.kind, tt.opts...)
+			if tt.wantErr {
+				if !errors.Is(err, ErrOptionKind) {
+					t.Fatalf("err = %v, want ErrOptionKind", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Logger != tt.wantLog {
+				t.Errorf("Logger = %v, want %v", cfg.Logger, tt.wantLog)
+			}
+			if n := len(cfg.ProtocolOptions(tt.kind)); n != tt.wantOpts {
+				t.Errorf("ProtocolOptions = %d, want %d", n, tt.wantOpts)
+			}
+		})
+	}
+}
+
+func TestNewOpenConfigLoggerNilIsDefault(t *testing.T) {
+	t.Parallel()
+	cfg, err := NewOpenConfig("x", WithLogger(nil))
+	if err != nil || cfg.Logger == nil {
+		t.Fatalf("cfg.Logger = %v, err = %v; want slog.Default()", cfg.Logger, err)
 	}
 }

@@ -80,16 +80,9 @@ func Open(ctx context.Context, uri string, opts ...OpenOption) (FS, error) {
 	if !ok {
 		return nil, fmt.Errorf("fs: %q: %w", kind, ErrUnknownKind)
 	}
-	cfg := &OpenConfig{}
-	for _, o := range opts {
-		if o != nil {
-			o.ApplyOpen(cfg)
-		}
-	}
-	for _, po := range cfg.protocol {
-		if !slices.Contains(po.kinds, kind) {
-			return nil, fmt.Errorf("fs: %T for %v used with %q: %w", po.value, po.kinds, kind, ErrOptionKind)
-		}
+	cfg, err := NewOpenConfig(kind, opts...)
+	if err != nil {
+		return nil, err
 	}
 	return opener(ctx, u, cfg)
 }

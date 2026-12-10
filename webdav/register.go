@@ -6,6 +6,7 @@ import (
 	"net/url"
 
 	pfs "personal/fs"
+	"personal/fs/internal/logx"
 	"personal/fs/internal/urlopt"
 )
 
@@ -17,22 +18,30 @@ func init() {
 // open implements the registry opener. The scheme webdav maps to http and
 // webdavs to https.
 func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+	f, err := openKind(ctx, u, cfg, u.Scheme)
+	if err != nil {
+		return nil, err // not f: a nil *FS in an interface is not nil
+	}
+	return f, nil
+}
+
+// openKind is the code path of the registry opener and of Dial. kind selects
+// the protocol options in cfg.
+func openKind(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, kind string) (*FS, error) {
 	var o Options
 	if err := urlopt.Decode(&o, u.Query()); err != nil {
 		return nil, fmt.Errorf("webdav: URL %q: %w", u.Redacted(), err)
 	}
-	o.Credentials = cfg.Credentials
-	o.Logger = cfg.Logger
-	for _, v := range cfg.ProtocolOptions(u.Scheme) {
+	for _, v := range cfg.ProtocolOptions(kind) {
 		opt, ok := v.(Option)
 		if !ok {
 			return nil, fmt.Errorf("webdav: unexpected option type %T", v)
 		}
 		opt(&o)
 	}
-	f, err := dialOptions(ctx, u.String(), o)
-	if err != nil {
-		return nil, err
-	}
-	return f, nil
+	// Credentials and the logger come from the fs options, after the Option
+	// values, which cannot touch them.
+	o.creds = cfg.Credentials
+	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "webdav", logx.KeyHost, u.Host)
+	return dialOptions(ctx, u.String(), o)
 }

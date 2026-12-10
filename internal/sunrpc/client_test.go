@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"personal/fs/internal/logx"
 	"personal/fs/internal/xdr"
 )
 
@@ -273,7 +274,7 @@ func TestClient_Call_ContextEnds(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				conn, s := transports[0].dial(t)
 				var logs logBuf
-				c := newTestClient(t, conn, Config{Logger: debugLogger(&logs)})
+				c := newTestClient(t, conn, Config{Logger: logx.New(debugLogger(&logs))})
 				calls := make(chan call, 4)
 				go func() {
 					for {
@@ -795,7 +796,7 @@ func TestClient_UnknownXIDDropped(t *testing.T) {
 	t.Parallel()
 	conn, s := transports[0].dial(t)
 	var logs logBuf
-	c := newTestClient(t, conn, Config{Logger: debugLogger(&logs)})
+	c := newTestClient(t, conn, Config{Logger: logx.New(debugLogger(&logs))})
 	go func() {
 		cl, err := s.readCall()
 		if err != nil {

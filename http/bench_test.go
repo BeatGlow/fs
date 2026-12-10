@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	pfs "personal/fs"
 	"personal/fs/http"
 	"personal/fs/http/internal/idxtest"
 )
@@ -65,12 +66,12 @@ func cachedListings(b *testing.B, flavor idxtest.Flavor, fsys fstest.MapFS) func
 	}
 }
 
-func benchFS(b *testing.B, flavor idxtest.Flavor, n int, opts ...http.Option) *http.FS {
+func benchFS(b *testing.B, flavor idxtest.Flavor, n int, opts ...pfs.OpenOption) *http.FS {
 	b.Helper()
 	fsys := bigTree(n)
 	srv := idxtest.New(fsys, idxtest.Options{Flavor: flavor, Intercept: cachedListings(b, flavor, fsys)})
 	b.Cleanup(srv.Close)
-	f, err := http.Dial(b.Context(), srv.URL+"/", append([]http.Option{http.WithProxy(func(*nethttp.Request) (*url.URL, error) { return nil, nil })}, opts...)...)
+	f, err := http.Dial(b.Context(), srv.URL+"/", append([]pfs.OpenOption{http.WithProxy(func(*nethttp.Request) (*url.URL, error) { return nil, nil })}, opts...)...)
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -39,6 +39,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
@@ -46,6 +47,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"personal/fs/internal/logx"
 	"personal/fs/internal/sunrpc"
 	"personal/fs/internal/xdr"
 	"personal/fs/nfs/internal/nfs4"
@@ -352,8 +354,8 @@ func (c *Client) Close(ctx context.Context) error {
 		c.closeFiles(ctx)
 		c.closed.Store(true)
 		if c.sess != nil {
-			if err := c.sess.Close(ctx); err != nil && c.cfg.Logger != nil {
-				c.cfg.Logger.Debug("nfs: closing session", "err", err)
+			if err := c.sess.Close(ctx); err != nil {
+				c.cfg.Logger.Debug(ctx, "nfs: closing session", slog.Any(logx.KeyErr, err))
 			}
 		}
 		c.tp.close()
