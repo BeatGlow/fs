@@ -90,14 +90,22 @@ type core struct {
 	files   map[*File]struct{} // open files with a stream, closed by shutdown
 
 	dirMu sync.Mutex
-	dirs  map[string]cachedDir // LIST results, for Stat without MLST
+	dirs  map[string]*cachedDir // LIST results, for Stat without MLST
 }
 
 // cachedDir is a recent LIST result.
 type cachedDir struct {
 	ents []list.Entry
 	at   time.Time
+
+	// byName maps a name to the index of its first entry. It is built by
+	// the first lookup in a large listing, under dirMu.
+	byName map[string]int
 }
+
+// dirIndexMin is the listing size from which lookups use a map instead of
+// a scan.
+const dirIndexMin = 64
 
 const (
 	// dirCacheTTL is how long a LIST result answers Stat calls.
@@ -111,7 +119,7 @@ func (c *core) cacheDir(dir string, ents []list.Entry) {
 	c.dirMu.Lock()
 	defer c.dirMu.Unlock()
 	if c.dirs == nil {
-		c.dirs = map[string]cachedDir{}
+		c.dirs = map[string]*cachedDir{}
 	}
 	if len(c.dirs) >= dirCacheMax {
 		now := time.Now()
@@ -121,7 +129,7 @@ func (c *core) cacheDir(dir string, ents []list.Entry) {
 			}
 		}
 	}
-	c.dirs[dir] = cachedDir{ents: ents, at: time.Now()}
+	c.dirs[dir] = &cachedDir{ents: ents, at: time.Now()}
 }
 
 // cachedEntry looks name up in a recent listing of dir.
@@ -132,9 +140,23 @@ func (c *core) cachedEntry(dir, name string) (list.Entry, bool, bool) {
 	if !ok || time.Since(d.at) > dirCacheTTL {
 		return list.Entry{}, false, false
 	}
-	for _, e := range d.ents {
-		if e.Name == name {
-			return e, true, true
+	if len(d.ents) >= dirIndexMin {
+		if d.byName == nil {
+			d.byName = make(map[string]int, len(d.ents))
+			for i := range d.ents {
+				if _, dup := d.byName[d.ents[i].Name]; !dup {
+					d.byName[d.ents[i].Name] = i
+				}
+			}
+		}
+		if i, found := d.byName[name]; found {
+			return d.ents[i], true, true
+		}
+		return list.Entry{}, false, true
+	}
+	for i := range d.ents {
+		if d.ents[i].Name == name {
+			return d.ents[i], true, true
 		}
 	}
 	return list.Entry{}, false, true
@@ -745,9 +767,9 @@ func (c *core) statFromParent(ctx context.Context, cn *conn, p string, anyType b
 	if err != nil {
 		return list.Entry{}, err
 	}
-	for _, e := range ents {
-		if e.Name == base && (anyType || e.Type != list.TypeUnknown) {
-			return e, nil
+	for i := range ents {
+		if ents[i].Name == base && (anyType || ents[i].Type != list.TypeUnknown) {
+			return ents[i], nil
 		}
 	}
 	return list.Entry{}, notFound
