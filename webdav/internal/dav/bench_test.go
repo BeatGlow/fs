@@ -44,7 +44,7 @@ func sabreMultistatus(n int) []byte {
 			"    <d:getcontentlength>%d</d:getcontentlength>\n    <d:resourcetype/>\n    <d:getetag>&quot;%08x&quot;</d:getetag>\n"+
 			"    <d:getcontenttype>audio/ogg</d:getcontenttype>\n    <d:displayname>track #%d.ogg</d:displayname>\n"+
 			"    <oc:fileid>%08d</oc:fileid>\n    <oc:size>%d</oc:size>\n   </d:prop>\n   <d:status>HTTP/1.1 200 OK</d:status>\n  </d:propstat>\n </d:response>\n",
-			i, i%60, 2048+i, i*2654435761, i, i, 2048+i)
+			i, i%60, 2048+i, uint32(i)*2654435761, i, i, 2048+i)
 	}
 	b.WriteString("</d:multistatus>\n")
 	return b.Bytes()

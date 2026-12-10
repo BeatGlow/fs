@@ -15,13 +15,14 @@ func TestReadAt(t *testing.T) {
 	t.Parallel()
 	data := content(1, 10_000)
 	tests := []struct {
-		name     string
-		so       *sftptest.Options
-		cfg      Config
-		fault    *sftptest.Fault
-		off, len int
-		wantN    int
-		wantEOF  bool
+		name    string
+		so      *sftptest.Options
+		cfg     Config
+		fault   *sftptest.Fault
+		off     int64
+		len     int
+		wantN   int
+		wantEOF bool
 	}{
 		{"whole file one chunk", nil, Config{}, nil, 0, 10_000, 10_000, false},
 		{"many chunks", nil, Config{MaxReadSize: 100}, nil, 0, 10_000, 10_000, false},
@@ -57,7 +58,7 @@ func TestReadAt(t *testing.T) {
 				t.Fatal(err)
 			}
 			buf := make([]byte, tc.len)
-			n, err := p.c.ReadAt(ctx, h, buf, int64(tc.off))
+			n, err := p.c.ReadAt(ctx, h, buf, tc.off)
 			if n != tc.wantN {
 				t.Fatalf("n = %d, want %d (err %v)", n, tc.wantN, err)
 			}
@@ -65,7 +66,7 @@ func TestReadAt(t *testing.T) {
 				t.Fatalf("err = %v, want EOF %v", err, tc.wantEOF)
 			}
 			if n > 0 {
-				mustEqual(t, buf[:n], data[tc.off:tc.off+n])
+				mustEqual(t, buf[:n], data[tc.off:tc.off+int64(n)])
 			}
 		})
 	}

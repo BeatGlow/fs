@@ -70,6 +70,31 @@ jobs:
             GOOS="${target%/*}" GOARCH="${target#*/}" go build -mod=readonly ./...
           done
 
+  test32:
+    name: Go tests for 386
+    # int is 32 bits here; amd64 runners run 386 binaries natively.
+    runs-on: ubuntu-latest
+    env:
+      GOARCH: "386"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Cache Go modules and 386 builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-${{ runner.arch }}-go-386-${{ hashFiles('go.mod', 'go.sum', '.forgejo/workflows/checks.yaml') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-go-386-
+      - run: go vet ./...
+      - run: go test -mod=readonly -count=1 ./...
+
   race:
     name: Go race tests
     runs-on: ubuntu-latest
