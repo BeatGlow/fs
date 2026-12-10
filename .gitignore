@@ -14,8 +14,10 @@ coverage.out
 # Claude Code settings and agent worktrees (local only)
 .claude/
 
-# Microsoft Open Specifications PDFs: fetched by scripts/fetch-smb-specs.sh, not committed
+# Spec PDFs for SMB: fetched by scripts/fetch-smb-specs.sh, not committed
 docs/smb/ms/*.pdf
+# The Open Group C706 (DCE 1.1 RPC), same rule
+docs/smb/opengroup/*.pdf
 
 # SFTP integration known_hosts written by make sftp-up
 test/integration/sftp/known_hosts_dir/

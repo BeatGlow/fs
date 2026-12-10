@@ -1,7 +1,7 @@
 # SMB standards reference
 
 Reference material for a pure-Go, read-only, unprivileged SMB 2/3 client for
-`github.com/BeatGlow/fs`. Two kinds of sources:
+`github.com/BeatGlow/fs`. Three kinds of sources:
 
 - **IETF RFCs** live at the top of `docs/` or in `../nfs/rpc/` (see
   [`../README.md`](../README.md)), because other protocols share them. They are
@@ -11,6 +11,9 @@ Reference material for a pure-Go, read-only, unprivileged SMB 2/3 client for
   "Published Version" links. They are **not committed**; see [Licensing](#licensing).
   Run `scripts/fetch-smb-specs.sh` to download them and verify the SHA-256 in
   [`ms/MANIFEST.sha256`](ms/MANIFEST.sha256). PDFs are git-ignored.
+- **The Open Group C706** (DCE 1.1 RPC) in `opengroup/`, fetched and checked the
+  same way against [`opengroup/MANIFEST.sha256`](opengroup/MANIFEST.sha256), also
+  not committed.
 
 Priority column: **P1** = needed for a read-only client, **P2** = needed for a
 specific feature (extra auth, share listing, DFS), **P3** = background.
@@ -34,6 +37,12 @@ Landing pages: `https://learn.microsoft.com/en-us/openspecs/windows_protocols/<s
 
 Dated URLs for MS-SRVS and MS-DFSC return an unreadable IRM-protected stub, so the
 script fetches the undated URL for those two (the content is the 2024-09-16 release).
+
+## `opengroup/`: The Open Group
+
+| Spec | Title | Version | Size | Pri | Notes |
+|---|---|---|---|---|---|
+| [C706](opengroup/C706.pdf) | DCE 1.1: Remote Procedure Call | October 1997, 748 pp | 2.1 MB | P2 | Base of MS-RPCE, which does not repeat it. Share listing needs chapter 11 (connection-oriented protocol machines, including bind), §12.6 (connection-oriented PDUs) and chapter 14 (NDR). Fetched from <https://pubs.opengroup.org/onlinepubs/9629399/toc.pdf> by `scripts/fetch-smb-specs.sh` and checked against [`opengroup/MANIFEST.sha256`](opengroup/MANIFEST.sha256); not committed. |
 
 ## RFCs
 
@@ -65,8 +74,8 @@ script fetches the undated URL for those two (the content is the 2024-09-16 rele
   2026-12-10). Discovery hands out server URLs
   without a share (`smb://nas/`), and those must list their shares.
   `NetrShareEnum` needs a tree connect to `IPC$`, an open of `\PIPE\srvsvc` and
-  DCE/RPC BIND plus REQUEST with NDR marshalling. It also needs C706 (see
-  [Known gaps](#known-gaps)).
+  DCE/RPC BIND plus REQUEST with NDR marshalling, specified in C706 and
+  MS-RPCE.
 - **DFS (MS-DFSC): not in the first release.** The client reports
   `STATUS_PATH_NOT_COVERED` and `SMB2_SHARE_CAP_DFS` as a clear `Error`. A later
   phase can add referrals via `IOCTL FSCTL_DFS_GET_REFERRALS`.
@@ -76,14 +85,10 @@ script fetches the undated URL for those two (the content is the 2024-09-16 rele
 
 ## Known gaps
 
-Found on 2026-12-10 while checking the fetched PDFs. Nothing
-below has been fetched; each needs the maintainer's approval first.
+Found on 2026-12-10 while checking the fetched PDFs. C706,
+the other gap found then, was added on the same day. Fetching anything for the gap
+below needs the maintainer's approval first.
 
-- **C706, *DCE 1.1: Remote Procedure Call*** (The Open Group). MS-RPCE extends it
-  and does not repeat it: connection-oriented PDU layouts (chapter 12) and NDR
-  (chapter 14) are only there. Needed for share listing. Readable free from The
-  Open Group; redistribution is unclear, so it would be handled like the Microsoft
-  PDFs (URL and hash, not committed).
 - **SMB 3.x crypto test vectors.** MS-SMB2 gives the inputs for key derivation,
   signing and encryption (§3.1.4.1 to §3.1.4.3) but no worked values; §4 has
   protocol walkthroughs only. Without an independent source, the KDF, CMAC
@@ -120,6 +125,10 @@ commit the PDFs. We store the exact URLs and SHA-256 hashes
 (`ms/MANIFEST.sha256`, `scripts/fetch-smb-specs.sh`), and each contributor
 fetches their own copy. If legal review later confirms redistribution, remove the
 `.gitignore` entry. This is a project reading of the notice, not legal advice.
+
+C706 is "All rights reserved" by The Open Group, with no permission to reproduce it.
+The Open Group publishes it free to read, so it is handled like the Microsoft PDFs: URL
+and SHA-256 in the repository, a copy fetched by each contributor.
 
 The RFCs are covered by the IETF Trust Legal Provisions and can be redistributed.
 

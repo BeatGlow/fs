@@ -180,7 +180,7 @@ smb-down:
 	docker stop fs-samba 2>/dev/null || true
 	docker rm fs-samba 2>/dev/null || true
 
-# Downloads the Microsoft Open Specifications PDFs into docs/smb/ms (not
+# Downloads the SMB spec PDFs into docs/smb/ms and docs/smb/opengroup (not
 # committed; see docs/smb/README.md).
 .PHONY: smb-specs
 smb-specs:
