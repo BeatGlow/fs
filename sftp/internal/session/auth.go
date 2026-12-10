@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -92,7 +93,15 @@ func (a *auth) agentMethod() (ssh.AuthMethod, error) {
 
 // request builds the credentials request for an attempt.
 func (a *auth) request(realm string, attempt int) pfs.CredentialRequest {
-	return pfs.CredentialRequest{Kind: a.cfg.Kind, Host: a.cfg.host(), Realm: realm, Username: a.cfg.User, Attempt: attempt}
+	kind := a.cfg.Kind
+	if kind == "" {
+		kind = "sftp"
+	}
+	u := &url.URL{Scheme: kind, Host: a.cfg.host()}
+	if a.cfg.User != "" {
+		u.User = url.User(a.cfg.User)
+	}
+	return pfs.CredentialRequest{URL: pfs.RequestURL(u), Realm: realm, Attempt: attempt}
 }
 
 // password returns the password for the next attempt.
