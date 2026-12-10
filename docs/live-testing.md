@@ -218,6 +218,38 @@ shares. A music player wants the host, where it can see `media`, not the backup
 share. Fixed: `discover` now gives `smb://nas.local/` and keeps the volume name
 only as the attribute `adisk.dk0`.
 
+## SMB on the macOS host (`smb://dragon.local/Music`)
+
+`make live-smb` against this Mac's own SMB server, as the local account, over `[::1]`.
+The share is `/Volumes/External/Music` on an external disk.
+
+| Measure | Result |
+|---|---|
+| Negotiate | SMB 3.0.2 (the highest macOS offers), AES-128-CCM, AES-CMAC signing; the server requires signing |
+| Session | Signed and encrypted; the share doesn't ask for encryption itself |
+| Anonymous | Refused at SESSION_SETUP with `STATUS_LOGON_FAILURE` |
+| Share list | `Music` and the home share `wijnand` (type `0x40000000`, a temporary share) in 37 to 196 ms |
+| Walk | 97 directories and 6 files in 69 ms; dial 57 ms |
+| Wrong password | `ErrAuth` after two credential requests |
+
+Three things had to be fixed before it passed:
+
+- **Client bug.** macOS completes the SPNEGO exchange without a `mechListMIC`, and
+  the client rejected that as a protocol violation. RFC 4178 section 5 c) III
+  allows it, so the client now requires a server `mechListMIC` only after
+  `request-mic` (`c8440fe`).
+- **Windows File Sharing.** Until the account was ticked under File Sharing →
+  Options → Windows File Sharing, macOS refused every NTLM login, Apple's own
+  `smbutil` included.
+- **Disk access.** The `Music` share answered `STATUS_OBJECT_NAME_NOT_FOUND` to
+  every open, Apple's `mount_smbfs` included, although the folder existed. Turning
+  File Sharing off and on fixed it, presumably because smbd then picked up its Full
+  Disk Access grant for the external disk.
+
+The disk has no music on it, so the two files summed are a `desktop.ini` and a
+`.DS_Store`. One entry the walk found, `Music`, answered `STATUS_OBJECT_NAME_NOT_FOUND`
+when listed; the walk skipped it and went on. Not looked into.
+
 ## Music over UPnP (Jellyfin DLNA on `tv`)
 
 SSDP found Jellyfin's DLNA server at `10.42.23.14:8096`, and the URL `discover`
@@ -259,6 +291,6 @@ file's own content, not something the client changes.
   none.
 - A SHA-256 comparison against a copy held outside the NAS.
 - UPnP against MiniDLNA with a real music library, and a server without range support.
-- SMB against Volumio (guest) and the macOS host, with the user given to `discover`.
+- SMB from `discover` with the user given, and a macOS share that holds music files.
 - SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
 - Whether the 33 directories SMB can't list are the group 3001 ones.
