@@ -46,6 +46,9 @@ fuzz:
 	go test -run '^$$' -fuzz '^FuzzProtocolInfo$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
 	go test -run '^$$' -fuzz '^FuzzDescription$$' -fuzztime 30s -parallel 2 ./upnp/internal/desc
 	go test -run '^$$' -fuzz '^FuzzSOAPResponse$$' -fuzztime 30s -parallel 2 ./upnp/internal/soap
+	go test -run '^$$' -fuzz FuzzHeader -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzNegotiateResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzFrameReader -fuzztime 30s -parallel 2 ./smb/internal/session
 
 .PHONY: check
 check: fmt-check pure-go vet lint race
@@ -157,15 +160,17 @@ sftp-down:
 	rm -rf test/integration/sftp/known_hosts_dir
 
 # Samba for the smb package: public (guest) and private (alice/alice) shares
-# on 127.0.0.1:14450.
+# on 127.0.0.1:14450. SMB_MAX_PROTOCOL lowers server max protocol.
+SMB_MAX_PROTOCOL ?=
+
 .PHONY: smb-up
 smb-up:
 	docker build -t beatglow/fs-samba:latest test/integration/samba
 	docker rm -f fs-samba >/dev/null 2>&1 || true
-	docker run -d --name fs-samba -p 127.0.0.1:14450:445/tcp beatglow/fs-samba:latest
+	docker run -d --name fs-samba -e SMB_MAX_PROTOCOL=$(SMB_MAX_PROTOCOL) -p 127.0.0.1:14450:445/tcp beatglow/fs-samba:latest
 	@echo "Waiting for Samba to be ready..."
 	@for i in {1..60}; do \
-		if nc -z 127.0.0.1 14450 >/dev/null 2>&1; then \
+		if docker exec fs-samba bash -c ': </dev/tcp/127.0.0.1/445' >/dev/null 2>&1; then \
 			echo "Samba is ready!"; \
 			exit 0; \
 		fi; \
@@ -179,6 +184,20 @@ smb-up:
 smb-down:
 	docker stop fs-samba 2>/dev/null || true
 	docker rm fs-samba 2>/dev/null || true
+
+# Runs the smb integration tests once per Samba server max protocol.
+.PHONY: integration-smb
+integration-smb:
+	@exit_code=0; \
+	for p in SMB2_02=2.0.2 SMB2_10=2.1 SMB3_00=3.0 SMB3_02=3.0.2 SMB3_11=3.1.1; do \
+		proto=$$(echo $$p | cut -d= -f1); dialect=$$(echo $$p | cut -d= -f2); \
+		echo "== server max protocol = $$proto"; \
+		$(MAKE) smb-up SMB_MAX_PROTOCOL=$$proto >/dev/null || { exit_code=1; break; }; \
+		SMB_TEST_ADDR=127.0.0.1:14450 SMB_TEST_MAX_DIALECT=$$dialect \
+			go test -tags integration -count=1 -run '^TestIntegration' ./smb/... || exit_code=1; \
+	done; \
+	$(MAKE) smb-down; \
+	exit $$exit_code
 
 # Downloads the SMB spec PDFs into docs/smb/ms and docs/smb/opengroup (not
 # committed; see docs/smb/README.md).

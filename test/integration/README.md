@@ -270,8 +270,13 @@ Env vars for `go test -tags integration`: `SFTP_TEST_ADDR=127.0.0.1:20022`, `SFT
 
 `make smb-up` builds `test/integration/samba` (Debian bookworm, Samba 4.17) and publishes it on
 `127.0.0.1:14450`. Samba is a black-box server here: the SMB client is clean-room (see `AGENTS.md`).
-`make smb-down` stops it. The smb package has no integration tests yet; they arrive with the
-client's deliveries, and the server gains share and protocol variants with them.
+`make smb-down` stops it. `SMB_MAX_PROTOCOL=SMB3_02 make smb-up` lowers `server max protocol`.
+
+`make integration-smb` starts the container once for each `server max protocol` from `SMB2_02` to
+`SMB3_11` and runs the `integration`-tagged tests in `./smb/...` against it, with `SMB_TEST_ADDR` and
+`SMB_TEST_MAX_DIALECT` set. So far they cover NEGOTIATE only; later deliveries add
+tests, shares and server variants. The readiness check connects to port 445 from inside the
+container, because Docker Desktop's port proxy accepts connections before `smbd` listens.
 
 | Share | Access | Root |
 |---|---|---|

@@ -3,7 +3,7 @@
 // Live checks against real SMB servers, run by hand with make live-smb.
 // They are not part of make check or make integration and are never run by
 // automation. Set SMB_LIVE_URLS to a comma-separated list of smb:// URLs.
-// Each delivery of the client adds checks here; this one only connects.
+// Each delivery of the client adds checks here: D0 connects, D1 negotiates.
 
 package smb
 
@@ -77,6 +77,29 @@ func TestLiveConnect(t *testing.T) {
 				t.Errorf("close %s: %v", addr, err)
 			}
 			t.Logf("%-28s connected to %-28s in %v", addr, remote, elapsed.Round(time.Microsecond))
+		})
+	}
+}
+
+// TestLiveNegotiate reports what each server selects when offered every
+// dialect, cipher and signing algorithm. It sends only NEGOTIATE, so no
+// credentials leave the machine.
+func TestLiveNegotiate(t *testing.T) {
+	t.Parallel()
+	for _, u := range liveURLs(t) {
+		addr := liveAddr(u)
+		t.Run(addr+u.EscapedPath(), func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), liveDialTimeout)
+			defer cancel()
+			n, err := probe(ctx, addr, u.Hostname(), nil)
+			if err != nil {
+				t.Fatalf("negotiate %s: %v", addr, err)
+			}
+			t.Logf("%-28s dialect %-5v cipher %-11s signing %-11s signing-required %-5v encryption %-5v "+
+				"max read %d write %d transact %d caps %#08x token %d B",
+				addr, n.Dialect, cipherName(n.Cipher), signingName(n.SigningAlgorithm), n.SigningRequired(),
+				n.SupportsEncryption(), n.MaxReadSize, n.MaxWriteSize, n.MaxTransactSize, n.ServerCapabilities, len(n.GSSToken))
 		})
 	}
 }
