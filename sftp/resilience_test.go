@@ -211,7 +211,9 @@ func TestCallTimeout(t *testing.T) {
 func TestCallTimeoutCounterResets(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
-	f := dialTo(t, srv, "/", WithTimeouts(0, 150*time.Millisecond, 0, 0))
+	// The call timeout also bounds the Stat that must succeed, so it leaves
+	// room for a loaded CI runner; the hung LSTAT still never answers.
+	f := dialTo(t, srv, "/", WithTimeouts(0, time.Second, 0, 0))
 	for range 3 {
 		srv.Faults().Reset()
 		srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Hang: true, Times: 1})
