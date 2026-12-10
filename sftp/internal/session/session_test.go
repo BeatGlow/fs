@@ -339,7 +339,7 @@ func TestCredentialsProvider(t *testing.T) {
 		t.Fatalf("provider called %d times, want 3", len(reqs))
 	}
 	for i, r := range reqs {
-		if r.Attempt != i+1 || r.Kind != "sftp" || r.Username != sftptest.DefaultUser || r.Host != srv.Addr() {
+		if r.Attempt != i+1 || r.URL == nil || r.URL.Scheme != "sftp" || r.URL.User.Username() != sftptest.DefaultUser || r.URL.Host != srv.Addr() {
 			t.Errorf("request %d = %+v", i, r)
 		}
 	}

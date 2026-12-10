@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -84,7 +85,7 @@ func dialOptions(ctx context.Context, opts Options, addr, rootPath string) (*FS,
 	}
 	if o.User == "" {
 		// The provider names the user; ask once.
-		cr, err := o.creds.Credentials(ctx, pfs.CredentialRequest{Kind: "sftp", Host: addr, Attempt: 1})
+		cr, err := o.creds.Credentials(ctx, pfs.CredentialRequest{URL: pfs.RequestURL(&url.URL{Scheme: "sftp", Host: addr}), Attempt: 1})
 		if err != nil || cr.Username == "" {
 			return nil, fmt.Errorf("%w: no user name from the credentials provider", ErrAuth)
 		}

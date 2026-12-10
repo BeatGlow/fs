@@ -1,9 +1,11 @@
 package fs
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 )
@@ -22,6 +24,10 @@ type OpenConfig struct {
 	Logger *slog.Logger
 
 	protocol []protocolOption
+
+	roots     *x509.CertPool
+	pins      []string
+	configErr error
 }
 
 type protocolOption struct {
@@ -103,6 +109,9 @@ func NewOpenConfig(kind string, opts ...OpenOption) (*OpenConfig, error) {
 			o.ApplyOpen(cfg)
 		}
 	}
+	if cfg.configErr != nil {
+		return nil, cfg.configErr
+	}
 	for _, po := range cfg.protocol {
 		if !slices.Contains(po.kinds, kind) {
 			return nil, fmt.Errorf("fs: %T for %v used with %q: %w", po.value, po.kinds, kind, ErrOptionKind)
@@ -110,3 +119,44 @@ func NewOpenConfig(kind string, opts ...OpenOption) (*OpenConfig, error) {
 	}
 	return cfg, nil
 }
+
+// WithRootCAs makes TLS-using file systems verify servers against pool
+// instead of the system roots, for example to trust an internal CA. It
+// replaces the system roots (add them with x509.SystemCertPool and
+// CertPool.AppendCertsFromPEM if both are wanted). A protocol's own
+// WithTLSConfig takes precedence. A nil pool restores the system roots.
+func WithRootCAs(pool *x509.CertPool) OpenOption {
+	return openOptionFunc(func(c *OpenConfig) { c.roots = pool })
+}
+
+// WithRootCAFiles is like WithRootCAs for the certificates in the PEM files
+// at paths. Certificates from a WithRootCAs option given earlier are kept.
+// A file that can't be read, or that holds no certificate, makes Open fail.
+func WithRootCAFiles(paths ...string) OpenOption {
+	return openOptionFunc(func(c *OpenConfig) {
+		if c.configErr != nil {
+			return
+		}
+		pool := x509.NewCertPool()
+		if c.roots != nil {
+			pool = c.roots.Clone()
+		}
+		for _, p := range paths {
+			b, err := os.ReadFile(p) //nolint:gosec // the caller names the CA files
+			if err != nil {
+				c.configErr = fmt.Errorf("fs: root CA file: %w", err)
+				return
+			}
+			if !pool.AppendCertsFromPEM(b) {
+				c.configErr = fmt.Errorf("fs: root CA file %q: no certificates: %w", p, ErrInvalid)
+				return
+			}
+		}
+		c.roots = pool
+	})
+}
+
+// RootCAs returns the pool set with WithRootCAs or WithRootCAFiles, or nil
+// for the system roots. Protocols with TLS use it unless the caller gave a
+// TLS configuration of their own.
+func (c *OpenConfig) RootCAs() *x509.CertPool { return c.roots }

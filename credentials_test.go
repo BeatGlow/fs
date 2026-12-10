@@ -25,7 +25,7 @@ func TestStaticCredentials(t *testing.T) {
 		{attempt: 2, wantErr: ErrNoCredentials},
 	}
 	for _, tt := range tests {
-		got, err := p.Credentials(context.Background(), CredentialRequest{Kind: "webdav", Attempt: tt.attempt})
+		got, err := p.Credentials(context.Background(), CredentialRequest{Attempt: tt.attempt})
 		if !errors.Is(err, tt.wantErr) || got != tt.want {
 			t.Errorf("Credentials(attempt %d) = %+v, %v, want %+v, %v", tt.attempt, got, err, tt.want, tt.wantErr)
 		}

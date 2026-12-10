@@ -80,7 +80,7 @@ func TestKeyFileLogin(t *testing.T) {
 		{"key from URL", noPasswordURL(srv, "alice", "/") + "?keyfile=" + url.QueryEscape(plain), nil, true},
 		{"encrypted key with passphrase", noPasswordURL(srv, "alice", "/"), []pfs.OpenOption{WithKeyFiles(enc),
 			pfs.WithCredentials(pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
-				if req.Realm != "key:"+enc || req.Kind != "sftp" || req.Username != "alice" {
+				if req.Realm != "key:"+enc || req.URL == nil || req.URL.Scheme != "sftp" || req.URL.User.Username() != "alice" {
 					t.Errorf("request = %+v", req)
 				}
 				return pfs.Credentials{Password: "open sesame"}, nil
@@ -138,7 +138,7 @@ func TestCredentialsProviderLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	if len(reqs) != 2 || reqs[0].Username != "" || reqs[1].Username != sftptest.DefaultUser {
+	if len(reqs) != 2 || reqs[0].URL.User.Username() != "" || reqs[1].URL.User.Username() != sftptest.DefaultUser {
 		t.Fatalf("requests = %+v", reqs)
 	}
 	// The provider wins over a password in the URL.

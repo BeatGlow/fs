@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	nethttp "net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 
 	pfs "personal/fs"
 	"personal/fs/http/internal/index"
+	"personal/fs/internal/httpx"
 	"personal/fs/internal/logx"
 )
 
@@ -65,6 +67,14 @@ type Options struct {
 	// fs.WithCredentials; nil means only the user name and password in the
 	// URL, if any, are used.
 	creds pfs.CredentialsProvider
+
+	// reqURL is the opened URL without its password, for credentials and
+	// trust requests; name is the advertised server name. roots and trust
+	// come from fs.WithRootCAs and the trust helpers.
+	reqURL *url.URL
+	name   string
+	roots  *x509.CertPool
+	trust  *httpx.Trust
 
 	// BearerToken returns a token for servers that ask for Bearer
 	// authentication. Default nil: Bearer is not offered. Not settable
@@ -384,12 +394,16 @@ func (o *Options) resolved() (settings, error) {
 // marked insecure if requested, or a new one when InsecureSkipVerify is the
 // only setting. It returns nil for the defaults.
 func (s settings) tlsConfig() *tls.Config {
+	base := s.TLSConfig
+	if base == nil && s.roots != nil {
+		base = &tls.Config{RootCAs: s.roots, MinVersion: tls.VersionTLS12}
+	}
 	if !s.InsecureSkipVerify {
-		return s.TLSConfig
+		return base
 	}
 	var c *tls.Config
-	if s.TLSConfig != nil {
-		c = s.TLSConfig.Clone()
+	if base != nil {
+		c = base.Clone()
 	} else {
 		c = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
