@@ -11,8 +11,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
-	"github.com/BeatGlow/fs/internal/timeouts"
 	"github.com/BeatGlow/fs/sftp/internal/session"
 )
 
@@ -20,13 +20,13 @@ import (
 const (
 	DefaultPort         = "22"
 	DefaultDialTimeout  = session.DefaultDialTimeout
-	DefaultCallTimeout  = timeouts.Call
-	DefaultRetryTimeout = timeouts.Retry
-	DefaultKeepAlive    = timeouts.KeepAlive
+	DefaultCallTimeout  = defaults.CallTimeout
+	DefaultRetryTimeout = defaults.RetryTimeout
+	DefaultKeepAlive    = defaults.KeepAlive
 	DefaultMaxInFlight  = 32
-	DefaultMaxOpenFiles = 64
+	DefaultMaxOpenFiles = defaults.MaxOpenFiles
 	DefaultReadAhead    = 1 << 20
-	DefaultMaxReadFile  = 256 << 20
+	DefaultMaxReadFile  = defaults.MaxReadFile
 )
 
 // Limits on option values.

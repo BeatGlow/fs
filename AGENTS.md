@@ -57,9 +57,13 @@ follows the same conventions:
 - Fields are separated by a blank line, one field per declaration (no `UID, GID uint32`).
 - Defaults are applied in one place (an unexported `resolved()`-style method), after decoding.
 - Durations use `time.Duration` (URL form `30s`), sizes are plain integers in bytes.
-- Default timeouts come from `internal/timeouts` (`timeouts.Dial`, `Call`, `Stall`, `Retry`, ...).
-  The exported `Default*Timeout` constants are set from them. A package that needs another value
-  keeps it local, with a comment saying why.
+- Default timeouts and the limits that protect the caller come from `internal/defaults`
+  (`defaults.DialTimeout`, `CallTimeout`, ..., `MaxReadFile`, `MaxOpenFiles`, `MaxEntries`,
+  `UserAgent`). The exported `Default*` constants are set from them. A package that needs another
+  value keeps it local, with a comment saying why. Limits that follow from the wire format (read
+  sizes, in-flight requests, response byte caps, XML depth) stay per protocol. Defaults shared only
+  by the HTTP-based packages (`MaxConnsPerHost`, `MaxInFlight`, `MaxRedirects`, `MaxRangeBytes`,
+  `ReadAheadBytes`) are the `httpx.Default*` constants.
 - Errors that mean the same thing in every protocol are shared: `fs.ErrChanged` for a file that
   changed after it was opened, `fs.ErrFileTooLarge` for a ReadFile over `MaxReadFile`. A package
   wraps them with its prefix (`fmt.Errorf("sftp: %w", fs.ErrChanged)`) instead of defining its own.

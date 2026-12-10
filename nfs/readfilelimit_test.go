@@ -102,8 +102,8 @@ func TestMaxReadFileOption(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
-		in      int
-		want    int
+		in      int64
+		want    int64
 		wantErr bool
 	}{
 		{"default", 0, DefaultMaxReadFile, false},

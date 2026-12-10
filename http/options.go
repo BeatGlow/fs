@@ -11,28 +11,28 @@ import (
 
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http/internal/index"
+	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
-	"github.com/BeatGlow/fs/internal/timeouts"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
 const (
 	DefaultMaxListingBytes       = 16 << 20
-	DefaultMaxEntries            = 100000
-	DefaultDialTimeout           = timeouts.Dial
-	DefaultTLSHandshakeTimeout   = timeouts.TLSHandshake
-	DefaultResponseHeaderTimeout = timeouts.Call
-	DefaultStallTimeout          = timeouts.Stall
-	DefaultRetryTimeout          = timeouts.Retry
-	DefaultMaxConnsPerHost       = 8
-	DefaultMaxInFlight           = 16
-	DefaultMaxRangeBytes         = 8 << 20
-	DefaultReadAheadBytes        = 256 << 10
-	DefaultMaxRedirects          = 5
-	DefaultMaxReadFile           = 256 << 20
+	DefaultMaxEntries            = defaults.MaxEntries
+	DefaultDialTimeout           = defaults.DialTimeout
+	DefaultTLSHandshakeTimeout   = defaults.TLSHandshakeTimeout
+	DefaultResponseHeaderTimeout = defaults.CallTimeout
+	DefaultStallTimeout          = defaults.StallTimeout
+	DefaultRetryTimeout          = defaults.RetryTimeout
+	DefaultMaxConnsPerHost       = httpx.DefaultMaxConnsPerHost
+	DefaultMaxInFlight           = httpx.DefaultMaxInFlight
+	DefaultMaxRangeBytes         = httpx.DefaultMaxRangeBytes
+	DefaultReadAheadBytes        = httpx.DefaultReadAheadBytes
+	DefaultMaxRedirects          = httpx.DefaultMaxRedirects
+	DefaultMaxReadFile           = defaults.MaxReadFile
 	maxReadAheadBytes            = 64 << 20
-	DefaultUserAgent             = "github.com/BeatGlow/fs"
+	DefaultUserAgent             = defaults.UserAgent
 )
 
 // Options configures [Dial]. A nil *Options and the zero value both select
