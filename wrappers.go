@@ -3,6 +3,7 @@ package fs
 import (
 	"context"
 	iofs "io/fs"
+	"path"
 )
 
 // Sub returns an FS for the subtree of f rooted at dir. If f has its own Sub
@@ -115,8 +116,74 @@ func Stat(f FS, name string) (FileInfo, error) { return f.StatContext(noCtx, nam
 // Glob returns the names of all files in f matching pattern. See io/fs.Glob.
 func Glob(f FS, pattern string) ([]string, error) { return iofs.Glob(f, pattern) }
 
-// WalkDir walks the file tree rooted at root in f. See io/fs.WalkDir.
-func WalkDir(f FS, root string, fn WalkDirFunc) error { return iofs.WalkDir(f, root, fn) }
+// WalkDir walks the file tree rooted at root in f. It is WalkDirContext with
+// a nil context. See io/fs.WalkDir.
+func WalkDir(f FS, root string, fn WalkDirFunc) error { return WalkDirContext(noCtx, f, root, fn) }
+
+// WalkDirContext walks the file tree rooted at root in f like io/fs.WalkDir,
+// calling fn for each file and directory in lexical order, and passes ctx to
+// every StatContext and ReadDirContext call. A nil ctx means no cancellation.
+//
+// ctx is checked before each call to fn and each directory read. Once it is
+// done the walk stops and returns a *PathError that wraps ctx.Err(), whatever
+// fn would return; fn is not called with the cancellation error. fn, SkipDir
+// and SkipAll otherwise work as in io/fs.WalkDir.
+func WalkDirContext(ctx context.Context, f FS, root string, fn WalkDirFunc) error {
+	if err := checkCtx(ctx, "walk", root); err != nil {
+		return err
+	}
+	info, err := f.StatContext(ctx, root)
+	if err != nil {
+		if cerr := checkCtx(ctx, "walk", root); cerr != nil {
+			return cerr
+		}
+		err = fn(root, nil, err)
+	} else {
+		err = walkDir(ctx, f, root, FileInfoToDirEntry(info), fn)
+	}
+	if err == SkipDir || err == SkipAll { //nolint:errorlint // sentinels returned by fn, as in io/fs
+		return nil
+	}
+	return err
+}
+
+// walkDir visits name, whose entry is d, and the tree below it.
+func walkDir(ctx context.Context, f FS, name string, d DirEntry, fn WalkDirFunc) error {
+	if err := checkCtx(ctx, "walk", name); err != nil {
+		return err
+	}
+	if err := fn(name, d, nil); err != nil || !d.IsDir() {
+		if err == SkipDir && d.IsDir() { //nolint:errorlint // sentinel returned by fn, as in io/fs
+			err = nil
+		}
+		return err
+	}
+	if err := checkCtx(ctx, "walk", name); err != nil {
+		return err
+	}
+	entries, err := f.ReadDirContext(ctx, name)
+	if err != nil {
+		if cerr := checkCtx(ctx, "walk", name); cerr != nil {
+			return cerr
+		}
+		// Second call for the directory, to report the error.
+		if err = fn(name, d, err); err != nil {
+			if err == SkipDir && d.IsDir() { //nolint:errorlint // sentinel returned by fn, as in io/fs
+				err = nil
+			}
+			return err
+		}
+	}
+	for _, e := range entries {
+		if err := walkDir(ctx, f, path.Join(name, e.Name()), e, fn); err != nil {
+			if err == SkipDir { //nolint:errorlint // sentinel returned by fn, as in io/fs
+				break
+			}
+			return err
+		}
+	}
+	return nil
+}
 
 // ValidPath reports whether name is a valid io/fs path.
 func ValidPath(name string) bool { return iofs.ValidPath(name) }
