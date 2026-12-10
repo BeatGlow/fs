@@ -51,6 +51,24 @@ func requestsTo(c *fakeConn, dest string) []string {
 	return out
 }
 
+// waitQuestions waits until the backend has sent at least n unicast
+// questions to dest and returns them all. A round sends its unicast
+// questions after its three broadcasts, which are spread by 100 to 200ms of
+// random jitter each, and that delay adds up over the rounds; so a round's
+// question can go out more than a second after the round's nominal start.
+// Inside a synctest bubble the sleeps cost no real time.
+func waitQuestions(t *testing.T, c *fakeConn, dest string, n int) []string {
+	t.Helper()
+	for range 100 {
+		if u := requestsTo(c, dest); len(u) >= n {
+			return u
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("fewer than %d unicast questions to %s after 5s", n, dest)
+	return nil
+}
+
 // answerBroadcast makes the host answer the round's broadcast, and returns
 // the unicast follow-up the backend then sends.
 func answerBroadcast(t *testing.T, c *fakeConn, names ...nbName) string {
@@ -165,7 +183,7 @@ func TestRunRefreshExpiryAndRename(t *testing.T) {
 
 		// Round 2 asks the known host by unicast; answer it to refresh.
 		time.Sleep(time.Minute)
-		u := requestsTo(conn, hostSrc)
+		u := waitQuestions(t, conn, hostSrc, 2)
 		if len(u) != 2 {
 			t.Fatalf("%d unicast questions after round 2, want 2", len(u))
 		}
@@ -177,8 +195,8 @@ func TestRunRefreshExpiryAndRename(t *testing.T) {
 
 		// Round 3: the host now reports another name.
 		time.Sleep(time.Minute)
-		u = requestsTo(conn, hostSrc)
-		conn.push(string(statusResponse(idOf(u[len(u)-1]), windowsHost("NEWNAME", "WG")...)), hostSrc)
+		u = waitQuestions(t, conn, hostSrc, 3)
+		conn.push(string(statusResponse(idOf(u[2]), windowsHost("NEWNAME", "WG")...)), hostSrc)
 		synctest.Wait()
 		got := col.all()
 		if len(got) != 4 || !got[2].Gone || got[2].ID != "PC@"+hostAddr || got[3].ID != "NEWNAME@"+hostAddr {
