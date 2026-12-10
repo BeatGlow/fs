@@ -33,7 +33,8 @@
 //     ("1.2K"), and some pages show none; [Attr.SizeExact] says whether a size
 //     can be trusted. Stat and Open give exact values from the server's
 //     headers. [Options.StatMissing] makes DirEntry.Info fetch them, at the
-//     cost of one HEAD request per file.
+//     cost of one HEAD request per file. fs.EntryInfoContext sends that
+//     request under a context.
 //   - A directory has no size, modification time, change token or file ID.
 //     Files have no file ID, permissions or symlink information.
 //   - Entries that nginx calls "other" are hidden.

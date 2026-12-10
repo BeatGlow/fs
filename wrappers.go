@@ -185,6 +185,31 @@ func walkDir(ctx context.Context, f FS, name string, d DirEntry, fn WalkDirFunc)
 	return nil
 }
 
+// infoContexter is implemented by directory entries whose Info may make a
+// request, such as http entries under Options.StatMissing.
+type infoContexter interface {
+	InfoContext(ctx context.Context) (FileInfo, error)
+}
+
+// EntryInfoContext returns the file info of d, like d.Info, under ctx. If d
+// has a method InfoContext(ctx context.Context) (FileInfo, error) it is
+// called with ctx; otherwise d.Info is, which cannot be interrupted once it
+// starts. A nil ctx means no cancellation. When ctx is already done it does
+// no work and returns a *PathError that wraps ctx.Err().
+//
+// Most entries in this module answer Info from the directory listing without
+// a request. Use EntryInfoContext in walks that should stay cancellable on
+// every file system.
+func EntryInfoContext(ctx context.Context, d DirEntry) (FileInfo, error) {
+	if err := checkCtx(ctx, "info", d.Name()); err != nil {
+		return nil, err
+	}
+	if ic, ok := d.(infoContexter); ok {
+		return ic.InfoContext(ctx)
+	}
+	return d.Info()
+}
+
 // ValidPath reports whether name is a valid io/fs path.
 func ValidPath(name string) bool { return iofs.ValidPath(name) }
 

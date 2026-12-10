@@ -877,6 +877,35 @@ func TestStatMissing(t *testing.T) {
 			t.Errorf("%d HEAD requests in total, want 1", n)
 		}
 	})
+	t.Run("fs.EntryInfoContext cancels the HEAD", func(t *testing.T) {
+		t.Parallel()
+		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
+			if r.Method != nethttp.MethodHead {
+				return false
+			}
+			// Answer only after the client gives up, or much later
+			// if it never does.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+			return false
+		}}, &http.Options{StatMissing: true})
+		ents, err := f.ReadDir(".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err = pfs.EntryInfoContext(ctx, entry(t, ents, "zero.txt"))
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("EntryInfoContext = %v; want context.DeadlineExceeded", err)
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("EntryInfoContext returned after %v; the HEAD was not cancelled", d)
+		}
+	})
 	t.Run("context and retry after failure", func(t *testing.T) {
 		t.Parallel()
 		var fail atomic.Bool

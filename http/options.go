@@ -169,8 +169,8 @@ type Options struct {
 	// StatMissing makes DirEntry.Info fetch what a listing left out. An
 	// entry that is a file without an exact size (Generic and rounded HTML
 	// listings, and any page without a size column) answers Info with one
-	// HEAD request, made on the first call and then cached. The entry's
-	// InfoContext(ctx) method does the same under a context. This costs one
+	// HEAD request, made on the first call and then cached.
+	// fs.EntryInfoContext(ctx, entry) does the same under a context. This costs one
 	// request per file that is inspected, so it suits walks that need sizes
 	// for few files. Default false: Info returns what the listing says, and
 	// Attr.SizeExact tells whether to trust the size. Query parameter:
