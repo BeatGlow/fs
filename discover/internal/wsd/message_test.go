@@ -254,3 +254,16 @@ func FuzzWSDMessage(f *testing.F) {
 		}
 	})
 }
+
+func TestResolveMessageRoundTrip(t *testing.T) {
+	p := string(resolveMessage(dialect05, "urn:uuid:a&b", "urn:uuid:abc"))
+	for _, want := range []string{nsDiscovery05 + "/Resolve", "<a:Address>urn:uuid:a&amp;b</a:Address>", "<d:Resolve>"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("resolve lacks %q: %s", want, p)
+		}
+	}
+	m, err := parseMessage([]byte(resolveMatches("urn:uuid:r", devEPR, devXAddr)))
+	if err != nil || m.kind != kindResolveMatches || len(m.matches) != 1 || m.matches[0].epr != devEPR || len(m.matches[0].xaddrs) != 1 {
+		t.Errorf("parse = %+v, %v", m, err)
+	}
+}

@@ -171,3 +171,20 @@ integration-all: integration-up webdav-up http-up sftp-up
 	go test -tags integration -count=1 ./... || exit_code=$$?; \
 	$(MAKE) integration-down webdav-down http-down sftp-down; \
 	exit $$exit_code
+
+# End-to-end test of package discover inside a Docker network (multicast does
+# not reach the host from Docker Desktop). Not part of integration-all.
+DISCOVER_COMPOSE = docker compose -f test/integration/discover/compose.yml --profile wsd --profile netbios --profile run
+
+.PHONY: discover-integration
+discover-integration:
+	$(DISCOVER_COMPOSE) build
+	GOMAXPROCS=2 GOOS=linux GOARCH=$$(go env GOARCH) CGO_ENABLED=0 go test -c -tags integration -o test/integration/discover/discover.test ./discover/
+	@exit_code=0; \
+	$(DISCOVER_COMPOSE) up -d nfs dav sftp avahi minidlna wsdd nmbd || exit_code=$$?; \
+	if [ $$exit_code -eq 0 ]; then \
+		sleep 10; \
+		DISCOVER_TEST_WSD=1 DISCOVER_TEST_NETBIOS=1 $(DISCOVER_COMPOSE) run runner /discover.test -test.v -test.run TestDiscoverCompose || exit_code=$$?; \
+	fi; \
+	$(DISCOVER_COMPOSE) down; \
+	exit $$exit_code

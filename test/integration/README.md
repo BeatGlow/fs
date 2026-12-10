@@ -104,6 +104,31 @@ The test export is at `/home/test/export` on the server (or `/` if chrooted). No
 
 Image: `debian:bookworm-slim` with `openssh-server`, host keys and test user generated at build time.
 
+## Discovery (package `discover`)
+
+`make discover-integration` checks `discover.Scan` and `discover.Open` against real advertisers.
+Docker Desktop on macOS doesn't pass multicast to the host, so the test binary runs inside the
+Docker network. The target cross-compiles `discover/integration_test.go` for Linux
+(`discover.test`, git-ignored) and runs it in a `debian:bookworm-slim` container on the same
+bridge network (`172.29.77.0/24`) as the servers. It is not part of `make integration-all`.
+
+| Container | Advertises |
+|---|---|
+| `nfs`, `dav`, `sftp` | the Ganesha, Apache and OpenSSH images used elsewhere |
+| `avahi` | mDNS `_nfs._tcp` (`path=/export`), `_webdav._tcp` (`path=/dav/`), `_sftp-ssh._tcp`, and a fake `_smb._tcp`, with A records for `nfs.local`, `dav.local`, `sftp.local` |
+| `minidlna` | an SSDP MediaServer ("Test DLNA") with one generated WAV |
+| `wsdd` | a WS-Discovery host, `FAKESMB` |
+| `nmbd` | a NetBIOS name, `FAKENB` |
+
+The test scans for 8 seconds and checks each entry's type and URL. The fake SMB entry must report
+`Supported() == false` and `ReadDir` must wrap `errors.ErrUnsupported`. It then reads `hello.txt`
+through `discover.Open` for NFS, WebDAV and SFTP. The SFTP read uses a credentials helper
+(`test`/`test`) and a trust callback that accepts and records the request. The test asserts the
+callback saw an SSH key type and a `SHA256:` fingerprint. The runner has no mDNS resolver, so
+compose maps `*.local` to the container addresses with `extra_hosts`.
+
+Set `DISCOVER_TEST_DEBUG=1` for backend debug logs. Without `DISCOVER_TEST=1` the test skips.
+
 ## Manual verification
 
 ### NFS-Ganesha

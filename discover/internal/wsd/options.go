@@ -23,7 +23,9 @@ import (
 type Options struct {
 	// Types are the Types lists of the Probe messages sent, one probe per
 	// entry, each a space-separated list of QNames using the prefixes wsdp
-	// and pub. Default: one probe for "wsdp:Device pub:Computer".
+	// and pub. Default: one probe for "wsdp:Device". Samba wsdd answers only that exact
+	// list; Windows hosts answer it too, and their matches name pub:Computer,
+	// which is what the backend keeps.
 	Types []string
 
 	// NoLegacy turns off the second probe in the WS-Discovery 2005/04
@@ -100,7 +102,7 @@ const (
 	defaultMaxMetadata = 256 << 10
 	defaultFailTTL     = 60 * time.Second
 	defaultRate        = 100
-	defaultTypes       = "wsdp:Device pub:Computer"
+	defaultTypes       = "wsdp:Device"
 	maxTypesLen        = 256
 )
 

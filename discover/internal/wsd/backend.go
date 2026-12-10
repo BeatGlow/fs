@@ -93,8 +93,19 @@ type run struct {
 	mu      sync.Mutex
 	known   map[string]*entry // by endpoint address
 	pending map[string]struct{}
+	resolve map[string]resolving // Resolves sent, by endpoint address
+	eps     []Endpoint
 	ids     idSet
 }
+
+// resolving is a Resolve sent to src, awaiting a ResolveMatches.
+type resolving struct {
+	src netip.Addr // zone removed
+	at  time.Time
+}
+
+// resolveRetry is how long a sent Resolve is awaited before another may go.
+const resolveRetry = 5 * time.Second
 
 // Run implements registry.Backend.
 func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) error {
@@ -117,6 +128,8 @@ func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) err
 		sem:     make(chan struct{}, b.o.MaxFetches),
 		known:   make(map[string]*entry),
 		pending: make(map[string]struct{}),
+		resolve: make(map[string]resolving),
+		eps:     eps,
 		ids:     newIDSet(2048),
 	}
 	stop := context.AfterFunc(ctx, func() {
@@ -167,7 +180,7 @@ func (r *run) readLoop(ep Endpoint) {
 		if iface == "" && ep.IfaceOf != nil {
 			iface = ep.IfaceOf(src.Addr())
 		}
-		r.handle(buf[:n], src, iface)
+		r.handle(buf[:n], src, iface, ep)
 	}
 }
 
@@ -227,6 +240,11 @@ func (r *run) sweepLoop() {
 				gone = append(gone, goneOf(e.ann))
 			}
 		}
+		for k, p := range r.resolve {
+			if now.Sub(p.at) >= resolveRetry {
+				delete(r.resolve, k)
+			}
+		}
 		r.mu.Unlock()
 		for _, a := range gone {
 			r.emit(a)
@@ -245,7 +263,7 @@ func (r *run) expiry(now time.Time) time.Time {
 	return now.Add(r.o.TTL)
 }
 
-func (r *run) handle(pkt []byte, src netip.AddrPort, iface string) {
+func (r *run) handle(pkt []byte, src netip.AddrPort, iface string, ep Endpoint) {
 	ip := src.Addr()
 	if !ip.IsValid() || ip.IsMulticast() || ip.IsUnspecified() || src.Port() == 0 {
 		return
@@ -270,11 +288,77 @@ func (r *run) handle(pkt []byte, src netip.AddrPort, iface string) {
 		case kindBye:
 			r.bye(mt, ip)
 		case kindHello, kindProbeMatches:
-			if mt.isComputer() {
+			if !mt.isComputer() {
+				continue
+			}
+			// Announce now (the address names the host until metadata
+			// arrives) and ask for the XAddrs the match left out.
+			r.seen(m.dialect, mt, src, iface)
+			if len(mt.xaddrs) == 0 && !r.hasMeta(mt.epr, ip) {
+				r.sendResolve(m.dialect, mt.epr, src, iface, ep)
+			}
+		case kindResolveMatches:
+			if r.takeResolve(mt.epr, ip) {
 				r.seen(m.dialect, mt, src, iface)
 			}
 		}
 	}
+}
+
+// hasMeta reports whether epr is announced by the host at ip with its
+// metadata already read.
+func (r *run) hasMeta(epr string, ip netip.Addr) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.known[epr]
+	return e != nil && e.src == ip.WithZone("") && e.hasMeta
+}
+
+// sendResolve asks for the XAddrs the match from src left out. Like the
+// Probe it goes to the multicast group (the host replies from a port it
+// does not listen on, so a unicast Resolve would be lost), on a search
+// socket, to which the unicast reply comes back.
+func (r *run) sendResolve(d dialect, epr string, src netip.AddrPort, iface string, ep Endpoint) {
+	if len(ep.Dests) == 0 {
+		ep = Endpoint{}
+		for _, c := range r.eps {
+			if len(c.Dests) > 0 && c.Dests[0].Addr().Is4() == src.Addr().Is4() && (iface == "" || c.Iface == "" || c.Iface == iface) {
+				ep = c
+				break
+			}
+		}
+		if ep.Conn == nil {
+			return
+		}
+	}
+	ip := src.Addr().WithZone("")
+	now := r.o.Now()
+	r.mu.Lock()
+	if p, ok := r.resolve[epr]; ok && p.src == ip && now.Sub(p.at) < resolveRetry {
+		r.mu.Unlock()
+		return
+	}
+	r.resolve[epr] = resolving{src: ip, at: now}
+	r.mu.Unlock()
+	pkt := resolveMessage(d, epr, newMessageID())
+	for _, dest := range ep.Dests {
+		if _, err := ep.Conn.WriteToUDPAddrPort(pkt, dest); err != nil && r.ctx.Err() == nil {
+			r.o.Log.Debug(r.ctx, "wsd resolve failed", slog.Any(logx.KeyErr, err))
+		}
+	}
+}
+
+// takeResolve reports whether a Resolve for epr is outstanding to ip, and
+// clears it.
+func (r *run) takeResolve(epr string, ip netip.Addr) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.resolve[epr]
+	if !ok || p.src != ip.WithZone("") {
+		return false
+	}
+	delete(r.resolve, epr)
+	return true
 }
 
 func (r *run) bye(mt match, ip netip.Addr) {
@@ -296,6 +380,10 @@ func (r *run) seen(d dialect, mt match, src netip.AddrPort, iface string) {
 	ip := src.Addr().WithZone("")
 	r.mu.Lock()
 	if e := r.known[mt.epr]; e != nil && e.src == ip {
+		if len(e.xaddrs) == 0 && len(mt.xaddrs) > 0 {
+			// Learned from a ResolveMatches: fetch the metadata now.
+			e.xaddrs, e.retryAt = mt.xaddrs, time.Time{}
+		}
 		e.expires = expires
 		a := e.ann
 		a.Expires = expires

@@ -57,7 +57,7 @@ func TestRunSendsProbes(t *testing.T) {
 			var legacy, v6 int
 			ids := map[string]bool{}
 			for _, p := range w {
-				m := strings.Index(p.data, "<d:Types>wsdp:Device pub:Computer</d:Types>")
+				m := strings.Index(p.data, "<d:Types>wsdp:Device</d:Types>")
 				if m < 0 {
 					t.Fatalf("probe lacks types: %s", p.data)
 				}
@@ -420,5 +420,81 @@ func TestRunSurvivesReadErrors(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Errorf("Run = %v", err)
 		}
+	})
+}
+
+// noXAddrs is a ProbeMatch without XAddrs, as Samba wsdd sends it.
+func noXAddrs(id string) string {
+	return soap(dialect11, id, `<wsd:ProbeMatches><wsd:ProbeMatch><wsa:EndpointReference><wsa:Address>`+devEPR+
+		`</wsa:Address></wsa:EndpointReference><wsd:Types>`+pubComputerTypes+`</wsd:Types></wsd:ProbeMatch></wsd:ProbeMatches>`)
+}
+
+func resolveMatches(id, epr, xaddrs string) string {
+	return soap(dialect11, id, `<wsd:ResolveMatches><wsd:ResolveMatch>`+target(epr, pubComputerTypes, xaddrs)+`</wsd:ResolveMatch></wsd:ResolveMatches>`)
+}
+
+func resolvesSent(conn *fakeConn) []sentPkt {
+	var out []sentPkt
+	for _, w := range conn.writes() {
+		if strings.Contains(w.data, "/Resolve<") {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func TestRunResolvesMatchWithoutXAddrs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, col, rt, stop := setup(t, Options{}, map[string]string{devXAddr: metadataXML("FAKESMB/Workgroup:HOME")})
+		conn.push(noXAddrs("urn:uuid:m1"), devSrc)
+		synctest.Wait()
+		if got := col.all(); len(got) != 1 || got[0].Name != "10.0.0.5" {
+			t.Fatalf("before the resolve: %+v", got)
+		}
+		rs := resolvesSent(conn)
+		// One resolve per destination of the search socket (IPv4 and IPv6 group).
+		if len(rs) != 2 || rs[0].dest != mustAP("239.255.255.250:3702") || !strings.Contains(rs[0].data, "<a:Address>"+devEPR+"</a:Address>") {
+			t.Fatalf("resolves = %+v", rs)
+		}
+		// A repeat of the probe match must not send a second resolve.
+		conn.push(noXAddrs("urn:uuid:m2"), devSrc)
+		synctest.Wait()
+		if n := len(resolvesSent(conn)); n != 2 {
+			t.Errorf("%d resolves after a repeat, want 2", n)
+		}
+		conn.push(resolveMatches("urn:uuid:r1", devEPR, devXAddr), devSrc)
+		synctest.Wait()
+		got := col.all()
+		if len(got) == 0 {
+			t.Fatal("no announcements")
+		}
+		if last := got[len(got)-1]; last.Name != "FAKESMB" || last.Domain != "HOME" {
+			t.Fatalf("announcements = %+v", got)
+		}
+		if reqs := rt.requests(); len(reqs) != 1 || reqs[0] != devXAddr {
+			t.Errorf("requests = %v", reqs)
+		}
+		_ = stop()
+	})
+}
+
+func TestRunIgnoresUnsolicitedResolveMatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, col, rt, stop := setup(t, Options{}, map[string]string{devXAddr: metadataXML("X/Workgroup:HOME")})
+		conn.push(resolveMatches("urn:uuid:r1", devEPR, devXAddr), devSrc)
+		// A different host answering for an endpoint we asked another about.
+		conn.push(noXAddrs("urn:uuid:m1"), devSrc)
+		synctest.Wait()
+		conn.push(resolveMatches("urn:uuid:r2", devEPR, "http://10.0.0.9:5357/x"), "10.0.0.9:3702")
+		synctest.Wait()
+		if len(rt.requests()) != 0 {
+			t.Errorf("fetched %v", rt.requests())
+		}
+		for _, a := range col.all() {
+			if a.Name != "10.0.0.5" {
+				t.Errorf("announcement = %+v", a)
+			}
+		}
+		_ = stop()
 	})
 }
