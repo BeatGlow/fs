@@ -96,6 +96,7 @@ func (c *Conn) Negotiate(ctx context.Context) (*Negotiated, error) {
 	c.mu.Unlock()
 	multi := n.Dialect != wire.Dialect202 && n.ServerCapabilities&wire.CapLargeMTU != 0
 	c.multiCredit.Store(multi)
+	c.maxFrame.Store(int64(min(c.cfg.maxFrame, frameLimit(n, multi))))
 	if multi {
 		// Enough ids for MaxInFlight reads of the largest size the
 		// server allows, so pipelined reads are not starved.

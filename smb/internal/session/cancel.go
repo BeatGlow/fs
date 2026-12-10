@@ -14,18 +14,25 @@ import (
 const cancelBodySize = 4
 
 // interim handles an interim response (MS-SMB2 section 3.2.5.1.5): it
-// records the AsyncId for a later CANCEL and restarts the request's clock.
-// Interim responses are not signed (section 3.2.5.1.3), so one in the
-// clear for an encrypted request is ignored rather than trusted.
+// counts its credits, records the AsyncId for a later CANCEL and extends
+// the request's deadline once. Interim responses are not signed (section
+// 3.2.5.1.3), so one in the clear for an encrypted request, or one that
+// matches no request still pending, is ignored rather than trusted.
 func (c *Conn) interim(r *Response) {
 	h := &r.Header
 	c.mu.Lock()
 	cl := c.pending[h.MessageID]
-	ok := cl != nil && !cl.abandoned && (r.Encrypted || !cl.encrypted)
+	matched := cl != nil && (r.Encrypted || !cl.encrypted) && (!r.Encrypted || h.SessionID == cl.sessionID)
+	ok := matched && !cl.abandoned
 	if ok {
 		cl.asyncID = h.AsyncID
 	}
 	c.mu.Unlock()
+	if matched {
+		// The request is still on the wire, abandoned or not, and the
+		// server counts these credits as granted.
+		c.win.add(h.Credits)
+	}
 	if !ok {
 		c.log.Debug(context.Background(), "smb interim response dropped",
 			slog.Uint64("mid", h.MessageID), slog.String("command", h.Command.String()))
@@ -82,10 +89,10 @@ func (c *Conn) cancel(mid, asyncID uint64, cl *call) {
 		c.log.Debug(context.Background(), "smb cancel not sent", slog.Any(logx.KeyErr, err))
 		return
 	}
-	c.cancels.Add(1)
+	c.cleanups.Add(1)
 	c.mu.Unlock()
 	go func() {
-		defer c.cancels.Done()
+		defer c.cleanups.Done()
 		if err := c.write(context.Background(), b); err != nil {
 			c.log.Debug(context.Background(), "smb cancel not sent", slog.Any(logx.KeyErr, err))
 		}

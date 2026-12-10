@@ -469,18 +469,14 @@ func TestCancelAndClose(t *testing.T) {
 		if h := srv.readRequest(); h.Command != wire.CmdCancel || h.MessageID != 0 {
 			t.Errorf("after the deadline the client sent %v id %d, want CANCEL id 0", h.Command, h.MessageID)
 		}
-		// No credit left, and the cancelled request is still pending:
-		// the next call waits, then fails on Close.
-		go func() {
-			_, _, err := c.roundTrip(context.Background(), echoReq())
-			errc <- err
-		}()
-		synctest.Wait()
+		// No credit left, and the only request in flight was given up
+		// on: the server may never answer it, so the next call fails at
+		// once instead of waiting.
+		if _, _, err := c.roundTrip(context.Background(), echoReq()); !errors.Is(err, ErrNoCredits) {
+			t.Errorf("call with only an abandoned request in flight = %v, want ErrNoCredits", err)
+		}
 		if err := c.Close(); err != nil {
 			t.Errorf("Close: %v", err)
-		}
-		if err := <-errc; !errors.Is(err, ErrClosed) {
-			t.Errorf("waiting call = %v, want ErrClosed", err)
 		}
 		if err := c.Close(); err != nil {
 			t.Errorf("second Close: %v", err)

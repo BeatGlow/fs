@@ -33,6 +33,22 @@ type call struct {
 	encrypted bool            // the request was sent encrypted
 	ch        chan callResult // buffered, receives exactly once
 
+	// maxResp is the largest response message accepted, in bytes.
+	maxResp int
+
+	// closes is set when a later request of the same compound closes
+	// the handle this one opens, so an abandoned CREATE needs no CLOSE.
+	closes bool
+
+	// detached is set for a request sent by Post. Unlike a request its
+	// caller gave up on, it counts as in flight until expires (never,
+	// when zero), so a request short of credits may wait for its answer.
+	// The expiry timer wakes such waiters at that time; it is stopped
+	// when the answer comes.
+	detached bool
+	expires  time.Time
+	expiry   *time.Timer
+
 	// interim is shared by the calls of one frame and signalled
 	// (without blocking) on each interim response to any of them.
 	interim chan struct{}
@@ -65,8 +81,13 @@ type Conn struct {
 	// server to keep available; set by Negotiate.
 	target atomic.Uint32
 
-	// cancels counts CANCEL writes still running; Close waits for them.
-	cancels sync.WaitGroup
+	// cleanups counts CANCEL writes and CLOSE requests for orphaned
+	// handles still running; Close waits for them.
+	cleanups sync.WaitGroup
+
+	// maxFrame is the largest transport frame the reader accepts, in
+	// bytes. Negotiate lowers it to what the client can ask for.
+	maxFrame atomic.Int64
 
 	// lastRecv is when the reader last received a frame, in Unix
 	// nanoseconds.
@@ -109,6 +130,7 @@ func NewConn(rwc io.ReadWriteCloser, cfg Config) *Conn {
 		done:    make(chan struct{}),
 		exited:  make(chan struct{}),
 	}
+	c.maxFrame.Store(int64(cfg.maxFrame))
 	go c.readLoop()
 	return c
 }
@@ -137,7 +159,7 @@ func (c *Conn) Err() error {
 func (c *Conn) Close() error {
 	err := c.fail(ErrClosed)
 	<-c.exited
-	c.cancels.Wait()
+	c.cleanups.Wait()
 	return err
 }
 
@@ -165,7 +187,7 @@ func (c *Conn) fail(cause error) (closeErr error) {
 func (c *Conn) readLoop() {
 	defer close(c.exited)
 	for {
-		frame, err := readFrame(c.rwc, c.cfg.maxFrame)
+		frame, err := readFrame(c.rwc, int(c.maxFrame.Load()))
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
@@ -223,17 +245,15 @@ func (c *Conn) handleResponse(r *Response) error {
 	if !h.IsResponse() {
 		return fmt.Errorf("%w: %v message without SERVER_TO_REDIR", ErrProtocol, h.Command)
 	}
-	// Credits granted by any response, interim or final, count (section
-	// 3.2.5.1.4). They are added before the caller gets its result, so
-	// a request it sends next finds them. Waiters are woken on return,
-	// after the request has left the pending table, so a waiter that
-	// sees no credits and nothing in flight has seen the last grant.
-	c.win.add(h.Credits)
-	defer c.win.grant(0)
+	// Waiters for credits are woken on return, after the request has
+	// left the pending table, so a waiter that sees no credits and
+	// nothing in flight has seen the last grant.
+	defer c.win.wake()
 	if h.MessageID == wire.UnsolicitedMessageID {
 		// Only OPLOCK_BREAK is valid here, and this client never asks
 		// for oplocks or leases; anything else is discarded as invalid
-		// (section 3.2.5.1.2).
+		// (section 3.2.5.1.2). Its credits are not counted: nothing
+		// vouches for it.
 		c.log.Debug(context.Background(), "smb unsolicited message dropped", slog.String("command", h.Command.String()))
 		return nil
 	}
@@ -242,53 +262,137 @@ func (c *Conn) handleResponse(r *Response) error {
 		return nil
 	}
 	c.mu.Lock()
-	cl, ok := c.pending[h.MessageID]
+	cl := c.pending[h.MessageID]
 	var sg *signer
-	if ok {
-		delete(c.pending, h.MessageID)
+	if cl != nil {
 		sg = c.signers[cl.sessionID]
 	}
 	c.mu.Unlock()
-	if !ok {
+	if cl == nil {
 		c.log.Debug(context.Background(), "smb response for unknown request dropped",
 			slog.Uint64("mid", h.MessageID), slog.String("command", h.Command.String()))
 		return nil
 	}
+	if err := checkResponse(r, cl, sg); err != nil {
+		c.settle(h.MessageID, cl, callResult{err: err})
+		return err
+	}
+	// Credits granted by a response matched to its request, and verified
+	// on a signed session, count (section 3.2.5.1.4). They are added
+	// before the caller gets its result, so a request it sends next
+	// finds them.
+	c.win.add(h.Credits)
+	res := callResult{resp: r}
+	if h.Command != cl.cmd {
+		// Section 3.2.5.1.8: fail the request; the connection survives.
+		res = callResult{err: fmt.Errorf("%w: %v response to a %v request", ErrProtocol, h.Command, cl.cmd)}
+	}
+	if !c.settle(h.MessageID, cl, res) {
+		return nil
+	}
+	// The caller gave up on this request.
+	if h.Status != wire.StatusSuccess && c.log.Enabled(context.Background(), slog.LevelDebug) {
+		c.log.Debug(context.Background(), "smb response to an abandoned request",
+			slog.String("command", h.Command.String()), slog.String("status", h.Status.String()))
+	}
+	if res.resp != nil {
+		c.closeOrphan(cl, r)
+	}
+	return nil
+}
+
+// checkResponse checks r, the response to cl, before anything in it is
+// trusted. sg verifies cl's session, or is nil for an unsigned one. Every
+// failure ends the connection.
+func checkResponse(r *Response, cl *call, sg *signer) error {
+	h := &r.Header
+	if len(r.Msg) > cl.maxResp {
+		// Far more than the request allows: a server must not make the
+		// client hold on to it.
+		return fmt.Errorf("%w: %d-byte %v response, limit %d", ErrProtocol, len(r.Msg), h.Command, cl.maxResp)
+	}
 	if cl.encrypted && !r.Encrypted {
 		// An answer to an encrypted request must be encrypted too, or
 		// anyone on the path could have written it.
-		err := fmt.Errorf("%w: unencrypted %v response to an encrypted request", ErrProtocol, h.Command)
-		if !cl.abandoned {
-			cl.ch <- callResult{err: err}
-		}
-		return err
+		return fmt.Errorf("%w: unencrypted %v response to an encrypted request", ErrProtocol, h.Command)
+	}
+	if r.Encrypted && h.SessionID != cl.sessionID {
+		// The keys of another session on this connection sealed it; it
+		// cannot answer a request of this one.
+		return fmt.Errorf("%w: encrypted %v response of session %#x to a request of %#x", ErrProtocol, h.Command, h.SessionID, cl.sessionID)
 	}
 	if sg != nil && !r.Encrypted {
 		// Every response in a signed session must verify (MS-SMB2
-		// section 3.2.5.1.3); a bad one ends the connection. Encryption
-		// authenticates the message instead (section 3.2.5.1.1.1).
+		// section 3.2.5.1.3). Encryption authenticates the message
+		// instead (section 3.2.5.1.1.1).
 		if err := sg.verify(r.Msg); err != nil {
-			err = fmt.Errorf("%w: %v response: %w", ErrProtocol, h.Command, err)
-			if !cl.abandoned {
-				cl.ch <- callResult{err: err}
-			}
-			return err
+			return fmt.Errorf("%w: %v response: %w", ErrProtocol, h.Command, err)
 		}
+	}
+	return nil
+}
+
+// settle removes the request with id mid from the pending table and hands
+// res to its caller. It reports whether the caller had abandoned the
+// request, in which case res is dropped. Handing over under c.mu means
+// that once abandon finds the request gone, its result is in cl.ch.
+func (c *Conn) settle(mid uint64, cl *call, res callResult) (abandoned bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pending[mid] != cl {
+		// fail took it and delivered its own error.
+		return false
+	}
+	delete(c.pending, mid)
+	if cl.expiry != nil {
+		cl.expiry.Stop()
 	}
 	if cl.abandoned {
-		if h.Status != wire.StatusSuccess && c.log.Enabled(context.Background(), slog.LevelDebug) {
-			c.log.Debug(context.Background(), "smb response to an abandoned request",
-				slog.String("command", h.Command.String()), slog.String("status", h.Status.String()))
+		return true
+	}
+	cl.ch <- res
+	return false
+}
+
+// closeOrphan closes the handle a successful CREATE response opened when
+// no caller will: the request was abandoned, or its compound failed before
+// the caller saw the response. A CLOSE later in the same compound does it
+// already. The CLOSE is posted in the background, bounded by closeTimeout;
+// Close waits for it.
+func (c *Conn) closeOrphan(cl *call, r *Response) {
+	if cl.cmd != wire.CmdCreate || cl.closes || r.Header.Command != wire.CmdCreate || r.Header.Status != wire.StatusSuccess {
+		return
+	}
+	cr, err := wire.DecodeCreateResponse(r.Msg)
+	if err != nil {
+		c.log.Debug(context.Background(), "smb orphaned handle not closed", slog.Any(logx.KeyErr, err))
+		return
+	}
+	id := cr.FileID
+	req := &Request{
+		Command:   wire.CmdClose,
+		SessionID: cl.sessionID,
+		TreeID:    cl.treeID,
+		Body: func(b []byte, base int) ([]byte, error) {
+			return wire.AppendCloseRequest(b, base, id, 0)
+		},
+	}
+	c.mu.Lock()
+	if c.err != nil {
+		// The connection is gone and the server closes the handle.
+		c.mu.Unlock()
+		return
+	}
+	c.cleanups.Add(1)
+	c.mu.Unlock()
+	go func() {
+		defer c.cleanups.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		if err := c.Post(ctx, req); err != nil {
+			c.log.Debug(ctx, "smb orphaned handle not closed", slog.Any(logx.KeyErr, err))
 		}
-		return nil
-	}
-	if h.Command != cl.cmd {
-		// Section 3.2.5.1.8: fail the request; the connection survives.
-		cl.ch <- callResult{err: fmt.Errorf("%w: %v response to a %v request", ErrProtocol, h.Command, cl.cmd)}
-		return nil
-	}
-	cl.ch <- callResult{resp: r}
-	return nil
+	}()
 }
 
 // Request is one request to send. Body appends the message body to b; the
@@ -306,7 +410,9 @@ type Request struct {
 	// Size is the larger of the payload the request carries and the
 	// largest response payload it allows, in bytes. It sets the
 	// CreditCharge of READ, IOCTL and QUERY_DIRECTORY requests (MS-SMB2
-	// section 3.1.5.2); 0 means at most 64 KiB.
+	// section 3.1.5.2); 0 means at most 64 KiB. A response message
+	// larger than Size (at least 64 KiB) plus respOverhead fails the
+	// connection with ErrProtocol.
 	Size uint32
 
 	Body func(b []byte, base int) ([]byte, error)
@@ -314,6 +420,31 @@ type Request struct {
 
 // creditUnit is the payload one credit pays for (section 3.1.5.2).
 const creditUnit = 64 << 10
+
+// respOverhead is what a response message may hold beyond the payload its
+// request allows: the header, the fixed body, padding and small variable
+// parts such as an IOCTL's echoed input.
+const respOverhead = 4 << 10
+
+// respLimit returns the largest response message accepted for a request
+// of the given Size.
+func respLimit(size uint32) int { return int(max(size, creditUnit)) + respOverhead }
+
+// compoundSlack is the room a frame leaves beyond its two largest
+// responses: the other messages of a compound and the TRANSFORM_HEADER.
+const compoundSlack = 128 << 10
+
+// frameLimit returns the largest frame the reader accepts once the
+// server's limits are known: two responses of the largest size the client
+// can ask for (a listing compounds two QUERY_DIRECTORY requests), plus
+// compoundSlack.
+func frameLimit(n *Negotiated, multiCredit bool) int {
+	largest := uint32(creditUnit)
+	if multiCredit {
+		largest = max(largest, min(max(n.MaxReadSize, n.MaxTransactSize), maxReadCharge*creditUnit))
+	}
+	return 2*respLimit(largest) + compoundSlack
+}
 
 // maxReadCharge is the CreditCharge of the largest read the client sends,
 // 8 MiB.
@@ -405,6 +536,14 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 	}
 	if total > maxCredits {
 		return nil, nil, fmt.Errorf("%w: a frame needing %d message ids", ErrNoCredits, total)
+	}
+	need := 0
+	for _, r := range reqs {
+		need += respLimit(r.Size)
+	}
+	if limit := c.maxFrame.Load(); int64(need) > limit {
+		// The reader would refuse the answer.
+		return nil, nil, fmt.Errorf("smb session: responses of up to %d bytes in one frame, limit %d", need, limit)
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -503,10 +642,18 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 		c.mu.Unlock()
 		return nil, nil, err
 	}
-	for i, r := range reqs {
+	closed := false
+	for i := len(reqs) - 1; i >= 0; i-- {
+		r := reqs[i]
 		calls[i] = &call{
 			cmd: r.Command, sessionID: r.SessionID, treeID: r.TreeID, encrypted: cr != nil,
 			ch: make(chan callResult, 1), interim: interim, abandoned: detach,
+			maxResp: respLimit(r.Size), closes: closed, detached: detach,
+		}
+		closed = closed || r.Command == wire.CmdClose
+		if detach && c.cfg.CallTimeout > 0 {
+			calls[i].expires = time.Now().Add(c.cfg.CallTimeout)
+			calls[i].expiry = time.AfterFunc(c.cfg.CallTimeout, c.win.wake)
 		}
 		c.pending[mids[i]] = calls[i]
 	}
@@ -546,37 +693,42 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 // (section 3.2.5.1.5 lets the client extend its timer).
 const pendingFactor = 8
 
-// wait collects the responses to calls, sent with message ids mids. An
-// interim response restarts the clock at pendingFactor times CallTimeout.
-// On timeout or when ctx ends, the calls still unanswered are cancelled.
+// wait collects the responses to calls, sent with message ids mids. The
+// first interim response extends the deadline to pendingFactor times
+// CallTimeout from the start; later ones do not, so a server cannot hold a
+// request for ever. On timeout or when ctx ends, the calls still
+// unanswered are cancelled.
 func (c *Conn) wait(ctx context.Context, calls []*call, mids []uint64) ([]*Response, error) {
 	var expired <-chan time.Time
 	var timer *time.Timer
+	start := time.Now()
 	if d := c.cfg.CallTimeout; d > 0 {
 		timer = time.NewTimer(d)
 		defer timer.Stop()
 		expired = timer.C
 	}
+	extended := false
 	resps := make([]*Response, len(calls))
 	for i, cl := range calls {
 		for resps[i] == nil {
 			select {
 			case r := <-cl.ch:
 				if r.err != nil {
-					c.abandonFrom(calls, mids, i+1, false)
+					c.giveUp(calls, mids, resps, i+1, false)
 					return nil, r.err
 				}
 				resps[i] = r.resp
 			case <-cl.interim:
-				if timer != nil {
-					timer.Reset(pendingFactor * c.cfg.CallTimeout)
+				if timer != nil && !extended {
+					extended = true
+					timer.Reset(time.Until(start.Add(pendingFactor * c.cfg.CallTimeout)))
 				}
 			case <-expired:
-				c.abandonFrom(calls, mids, i, true)
+				c.giveUp(calls, mids, resps, i, true)
 				c.log.Debug(ctx, "smb request timed out", slog.String("command", cl.cmd.String()))
 				return nil, ErrTimeout
 			case <-ctx.Done():
-				c.abandonFrom(calls, mids, i, true)
+				c.giveUp(calls, mids, resps, i, true)
 				return nil, ctx.Err()
 			}
 		}
@@ -584,19 +736,45 @@ func (c *Conn) wait(ctx context.Context, calls []*call, mids []uint64) ([]*Respo
 	return resps, nil
 }
 
-// abandonFrom abandons calls[i:], sent with ids mids[i:], and cancels
-// those still unanswered when cancel is set.
-func (c *Conn) abandonFrom(calls []*call, mids []uint64, i int, cancel bool) {
-	for ; i < len(calls); i++ {
-		c.abandon(mids[i], calls[i], cancel)
+// giveUp abandons calls[i:], sent with ids mids[i:], and cancels those
+// still unanswered when cancel is set. resps[:i] are the responses already
+// received. The caller never learns of a handle that a CREATE of the
+// compound opened, so it is closed here when the answer is in resps or
+// arrived in the meantime, and by the reader when it comes later.
+func (c *Conn) giveUp(calls []*call, mids []uint64, resps []*Response, i int, cancel bool) {
+	for j := i; j < len(calls); j++ {
+		c.abandon(mids[j], calls[j], cancel)
+	}
+	for j, cl := range calls {
+		r := resps[j]
+		if j >= i {
+			// A call abandon found already answered has its result
+			// here (see settle); a live one is now the reader's.
+			select {
+			case res := <-cl.ch:
+				r = res.resp
+			default:
+			}
+		}
+		if r != nil {
+			c.closeOrphan(cl, r)
+		}
 	}
 }
 
-// idle reports whether no request is waiting for a response.
+// idle reports whether no request that may still be answered is waiting
+// for a response. Requests the caller gave up on do not count: a server
+// may never answer them. Posted requests count until they expire.
 func (c *Conn) idle() bool {
+	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.pending) == 0
+	for _, cl := range c.pending {
+		if !cl.abandoned || (cl.detached && (cl.expires.IsZero() || now.Before(cl.expires))) {
+			return false
+		}
+	}
+	return true
 }
 
 func pad8frame(b []byte) []byte {
@@ -663,7 +841,13 @@ func (c *Conn) abandon(mid uint64, cl *call, cancel bool) {
 	}
 	asyncID := cl.asyncID
 	c.mu.Unlock()
-	if live && cancel {
+	if !live {
+		return
+	}
+	// The request no longer counts as in flight: a request waiting for
+	// credits must look again.
+	c.win.wake()
+	if cancel {
 		c.cancel(mid, asyncID, cl)
 	}
 }

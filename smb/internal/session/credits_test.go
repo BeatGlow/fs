@@ -233,6 +233,7 @@ func TestPendingAndCancel(t *testing.T) {
 		serve   func(srv pipeServer, mid uint64) int64
 		ctxStop time.Duration // cancel the caller's context after this long
 		wantErr error
+		within  time.Duration // the call must end this long after it starts; 0 for no check
 	}{
 		{
 			name: "interim extends the wait",
@@ -243,6 +244,20 @@ func TestPendingAndCancel(t *testing.T) {
 				srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: mid, Flags: wire.FlagAsyncCommand, AsyncID: 7, Credits: 1}, 4, 0, 0, 0))
 				return -1
 			},
+		},
+		{
+			name: "repeated interims do not extend the ceiling",
+			serve: func(srv pipeServer, mid uint64) int64 {
+				// Interims until just past the ceiling; then the
+				// server reads the CANCEL.
+				for range pendingFactor + 1 {
+					time.Sleep(timeout * 9 / 10)
+					srv.reply(interim(mid, 7))
+				}
+				return 7
+			},
+			wantErr: ErrTimeout,
+			within:  pendingFactor * timeout,
 		},
 		{
 			name: "no answer times out and cancels",
@@ -280,8 +295,11 @@ func TestPendingAndCancel(t *testing.T) {
 					time.AfterFunc(tt.ctxStop, cancel)
 				}
 				errc := make(chan error, 1)
+				var took time.Duration
 				go func() {
+					start := time.Now()
 					_, _, err := c.roundTrip(ctx, echoReq())
+					took = time.Since(start)
 					errc <- err
 				}()
 				h := srv.readRequest()
@@ -297,6 +315,9 @@ func TestPendingAndCancel(t *testing.T) {
 				}
 				if err := <-errc; !errors.Is(err, tt.wantErr) {
 					t.Errorf("roundTrip = %v, want %v", err, tt.wantErr)
+				}
+				if tt.within > 0 && took > tt.within {
+					t.Errorf("roundTrip took %v, want at most %v", took, tt.within)
 				}
 				synctest.Wait()
 				if !c.idle() {

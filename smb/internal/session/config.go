@@ -40,10 +40,11 @@ type Config struct {
 	SigningAlgorithms []uint16
 
 	// CallTimeout bounds the wait for each response from when the request
-	// is sent (MS-SMB2 section 3.2.6.1). After an interim STATUS_PENDING
-	// response the request gets eight times as long, counted from that
-	// response. A request that times out is cancelled and fails with
-	// ErrTimeout. Zero means no limit.
+	// is sent (MS-SMB2 section 3.2.6.1). An interim STATUS_PENDING
+	// response extends the limit to eight times CallTimeout, still counted
+	// from the send; further interim responses do not extend it again. A
+	// request that times out is cancelled and fails with ErrTimeout. Zero
+	// means no limit.
 	CallTimeout time.Duration
 
 	// MaxInFlight bounds the frames waiting for responses at once; a

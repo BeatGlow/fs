@@ -17,10 +17,12 @@ type window struct {
 	mu    sync.Mutex
 	next  uint64
 	limit uint64
-	wake  chan struct{} // closed and replaced when credits arrive
+	// wakeCh is closed and replaced when credits arrive or a request
+	// stops counting as in flight.
+	wakeCh chan struct{}
 }
 
-func newWindow() *window { return &window{limit: 1, wake: make(chan struct{})} }
+func newWindow() *window { return &window{limit: 1, wakeCh: make(chan struct{})} }
 
 // acquire takes n consecutive message ids, the lowest available, waiting
 // for credits if too few are free. idle reports whether no request is in
@@ -35,7 +37,7 @@ func (w *window) acquire(ctx context.Context, done <-chan struct{}, n uint64, id
 			w.mu.Unlock()
 			return id, nil
 		}
-		wake := w.wake
+		wake := w.wakeCh
 		w.mu.Unlock()
 		if idle() {
 			return 0, ErrNoCredits
@@ -54,15 +56,21 @@ func (w *window) acquire(ctx context.Context, done <-chan struct{}, n uint64, id
 // n == 0: the response that brought it may have been the last one in
 // flight, which a waiter must learn to stop waiting.
 func (w *window) grant(n uint16) {
+	w.add(n)
+	w.wake()
+}
+
+// wake wakes the waiters without adding credits, so they look again
+// whether anything is still in flight.
+func (w *window) wake() {
 	w.mu.Lock()
-	w.limit = min(w.limit+uint64(n), w.next+maxCredits)
-	close(w.wake)
-	w.wake = make(chan struct{})
+	close(w.wakeCh)
+	w.wakeCh = make(chan struct{})
 	w.mu.Unlock()
 }
 
-// add adds n credits to the window without waking the waiters; a
-// grant must follow.
+// add adds n credits to the window without waking the waiters; a wake
+// must follow.
 func (w *window) add(n uint16) {
 	w.mu.Lock()
 	w.limit = min(w.limit+uint64(n), w.next+maxCredits)
