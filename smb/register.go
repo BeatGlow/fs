@@ -72,7 +72,13 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 		return nil, err
 	}
 	l := &login{o: &r, u: u, host: host, log: r.log}
-	return dial(ctx, &r, l, addr, share, root)
+	// The URL host stays the identity (l.host); only the dialed address
+	// changes, and the reconnect pin follows it.
+	dialAddr := addr
+	if a := cfg.Address(); a.IsValid() {
+		dialAddr = net.JoinHostPort(a.String(), port)
+	}
+	return dial(ctx, &r, l, dialAddr, share, root)
 }
 
 // splitUser splits the URL user DOMAIN;user (or the escaped form
@@ -134,6 +140,11 @@ func splitPath(p string) (share, root string, err error) {
 // error that matches [ErrAuth]. User sessions are always signed. The saved
 // credentials are sent again only a few times per ten minutes (see
 // [ErrReloginLimit]).
+//
+// With [pfs.WithAddress] Dial connects to that address (on the URL's port)
+// instead of resolving the URL's host, also for reconnects and through a
+// custom Dialer; the URL's host stays the server's name for the NTLM target
+// name, the negotiate server name and the tree connect paths.
 //
 // Dial uses the query parameters and options as [pfs.Open] does: the url
 // tags of [Options] first, then opts in the order given. opts mix this
