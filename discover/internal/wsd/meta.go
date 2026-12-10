@@ -14,7 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"personal/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/httpx"
 )
 
 // metadata is what a Get response tells us about a computer.

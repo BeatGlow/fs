@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"personal/fs/internal/logx"
-	"personal/fs/nfs/internal/nfs4"
-	"personal/fs/nfs/internal/proto"
-	"personal/fs/nfs/internal/v4/session"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/proto"
+	"github.com/beatglow/fs/nfs/internal/v4/session"
 )
 
 // ErrUnsupportedAuth reports that the server wants an authentication

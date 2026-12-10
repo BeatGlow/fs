@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"personal/fs/sftp/internal/sftptest"
-	"personal/fs/sftp/internal/wire"
+	"github.com/beatglow/fs/sftp/internal/sftptest"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 func TestReadAt(t *testing.T) {

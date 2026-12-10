@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 // candidateOps are the opcodes tried when pairing an arm with its opcode:

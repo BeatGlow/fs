@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"personal/fs/internal/sunrpc"
-	"personal/fs/nfs/internal/nfs4"
-	"personal/fs/nfs/internal/proto"
-	"personal/fs/nfs/internal/v4/session"
+	"github.com/beatglow/fs/internal/sunrpc"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/proto"
+	"github.com/beatglow/fs/nfs/internal/v4/session"
 )
 
 // watchdog bounds how long a test waits for something that must be prompt,

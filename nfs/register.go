@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"strings"
 
-	pfs "personal/fs"
-	"personal/fs/internal/logx"
-	"personal/fs/internal/urlopt"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/internal/urlopt"
 )
 
 func init() {

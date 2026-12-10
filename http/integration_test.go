@@ -16,8 +16,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "personal/fs"
-	"personal/fs/http"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/http"
 )
 
 // Server URLs come from the environment; see test/integration/README.md.

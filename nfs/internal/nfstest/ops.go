@@ -3,7 +3,7 @@ package nfstest
 import (
 	"io/fs"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 // dispatch runs one decoded operation. Operations that this server does not

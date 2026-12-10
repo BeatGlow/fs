@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 
-	"personal/fs/nfs/internal/proto"
+	"github.com/beatglow/fs/nfs/internal/proto"
 )
 
 // Error is a failure reported by the NFS server. It is wrapped in a

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"personal/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/httpx"
 )
 
 var (
@@ -59,7 +59,7 @@ func (f *FS) newFile(name string, info *fileInfo) *File {
 }
 
 // PreferredReadSize is the read size that suits the server; package
-// personal/fs uses it as the io.Copy buffer size.
+// github.com/beatglow/fs uses it as the io.Copy buffer size.
 func (f *File) PreferredReadSize() int {
 	ra := f.c.opts.ReadAheadBytes
 	if ra <= 0 {

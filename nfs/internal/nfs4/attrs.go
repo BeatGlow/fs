@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 // ErrUnknownAttr reports an attribute number that this package cannot

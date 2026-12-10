@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	pfs "personal/fs"
+	pfs "github.com/beatglow/fs"
 )
 
 // FS is the neighbourhood: a read-only file system whose root lists the

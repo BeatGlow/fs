@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 type dirPage struct {

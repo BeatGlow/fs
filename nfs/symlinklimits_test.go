@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"personal/fs/nfs/internal/proto"
+	"github.com/beatglow/fs/nfs/internal/proto"
 )
 
 // TestSymlinkLimits covers L1: a symlink target longer than 4096 bytes, and a

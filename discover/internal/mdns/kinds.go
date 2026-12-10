@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"personal/fs/discover/internal/registry"
+	"github.com/beatglow/fs/discover/internal/registry"
 )
 
 // svcType is one DNS-SD service type we browse.

@@ -13,9 +13,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"personal/fs/internal/logx"
-	"personal/fs/sftp/internal/sftptest"
-	"personal/fs/sftp/internal/wire"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/sftp/internal/sftptest"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 // content returns n deterministic pseudo-random bytes.

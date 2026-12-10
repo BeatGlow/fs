@@ -1,6 +1,6 @@
 package nfstest
 
-import "personal/fs/nfs/internal/nfs4"
+import "github.com/beatglow/fs/nfs/internal/nfs4"
 
 // failResop builds the result of op that carries only status, the shape of
 // every failed operation. It reports false for an opcode that has no result

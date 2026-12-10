@@ -9,10 +9,10 @@ import (
 	"slices"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/internal/logx"
-	"personal/fs/internal/sunrpc"
-	"personal/fs/nfs/internal/proto"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/internal/sunrpc"
+	"github.com/beatglow/fs/nfs/internal/proto"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.

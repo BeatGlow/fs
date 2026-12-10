@@ -13,8 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"personal/fs/internal/logx"
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 func TestClient_Call_Null(t *testing.T) {

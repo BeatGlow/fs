@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"personal/fs/internal/sunrpc"
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/internal/sunrpc"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 // fakeClock is a settable time source for Options.Clock.

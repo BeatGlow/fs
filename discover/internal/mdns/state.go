@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"personal/fs/discover/internal/registry"
+	"github.com/beatglow/fs/discover/internal/registry"
 )
 
 const (

@@ -1,4 +1,4 @@
-module personal/fs
+module github.com/beatglow/fs
 
 go 1.27.4
 

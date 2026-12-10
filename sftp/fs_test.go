@@ -11,9 +11,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/sftp/internal/sftptest"
-	"personal/fs/sftp/internal/wire"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/sftp/internal/sftptest"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 func TestType(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "personal/fs"
-	"personal/fs/http"
-	"personal/fs/http/internal/idxtest"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/http"
+	"github.com/beatglow/fs/http/internal/idxtest"
 )
 
 func bigTree(n int) fstest.MapFS {

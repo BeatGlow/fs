@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"personal/fs/sftp/internal/wire"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 const (

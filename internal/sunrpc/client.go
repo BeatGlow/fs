@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"personal/fs/internal/logx"
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 // Defaults applied to zero [Config] fields.

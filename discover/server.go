@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	pfs "personal/fs"
+	pfs "github.com/beatglow/fs"
 )
 
 // ServerInfo describes a discovered server. It is a snapshot; Server.Info

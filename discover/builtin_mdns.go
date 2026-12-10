@@ -1,8 +1,8 @@
 package discover
 
 import (
-	"personal/fs/discover/internal/mdns"
-	"personal/fs/discover/internal/registry"
+	"github.com/beatglow/fs/discover/internal/mdns"
+	"github.com/beatglow/fs/discover/internal/registry"
 )
 
 func init() {

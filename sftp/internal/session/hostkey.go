@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	pfs "personal/fs"
-	"personal/fs/internal/logx"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // requestURL is the URL that trust and credential requests carry: the

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"personal/fs/discover/internal/registry"
+	"github.com/beatglow/fs/discover/internal/registry"
 )
 
 func TestAllBackendsRegistered(t *testing.T) {

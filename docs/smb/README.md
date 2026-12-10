@@ -1,7 +1,7 @@
 # SMB standards reference
 
 Reference material for a pure-Go, read-only, unprivileged SMB 2/3 client for
-`personal/fs`. Two kinds of sources:
+`github.com/beatglow/fs`. Two kinds of sources:
 
 - **IETF RFCs** live at the top of `docs/` or in `../nfs/rpc/` (see
   [`../README.md`](../README.md)), because other protocols share them. They are

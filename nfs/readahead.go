@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"personal/fs/nfs/internal/proto"
+	"github.com/beatglow/fs/nfs/internal/proto"
 )
 
 // readAhead prefetches the chunks that follow a sequential read pattern. It

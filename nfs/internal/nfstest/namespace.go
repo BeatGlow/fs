@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 const (

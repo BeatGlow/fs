@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	pfs "personal/fs"
-	"personal/fs/http"
-	"personal/fs/http/internal/idxtest"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/http"
+	"github.com/beatglow/fs/http/internal/idxtest"
 )
 
 func TestTLSTrust(t *testing.T) {

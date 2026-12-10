@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"personal/fs/internal/logx"
-	"personal/fs/webdav/internal/dav"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/webdav/internal/dav"
 )
 
 // ErrSyncUnsupported is returned by [FS.Changes] when the server does not

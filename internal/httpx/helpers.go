@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"personal/fs/internal/logx"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // ParseHTTPDate parses an HTTP date in any of the three formats RFC 9110

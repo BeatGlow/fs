@@ -8,7 +8,7 @@ import (
 	"net"
 	"testing"
 
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 // echoServer answers every call on conn with a reply carrying the call's

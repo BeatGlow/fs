@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	pfs "personal/fs"
+	pfs "github.com/beatglow/fs"
 )
 
 func TestContextMethodsRefuseDoneContext(t *testing.T) {

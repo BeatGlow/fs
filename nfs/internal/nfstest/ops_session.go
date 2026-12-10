@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"slices"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 // Limits the server puts on a session's fore channel.

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/discover/internal/registry"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/discover/internal/registry"
 )
 
 // optionKind is the kind name under which discover options are recorded in

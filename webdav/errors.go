@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"personal/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/httpx"
 )
 
 // ErrChanged reports that a file changed on the server after it was opened.

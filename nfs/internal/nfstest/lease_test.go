@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 const lease = 10 * time.Second

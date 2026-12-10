@@ -6,7 +6,7 @@ package gentest
 import (
 	"fmt"
 
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 // Constants from the specification.

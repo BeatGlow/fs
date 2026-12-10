@@ -14,10 +14,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"personal/fs/nfs/internal/nfs4"
-	"personal/fs/nfs/internal/nfstest"
-	"personal/fs/nfs/internal/proto"
-	v4 "personal/fs/nfs/internal/v4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfstest"
+	"github.com/beatglow/fs/nfs/internal/proto"
+	v4 "github.com/beatglow/fs/nfs/internal/v4"
 )
 
 var allVersions = []string{"4.0", "4.1", "4.2"}

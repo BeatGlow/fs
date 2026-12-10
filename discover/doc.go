@@ -4,7 +4,7 @@
 // [Open] starts a live browser and returns a neighbourhood [FS] whose root
 // lists one directory per discovered service, named "<name> (<kind>)". A path
 // below such a directory is served by that server, which connects on first
-// use through [personal/fs.Open] with the options given to Open. [Servers] and
+// use through [github.com/beatglow/fs.Open] with the options given to Open. [Servers] and
 // [Scan] give the same servers as [Server] values without the directory
 // layer.
 //

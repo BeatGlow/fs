@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"personal/fs/internal/xdrgen"
+	"github.com/beatglow/fs/internal/xdrgen"
 )
 
 func TestParseErrors(t *testing.T) {

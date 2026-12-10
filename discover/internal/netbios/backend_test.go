@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"personal/fs/discover/internal/registry"
+	"github.com/beatglow/fs/discover/internal/registry"
 )
 
 const (

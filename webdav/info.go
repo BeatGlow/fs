@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"time"
 
-	pfs "personal/fs"
+	pfs "github.com/beatglow/fs"
 )
 
 // Attr holds the WebDAV properties of a file or collection. It is the Sys

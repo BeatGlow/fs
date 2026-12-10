@@ -11,9 +11,9 @@ import (
 	"slices"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/internal/httpx"
-	"personal/fs/internal/logx"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -32,7 +32,7 @@ const (
 	DefaultReadAheadBytes        = 256 << 10
 	DefaultMaxRedirects          = 5
 	DefaultMaxReadFile           = 256 << 20
-	DefaultUserAgent             = "personal/fs"
+	DefaultUserAgent             = "github.com/beatglow/fs"
 )
 
 // Options configures [Dial]. A nil *Options and the zero value both select
@@ -164,7 +164,7 @@ type Options struct {
 	// false. Query parameter: nosync.
 	DisableSync bool `url:"nosync"`
 
-	// UserAgent is the User-Agent header. Default "personal/fs".
+	// UserAgent is the User-Agent header. Default "github.com/beatglow/fs".
 	// Query parameter: useragent.
 	UserAgent string `url:"useragent"`
 

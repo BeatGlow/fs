@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 var sessionMinors = []uint32{1, 2}

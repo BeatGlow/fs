@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"time"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 // state is everything the server remembers about clients. Server.mu guards it.

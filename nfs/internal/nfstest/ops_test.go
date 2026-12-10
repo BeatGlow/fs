@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 func TestCompoundSemantics(t *testing.T) {

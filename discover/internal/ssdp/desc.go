@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"personal/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/httpx"
 )
 
 // Limits on a device description.

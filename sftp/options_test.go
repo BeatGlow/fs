@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	pfs "personal/fs"
-	"personal/fs/internal/urlopt"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/urlopt"
 )
 
 func TestDecodeURLParameters(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 // readPlus reads with READ_PLUS and expands holes into zeros. ok is false

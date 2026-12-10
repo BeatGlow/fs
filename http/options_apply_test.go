@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	pfs "personal/fs"
-	"personal/fs/http"
-	"personal/fs/http/internal/idxtest"
-	"personal/fs/internal/urlopt"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/http"
+	"github.com/beatglow/fs/http/internal/idxtest"
+	"github.com/beatglow/fs/internal/urlopt"
 )
 
 func TestOptions_Precedence(t *testing.T) {
@@ -32,7 +32,7 @@ func TestOptions_Precedence(t *testing.T) {
 		opts []pfs.OpenOption
 		want string
 	}{
-		{"default", "/", nil, "personal/fs"},
+		{"default", "/", nil, "github.com/beatglow/fs"},
 		{"url over default", "/?useragent=from-url", nil, "from-url"},
 		{"option over url", "/?useragent=from-url", []pfs.OpenOption{http.WithUserAgent("opt")}, "opt"},
 		{"last option wins", "/", []pfs.OpenOption{http.WithUserAgent("first"), http.WithUserAgent("second")}, "second"},

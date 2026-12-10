@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"personal/fs/nfs/internal/nfs4"
-	"personal/fs/nfs/internal/v4/fakeserver"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/v4/fakeserver"
 )
 
 // node is a file in the fake export. Handles are the slash-separated path.

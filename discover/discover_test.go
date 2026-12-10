@@ -14,8 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/discover/internal/registry"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/discover/internal/registry"
 )
 
 func TestBuildURL(t *testing.T) {

@@ -3,8 +3,8 @@ package sftp
 import (
 	"context"
 
-	pfs "personal/fs"
-	"personal/fs/sftp/internal/session"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/sftp/internal/session"
 )
 
 // AcceptNew is a [pfs.TrustProvider] that accepts the key of an unknown host

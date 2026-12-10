@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"personal/fs/internal/sunrpc"
-	"personal/fs/nfs/internal/nfs4"
-	"personal/fs/nfs/internal/v4/fakeserver"
+	"github.com/beatglow/fs/internal/sunrpc"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/v4/fakeserver"
 )
 
 func client(t *testing.T, s *fakeserver.Server) *sunrpc.Client {

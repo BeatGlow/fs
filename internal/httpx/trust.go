@@ -10,7 +10,7 @@ import (
 	"slices"
 	"sync"
 
-	"personal/fs"
+	"github.com/beatglow/fs"
 )
 
 // Trust describes what may be accepted when the server's certificate fails

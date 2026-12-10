@@ -3,7 +3,7 @@ package nfstest
 import (
 	"testing"
 
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 func setClientIDOp(verf [8]byte, id string) *nfs4.NfsArgop4 {

@@ -11,11 +11,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"personal/fs/internal/sunrpc"
-	"personal/fs/nfs/internal/nfs4"
-	"personal/fs/nfs/internal/proto"
-	v4 "personal/fs/nfs/internal/v4"
-	"personal/fs/nfs/internal/v4/fakeserver"
+	"github.com/beatglow/fs/internal/sunrpc"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/proto"
+	v4 "github.com/beatglow/fs/nfs/internal/v4"
+	"github.com/beatglow/fs/nfs/internal/v4/fakeserver"
 )
 
 func config(s *fakeserver.Server) proto.Config {

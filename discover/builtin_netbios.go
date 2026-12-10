@@ -1,8 +1,8 @@
 package discover
 
 import (
-	"personal/fs/discover/internal/netbios"
-	"personal/fs/discover/internal/registry"
+	"github.com/beatglow/fs/discover/internal/netbios"
+	"github.com/beatglow/fs/discover/internal/registry"
 )
 
 func init() {

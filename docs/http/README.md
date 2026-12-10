@@ -1,7 +1,7 @@
 # HTTP directory index reference
 
 Reference material for a small read-only client that treats an ordinary web server's
-directory listing as a file system (`http://` and `https://` in `personal/fs`). No standard
+directory listing as a file system (`http://` and `https://` in `github.com/beatglow/fs`). No standard
 defines directory listings over HTTP. Each server invents its own page, so this folder holds
 the HTTP specs the client depends on (by link) and notes on the listing formats of the common
 servers.

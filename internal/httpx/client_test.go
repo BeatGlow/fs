@@ -56,7 +56,7 @@ func do(t *testing.T, c *Client, req *http.Request) (int, string, error) {
 func TestNewDefaults(t *testing.T) {
 	t.Parallel()
 	c := newTestClient(t, Config{})
-	if c.maxRedirects != 5 || c.stall != defaultStall || c.retryBudget != defaultRetryTimeout || cap(c.sem) != 16 || c.userAgent != "personal/fs" {
+	if c.maxRedirects != 5 || c.stall != defaultStall || c.retryBudget != defaultRetryTimeout || cap(c.sem) != 16 || c.userAgent != "github.com/beatglow/fs" {
 		t.Errorf("defaults: %+v", c)
 	}
 	tr, ok := c.rt.(*http.Transport)

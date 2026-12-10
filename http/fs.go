@@ -15,10 +15,10 @@ import (
 	"strings"
 	"sync/atomic"
 
-	pfs "personal/fs"
-	"personal/fs/http/internal/index"
-	"personal/fs/internal/httpx"
-	"personal/fs/internal/logx"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/http/internal/index"
+	"github.com/beatglow/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // FS is a read-only file system over a web server's directory listing. It is

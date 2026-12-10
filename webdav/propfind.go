@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"personal/fs/internal/logx"
-	"personal/fs/webdav/internal/dav"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/webdav/internal/dav"
 )
 
 // The ownCloud and Nextcloud namespace, used by the "oc" extension.

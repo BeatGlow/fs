@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/internal/urlopt"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/urlopt"
 )
 
 func TestOptions_Resolved(t *testing.T) {

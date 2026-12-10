@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	pfs "personal/fs"
-	"personal/fs/internal/logx"
-	"personal/fs/sftp/internal/session"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/sftp/internal/session"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.

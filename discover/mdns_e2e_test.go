@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"personal/fs/discover/internal/mdns"
+	"github.com/beatglow/fs/discover/internal/mdns"
 )
 
 // loopNet is a one-interface mdns.Network whose link delivers what the test

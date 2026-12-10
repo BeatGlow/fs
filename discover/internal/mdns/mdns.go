@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"personal/fs/discover/internal/registry"
-	"personal/fs/internal/logx"
+	"github.com/beatglow/fs/discover/internal/registry"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // Defaults applied by Config.resolved.

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"personal/fs/internal/sunrpc"
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/sunrpc"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 // Compound builds an NFSv4 COMPOUND request. It exposes only read-only

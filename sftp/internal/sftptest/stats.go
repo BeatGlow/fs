@@ -4,7 +4,7 @@ import (
 	"maps"
 	"sync"
 
-	"personal/fs/sftp/internal/wire"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 // Stats is a snapshot of what the server has seen.

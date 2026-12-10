@@ -9,10 +9,10 @@ import (
 	"net/url"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/http/internal/index"
-	"personal/fs/internal/httpx"
-	"personal/fs/internal/logx"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/http/internal/index"
+	"github.com/beatglow/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -31,7 +31,7 @@ const (
 	DefaultMaxRedirects          = 5
 	DefaultMaxReadFile           = 256 << 20
 	maxReadAheadBytes            = 64 << 20
-	DefaultUserAgent             = "personal/fs"
+	DefaultUserAgent             = "github.com/beatglow/fs"
 )
 
 // Options configures [Dial]. A nil *Options and the zero value both select
@@ -174,7 +174,7 @@ type Options struct {
 	// statmissing.
 	StatMissing bool `url:"statmissing"`
 
-	// UserAgent is the User-Agent header. Default "personal/fs". Query
+	// UserAgent is the User-Agent header. Default "github.com/beatglow/fs". Query
 	// parameter: useragent.
 	UserAgent string `url:"useragent"`
 }

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI agents and contributors working on `personal/fs`.
+Guidance for AI agents and contributors working on `github.com/beatglow/fs`.
 
 ## Language constraints
 
@@ -94,7 +94,7 @@ follows the same conventions:
 - Reusable building blocks that are not NFS-specific go in `internal/` (e.g. `internal/xdr`,
   `internal/xdrgen`, `internal/sunrpc`).
 - NFS-specific code that is not public API goes in `nfs/internal/*`.
-- The public API of `personal/fs/nfs` stays small: `Dial`, `Options`, `FS`, `File`, `Error`.
+- The public API of `github.com/beatglow/fs/nfs` stays small: `Dial`, `Options`, `FS`, `File`, `Error`.
 - Dependencies are limited to the standard library and `golang.org/x/...` (enforced by `depguard`). Prefer the standard library.
 
 ## Skills

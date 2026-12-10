@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 func TestEncoderPrimitives(t *testing.T) {

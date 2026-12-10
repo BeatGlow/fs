@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/discover/internal/registry"
-	"personal/fs/internal/logx"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/discover/internal/registry"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // errNoSources is returned when no backend is available to run.

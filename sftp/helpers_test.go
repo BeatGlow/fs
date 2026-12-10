@@ -10,8 +10,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/sftp/internal/sftptest"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/sftp/internal/sftptest"
 )
 
 // content returns n deterministic pseudo-random bytes.

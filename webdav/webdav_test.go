@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/internal/httpx"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/httpx"
 )
 
 var testMod = time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)

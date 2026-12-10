@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"personal/fs/nfs/internal/nfs4"
-	"personal/fs/nfs/internal/v4/session"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/v4/session"
 )
 
 var errConnLost = fmt.Errorf("transport: %w", session.ErrConnLost)

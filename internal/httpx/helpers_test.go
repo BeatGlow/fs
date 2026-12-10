@@ -9,7 +9,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"personal/fs"
+	"github.com/beatglow/fs"
 )
 
 func TestParseHTTPDate(t *testing.T) {

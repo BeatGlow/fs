@@ -15,8 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/nfs/internal/proto"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/nfs/internal/proto"
 )
 
 func mount(t *testing.T, f *fakeBackend) *FS {

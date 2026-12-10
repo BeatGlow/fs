@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"personal/fs/internal/httpx"
-	"personal/fs/internal/logx"
+	"github.com/beatglow/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // Options configures a Backend. The zero value selects the defaults.

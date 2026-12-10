@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/nfs/internal/proto"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/nfs/internal/proto"
 )
 
 func TestWithOptionsSetFields(t *testing.T) {

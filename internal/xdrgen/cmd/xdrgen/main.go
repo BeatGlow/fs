@@ -21,7 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"personal/fs/internal/xdrgen"
+	"github.com/beatglow/fs/internal/xdrgen"
 )
 
 type listFlag []string

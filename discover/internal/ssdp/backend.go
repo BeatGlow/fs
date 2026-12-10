@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"personal/fs/discover/internal/registry"
-	"personal/fs/internal/httpx"
-	"personal/fs/internal/logx"
+	"github.com/beatglow/fs/discover/internal/registry"
+	"github.com/beatglow/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // Conn is the packet socket the backend uses. *net.UDPConn implements it.

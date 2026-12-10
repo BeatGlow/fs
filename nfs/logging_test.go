@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	pfs "personal/fs"
-	"personal/fs/nfs/internal/proto"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/nfs/internal/proto"
 )
 
 // logProbe returns a backend dialer whose backend logs one warning through

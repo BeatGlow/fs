@@ -5,8 +5,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"personal/fs/nfs"
-	"personal/fs/nfs/internal/nfstest"
+	"github.com/beatglow/fs/nfs"
+	"github.com/beatglow/fs/nfs/internal/nfstest"
 )
 
 func TestDialNegotiatesHighestServerVersion(t *testing.T) {

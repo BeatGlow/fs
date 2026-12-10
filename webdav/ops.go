@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"net/url"
 
-	pfs "personal/fs"
-	"personal/fs/internal/httpx"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/httpx"
 )
 
 var (

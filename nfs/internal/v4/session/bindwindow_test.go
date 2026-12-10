@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"personal/fs/nfs/internal/nfs4"
-	"personal/fs/nfs/internal/v4/session"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/nfs/internal/v4/session"
 )
 
 // TestNotBoundDuringBindDoesNotRebuildSession covers L3. A reconnect is

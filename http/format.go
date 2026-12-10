@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"personal/fs/http/internal/index"
+	"github.com/beatglow/fs/http/internal/index"
 )
 
 // Format is a listing syntax. The zero value, FormatAuto, lets the client

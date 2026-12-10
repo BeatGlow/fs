@@ -10,10 +10,10 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfs "personal/fs"
-	"personal/fs/sftp/internal/client"
-	"personal/fs/sftp/internal/session"
-	"personal/fs/sftp/internal/wire"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/sftp/internal/client"
+	"github.com/beatglow/fs/sftp/internal/session"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 // File is an open file or directory. A regular file implements [io/fs.File],
@@ -101,7 +101,7 @@ func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
 }
 
 // PreferredReadSize is the read size that suits the server; package
-// personal/fs uses it as the io.Copy buffer size. It spans a whole
+// github.com/beatglow/fs uses it as the io.Copy buffer size. It spans a whole
 // pipelined read-ahead window.
 func (f *File) PreferredReadSize() int {
 	w := f.c.opts.ReadAhead

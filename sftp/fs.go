@@ -16,11 +16,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	pfs "personal/fs"
-	"personal/fs/internal/logx"
-	"personal/fs/sftp/internal/client"
-	"personal/fs/sftp/internal/session"
-	"personal/fs/sftp/internal/wire"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/logx"
+	"github.com/beatglow/fs/sftp/internal/client"
+	"github.com/beatglow/fs/sftp/internal/session"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 const (
@@ -55,7 +55,7 @@ type core struct {
 
 // FS is a read-only view of a directory on an SFTP server. It implements
 // [io/fs.FS], [io/fs.ReadFileFS], [io/fs.ReadDirFS], [io/fs.StatFS] and
-// [io/fs.SubFS], and the personal/fs interfaces on top of them. All methods
+// [io/fs.SubFS], and the github.com/beatglow/fs interfaces on top of them. All methods
 // are safe for concurrent use. Create one with [Dial].
 //
 // Symbolic links are followed on the client, one LSTAT per path component,

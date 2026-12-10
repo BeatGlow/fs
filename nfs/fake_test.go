@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"personal/fs/nfs/internal/proto"
+	"github.com/beatglow/fs/nfs/internal/proto"
 )
 
 // fnode is a file in the fake backend. Handles are the node's path.

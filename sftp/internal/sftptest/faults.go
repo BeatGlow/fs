@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"personal/fs/sftp/internal/wire"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 // Fault is one fault injection rule. A request matches when Op and Path

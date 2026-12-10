@@ -140,7 +140,7 @@ func TestFetchURLKeepsZone(t *testing.T) {
 func TestSearchRequest(t *testing.T) {
 	t.Parallel()
 	got := string(searchRequest(netip.MustParseAddrPort("[ff02::c%en0]:1900"), mediaServer1, 2))
-	want := "M-SEARCH * HTTP/1.1\r\nHOST: [ff02::c]:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + mediaServer1 + "\r\nUSER-AGENT: personal/fs discover\r\n\r\n"
+	want := "M-SEARCH * HTTP/1.1\r\nHOST: [ff02::c]:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + mediaServer1 + "\r\nUSER-AGENT: github.com/beatglow/fs discover\r\n\r\n"
 	if got != want {
 		t.Errorf("searchRequest =\n%q\nwant\n%q", got, want)
 	}

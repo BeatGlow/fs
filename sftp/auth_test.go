@@ -18,8 +18,8 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "personal/fs"
-	"personal/fs/sftp/internal/sftptest"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/sftp/internal/sftptest"
 )
 
 func newKey(t *testing.T) (ssh.Signer, ed25519.PrivateKey) {

@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 // filler builds random values of generated types by reflection. A struct is

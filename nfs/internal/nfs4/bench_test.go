@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"personal/fs/internal/xdr"
+	"github.com/beatglow/fs/internal/xdr"
 )
 
 // benchAttrs is a typical READDIR/GETATTR attribute set.

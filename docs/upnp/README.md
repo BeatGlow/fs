@@ -1,7 +1,7 @@
 # UPnP AV standards reference
 
 Reference material for a pure-Go, read-only UPnP AV / DLNA MediaServer client
-for `personal/fs` (`upnp://`).
+for `github.com/beatglow/fs` (`upnp://`).
 
 ## Licensing: these documents are not redistributable
 

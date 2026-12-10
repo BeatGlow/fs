@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"personal/fs/internal/urlopt"
+	"github.com/beatglow/fs/internal/urlopt"
 
-	"personal/fs/nfs/internal/proto"
+	"github.com/beatglow/fs/nfs/internal/proto"
 
 	"context"
 	"errors"
 
-	pfs "personal/fs"
+	pfs "github.com/beatglow/fs"
 )
 
 func TestOptionsDefaults(t *testing.T) {

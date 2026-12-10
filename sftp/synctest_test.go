@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"personal/fs/sftp/internal/sftptest"
-	"personal/fs/sftp/internal/wire"
+	"github.com/beatglow/fs/sftp/internal/sftptest"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 // pipeDialer connects every dial to srv through an in-memory pipe, so the

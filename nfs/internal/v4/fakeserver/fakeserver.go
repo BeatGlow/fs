@@ -9,8 +9,8 @@ import (
 	"net"
 	"sync"
 
-	"personal/fs/internal/xdr"
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/internal/xdr"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 // Server answers RPC calls on connections made by [Server.Conn].

@@ -17,8 +17,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"personal/fs/webdav/internal/dav"
-	"personal/fs/webdav/internal/davtest"
+	"github.com/beatglow/fs/webdav/internal/dav"
+	"github.com/beatglow/fs/webdav/internal/davtest"
 )
 
 var modTime = time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC)

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"personal/fs/internal/xdrgen"
+	"github.com/beatglow/fs/internal/xdrgen"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")

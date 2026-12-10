@@ -13,9 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfs "personal/fs"
-	"personal/fs/internal/httpx"
-	"personal/fs/internal/logx"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/internal/httpx"
+	"github.com/beatglow/fs/internal/logx"
 )
 
 // core is the state shared by an FS and its views.

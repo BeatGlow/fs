@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
-	"personal/fs/internal/xdr"
-	"personal/fs/nfs/internal/nfs4"
+	"github.com/beatglow/fs/internal/xdr"
+	"github.com/beatglow/fs/nfs/internal/nfs4"
 )
 
 const (

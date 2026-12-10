@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	pfs "personal/fs"
-	"personal/fs/sftp/internal/wire"
+	pfs "github.com/beatglow/fs"
+	"github.com/beatglow/fs/sftp/internal/wire"
 )
 
 // Attr holds the raw SFTP version 3 attributes of a file. It is the Sys
