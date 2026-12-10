@@ -47,6 +47,7 @@ probe and the servers themselves.
 | NFS 4.2, 4.1, 4.0 | TrueNAS SCALE 25.10 (Linux knfsd) | All three versions negotiate and list the pseudo-root. With the default `secure` export, `mnt/rust/media` failed with `NFS4ERR_PERM`. Fixed by `?privilegedport` (`ba9da74`) or by ticking "Allow non-root mount" on the server. Both paths verified. |
 | SFTP | OpenSSH on macOS (this Mac) | ssh-agent key and `hostkey=accept-new` into a temporary known_hosts both work. Open 236 ms; a 266-entry walk takes 104 ms cold and 51 ms warm. Version is stable; FileID is empty, as SFTP v3 has no inode. |
 | SFTP | TrueNAS SCALE 25.10 (OpenSSH) | ssh-agent key as the NAS account `wijnand` works. Results below. |
+| SMB 3.1.1 | TrueNAS SCALE 25.10 (Samba) | User login as `wijnand`, signed and encrypted; share listing works. Results below. |
 | WebDAV, HTTP | none on the LAN | Not tested. |
 
 ### The privileged-port finding
@@ -142,6 +143,37 @@ Two FLACs were read in full over both protocols. The SHA-256 sums match:
 Both reads come from the same server, so this checks the two clients against each
 other rather than against an independent copy.
 
+## SMB on TrueNAS (`smb://nas/media`)
+
+`make live-smb` on branch `smb` (D8, `4c550d7`), as the NAS account `wijnand`.
+Default options.
+
+| Measure | Result |
+|---|---|
+| Connect | TCP to `10.42.23.90:445` in 6 ms; dial with login 48 ms |
+| Negotiate | SMB 3.1.1, AES-128-GCM, AES-GMAC signing. The server doesn't require signing; max read, write and transact 8 MiB |
+| Session | Signed, encrypted by the server's choice; the `media` share doesn't ask for encryption itself |
+| Anonymous | Refused at TREE_CONNECT with `STATUS_ACCESS_DENIED`, so the guest check was skipped |
+| Share list (`smb://nas/`) | `cctv`, `git`, `home`, `media`, `timemachine` in 15 to 20 ms. Without a user in the URL the NAS refused the anonymous session, the client asked for credentials and listed as the user; with the user in the URL the list is the same. Listing `cctv` itself answers `STATUS_ACCESS_DENIED` |
+| Walk | 451 directories and 4,549 files in 469 ms |
+| Full reads | 8,957,867 bytes in 95 ms; 24,267,676 bytes in 253 ms (about 96 MB/s) |
+| Wrong password | `ErrAuth` (`STATUS_LOGON_FAILURE`) after two credential requests: the wrong answer, then the provider giving up |
+
+The walk skipped 33 directories that answered `STATUS_ACCESS_DENIED`: one dot
+directory, album and release folders under `download/lidarr` and `download/tv-sonarr`,
+and six under `movies`. This is probably the same group 3001 permission gap the SFTP
+walk hit, since both log in as `wijnand`. Not checked on the NAS.
+
+The two files summed are Alan Parsons Project tracks under `download/lidarr`:
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `01 - Sirius (Instr).flac` | 8,957,867 | `07a29157…64b0fc59` |
+| `02 - Eye in the Sky.flac` | 24,267,676 | `d2f8a0f7…38fd397c` |
+
+These are other files than the ones read over NFS and SFTP, so the sums have nothing
+to be compared with yet.
+
 ## Music over UPnP (Jellyfin DLNA on `tv`)
 
 SSDP found Jellyfin's DLNA server at `10.42.23.14:8096`, and the URL `discover`
@@ -183,3 +215,8 @@ file's own content, not something the client changes.
   none.
 - A SHA-256 comparison against a copy held outside the NAS.
 - UPnP against MiniDLNA with a real music library, and a server without range support.
+- SMB against Volumio (guest) and the macOS host, share listing from `discover`
+  (`SMB_LIVE_DISCOVER=1`), and the reconnect check (`SMB_LIVE_LONGREAD`) with SMB
+  restarted or Wi-Fi dropped during the read.
+- SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
+- Whether the 33 directories SMB can't list are the group 3001 ones.
