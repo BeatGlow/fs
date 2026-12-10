@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/netip"
 	"testing"
 )
 
@@ -79,5 +80,32 @@ func TestNewOpenConfigLoggerNilIsDefault(t *testing.T) {
 	cfg, err := NewOpenConfig("x", WithLogger(nil))
 	if err != nil || cfg.Logger == nil {
 		t.Fatalf("cfg.Logger = %v, err = %v; want slog.Default()", cfg.Logger, err)
+	}
+}
+
+func TestWithAddress(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		opts []OpenOption
+		want netip.Addr
+	}{
+		{name: "unset"},
+		{name: "ipv4", opts: []OpenOption{WithAddress(netip.MustParseAddr("192.0.2.7"))}, want: netip.MustParseAddr("192.0.2.7")},
+		{name: "zone kept", opts: []OpenOption{WithAddress(netip.MustParseAddr("fe80::1%en0"))}, want: netip.MustParseAddr("fe80::1%en0")},
+		{name: "last wins", opts: []OpenOption{WithAddress(netip.MustParseAddr("192.0.2.7")), WithAddress(netip.MustParseAddr("192.0.2.8"))}, want: netip.MustParseAddr("192.0.2.8")},
+		{name: "invalid clears", opts: []OpenOption{WithAddress(netip.MustParseAddr("192.0.2.7")), WithAddress(netip.Addr{})}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := NewOpenConfig("smb", tt.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Address(); got != tt.want {
+				t.Errorf("Address() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

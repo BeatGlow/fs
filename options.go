@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -27,6 +28,7 @@ type OpenConfig struct {
 
 	roots     *x509.CertPool
 	pins      []string
+	addr      netip.Addr
 	configErr error
 }
 
@@ -160,3 +162,21 @@ func WithRootCAFiles(paths ...string) OpenOption {
 // for the system roots. Protocols with TLS use it unless the caller gave a
 // TLS configuration of their own.
 func (c *OpenConfig) RootCAs() *x509.CertPool { return c.roots }
+
+// WithAddress makes network file systems connect to addr instead of
+// resolving the URL's host. The URL's host stays the server's identity: it
+// is the name TLS certificates are checked against and sent as SNI, the
+// known_hosts entry for SSH host keys, and the SMB/NTLM target name. The
+// port still comes from the URL or the protocol's default. Package
+// discover uses it to open a server by the address that answered while
+// trust stays bound to the announced name, so a spoofed DNS answer cannot
+// redirect the connection and an impostor at another address still meets
+// a changed-key or name-mismatch check. An invalid addr clears the option.
+func WithAddress(addr netip.Addr) OpenOption {
+	return openOptionFunc(func(c *OpenConfig) { c.addr = addr })
+}
+
+// Address returns the address set with WithAddress, or the zero (invalid)
+// netip.Addr when the URL's host is to be resolved as usual. A zone, as in
+// fe80::1%en0, is kept.
+func (c *OpenConfig) Address() netip.Addr { return c.addr }
