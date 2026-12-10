@@ -3,8 +3,10 @@ package nfs
 import (
 	"reflect"
 
+	"math"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -75,13 +77,16 @@ func TestOptionsInvalid(t *testing.T) {
 		{"negative inflight", Options{MaxInFlight: -1}, "MaxInFlight"},
 		{"negative read", Options{MaxReadSize: -1}, "MaxReadSize"},
 		{"negative record", Options{MaxRecordSize: -1}, "MaxRecordSize"},
-		{"huge read", Options{MaxReadSize: 1 << 33, MaxRecordSize: 1 << 34}, "4 GiB"},
+		{"huge read", Options{MaxReadSize: math.MaxInt / 2, MaxRecordSize: math.MaxInt}, "4 GiB"},
 		{"read exceeds record", Options{MaxReadSize: 1 << 20, MaxRecordSize: 1 << 20}, "no room"},
 		{"unknown version", Options{Versions: []string{"4.3"}}, "unknown version"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			if tt.want == "4 GiB" && strconv.IntSize < 64 {
+				t.Skip("int cannot hold sizes over 4 GiB")
+			}
 			if _, err := tt.o.resolved(); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want %q", err, tt.want)
 			}
