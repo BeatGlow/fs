@@ -4,7 +4,7 @@ set -e
 # testtree.sh runs once per container (it leaves a marker), so build the
 # tree in public and copy it to private and, in part, to music, which only
 # alice may enter.
-mkdir -p /srv/smb/public /srv/smb/private /srv/smb/music
+mkdir -p /srv/smb/public /srv/smb/private /srv/smb/music /srv/smb/fruit
 . /testtree.sh /srv/smb/public
 if [ ! -e /srv/smb/private/hello.txt ]; then
     cp -a /srv/smb/public/. /srv/smb/private/
@@ -13,7 +13,16 @@ if [ ! -e /srv/smb/music/hello.txt ]; then
     cp -a /srv/smb/public/dir/. /srv/smb/music/
     cp /srv/smb/public/hello.txt /srv/smb/music/
 fi
-chmod -R a+rX /srv/smb/public /srv/smb/private
+# fruit: the dir tree, a name with a colon (valid on Linux, not in SMB) and
+# a 255-byte name, the longest the file system takes.
+if [ ! -e /srv/smb/fruit/hello.txt ]; then
+    mkdir -p /srv/smb/fruit
+    cp -a /srv/smb/public/dir/. /srv/smb/fruit/
+    cp /srv/smb/public/hello.txt /srv/smb/fruit/
+    echo colon > "/srv/smb/fruit/colon:name.txt"
+    echo long > "/srv/smb/fruit/$(printf 'L%.0s' {1..251}).txt"
+fi
+chmod -R a+rX /srv/smb/public /srv/smb/private /srv/smb/fruit
 chown -R alice:alice /srv/smb/music
 chmod -R u+rX,go-rwx /srv/smb/music
 

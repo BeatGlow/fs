@@ -30,11 +30,12 @@ type File struct {
 	info fs.TypedFileInfo
 	root bool // the host root, whose entries are shares
 
-	hmu  sync.Mutex // guards cl, h and gen
-	cl   *client.Client
-	h    *client.Handle
-	gen  uint64      // the link h belongs to
-	orig client.Info // the file as Open saw it
+	hmu     sync.Mutex // guards cl, h, gen and hclosed
+	hclosed bool       // Close has taken the handle; handle must not reopen
+	cl      *client.Client
+	h       *client.Handle
+	gen     uint64      // the link h belongs to
+	orig    client.Info // the file as Open saw it
 
 	mu      sync.Mutex
 	off     int64
@@ -91,6 +92,9 @@ func (f *File) check(op string) error {
 func (f *File) handle(ctx context.Context, k *link) (*client.Client, *client.Handle, error) {
 	f.hmu.Lock()
 	defer f.hmu.Unlock()
+	if f.hclosed {
+		return nil, nil, gofs.ErrClosed
+	}
 	if f.gen == k.gen {
 		return f.cl, f.h, nil
 	}
@@ -343,7 +347,9 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 }
 
 // Close closes the file. It sends CLOSE to the server without waiting for
-// the answer. It is safe to call more than once; later calls return an
+// the answer. It waits for a Read, Seek or ReadDir in progress, which may be
+// reconnecting for up to RetryTimeout; cancel that call's context to end
+// it sooner. It is safe to call more than once; later calls return an
 // error that matches [io/fs.ErrClosed].
 func (f *File) Close() error {
 	f.mu.Lock()
@@ -360,6 +366,7 @@ func (f *File) Close() error {
 	<-f.c.slots
 	f.hmu.Lock()
 	cl, h, gen := f.cl, f.h, f.gen
+	f.hclosed = true
 	f.hmu.Unlock()
 	// A handle from an older link died with its connection.
 	if k, _ := f.c.live(); k == nil || k.gen != gen {

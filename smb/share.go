@@ -83,7 +83,14 @@ func (c *core) share(ctx context.Context, k *link, name string) (*client.Client,
 		sc = &shareConn{ready: make(chan struct{})}
 		k.shares[key] = sc
 		c.mu.Unlock()
-		sc.tree, sc.cl, sc.err = c.connectShare(ctx, k, name)
+		// Other callers wait for this connect, so it must not end with
+		// this caller's context: it runs within DialTimeout and stops when
+		// the FS closes.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.dialTimeout)
+		stop := context.AfterFunc(c.closeCtx, cancel)
+		sc.tree, sc.cl, sc.err = c.connectShare(cctx, k, name)
+		stop()
+		cancel()
 		if sc.err != nil {
 			c.mu.Lock()
 			delete(k.shares, key)

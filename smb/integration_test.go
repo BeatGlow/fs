@@ -507,9 +507,9 @@ func TestIntegrationShares(t *testing.T) {
 		creds *countingCreds
 		want  []string
 	}{
-		{name: "anonymous", want: []string{"music", "private", "public", "secure"}},
-		{name: "hidden", query: "?hidden=true", want: []string{"music", "private", "public", "secret$", "secure"}},
-		{name: "user", creds: &countingCreds{c: alice}, want: []string{"music", "private", "public", "secure"}},
+		{name: "anonymous", want: []string{"fruit", "music", "private", "public", "secure"}},
+		{name: "hidden", query: "?hidden=true", want: []string{"fruit", "music", "private", "public", "secret$", "secure"}},
+		{name: "user", creds: &countingCreds{c: alice}, want: []string{"fruit", "music", "private", "public", "secure"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -621,5 +621,50 @@ func TestIntegrationRestartMidRead(t *testing.T) {
 	}
 	if f.c.cur == first {
 		t.Error("the read did not reconnect")
+	}
+}
+
+// TestIntegrationFruit reads the fruit share, which runs vfs_fruit, catia
+// and streams_xattr like a NAS that serves Macs. A file whose name on disk
+// has a colon, which SMB names cannot hold, is listed under the name Samba
+// makes up for it (an 8.3 name such as C69YSY~1.TXT); that name must open.
+// A 255-byte name lists and opens too.
+func TestIntegrationFruit(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	creds := fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"}))
+	f, err := Dial(ctx, "smb://alice@"+testAddr(t)+"/fruit", creds)
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if err := fstest.TestFS(f, "hello.txt", "a.txt", "sub/deep.txt"); err != nil {
+		t.Error(err)
+	}
+	ents, err := f.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("L", 251) + ".txt"
+	known := map[string]bool{"a.txt": true, "b.txt": true, "hello.txt": true, "sub": true}
+	var got []string
+	for _, e := range ents {
+		if known[e.Name()] {
+			continue
+		}
+		b, err := f.ReadFile(e.Name())
+		if err != nil {
+			t.Errorf("ReadFile(%q): %v", e.Name(), err)
+			continue
+		}
+		got = append(got, string(b))
+		if e.Name() == long && string(b) != "long\n" {
+			t.Errorf("%q holds %q", long, b)
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"colon\n", "long\n"}; !slices.Equal(got, want) {
+		t.Errorf("the other entries hold %q, want %q", got, want)
 	}
 }

@@ -3,7 +3,7 @@
 # AES-GMAC signing.
 FROM debian:bookworm-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends samba \
+RUN apt-get update && apt-get install -y --no-install-recommends samba samba-vfs-modules \
     && rm -rf /var/lib/apt/lists/*
 
 # Test accounts: alice may use private and music, bob only public. These

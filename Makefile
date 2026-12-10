@@ -41,11 +41,6 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzDecodeAttrs -fuzztime 30s -parallel 2 ./nfs/internal/nfs4
 	go test -run '^$$' -fuzz FuzzReplyDecode -fuzztime 30s -parallel 2 ./internal/sunrpc
 	go test -run '^$$' -fuzz FuzzDecode -fuzztime 30s -parallel 2 ./internal/urlopt
-	go test -run '^$$' -fuzz '^FuzzDIDL$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
-	go test -run '^$$' -fuzz '^FuzzDuration$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
-	go test -run '^$$' -fuzz '^FuzzProtocolInfo$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
-	go test -run '^$$' -fuzz '^FuzzDescription$$' -fuzztime 30s -parallel 2 ./upnp/internal/desc
-	go test -run '^$$' -fuzz '^FuzzSOAPResponse$$' -fuzztime 30s -parallel 2 ./upnp/internal/soap
 	go test -run '^$$' -fuzz FuzzHeader -fuzztime 30s -parallel 2 ./smb/internal/wire
 	go test -run '^$$' -fuzz FuzzNegotiateResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
 	go test -run '^$$' -fuzz FuzzFrameReader -fuzztime 30s -parallel 2 ./smb/internal/session
@@ -63,6 +58,16 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzOpenURL -fuzztime 30s -parallel 2 ./smb
 	go test -run '^$$' -fuzz FuzzPDU -fuzztime 30s -parallel 2 ./internal/dcerpc
 	go test -run '^$$' -fuzz FuzzShareEnumResponse -fuzztime 30s -parallel 2 ./smb/internal/client
+	go test -run '^$$' -fuzz FuzzAuthTokens -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz FuzzFrame$$ -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz FuzzTransform -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz FuzzCCM -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz FuzzRPC -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz '^FuzzDIDL$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
+	go test -run '^$$' -fuzz '^FuzzDuration$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
+	go test -run '^$$' -fuzz '^FuzzProtocolInfo$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
+	go test -run '^$$' -fuzz '^FuzzDescription$$' -fuzztime 30s -parallel 2 ./upnp/internal/desc
+	go test -run '^$$' -fuzz '^FuzzSOAPResponse$$' -fuzztime 30s -parallel 2 ./upnp/internal/soap
 
 .PHONY: check
 check: fmt-check pure-go vet lint race
@@ -244,7 +249,7 @@ live-smb:
 	go test -tags live -count=1 -v -run '^TestLive' ./smb/
 
 .PHONY: integration-all
-integration-all: integration-up webdav-up http-up sftp-up
+integration-all: integration-up webdav-up http-up sftp-up smb-up
 	@exit_code=0; \
 	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export \
 	WEBDAV_TEST_URL=http://127.0.0.1:20080/dav/ \
@@ -260,8 +265,9 @@ integration-all: integration-up webdav-up http-up sftp-up
 	SFTP_TEST_KEY=$(CURDIR)/test/integration/sftp/keys/test_ed25519 \
 	SFTP_TEST_KNOWN_HOSTS=$(CURDIR)/test/integration/sftp/known_hosts_dir/known_hosts \
 	SFTP_TEST_ROOT=/home/test/export \
+	SMB_TEST_ADDR=127.0.0.1:14450 SMB_TEST_CONTAINER=fs-samba \
 	go test -tags integration -count=1 ./... || exit_code=$$?; \
-	$(MAKE) integration-down webdav-down http-down sftp-down; \
+	$(MAKE) integration-down webdav-down http-down sftp-down smb-down; \
 	exit $$exit_code
 
 # End-to-end test of package discover inside a Docker network (multicast does

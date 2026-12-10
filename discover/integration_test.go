@@ -170,7 +170,7 @@ func TestDiscoverCompose(t *testing.T) {
 		for _, e := range ents {
 			names = append(names, e.Name())
 		}
-		if want := []string{"music", "private", "public", "secure"}; !slices.Equal(names, want) {
+		if want := []string{"fruit", "music", "private", "public", "secure"}; !slices.Equal(names, want) {
 			t.Errorf("shares = %q, want %q", names, want)
 		}
 		data, err := s.ReadFile("public/hello.txt")

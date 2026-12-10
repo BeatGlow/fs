@@ -53,11 +53,12 @@ type core struct {
 	keepAliveIv  time.Duration // <= 0: no keepalive
 	maxReadFile  int64
 	readAhead    int64
-	slots        chan struct{} // one token per open File (MaxOpenFiles)
-	dialSem      chan struct{} // serialises redials, ctx-aware
-	done         chan struct{} // closed by Close
+	slots        chan struct{}   // one token per open File (MaxOpenFiles)
+	dialSem      chan struct{}   // serialises redials, ctx-aware
+	done         chan struct{}   // closed by Close
+	closeCtx     context.Context // cancelled by Close, to stop dials
+	closeCancel  context.CancelFunc
 	closed       atomic.Bool
-	timeouts     atomic.Int32 // calls in a row that timed out
 	wg           sync.WaitGroup
 	once         sync.Once
 	errC         error
@@ -124,6 +125,7 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 		slots: make(chan struct{}, o.MaxOpenFiles), dialSem: make(chan struct{}, 1), done: make(chan struct{}),
 		host: share == "", hidden: o.HiddenShares,
 	}
+	c.closeCtx, c.closeCancel = context.WithCancel(context.Background())
 	ctx, cancel := context.WithTimeout(ctx, o.DialTimeout)
 	defer cancel()
 	k, err := c.dialLink(ctx, true)
@@ -168,6 +170,7 @@ func (f *FS) Close() error {
 		c.mu.Lock()
 		c.closed.Store(true)
 		close(c.done)
+		c.closeCancel()
 		k := c.cur
 		var (
 			trees    []*session.Tree

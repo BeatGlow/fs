@@ -7,6 +7,7 @@ import (
 	"io"
 	gofs "io/fs"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/BeatGlow/fs/internal/logx"
@@ -36,6 +37,9 @@ type link struct {
 	// gen is 1 for the first link and grows with each reconnect.
 	gen  uint64
 	conn *session.Conn
+
+	// timeouts counts the calls in a row on this link that timed out.
+	timeouts atomic.Int32
 
 	// Share mode: the one tree and its client.
 	tree *session.Tree
@@ -72,6 +76,9 @@ func weakSession(s *session.Session) bool {
 func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 	ctx, cancel := context.WithTimeout(ctx, c.dialTimeout)
 	defer cancel()
+	// Close ends a dial in progress, so no login goes out after it.
+	stopClose := context.AfterFunc(c.closeCtx, cancel)
+	defer stopClose()
 	nc, err := c.dialer(ctx, "tcp", c.addr)
 	if err != nil {
 		return nil, fmt.Errorf("smb: %w", err)
@@ -127,7 +134,6 @@ func (c *core) install(k *link) error {
 	c.gen++
 	k.gen = c.gen
 	c.cur = k
-	c.timeouts.Store(0)
 	// Started under mu, so Close (which sets closed under mu before it
 	// waits) never sees the WaitGroup grow while it waits.
 	c.keepAlive(k)
@@ -147,9 +153,9 @@ func (c *core) live() (*link, error) {
 	return nil, nil
 }
 
-// link returns the live link, dialing again if the current one died.
-// Concurrent callers wait for one redial.
-func (c *core) link(ctx context.Context) (*link, error) {
+// link returns the live link, dialing again if the current one died, but
+// not past deadline. Concurrent callers wait for one redial.
+func (c *core) link(ctx context.Context, deadline time.Time) (*link, error) {
 	if k, err := c.live(); k != nil || err != nil {
 		return k, err
 	}
@@ -164,21 +170,25 @@ func (c *core) link(ctx context.Context) (*link, error) {
 	if k, err := c.live(); k != nil || err != nil {
 		return k, err
 	}
-	return c.redial(ctx)
+	return c.redial(ctx, deadline)
 }
 
-// redial dials until a new link is up, RetryTimeout has passed or the
-// failure is one that retrying cannot fix.
-func (c *core) redial(ctx context.Context) (*link, error) {
+// redial dials until a new link is up, deadline has passed or the failure
+// is one that retrying cannot fix. No dial runs past deadline.
+func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 	c.mu.Lock()
 	cause := c.cur.conn.Err()
 	c.mu.Unlock()
 	if c.retryTimeout <= 0 {
 		return nil, fmt.Errorf("smb: connection lost and reconnecting is disabled: %w", cause)
 	}
-	start := time.Now()
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	backoff := backoffStart
 	for attempt := 1; ; attempt++ {
+		if c.closed.Load() {
+			return nil, gofs.ErrClosed
+		}
 		k, err := c.dialLink(ctx, false)
 		if err == nil {
 			if err := c.install(k); err != nil {
@@ -187,11 +197,15 @@ func (c *core) redial(ctx context.Context) (*link, error) {
 			c.log.Debug(ctx, "smb reconnected", slog.Int(logx.KeyAttempt, attempt), slog.Uint64("gen", k.gen))
 			return k, nil
 		}
+		if c.closed.Load() {
+			return nil, gofs.ErrClosed
+		}
 		if cerr := ctx.Err(); cerr != nil {
-			// The caller gave up; that is the cause, not the refused dial.
+			// The caller or RetryTimeout gave up; that is the cause, not
+			// the refused dial.
 			return nil, fmt.Errorf("smb: reconnect: %w: %w", cerr, err)
 		}
-		if permanent(err) || time.Since(start)+backoff > c.retryTimeout {
+		if permanent(err) || time.Until(deadline) < backoff {
 			return nil, fmt.Errorf("smb: reconnect: %w", err)
 		}
 		c.log.Debug(ctx, "smb reconnect failed", slog.Int(logx.KeyAttempt, attempt), slog.Any(logx.KeyErr, err))
@@ -229,20 +243,19 @@ func (c *core) invalidate(k *link, why error) {
 // down, so the next one reconnects. A server that broke the protocol is
 // not retried.
 func (c *core) call(ctx context.Context, fn func(ctx context.Context, k *link) error) error {
-	start := time.Now()
+	deadline := time.Now().Add(c.retryTimeout)
 	for attempt := 1; ; attempt++ {
-		k, err := c.link(ctx)
+		k, err := c.link(ctx, deadline)
 		if err != nil {
 			return err
 		}
 		err = fn(ctx, k)
 		switch {
 		case err == nil, errors.Is(err, io.EOF):
-			c.timeouts.Store(0)
+			k.timeouts.Store(0)
 			return err
 		case errors.Is(err, session.ErrTimeout) && ctx.Err() == nil:
-			if c.timeouts.Add(1) >= maxTimeouts {
-				c.timeouts.Store(0)
+			if k.timeouts.Add(1) >= maxTimeouts {
 				c.invalidate(k, err)
 			}
 			return err
@@ -256,7 +269,7 @@ func (c *core) call(ctx context.Context, fn func(ctx context.Context, k *link) e
 			c.invalidate(k, err)
 		}
 		if ctx.Err() != nil || !k.dead() || c.retryTimeout <= 0 || attempt > maxRetries ||
-			time.Since(start) >= c.retryTimeout || c.closed.Load() {
+			!time.Now().Before(deadline) || c.closed.Load() {
 			return err
 		}
 		c.log.Debug(ctx, "smb retry after lost connection", slog.Int(logx.KeyAttempt, attempt), slog.Any(logx.KeyErr, err))
