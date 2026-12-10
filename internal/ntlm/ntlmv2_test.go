@@ -381,11 +381,12 @@ func TestPasswordAuthenticateTargetInfo(t *testing.T) {
 			wantLMZ:   true,
 		},
 		{
-			// An existing MsvAvFlags gains the MIC bit in place; a
-			// server channel binding is replaced by the client's.
+			// The server's MsvAvFlags is dropped and the client sends
+			// its own, the MIC bit alone; a server channel binding is
+			// replaced by the client's.
 			name:      "flags and channel bindings from the server",
 			challenge: challengeWithInfo(0, encodeAVPair(avFlags, []byte{1, 0, 0, 0}), nbDomain, encodeAVPair(avChannelBindings, bytes.Repeat([]byte{9}, 16)), nbComputer),
-			wantPairs: bytes.Join([][]byte{encodeAVPair(avFlags, []byte{3, 0, 0, 0}), nbDomain, nbComputer, zeroCB, targetPair, eolPair}, nil),
+			wantPairs: bytes.Join([][]byte{nbDomain, nbComputer, micFlags, zeroCB, targetPair, eolPair}, nil),
 			wantTime:  make([]byte, 8),
 		},
 		{
@@ -810,4 +811,35 @@ func clientMIC(exported []byte, seq uint32, data []byte) ([]byte, error) {
 	}
 	r.XORKeyStream(checksum, checksum)
 	return append(append([]byte{1, 0, 0, 0}, checksum...), seqBytes...), nil
+}
+
+func TestClientAVPairsFlags(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		info []avPair
+	}{
+		{"none from the server", []avPair{{ID: avTimestamp, Value: make([]byte, 8)}}},
+		{"server sets the MIC bit", []avPair{{ID: avFlags, Value: []byte{avFlagMIC, 0, 0, 0}}}},
+		{"server sets other bits", []avPair{{ID: avFlags, Value: []byte{0xff, 0xff, 0xff, 0xff}}}},
+		{"server repeats the flags", []avPair{{ID: avFlags, Value: []byte{4, 0, 0, 0}}, {ID: avFlags, Value: []byte{8, 0, 0, 0}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			back, err := parseAVPairs(clientAVPairs(tt.info, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []uint32
+			for _, p := range back {
+				if p.ID == avFlags {
+					got = append(got, binary.LittleEndian.Uint32(p.Value))
+				}
+			}
+			if len(got) != 1 || got[0] != avFlagMIC {
+				t.Errorf("MsvAvFlags = %#x, want only %#x", got, avFlagMIC)
+			}
+		})
+	}
 }

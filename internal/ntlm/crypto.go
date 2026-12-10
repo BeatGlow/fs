@@ -159,7 +159,8 @@ func mac(handle *rc4.Cipher, signingKey []byte, seqNum uint32, message []byte) [
 // (MS-NLMP section 3.1.5.1.2), which the NTProofStr covers. It is the
 // server's list with these changes:
 //
-//   - MsvAvFlags gains the MIC bit, or is added with it.
+//   - MsvAvFlags is the client's own, the MIC bit alone. Bits the server
+//     sent are dropped, not echoed.
 //   - MsvAvChannelBindings is Z(16), because SMB has no channel bindings. A
 //     channel binding the server sent is dropped.
 //   - MsvAvTargetName is targetName, the UTF-16LE SPN of the server the
@@ -171,21 +172,15 @@ func mac(handle *rc4.Cipher, signingKey []byte, seqNum uint32, message []byte) [
 // The list ends with MsvAvEOL.
 func clientAVPairs(info []avPair, targetName []byte) []byte {
 	var b []byte
-	hasFlags := false
 	for _, p := range info {
 		switch p.ID {
-		case avFlags:
-			v := binary.LittleEndian.Uint32(p.Value) | avFlagMIC
-			b = appendAVPair(b, avFlags, binary.LittleEndian.AppendUint32(nil, v))
-			hasFlags = true
-		case avChannelBindings, avTargetName:
+		case avFlags, avChannelBindings, avTargetName:
+			// MsvAvFlags is the client's own: a server's bits are not echoed.
 		default:
 			b = appendAVPair(b, p.ID, p.Value)
 		}
 	}
-	if !hasFlags {
-		b = appendAVPair(b, avFlags, binary.LittleEndian.AppendUint32(nil, avFlagMIC))
-	}
+	b = appendAVPair(b, avFlags, binary.LittleEndian.AppendUint32(nil, avFlagMIC))
 	b = appendAVPair(b, avChannelBindings, make([]byte, 16))
 	b = appendAVPair(b, avTargetName, targetName)
 	return appendAVPair(b, avEOL, nil)
