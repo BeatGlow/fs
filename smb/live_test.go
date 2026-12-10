@@ -173,8 +173,8 @@ func liveCredentials(t *testing.T) pfs.Credentials {
 // SMB_LIVE_USER credentials, reports dialect, signing and encryption, and
 // walks and prints checksums as TestLiveGuestRead does. The URL's query is
 // kept, so ?encrypt=true checks that the server can encrypt. Then it dials
-// once more with a wrong password, which must fail with ErrAuth after one
-// credentials request.
+// once more with a wrong password, which must fail with ErrAuth after two
+// credentials requests: the wrong answer, then the provider giving up.
 func TestLiveUserRead(t *testing.T) {
 	t.Parallel()
 	creds := liveCredentials(t)
