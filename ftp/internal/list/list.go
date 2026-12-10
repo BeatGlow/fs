@@ -1,6 +1,7 @@
 package list
 
 import (
+	"bytes"
 	"iter"
 	"strconv"
 	"strings"
@@ -8,27 +9,26 @@ import (
 )
 
 // Lines yields the lines of data without their line ends, accepting CRLF
-// and bare LF. Empty lines are skipped. The lines are substrings of one
-// copy of data, so keeping a line keeps the whole copy alive.
+// and bare LF. Empty lines are skipped. Each line is its own copy, so a
+// name kept from it keeps only that line in memory, not the listing.
 func Lines(data []byte) iter.Seq[string] {
-	return lines(string(data))
+	return lines(data)
 }
 
-// lines is Lines for data that is already a string.
-func lines(s string) iter.Seq[string] {
+func lines(b []byte) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for len(s) > 0 {
-			var line string
-			if i := strings.IndexByte(s, '\n'); i < 0 {
-				line, s = s, ""
+		for len(b) > 0 {
+			var line []byte
+			if i := bytes.IndexByte(b, '\n'); i < 0 {
+				line, b = b, nil
 			} else {
-				line, s = s[:i], s[i+1:]
+				line, b = b[:i], b[i+1:]
 			}
-			line = strings.TrimSuffix(line, "\r")
+			line = bytes.TrimSuffix(line, []byte{'\r'})
 			if len(line) == 0 {
 				continue
 			}
-			if !yield(line) {
+			if !yield(string(line)) {
 				return
 			}
 		}
@@ -40,10 +40,10 @@ func lines(s string) iter.Seq[string] {
 // they will never return.
 const maxPrealloc = 1 << 14
 
-// capHint returns how many entries to reserve for the listing s: its
+// capHint returns how many entries to reserve for the listing b: its
 // number of lines, at most maxEntries and maxPrealloc.
-func capHint(s string, maxEntries int) int {
-	n := strings.Count(s, "\n") + 1
+func capHint(b []byte, maxEntries int) int {
+	n := bytes.Count(b, []byte{'\n'}) + 1
 	return max(0, min(n, maxEntries, maxPrealloc))
 }
 
@@ -53,8 +53,7 @@ func capHint(s string, maxEntries int) int {
 // "." and ".." entries are dropped. At most maxEntries entries are
 // returned; more is an error.
 func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skipped int, err error) {
-	s := string(data)
-	for line := range lines(s) {
+	for line := range lines(data) {
 		e, ok := ParseUnixLine(line, now)
 		if !ok {
 			e, ok = ParseDOSLine(line)
@@ -70,7 +69,7 @@ func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skippe
 			return nil, skipped, ErrTooMany
 		}
 		if ents == nil {
-			ents = make([]Entry, 0, capHint(s, maxEntries))
+			ents = make([]Entry, 0, capHint(data, maxEntries))
 		}
 		ents = append(ents, e)
 	}
@@ -80,9 +79,8 @@ func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skippe
 // ParseNames parses NLST output: one name per line. A name with a slash
 // keeps only its last element, since some servers send the path given.
 func ParseNames(data []byte, maxEntries int) ([]Entry, error) {
-	s := string(data)
 	var ents []Entry
-	for line := range lines(s) {
+	for line := range lines(data) {
 		if i := strings.LastIndexByte(line, '/'); i >= 0 {
 			line = line[i+1:]
 		}
@@ -93,7 +91,7 @@ func ParseNames(data []byte, maxEntries int) ([]Entry, error) {
 			return nil, ErrTooMany
 		}
 		if ents == nil {
-			ents = make([]Entry, 0, capHint(s, maxEntries))
+			ents = make([]Entry, 0, capHint(data, maxEntries))
 		}
 		ents = append(ents, Entry{Name: line})
 	}

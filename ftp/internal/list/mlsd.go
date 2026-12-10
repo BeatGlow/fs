@@ -271,8 +271,7 @@ func daysIn(m time.Month, year int) int {
 // counted. cdir and pdir entries are dropped. At most max entries are
 // returned; more is an error.
 func ParseMLSD(data []byte, maxEntries int) (ents []Entry, skipped int, err error) {
-	s := string(data)
-	for line := range lines(s) {
+	for line := range lines(data) {
 		e, err := ParseMLSDLine(line)
 		if err != nil {
 			skipped++
@@ -285,7 +284,7 @@ func ParseMLSD(data []byte, maxEntries int) (ents []Entry, skipped int, err erro
 			return nil, skipped, ErrTooMany
 		}
 		if ents == nil {
-			ents = make([]Entry, 0, capHint(s, maxEntries))
+			ents = make([]Entry, 0, capHint(data, maxEntries))
 		}
 		ents = append(ents, e)
 	}
