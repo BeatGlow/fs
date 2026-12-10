@@ -62,7 +62,7 @@ type Pool[C Conn] struct {
 	max    int // current cap, lowered on limit errors
 	open   int // connections dialed and not closed, idle ones included
 	idle   []idleConn[C]
-	wake   chan struct{} // closed and replaced when a slot frees up
+	wake   chan struct{} // closed when a slot frees up; nil while nobody waits
 	closed bool
 }
 
@@ -71,7 +71,7 @@ func New[C Conn](cfg Config[C]) *Pool[C] {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Pool[C]{cfg: cfg, max: max(cfg.Max, 1), wake: make(chan struct{})}
+	return &Pool[C]{cfg: cfg, max: max(cfg.Max, 1)}
 }
 
 // Get returns a connection: an idle one if there is one, else a new one if
@@ -114,6 +114,9 @@ func (p *Pool[C]) Get(ctx context.Context) (C, error) {
 				return zero, err
 			}
 			return c, nil
+		}
+		if p.wake == nil {
+			p.wake = make(chan struct{})
 		}
 		wake := p.wake
 		p.mu.Unlock()
@@ -174,10 +177,13 @@ func (p *Pool[C]) discard(c C) {
 	p.mu.Unlock()
 }
 
-// signal wakes waiters. p.mu must be held.
+// signal wakes waiters. p.mu must be held. The channel is made by the
+// first waiter, so a pool nobody waits on allocates none.
 func (p *Pool[C]) signal() {
-	close(p.wake)
-	p.wake = make(chan struct{})
+	if p.wake != nil {
+		close(p.wake)
+		p.wake = nil
+	}
 }
 
 // Max returns the current cap.
