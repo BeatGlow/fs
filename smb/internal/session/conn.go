@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -28,8 +29,17 @@ type Response struct {
 type call struct {
 	cmd       wire.Command
 	sessionID uint64
+	treeID    uint32
 	encrypted bool            // the request was sent encrypted
 	ch        chan callResult // buffered, receives exactly once
+
+	// interim is shared by the calls of one frame and signalled
+	// (without blocking) on each interim response to any of them.
+	interim chan struct{}
+
+	// asyncID and abandoned are guarded by Conn.mu. asyncID is set by an
+	// interim response (section 3.2.5.1.5).
+	asyncID   uint64
 	abandoned bool
 }
 
@@ -46,6 +56,17 @@ type Conn struct {
 	rwc  io.ReadWriteCloser
 	win  *window
 	wsem chan struct{} // write lock, ctx-aware
+
+	// slots holds one token per frame waiting for responses
+	// (Config.MaxInFlight).
+	slots chan struct{}
+
+	// target is the number of unused message ids the client asks the
+	// server to keep available; set by Negotiate.
+	target atomic.Uint32
+
+	// cancels counts CANCEL writes still running; Close waits for them.
+	cancels sync.WaitGroup
 
 	// multiCredit is set after negotiation when the server announced
 	// SMB2_GLOBAL_CAP_LARGE_MTU (MS-SMB2 section 3.2.4.1.5).
@@ -77,6 +98,7 @@ func NewConn(rwc io.ReadWriteCloser, cfg Config) *Conn {
 		rwc:     rwc,
 		win:     newWindow(),
 		wsem:    make(chan struct{}, 1),
+		slots:   make(chan struct{}, cfg.MaxInFlight),
 		pending: make(map[uint64]*call),
 		signers: make(map[uint64]*signer),
 		crypts:  make(map[uint64]*sessionCrypto),
@@ -102,6 +124,7 @@ func (c *Conn) Err() error {
 func (c *Conn) Close() error {
 	err := c.fail(ErrClosed)
 	<-c.exited
+	c.cancels.Wait()
 	return err
 }
 
@@ -187,8 +210,10 @@ func (c *Conn) handleResponse(r *Response) error {
 		return fmt.Errorf("%w: %v message without SERVER_TO_REDIR", ErrProtocol, h.Command)
 	}
 	// Credits granted by any response, interim or final, count (section
-	// 3.2.5.1.4).
-	c.win.grant(h.Credits)
+	// 3.2.5.1.4). They are added on return, after the request has left
+	// the pending table, so a waiter that sees no credits and nothing in
+	// flight has seen the last grant.
+	defer c.win.grant(h.Credits)
 	if h.MessageID == wire.UnsolicitedMessageID {
 		// Only OPLOCK_BREAK is valid here, and this client never asks
 		// for oplocks or leases; anything else is discarded as invalid
@@ -197,8 +222,7 @@ func (c *Conn) handleResponse(r *Response) error {
 		return nil
 	}
 	if h.IsAsync() && h.Status == wire.StatusPending {
-		// Interim response: the final one follows with the same
-		// MessageId (section 3.2.5.1.5).
+		c.interim(r)
 		return nil
 	}
 	c.mu.Lock()
@@ -258,12 +282,46 @@ type Request struct {
 
 	SessionID uint64
 	TreeID    uint32
-	Body      func(b []byte, base int) ([]byte, error)
+
+	// Size is the larger of the payload the request carries and the
+	// largest response payload it allows, in bytes. It sets the
+	// CreditCharge of READ, IOCTL and QUERY_DIRECTORY requests (MS-SMB2
+	// section 3.1.5.2); 0 means at most 64 KiB.
+	Size uint32
+
+	Body func(b []byte, base int) ([]byte, error)
 }
 
-// creditTarget is the number of unused message ids the client asks the
+// creditUnit is the payload one credit pays for (section 3.1.5.2).
+const creditUnit = 64 << 10
+
+// maxReadCharge is the CreditCharge of the largest read the client sends,
+// 8 MiB.
+const maxReadCharge = 128
+
+// minCreditTarget is the fewest unused message ids the client asks the
 // server to keep available.
-const creditTarget = 64
+const minCreditTarget = 64
+
+// charge returns r's CreditCharge and the number of message ids it takes
+// (sections 3.2.4.1.5 and 3.1.5.2).
+func (c *Conn) charge(r *Request) (charge uint16, ids uint64) {
+	if !c.multiCredit.Load() {
+		return 0, 1
+	}
+	switch r.Command {
+	case wire.CmdRead, wire.CmdIoctl, wire.CmdQueryDirectory:
+		if r.Size > creditUnit {
+			n := (r.Size-1)/creditUnit + 1
+			return uint16(n), uint64(n) //nolint:gosec // Size < 2^32, so n < 2^16
+		}
+	}
+	return 1, 1
+}
+
+// MultiCredit reports whether requests may carry more than 64 KiB
+// (SMB2_GLOBAL_CAP_LARGE_MTU on SMB 2.1 or later).
+func (c *Conn) MultiCredit() bool { return c.multiCredit.Load() }
 
 // roundTrip sends one request and waits for its response. It returns the
 // response and the request message as sent (header to last byte, no
@@ -286,6 +344,10 @@ func (c *Conn) roundTrip(ctx context.Context, req *Request) (*Response, []byte, 
 // 3.2.4.1.4) and returns one response per request, in order. Statuses are
 // not interpreted: a failed request has a response with an error status,
 // and the server fails the related requests after it with the same one.
+//
+// When ctx ends or a response does not come within Config.CallTimeout,
+// the requests still unanswered are cancelled (section 3.2.4.24) and
+// Compound returns ctx.Err() or [ErrTimeout].
 func (c *Conn) Compound(ctx context.Context, reqs ...*Request) ([]*Response, error) {
 	resps, _, err := c.send(ctx, reqs)
 	return resps, err
@@ -310,17 +372,39 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 	if err := c.deadErr(); err != nil {
 		return nil, nil, err
 	}
-	n := uint64(len(reqs))
-	first, err := c.win.acquire(ctx, c.done, n, c.idle)
+	charges := make([]uint16, len(reqs))
+	ids := make([]uint64, len(reqs))
+	var total uint64
+	for i, r := range reqs {
+		charges[i], ids[i] = c.charge(r)
+		total += ids[i]
+	}
+	if total > maxCredits {
+		return nil, nil, fmt.Errorf("%w: a frame needing %d message ids", ErrNoCredits, total)
+	}
+	select {
+	case c.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	case <-c.done:
+		return nil, nil, c.Err()
+	}
+	defer func() { <-c.slots }()
+	first, err := c.win.acquire(ctx, c.done, total, c.idle)
 	if err != nil {
 		if errors.Is(err, ErrClosed) {
 			err = c.Err()
 		}
 		return nil, nil, err
 	}
-	ask := max(1, (creditTarget-int(min(c.win.available(), creditTarget))+len(reqs)-1)/len(reqs))
+	// Each request asks for the ids it uses; the first also asks to
+	// refill the window to the target (section 3.2.4.1.2).
+	target := uint64(max(c.target.Load(), minCreditTarget))
+	deficit := target - min(c.win.available(), target)
 	b := startFrame(nil)
 	starts := make([]int, len(reqs))
+	mids := make([]uint64, len(reqs))
+	mid := first
 	for i, r := range reqs {
 		if i > 0 {
 			// Pad the previous message to 8 bytes and point its
@@ -329,18 +413,22 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 			le32(b[starts[i-1]+20:], uint32(len(b)-starts[i-1])) //nolint:gosec // frames are below 16 MiB
 		}
 		starts[i] = len(b)
-		h := wire.Header{
-			Command:   r.Command,
-			Credits:   uint16(min(ask, creditTarget)), //nolint:gosec // at most creditTarget
-			MessageID: first + uint64(i),
-			SessionID: r.SessionID,
-			TreeID:    r.TreeID,
+		mids[i] = mid
+		ask := ids[i]
+		if i == 0 {
+			ask += deficit
 		}
+		h := wire.Header{
+			Command:      r.Command,
+			CreditCharge: charges[i],
+			Credits:      uint16(min(ask, maxCredits)), //nolint:gosec // at most maxCredits
+			MessageID:    mid,
+			SessionID:    r.SessionID,
+			TreeID:       r.TreeID,
+		}
+		mid += ids[i]
 		if i > 0 {
 			h.Flags = wire.FlagRelatedOperations
-		}
-		if c.multiCredit.Load() {
-			h.CreditCharge = 1
 		}
 		b = wire.AppendHeader(b, &h)
 		if b, err = r.Body(b, starts[i]); err != nil {
@@ -372,7 +460,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 		if sg := c.signers[r.SessionID]; sg != nil {
 			// The signature covers the message and its padding (MS-SMB2
 			// section 3.1.4.1), so it is computed after NextCommand is set.
-			if err := sg.sign(sent[i]); err != nil {
+			if err := sg.sign(sent[i], false); err != nil {
 				c.mu.Unlock()
 				return nil, nil, err
 			}
@@ -381,6 +469,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 	c.mu.Unlock()
 
 	calls := make([]*call, len(reqs))
+	interim := make(chan struct{}, 1)
 	c.mu.Lock()
 	if c.err != nil {
 		err := c.err
@@ -388,8 +477,11 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 		return nil, nil, err
 	}
 	for i, r := range reqs {
-		calls[i] = &call{cmd: r.Command, sessionID: r.SessionID, encrypted: cr != nil, ch: make(chan callResult, 1)}
-		c.pending[first+uint64(i)] = calls[i]
+		calls[i] = &call{
+			cmd: r.Command, sessionID: r.SessionID, treeID: r.TreeID, encrypted: cr != nil,
+			ch: make(chan callResult, 1), interim: interim,
+		}
+		c.pending[mids[i]] = calls[i]
 	}
 	c.mu.Unlock()
 
@@ -401,38 +493,72 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 		}
 		if err != nil {
 			for i, cl := range calls {
-				c.forget(first+uint64(i), cl)
+				c.forget(mids[i], cl)
 			}
 			return nil, nil, err
 		}
 	}
 	if err := c.write(ctx, b); err != nil {
 		for i, cl := range calls {
-			c.forget(first+uint64(i), cl)
+			c.forget(mids[i], cl)
 		}
 		return nil, nil, err
 	}
-	resps := make([]*Response, len(reqs))
-	for i, cl := range calls {
-		select {
-		case r := <-cl.ch:
-			if r.err != nil {
-				c.abandonFrom(first, calls, i+1)
-				return nil, nil, r.err
-			}
-			resps[i] = r.resp
-		case <-ctx.Done():
-			c.abandonFrom(first, calls, i)
-			return nil, nil, ctx.Err()
-		}
+	resps, err := c.wait(ctx, calls, mids)
+	if err != nil {
+		return nil, nil, err
 	}
 	return resps, sent, nil
 }
 
-// abandonFrom abandons calls[i:], whose ids start at first+i.
-func (c *Conn) abandonFrom(first uint64, calls []*call, i int) {
+// pendingFactor stretches CallTimeout for a request the server has
+// answered with STATUS_PENDING: the server is alive and working on it
+// (section 3.2.5.1.5 lets the client extend its timer).
+const pendingFactor = 8
+
+// wait collects the responses to calls, sent with message ids mids. An
+// interim response restarts the clock at pendingFactor times CallTimeout.
+// On timeout or when ctx ends, the calls still unanswered are cancelled.
+func (c *Conn) wait(ctx context.Context, calls []*call, mids []uint64) ([]*Response, error) {
+	var expired <-chan time.Time
+	var timer *time.Timer
+	if d := c.cfg.CallTimeout; d > 0 {
+		timer = time.NewTimer(d)
+		defer timer.Stop()
+		expired = timer.C
+	}
+	resps := make([]*Response, len(calls))
+	for i, cl := range calls {
+		for resps[i] == nil {
+			select {
+			case r := <-cl.ch:
+				if r.err != nil {
+					c.abandonFrom(calls, mids, i+1, false)
+					return nil, r.err
+				}
+				resps[i] = r.resp
+			case <-cl.interim:
+				if timer != nil {
+					timer.Reset(pendingFactor * c.cfg.CallTimeout)
+				}
+			case <-expired:
+				c.abandonFrom(calls, mids, i, true)
+				c.log.Debug(ctx, "smb request timed out", slog.String("command", cl.cmd.String()))
+				return nil, ErrTimeout
+			case <-ctx.Done():
+				c.abandonFrom(calls, mids, i, true)
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return resps, nil
+}
+
+// abandonFrom abandons calls[i:], sent with ids mids[i:], and cancels
+// those still unanswered when cancel is set.
+func (c *Conn) abandonFrom(calls []*call, mids []uint64, i int, cancel bool) {
 	for ; i < len(calls); i++ {
-		c.abandon(first+uint64(i), calls[i]) //nolint:gosec // i >= 0
+		c.abandon(mids[i], calls[i], cancel)
 	}
 }
 
@@ -475,6 +601,10 @@ func (c *Conn) write(ctx context.Context, frame []byte) error {
 	if err := c.deadErr(); err != nil {
 		return err
 	}
+	if d, ok := c.rwc.(interface{ SetWriteDeadline(time.Time) error }); ok && c.cfg.CallTimeout > 0 {
+		// A peer that stops reading must not hold the write lock for ever.
+		_ = d.SetWriteDeadline(time.Now().Add(c.cfg.CallTimeout))
+	}
 	if _, err := c.rwc.Write(frame); err != nil {
 		err = fmt.Errorf("smb session: write: %w", err)
 		_ = c.fail(err)
@@ -493,11 +623,17 @@ func (c *Conn) forget(mid uint64, cl *call) {
 }
 
 // abandon gives up waiting for a sent request. The reader drops its
-// response when it arrives. CANCEL is not sent yet.
-func (c *Conn) abandon(mid uint64, cl *call) {
+// response when it arrives. With cancel set, a request still unanswered
+// is also cancelled.
+func (c *Conn) abandon(mid uint64, cl *call, cancel bool) {
 	c.mu.Lock()
-	if c.pending[mid] == cl {
+	live := c.pending[mid] == cl
+	if live {
 		cl.abandoned = true
 	}
+	asyncID := cl.asyncID
 	c.mu.Unlock()
+	if live && cancel {
+		c.cancel(mid, asyncID, cl)
+	}
 }

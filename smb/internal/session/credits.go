@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"sync"
 )
 
@@ -12,8 +11,8 @@ const maxCredits = 8192
 
 // window is the client's sequence window (MS-SMB2 section 3.2.4.1.6): the
 // ids in [next, limit) may be used. It starts as {0} and grows by the
-// credits each response grants. Every request in this version takes one
-// message id; multi-credit requests come with large reads.
+// credits each response grants. A multi-credit request takes a range of
+// consecutive ids (section 3.2.4.1.5).
 type window struct {
 	mu    sync.Mutex
 	next  uint64
@@ -22,10 +21,6 @@ type window struct {
 }
 
 func newWindow() *window { return &window{limit: 1, wake: make(chan struct{})} }
-
-// errNoCredits means the client needs more message ids than the server
-// has granted and has nothing in flight that could bring more.
-var errNoCredits = errors.New("smb session: server granted too few credits")
 
 // acquire takes n consecutive message ids, the lowest available, waiting
 // for credits if too few are free. idle reports whether no request is in
@@ -43,7 +38,7 @@ func (w *window) acquire(ctx context.Context, done <-chan struct{}, n uint64, id
 		wake := w.wake
 		w.mu.Unlock()
 		if idle() {
-			return 0, errNoCredits
+			return 0, ErrNoCredits
 		}
 		select {
 		case <-wake:
@@ -55,11 +50,10 @@ func (w *window) acquire(ctx context.Context, done <-chan struct{}, n uint64, id
 	}
 }
 
-// grant adds n credits to the window.
+// grant adds n credits to the window and wakes the waiters, even for
+// n == 0: the response that brought it may have been the last one in
+// flight, which a waiter must learn to stop waiting.
 func (w *window) grant(n uint16) {
-	if n == 0 {
-		return
-	}
 	w.mu.Lock()
 	w.limit = min(w.limit+uint64(n), w.next+maxCredits)
 	close(w.wake)

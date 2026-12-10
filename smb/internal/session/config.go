@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -38,6 +39,17 @@ type Config struct {
 	// preferred first. Default: AES-GMAC, AES-CMAC, HMAC-SHA256.
 	SigningAlgorithms []uint16
 
+	// CallTimeout bounds the wait for each response from when the request
+	// is sent (MS-SMB2 section 3.2.6.1). After an interim STATUS_PENDING
+	// response the request gets eight times as long, counted from that
+	// response. A request that times out is cancelled and fails with
+	// ErrTimeout. Zero means no limit.
+	CallTimeout time.Duration
+
+	// MaxInFlight bounds the frames waiting for responses at once; a
+	// compound chain counts once. Default DefaultMaxInFlight.
+	MaxInFlight int
+
 	// maxFrame is the largest transport frame accepted, in bytes.
 	// Default [DefaultMaxFrame]; at most 2^24-1.
 	maxFrame int
@@ -45,6 +57,9 @@ type Config struct {
 	// Logger receives Debug records.
 	Logger logx.Logger
 }
+
+// DefaultMaxInFlight is the default of Config.MaxInFlight.
+const DefaultMaxInFlight = 32
 
 // AllDialects lists every dialect this client implements, ascending.
 var AllDialects = []wire.Dialect{wire.Dialect202, wire.Dialect210, wire.Dialect300, wire.Dialect302, wire.Dialect311}
@@ -58,6 +73,9 @@ func (c Config) resolved() Config {
 	}
 	if len(c.SigningAlgorithms) == 0 {
 		c.SigningAlgorithms = []uint16{wire.SigningAESGMAC, wire.SigningAESCMAC, wire.SigningHMACSHA256}
+	}
+	if c.MaxInFlight <= 0 {
+		c.MaxInFlight = DefaultMaxInFlight
 	}
 	if c.maxFrame <= 0 {
 		c.maxFrame = defaultMaxFrame

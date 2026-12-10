@@ -46,8 +46,10 @@ type core struct {
 	tree        *session.Tree
 	cl          *client.Client
 	log         logx.Logger
-	callTimeout time.Duration
 	maxReadFile int64
+	readAhead   int64
+	slots       chan struct{} // one token per open File (MaxOpenFiles)
+	done        chan struct{} // closed by Close
 	closed      atomic.Bool
 	once        sync.Once
 	errC        error
@@ -91,6 +93,8 @@ func dial(ctx context.Context, o *Options, l *login, addr, root string) (_ *FS, 
 		Dialects:       dialects,
 		RequireSigning: o.RequireSigning,
 		Encryption:     o.Encryption,
+		CallTimeout:    o.CallTimeout,
+		MaxInFlight:    o.MaxInFlight,
 	})
 	defer func() {
 		if err != nil {
@@ -107,13 +111,19 @@ func dial(ctx context.Context, o *Options, l *login, addr, root string) (_ *FS, 
 	if err != nil {
 		return nil, convertLogin(err)
 	}
-	cl, err := client.New(ctx, tree, o.log, uint32(o.DirBuffer)) //nolint:gosec // at most 1 MiB
+	cl, err := client.New(ctx, tree, client.Config{
+		DirBuffer: uint32(o.DirBuffer), //nolint:gosec // at most 1 MiB
+		ReadSize:  uint32(o.ReadSize),  //nolint:gosec // at most 8 MiB
+		Pipeline:  o.MaxInFlight,
+		Log:       o.log,
+	})
 	if err != nil {
 		return nil, err
 	}
 	f := &FS{c: &core{
 		conn: conn, sess: sess, tree: tree, cl: cl, log: o.log,
-		callTimeout: o.CallTimeout, maxReadFile: o.MaxReadFile,
+		maxReadFile: o.MaxReadFile, readAhead: o.ReadAhead,
+		slots: make(chan struct{}, o.MaxOpenFiles), done: make(chan struct{}),
 	}, root: root}
 	fi, err := f.stat(ctx, ".")
 	if err != nil {
@@ -149,6 +159,7 @@ func (f *FS) Close() error {
 	c := f.c
 	c.once.Do(func() {
 		c.closed.Store(true)
+		close(c.done)
 		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		defer cancel()
 		_ = c.tree.Disconnect(ctx)
@@ -162,8 +173,9 @@ func (f *FS) Close() error {
 }
 
 // begin checks ctx and the FS state before an operation and returns the
-// context for its requests, bounded by CallTimeout. The caller must call
-// the cancel function.
+// context for its requests. Each response is bounded by CallTimeout in
+// the session, so a server that keeps answering STATUS_PENDING is not cut
+// off. The caller must call the cancel function.
 func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -174,8 +186,7 @@ func (c *core) begin(ctx context.Context, op, name string) (context.Context, con
 	if c.closed.Load() {
 		return ctx, func() {}, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.callTimeout)
-	return ctx, cancel, nil
+	return ctx, func() {}, nil
 }
 
 // check validates name: an io/fs path without characters SMB cannot
@@ -366,8 +377,16 @@ func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
 	if err := check(op, name); err != nil {
 		return nil, err
 	}
+	select {
+	case f.c.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, &gofs.PathError{Op: op, Path: name, Err: ctx.Err()}
+	case <-f.c.done:
+		return nil, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
+	}
 	h, err := f.c.cl.Open(ctx, f.full(name))
 	if err != nil {
+		<-f.c.slots
 		return nil, f.c.pathError(op, name, err)
 	}
 	return &File{

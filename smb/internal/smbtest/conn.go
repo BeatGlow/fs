@@ -4,25 +4,30 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"sync"
 	"time"
 )
-
-// maxCredits caps the number of message IDs a client may hold at once
-// (granted and not yet used). [MS-SMB2] 3.3.1.1 lets the server limit the
-// window; 8192 is far above anything a test needs.
-const maxCredits = 8192
 
 // maxSmallRequest is the request size limit of 3.3.5.2: 68 KiB for any
 // request on a connection without multi-credit support, and for most
 // commands on one with it.
 const maxSmallRequest = 68 * 1024
 
-// conn is the state of one client connection ([MS-SMB2] 3.3.1.7). Only the
-// connection's goroutine touches it.
+// conn is the state of one client connection ([MS-SMB2] 3.3.1.7). mu
+// guards every field below it and every write to nc: the connection's
+// goroutine holds it while it processes a frame and sends the response, and
+// the goroutines that complete pending requests hold it while they process
+// and answer theirs.
 type conn struct {
 	s     *Server
 	nc    net.Conn
 	index int
+
+	// done is closed when the connection has ended, to stop the goroutines
+	// waiting on its pending requests.
+	done chan struct{}
+
+	mu sync.Mutex
 
 	negotiated  bool
 	dialect     uint16
@@ -37,6 +42,12 @@ type conn struct {
 	cipher uint16
 
 	sessions map[uint64]*session
+
+	// pending is Connection.AsyncCommandList (3.3.1.7): the requests that
+	// got an interim response and await their final one, by AsyncId.
+	pending   map[uint64]*pendingReq
+	nextAsync uint64 // the last AsyncId handed out
+	ended     bool   // the connection is over; pending requests are dropped
 }
 
 // window is Connection.CommandSequenceWindow (3.3.1.1): every ID below lo
@@ -69,13 +80,13 @@ func (w *window) take(id, n uint64) bool {
 }
 
 // grant extends the window by up to n IDs, keeping the number of IDs the
-// client holds at or below maxCredits and above zero, and returns the
-// number granted.
-func (w *window) grant(n uint16) uint16 {
+// client holds at or below limit and above zero, and returns the number
+// granted.
+func (w *window) grant(n, limit uint16) uint16 {
 	held := w.hi - w.lo - uint64(len(w.used))
-	g := uint64(n)
-	if held+g > maxCredits {
-		g = maxCredits - min(held, maxCredits)
+	g, lim := uint64(n), uint64(limit)
+	if held+g > lim {
+		g = lim - min(held, lim)
 	}
 	if held+g == 0 {
 		g = 1 // 3.3.1.2: the client's credits never drop to zero
@@ -146,6 +157,10 @@ type reqCtx struct {
 	// next operation of a related chain.
 	usedFile  [16]byte
 	fileValid bool
+
+	// asyncID is Request.AsyncId: non-zero once the request has had an
+	// interim response, so that its final response is an async one.
+	asyncID uint64
 }
 
 // result is the outcome of one request. A nil body makes an ERROR response
@@ -199,32 +214,40 @@ func (c *conn) serve() {
 		if _, err := io.ReadFull(c.nc, msg); err != nil {
 			return
 		}
-		var resp []byte
-		var enc *session
-		var keep bool
-		switch {
-		case c.negotiated && isTransform(msg):
-			// 3.3.5.2.1.1: decrypt, then process the message inside.
-			plain, tsess, ok := c.openTransform(msg)
-			if !ok {
-				return
-			}
-			resp, enc, keep = c.handleFrame(plain, frame, tsess)
-		case c.negotiated:
-			resp, enc, keep = c.handleFrame(msg, frame, nil)
-		default:
-			resp, keep = c.handleNegotiate(msg, frame)
-		}
-		if !keep {
-			return
-		}
-		if resp == nil {
-			continue // only CANCEL requests, which get no response
-		}
-		if err := c.s.send(c.nc, resp, enc); err != nil {
+		if !c.serveFrame(msg, frame) {
 			return
 		}
 	}
+}
+
+// serveFrame processes one frame and sends its response, holding c.mu. It
+// returns false if the connection must be closed.
+func (c *conn) serveFrame(msg []byte, frame int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var resp []byte
+	var enc *session
+	var keep bool
+	switch {
+	case c.negotiated && isTransform(msg):
+		// 3.3.5.2.1.1: decrypt, then process the message inside.
+		plain, tsess, ok := c.openTransform(msg)
+		if !ok {
+			return false
+		}
+		resp, enc, keep = c.handleFrame(plain, frame, tsess)
+	case c.negotiated:
+		resp, enc, keep = c.handleFrame(msg, frame, nil)
+	default:
+		resp, keep = c.handleNegotiate(msg, frame)
+	}
+	if !keep {
+		return false
+	}
+	if resp == nil {
+		return true // only CANCEL requests, which get no response
+	}
+	return c.s.send(c.nc, resp, enc) == nil
 }
 
 // handleNegotiate processes a frame on a connection that has not negotiated
@@ -264,7 +287,7 @@ func (c *conn) handleNegotiate(msg []byte, frame int) ([]byte, bool) {
 		c.cipher = CipherAES128CCM // 3.0 and 3.0.2 (3.1.4.3)
 	}
 	c.win = window{lo: h.messageID + 1, hi: h.messageID + 1, used: map[uint64]bool{}}
-	resp := responseHeader(msg, h, 0, c.win.grant(o.Credits))
+	resp := responseHeader(msg, h, 0, c.win.grant(o.Credits, o.MaxCredits))
 	clear(resp[36:48]) // 2.2.1: TreeId and SessionId are 0
 	resp = append(resp, r.body...)
 	if r.dialect == Dialect311 {
@@ -352,7 +375,11 @@ func (c *conn) handleFrame(msg []byte, frame int, tsess *session) (resp []byte, 
 			return nil, nil, false // 3.3.5.4 and 3.3.5.2.6
 		}
 		if h.command == CommandCancel {
-			continue // 3.3.5.16: no response, no sequence number
+			// 3.3.5.16: no response, no sequence number.
+			if !c.cancel(h, sid, sigStatus, tsess != nil) {
+				return nil, nil, false
+			}
+			continue
 		}
 		if len(p) > maxSmallRequest && (!c.multiCredit || !largeCommand(h.command)) {
 			return nil, nil, false // 3.3.5.2
@@ -384,6 +411,14 @@ func (c *conn) handleFrame(msg []byte, frame int, tsess *session) (resp []byte, 
 		case ctx.related && !ch.idsOK && h.command != CommandEcho:
 			ch.abort = StatusInvalidParameter
 			res = fail(ch.abort)
+		case len(parts) == 1 && pendable(h.command):
+			if d := c.s.pendHook(req); d != 0 {
+				// 3.3.4.2: answer with an interim response now and with
+				// the final one later.
+				interim, ienc := c.pend(ctx, d, verified, tsess)
+				return interim, ienc, true
+			}
+			res = c.dispatch(ctx)
 		default:
 			res = c.dispatch(ctx)
 		}
@@ -491,16 +526,26 @@ func usesFileID(cmd uint16) bool {
 	return false
 }
 
-// encode builds the response message for one request.
+// encode builds the response message for one request. A request with an
+// AsyncId gets the final async response of 3.3.4.3 and 3.3.4.4: the ASYNC
+// flag, its AsyncId and no credits, which its interim response granted.
 func (c *conn) encode(ctx *reqCtx, res result) []byte {
-	credits := c.win.grant(c.s.opts.Credits)
+	h := ctx.h
+	var credits uint16
+	if ctx.asyncID != 0 {
+		h.asyncID = ctx.asyncID
+	} else {
+		credits = c.win.grant(c.s.opts.Credits, c.s.opts.MaxCredits)
+	}
+	out := responseHeader(ctx.msg, h, res.status, credits)
+	if ctx.asyncID != 0 {
+		le.PutUint64(out[32:], ctx.asyncID)
+	}
 	if res.body == nil {
-		out := responseHeader(ctx.msg, ctx.h, res.status, credits)
 		return append(out, c.errorBody(res)...)
 	}
-	out := responseHeader(ctx.msg, ctx.h, res.status, credits)
 	le.PutUint64(out[40:], ctx.sessionID)
-	if ctx.h.asyncID == 0 {
+	if h.asyncID == 0 {
 		le.PutUint32(out[36:], ctx.treeID)
 	}
 	return append(out, res.body...)

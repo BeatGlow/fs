@@ -94,7 +94,14 @@ func (c *Conn) Negotiate(ctx context.Context) (*Negotiated, error) {
 	c.mu.Lock()
 	c.negotiated = n
 	c.mu.Unlock()
-	c.multiCredit.Store(n.Dialect != wire.Dialect202 && n.ServerCapabilities&wire.CapLargeMTU != 0)
+	multi := n.Dialect != wire.Dialect202 && n.ServerCapabilities&wire.CapLargeMTU != 0
+	c.multiCredit.Store(multi)
+	if multi {
+		// Enough ids for MaxInFlight reads of the largest size the
+		// server allows, so pipelined reads are not starved.
+		per := (min(n.MaxReadSize, maxReadCharge*creditUnit)-1)/creditUnit + 1
+		c.target.Store(uint32(min(maxCredits/2, max(minCreditTarget, c.cfg.MaxInFlight*int(per))))) //nolint:gosec // at most maxCredits/2
+	}
 	return n, nil
 }
 

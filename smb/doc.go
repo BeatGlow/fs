@@ -46,6 +46,24 @@
 // cannot be encrypted at all fails. ?encrypt=off ([EncryptOff]) encrypts
 // only what the server demands, a session or share it marks as encrypted.
 //
+// # Reading
+//
+// One connection carries every request of an FS, up to
+// [Options].MaxInFlight at once (?maxinflight=, default 32). On servers
+// with multi-credit support (SMB 2.1 or later with the LARGE_MTU
+// capability) a READ asks for up to [Options].ReadSize bytes (?rsize=, default
+// 1 MiB, never above the server's MaxReadSize); otherwise 64 KiB. ReadAt
+// splits a larger range into READs and keeps them in flight together.
+// Read serves small reads from a read-ahead buffer ([Options].ReadAhead,
+// ?readahead=, default 1 MiB) that is filled by one such ReadAt.
+// [Options].MaxOpenFiles (?maxopen=, default 64) bounds the files open
+// at once; Open waits for one to close.
+//
+// Each response must arrive within [Options].CallTimeout (?timeout=,
+// default 30s). A server that answers STATUS_PENDING gets eight times as
+// long. A request that times out, or whose context ends, is cancelled on
+// the server with SMB2 CANCEL, and the call returns at once.
+//
 // Share listing (smb://host/) and reconnects come later.
 //
 // The client is a clean-room implementation: see the SMB paragraph in

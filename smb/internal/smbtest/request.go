@@ -13,6 +13,9 @@ func decodeRequest(h header, msg []byte) Request {
 		Related:   h.flags&flagRelated != 0,
 		Signed:    h.flags&flagSigned != 0,
 	}
+	if h.command == CommandCancel && h.flags&flagAsyncCommand != 0 {
+		r.AsyncID = h.asyncID
+	}
 	body := msg[headerSize:]
 	has := func(n int) bool { return len(body) >= n }
 	switch h.command {

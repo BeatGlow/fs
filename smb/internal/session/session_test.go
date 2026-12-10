@@ -412,14 +412,15 @@ func TestCancelAndClose(t *testing.T) {
 		if err := <-errc; !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("roundTrip = %v, want DeadlineExceeded", err)
 		}
-		// No credit left: the next call waits, then fails on Close.
+		if h := srv.readRequest(); h.Command != wire.CmdCancel || h.MessageID != 0 {
+			t.Errorf("after the deadline the client sent %v id %d, want CANCEL id 0", h.Command, h.MessageID)
+		}
+		// No credit left, and the cancelled request is still pending:
+		// the next call waits, then fails on Close.
 		go func() {
 			_, _, err := c.roundTrip(context.Background(), echoReq())
 			errc <- err
 		}()
-		synctest.Wait()
-		// The late response for the abandoned request is dropped.
-		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: 0}))
 		synctest.Wait()
 		if err := c.Close(); err != nil {
 			t.Errorf("Close: %v", err)

@@ -9,15 +9,15 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/ntlm"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
-func newClient(t *testing.T, opts smbtest.Options, tree fs.FS) (*Client, *smbtest.Server) {
+func newClient(t *testing.T, opts smbtest.Options, tree fs.FS, cfg ...Config) (*Client, *smbtest.Server) {
 	t.Helper()
+	cfg = append(cfg, Config{})
 	opts.Shares = map[string]fs.FS{"share": tree}
 	if opts.Credits == 0 {
 		opts.Credits = 16
@@ -45,7 +45,7 @@ func newClient(t *testing.T, opts smbtest.Options, tree fs.FS) (*Client, *smbtes
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := New(ctx, tr, logx.Logger{}, 0)
+	c, err := New(ctx, tr, cfg[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,11 @@ func TestOps(t *testing.T) {
 	}
 	c, _ := newClient(t, smbtest.Options{DirBatch: 2}, tree)
 	ctx := t.Context()
-	if c.ReadChunk() != 64<<10 || c.VolumeSerial() != smbtest.DefaultVolumeSerial {
+	wantChunk := 64 << 10
+	if c.tree.Session().Conn().MultiCredit() {
+		wantChunk = 1 << 20
+	}
+	if c.ReadChunk() != wantChunk || c.VolumeSerial() != smbtest.DefaultVolumeSerial {
 		t.Errorf("chunk %d serial %#x", c.ReadChunk(), c.VolumeSerial())
 	}
 

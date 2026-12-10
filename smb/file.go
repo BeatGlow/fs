@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	gofs "io/fs"
+	"math"
 	"sync"
 
 	"github.com/BeatGlow/fs"
@@ -24,6 +25,8 @@ type File struct {
 
 	mu      sync.Mutex
 	off     int64
+	buf     []byte // read-ahead data, starting at file offset bufOff
+	bufOff  int64
 	closed  bool
 	listed  bool
 	pending []fs.DirEntry
@@ -36,9 +39,15 @@ var (
 	_ gofs.ReadDirFile = (*File)(nil)
 )
 
-// PreferredReadSize returns the size of one READ request: reads of this
-// size, or multiples of it, need the fewest round trips.
-func (f *File) PreferredReadSize() int { return f.c.cl.ReadChunk() }
+// PreferredReadSize is the read size that suits the server; package
+// github.com/BeatGlow/fs uses it as the io.Copy buffer size. It spans a
+// whole read-ahead window, or one READ when read-ahead is off.
+func (f *File) PreferredReadSize() int {
+	if f.c.readAhead > 0 {
+		return int(min(f.c.readAhead, math.MaxInt32))
+	}
+	return f.c.cl.ReadChunk()
+}
 
 // Stat returns the file's info as of Open.
 func (f *File) Stat() (gofs.FileInfo, error) {
@@ -79,9 +88,40 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	// One READ at most, so a Read returns as soon as some data arrives.
-	n, err := f.c.cl.ReadAt(ctx, f.h, p[:min(len(p), f.c.cl.ReadChunk())], f.off)
-	f.off += int64(n)
+	if f.off >= f.bufOff && f.off < f.bufOff+int64(len(f.buf)) {
+		n := copy(p, f.buf[f.off-f.bufOff:])
+		f.off += int64(n)
+		return n, nil
+	}
+	window := f.c.readAhead
+	if window <= 0 || int64(len(p)) >= window {
+		// Large reads go straight into p, one pipelined ReadAt.
+		n, err := f.c.cl.ReadAt(ctx, f.h, p, f.off)
+		f.off += int64(n)
+		return f.readResult(n, err)
+	}
+	// Fill the read-ahead buffer up to the size seen at Open; past it
+	// one READ still goes out, in case the file grew.
+	want := min(window, int64(f.c.cl.ReadChunk()))
+	if left := f.info.Size() - f.off; left > 0 {
+		want = min(window, left)
+	}
+	if int64(cap(f.buf)) < want {
+		f.buf = make([]byte, want)
+	}
+	buf := f.buf[:want]
+	n, err := f.c.cl.ReadAt(ctx, f.h, buf, f.off)
+	f.buf, f.bufOff = buf[:n], f.off
+	m := copy(p, f.buf)
+	f.off += int64(m)
+	if m > 0 {
+		return m, nil
+	}
+	return f.readResult(0, err)
+}
+
+// readResult maps a ReadAt result to Read's: io.EOF only with no data.
+func (f *File) readResult(n int, err error) (int, error) {
 	if errors.Is(err, io.EOF) {
 		if n > 0 {
 			return n, nil
@@ -224,7 +264,9 @@ func (f *File) Close() error {
 		return &gofs.PathError{Op: "close", Path: f.name, Err: gofs.ErrClosed}
 	}
 	f.closed = true
+	f.buf = nil
 	f.mu.Unlock()
+	<-f.c.slots
 	if f.c.closed.Load() {
 		return nil
 	}

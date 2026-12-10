@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	gofs "io/fs"
 	"os"
 	"slices"
@@ -393,6 +394,85 @@ func TestIntegrationEncryption(t *testing.T) {
 			if err := fstest.TestFS(sub, "sub/deep.txt"); err != nil {
 				t.Error(err)
 			}
+		})
+	}
+}
+
+// TestIntegrationConcurrentReaders reads big.bin from 200 goroutines at
+// once over one connection, each with a pipelined ReadAt of the whole file
+// or sequential Reads through the read-ahead buffer, and checks every
+// checksum. More readers than MaxOpenFiles makes Open wait for slots.
+func TestIntegrationConcurrentReaders(t *testing.T) {
+	t.Parallel()
+	addr := testAddr(t)
+	alice := fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"}))
+	tests := []struct {
+		name string
+		url  string
+		opts []fs.OpenOption
+	}{
+		{name: "guest", url: "/public?rsize=262144"},
+		{name: "user", url: "/private", opts: []fs.OpenOption{alice}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if tt.opts == nil {
+				skipGuestWhenEncrypted(t)
+			}
+			f, err := Dial(t.Context(), "smb://"+addr+tt.url, tt.opts...)
+			if err != nil {
+				t.Fatalf("Dial: %v", err)
+			}
+			defer func() { _ = f.Close() }()
+			sum, err := f.ReadFile("big.bin.sha256")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := strings.TrimSpace(string(sum))
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			start := time.Now()
+			var wg sync.WaitGroup
+			for i := range 200 {
+				wg.Go(func() {
+					file, err := f.OpenContext(ctx, "big.bin")
+					if err != nil {
+						t.Errorf("reader %d: Open: %v", i, err)
+						return
+					}
+					defer func() { _ = file.Close() }()
+					r := file.(*File)
+					h := sha256.New()
+					if i%2 == 0 {
+						fi, _ := r.Stat()
+						p := make([]byte, fi.Size())
+						if n, err := r.ReadAtContext(ctx, p, 0); n != len(p) || err != nil {
+							t.Errorf("reader %d: ReadAt = %d, %v", i, n, err)
+							return
+						}
+						h.Write(p)
+					} else {
+						buf := make([]byte, 8192)
+						for {
+							n, err := r.ReadContext(ctx, buf)
+							h.Write(buf[:n])
+							if errors.Is(err, io.EOF) {
+								break
+							}
+							if err != nil {
+								t.Errorf("reader %d: Read: %v", i, err)
+								return
+							}
+						}
+					}
+					if got := hex.EncodeToString(h.Sum(nil)); got != want {
+						t.Errorf("reader %d: sha256 %s, want %s", i, got, want)
+					}
+				})
+			}
+			wg.Wait()
+			t.Logf("200 readers × 5 MiB in %v", time.Since(start))
 		})
 	}
 }

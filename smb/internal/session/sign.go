@@ -13,10 +13,11 @@ type signer struct {
 	s  *smbcrypto.Signer
 }
 
-func (g *signer) sign(msg []byte) error {
+// sign signs a request; cancel selects the CANCEL nonce bit of AES-GMAC.
+func (g *signer) sign(msg []byte, cancel bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.s.Sign(msg, false, false)
+	return g.s.Sign(msg, false, cancel)
 }
 
 func (g *signer) verify(msg []byte) error {

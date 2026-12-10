@@ -112,6 +112,8 @@ const (
 // HRESULT values of [MS-ERREF] 2.1.1 that [MS-SMB2] 3.3.5.5.3 and 3.3.5.2.9
 // use as status codes.
 const (
+	StatusPending                       uint32 = 0x00000103 // STATUS_PENDING
+	StatusCancelled                     uint32 = 0xC0000120 // STATUS_CANCELLED
 	StatusMoreProcessingRequired        uint32 = 0xC0000016 // STATUS_MORE_PROCESSING_REQUIRED
 	StatusLogonFailure                  uint32 = 0xC000006D // STATUS_LOGON_FAILURE
 	StatusAccessDenied                  uint32 = 0xC0000022 // STATUS_ACCESS_DENIED

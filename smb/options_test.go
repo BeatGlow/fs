@@ -26,9 +26,10 @@ func TestDecodeURLParameters(t *testing.T) {
 		{name: "empty"},
 		{
 			name:  "everything",
-			query: "user=bob&domain=HOME&vers=3.0,3.1.1&sign=true&encrypt=off&client=PLAYER&dialtimeout=3s&timeout=4s&dirbuf=8192&maxreadfile=2048",
+			query: "user=bob&domain=HOME&vers=3.0,3.1.1&sign=true&encrypt=off&client=PLAYER&dialtimeout=3s&timeout=4s&dirbuf=8192&maxreadfile=2048&maxinflight=8&maxopen=9&rsize=131072&readahead=-1",
 			want: Options{User: "bob", Domain: "HOME", Dialects: []string{"3.0", "3.1.1"}, RequireSigning: true, Encryption: EncryptOff, ClientName: "PLAYER",
-				DialTimeout: 3 * time.Second, CallTimeout: 4 * time.Second, DirBuffer: 8192, MaxReadFile: 2048},
+				DialTimeout: 3 * time.Second, CallTimeout: 4 * time.Second, DirBuffer: 8192, MaxReadFile: 2048,
+				MaxInFlight: 8, MaxOpenFiles: 9, ReadSize: 128 << 10, ReadAhead: -1},
 		},
 		{name: "repeated vers", query: "vers=2.1&vers=3.0", want: Options{Dialects: []string{"2.1", "3.0"}}},
 		{name: "unknown parameter", query: "bogus=1", err: "bogus"},
@@ -78,14 +79,20 @@ func TestWithOptions(t *testing.T) {
 	o := apply(
 		WithUser("u", "D"), WithDialects("2.1"), WithRequireSigning(), WithEncryption(EncryptOn), WithClientName("C"),
 		WithTimeouts(time.Second, 2*time.Second), WithDirBuffer(4096), WithMaxReadFile(7), WithDialer(dl),
+		WithConnLimits(3, 4), WithReadSize(1<<17), WithReadAhead(5),
 	)
+	if o.MaxInFlight != 3 || o.MaxOpenFiles != 4 || o.ReadSize != 1<<17 || o.ReadAhead != 5 {
+		t.Errorf("limits = %+v", o)
+	}
 	if o.User != "u" || o.Domain != "D" || !reflect.DeepEqual(o.Dialects, []string{"2.1"}) || !o.RequireSigning || o.Encryption != EncryptOn ||
 		o.ClientName != "C" || o.DialTimeout != time.Second || o.CallTimeout != 2*time.Second ||
 		o.DirBuffer != 4096 || o.MaxReadFile != 7 || o.Dialer == nil {
 		t.Errorf("options = %+v", o)
 	}
-	o = apply(WithUser("a", "D"), WithUser("b", ""), WithTimeouts(time.Second, 2*time.Second), WithTimeouts(0, 5*time.Second))
-	if o.User != "b" || o.Domain != "D" || o.DialTimeout != time.Second || o.CallTimeout != 5*time.Second {
+	o = apply(WithUser("a", "D"), WithUser("b", ""), WithTimeouts(time.Second, 2*time.Second), WithTimeouts(0, 5*time.Second),
+		WithConnLimits(3, 4), WithConnLimits(0, 6), WithConnLimits(7, 0))
+	if o.User != "b" || o.Domain != "D" || o.DialTimeout != time.Second || o.CallTimeout != 5*time.Second ||
+		o.MaxInFlight != 7 || o.MaxOpenFiles != 6 {
 		t.Errorf("zero arguments must keep fields: %+v", o)
 	}
 }
@@ -111,7 +118,8 @@ func TestResolved(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r.DialTimeout != DefaultDialTimeout || r.CallTimeout != DefaultCallTimeout || r.DirBuffer != DefaultDirBuffer ||
-		r.MaxReadFile != DefaultMaxReadFile || r.ClientName == "" || len(r.ClientName) > 15 {
+		r.MaxReadFile != DefaultMaxReadFile || r.ClientName == "" || len(r.ClientName) > 15 ||
+		r.MaxInFlight != DefaultMaxInFlight || r.MaxOpenFiles != DefaultMaxOpen || r.ReadSize != DefaultReadSize || r.ReadAhead != DefaultReadAhead {
 		t.Errorf("defaults = %+v", r)
 	}
 	if d, err := r.dialects(); err != nil || len(d) != 5 {
@@ -126,6 +134,13 @@ func TestResolved(t *testing.T) {
 		{DirBuffer: 100},
 		{DirBuffer: 2 << 20},
 		{MaxReadFile: -1},
+		{MaxInFlight: -1},
+		{MaxInFlight: 257},
+		{MaxOpenFiles: -2},
+		{MaxOpenFiles: 1<<16 + 1},
+		{ReadSize: 4096},
+		{ReadSize: 8<<20 + 1},
+		{ReadAhead: 64<<20 + 1},
 		{Dialects: []string{"1.0"}},
 		{ClientName: "MUCH-TOO-LONG-A-NAME"},
 		{ClientName: "a.b"},

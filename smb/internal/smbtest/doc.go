@@ -43,7 +43,11 @@
 //   - Per-share user lists ([Options.ShareUsers]) checked at
 //     TREE_CONNECT.
 //   - Related and unrelated compound chains, the MessageId sequence window
-//     and multi-credit requests.
+//     (capped by [Options.MaxCredits]) and multi-credit requests.
+//   - Asynchronous responses and SMB2 CANCEL ([MS-SMB2] 3.3.4.2,
+//     3.3.5.16): [Options.Pend] picks requests that get an interim
+//     STATUS_PENDING response and a delayed final one, or none until a
+//     CANCEL answers them with STATUS_CANCELLED.
 //
 // WRITE and SET_INFO fail with STATUS_ACCESS_DENIED; FLUSH, LOCK,
 // CHANGE_NOTIFY, OPLOCK_BREAK and other IOCTLs fail with

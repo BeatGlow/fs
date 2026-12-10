@@ -20,9 +20,18 @@ const (
 	DefaultCallTimeout = 30 * time.Second
 	DefaultDirBuffer   = 64 << 10
 	DefaultMaxReadFile = 256 << 20
+	DefaultMaxInFlight = 32
+	DefaultMaxOpen     = 64
+	DefaultReadSize    = 1 << 20
+	DefaultReadAhead   = 1 << 20
 
-	minDirBuffer = 4 << 10
-	maxDirBuffer = 1 << 20
+	minDirBuffer   = 4 << 10
+	maxDirBuffer   = 1 << 20
+	maxInFlight    = 256
+	maxOpenFiles   = 1 << 16
+	minReadSize    = 64 << 10
+	maxReadSize    = 8 << 20
+	maxReadAheadSz = 64 << 20
 
 	// maxClientName is the NetBIOS name length limit.
 	maxClientName = 15
@@ -100,10 +109,32 @@ type Options struct {
 	// Query parameter: dialtimeout.
 	DialTimeout time.Duration `url:"dialtimeout"`
 
-	// CallTimeout bounds each operation's requests to the server (one
-	// stat, one listing, one read), whatever the caller's context says.
-	// Default 30s. Query parameter: timeout.
+	// CallTimeout bounds the wait for each response, whatever the
+	// caller's context says. A request the server reports as pending
+	// (STATUS_PENDING) gets eight times as long from that report. A
+	// request that times out is cancelled on the server. Default 30s.
+	// Query parameter: timeout.
 	CallTimeout time.Duration `url:"timeout"`
+
+	// MaxInFlight bounds the requests waiting for responses at once, which
+	// is also the pipelining depth of one ReadAt. Default 32, at most 256.
+	// Query parameter: maxinflight.
+	MaxInFlight int `url:"maxinflight"`
+
+	// MaxOpenFiles bounds the files open at once. Open waits for a free
+	// slot. Default 64, at most 65536. Query parameter: maxopen.
+	MaxOpenFiles int `url:"maxopen"`
+
+	// ReadSize caps the bytes asked for in one READ request. The server's
+	// MaxReadSize lowers it, and so does a server without multi-credit
+	// support, to 64 KiB. Default 1 MiB, from 64 KiB to 8 MiB. Query
+	// parameter: rsize.
+	ReadSize int `url:"rsize"`
+
+	// ReadAhead is the size in bytes of the buffer that serves sequential
+	// Read calls, filled by one pipelined ReadAt. Negative turns it off.
+	// Default 1 MiB, at most 64 MiB. Query parameter: readahead.
+	ReadAhead int64 `url:"readahead"`
 
 	// DirBuffer is the output buffer size in bytes of one directory
 	// query. The server's MaxTransactSize lowers it. Default 65536, from
@@ -188,6 +219,29 @@ func WithTimeouts(dial, call time.Duration) Option {
 	}
 }
 
+// WithConnLimits sets MaxInFlight and MaxOpenFiles (URL parameters
+// maxinflight and maxopen). A zero argument leaves that field unchanged.
+func WithConnLimits(maxInFlight, maxOpenFiles int) Option {
+	return func(o *Options) {
+		if maxInFlight != 0 {
+			o.MaxInFlight = maxInFlight
+		}
+		if maxOpenFiles != 0 {
+			o.MaxOpenFiles = maxOpenFiles
+		}
+	}
+}
+
+// WithReadSize sets Options.ReadSize (URL parameter rsize).
+func WithReadSize(n int) Option {
+	return func(o *Options) { o.ReadSize = n }
+}
+
+// WithReadAhead sets Options.ReadAhead (URL parameter readahead).
+func WithReadAhead(n int64) Option {
+	return func(o *Options) { o.ReadAhead = n }
+}
+
 // WithDirBuffer sets Options.DirBuffer (URL parameter dirbuf).
 func WithDirBuffer(n int) Option {
 	return func(o *Options) { o.DirBuffer = n }
@@ -230,6 +284,29 @@ func (o *Options) resolved() (Options, error) {
 	}
 	if r.DirBuffer < minDirBuffer || r.DirBuffer > maxDirBuffer {
 		return r, fmt.Errorf("%w: DirBuffer %d is outside %d to %d", errInvalidOption, r.DirBuffer, minDirBuffer, maxDirBuffer)
+	}
+	for _, l := range []struct {
+		name     string
+		v        *int
+		def, min int
+		max      int
+	}{
+		{"MaxInFlight", &r.MaxInFlight, DefaultMaxInFlight, 1, maxInFlight},
+		{"MaxOpenFiles", &r.MaxOpenFiles, DefaultMaxOpen, 1, maxOpenFiles},
+		{"ReadSize", &r.ReadSize, DefaultReadSize, minReadSize, maxReadSize},
+	} {
+		if *l.v == 0 {
+			*l.v = l.def
+		}
+		if *l.v < l.min || *l.v > l.max {
+			return r, fmt.Errorf("%w: %s %d is outside %d to %d", errInvalidOption, l.name, *l.v, l.min, l.max)
+		}
+	}
+	if r.ReadAhead == 0 {
+		r.ReadAhead = DefaultReadAhead
+	}
+	if r.ReadAhead > maxReadAheadSz {
+		return r, fmt.Errorf("%w: ReadAhead %d exceeds %d", errInvalidOption, r.ReadAhead, maxReadAheadSz)
 	}
 	if r.MaxReadFile < 0 {
 		return r, fmt.Errorf("%w: MaxReadFile is negative", errInvalidOption)

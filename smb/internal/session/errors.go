@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -14,6 +15,15 @@ var (
 	// ErrProtocol means the server sent something the specification does
 	// not allow. The connection is closed when it is detected by the reader.
 	ErrProtocol = errors.New("smb session: protocol violation")
+
+	// ErrTimeout means a response did not arrive within
+	// Config.CallTimeout. It matches context.DeadlineExceeded.
+	ErrTimeout = fmt.Errorf("smb session: no response in time: %w", context.DeadlineExceeded)
+
+	// ErrNoCredits means a request needs more message ids at once than
+	// the server has granted, and nothing in flight could bring more. A
+	// smaller request may still fit.
+	ErrNoCredits = errors.New("smb session: server granted too few credits")
 
 	// errNotAllowed means the client was about to send a request outside
 	// its read-only allow-list. It is a bug in this module, never a server

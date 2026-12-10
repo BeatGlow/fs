@@ -9,6 +9,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"time"
 )
 
 // Options configures a Server. Zero values select the defaults noted.
@@ -68,8 +69,46 @@ type Options struct {
 	// test value, DefaultServerGUID.
 	ServerGUID [16]byte
 
-	// Credits is the CreditResponse granted on each response. Default: 1.
+	// Credits is the number of credits (message IDs) the server grants on
+	// each response that grants any: every synchronous response, the
+	// NEGOTIATE response and the interim response of a pending request
+	// (see Pend). The final response of a pending request and the
+	// STATUS_CANCELLED response of a cancelled one grant none ([MS-SMB2]
+	// 3.3.4.3). The CreditRequest the client sends is ignored. A request
+	// uses one message ID, or CreditCharge of them on a connection with
+	// multi-credit support, and CANCEL uses none. Grants are cut so the
+	// client never holds more than MaxCredits unused IDs, and raised to 1
+	// when it would otherwise hold none (3.3.1.2). Default: 1.
 	Credits uint16
+
+	// MaxCredits is the most message IDs the client may hold at once:
+	// granted and not yet used, counting from the NEGOTIATE response,
+	// whose grant starts the window. The server never grants beyond it,
+	// and a request whose MessageId range is outside the IDs granted
+	// closes the connection (3.3.5.2.3). Default: 8192.
+	MaxCredits uint16
+
+	// Pend, if set, is called with every request that arrives alone in its
+	// frame and passes the checks before processing (sequence window,
+	// signature, Fail), except SESSION_SETUP and CANCEL; requests in a
+	// compound chain are never pended. A zero result answers the request
+	// normally. A positive one makes it asynchronous ([MS-SMB2] 3.3.4.2):
+	// the server sends an interim response at once, an ERROR response with
+	// STATUS_PENDING, SMB2_FLAGS_ASYNC_COMMAND, a fresh non-zero AsyncId
+	// and the request's credit grant, unsigned as 3.3.4.2 recommends and
+	// encrypted under the rules of 3.3.4.1.4. After the duration it
+	// processes the request and sends the final response with the same
+	// AsyncId, the ASYNC flag and no credits, signed and encrypted as a
+	// synchronous response would be. A negative result pends the request
+	// until an SMB2 CANCEL names it; it is never processed. Meanwhile the
+	// server goes on serving the connection. A CANCEL that names a pending
+	// request by AsyncId (ASYNC flag set) or by MessageId, from the same
+	// session, answers it at once with STATUS_CANCELLED (3.3.5.16) and
+	// drops its delayed completion. Pending requests are dropped when the
+	// connection ends or the server closes. Pend is called from connection
+	// goroutines and must be safe for concurrent use if several
+	// connections are open.
+	Pend func(r Request) time.Duration
 
 	// Mutate, if set, is called with every complete encoded response
 	// message (header and body, without the 4-byte transport header)
@@ -252,6 +291,9 @@ func (o Options) resolved() (Options, error) {
 	if o.Credits == 0 {
 		o.Credits = 1
 	}
+	if o.MaxCredits == 0 {
+		o.MaxCredits = 8192
+	}
 	if o.VolumeSerial == 0 {
 		o.VolumeSerial = DefaultVolumeSerial
 	}
@@ -266,6 +308,10 @@ type Request struct {
 
 	// MessageID is the header's MessageId field.
 	MessageID uint64
+
+	// AsyncID is the header's AsyncId field for a CANCEL request with
+	// SMB2_FLAGS_ASYNC_COMMAND set, and 0 for any other request.
+	AsyncID uint64
 
 	// Raw is the request message (header and body) as received, without
 	// the transport header. For a compounded request it is this request's
@@ -407,7 +453,7 @@ func (s *Server) Addr() string {
 }
 
 // Close stops the listener, closes all connections and waits for the
-// server's goroutines to return. Calling it again does nothing and returns
+// server's goroutines to return, those of pending requests included. Calling it again does nothing and returns
 // nil.
 func (s *Server) Close() error {
 	var err error
@@ -451,7 +497,7 @@ func (s *Server) acceptLoop() {
 			return
 		}
 		s.conns[c] = struct{}{}
-		cn := &conn{s: s, nc: c, index: s.nconns, sessions: map[uint64]*session{}}
+		cn := &conn{s: s, nc: c, index: s.nconns, done: make(chan struct{}), sessions: map[uint64]*session{}}
 		s.nconns++
 		s.wg.Go(func() { s.serveConn(cn) })
 		s.mu.Unlock()
@@ -462,6 +508,7 @@ func (s *Server) acceptLoop() {
 func (s *Server) serveConn(c *conn) {
 	defer func() {
 		_ = c.nc.Close()
+		c.end()
 		s.mu.Lock()
 		delete(s.conns, c.nc)
 		s.mu.Unlock()

@@ -377,7 +377,7 @@ func TestFileReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := file.(*File)
-	if r.PreferredReadSize() != 64<<10 {
+	if r.PreferredReadSize() != DefaultReadAhead {
 		t.Errorf("PreferredReadSize = %d", r.PreferredReadSize())
 	}
 	buf := make([]byte, 100)

@@ -23,9 +23,16 @@ const (
 	// defaultDirBuffer is the QUERY_DIRECTORY output buffer size.
 	defaultDirBuffer = 64 << 10
 
-	// maxReadChunk is the largest READ sent while every request costs
-	// one credit (MS-SMB2 section 3.2.4.1.5): 64 KiB.
-	maxReadChunk = 64 << 10
+	// defaultReadSize is the largest READ sent when Config.ReadSize is 0.
+	defaultReadSize = 1 << 20
+
+	// singleCredit is the largest payload a request may carry or ask for
+	// without multi-credit support (MS-SMB2 section 3.2.4.1.5): 64 KiB.
+	singleCredit = 64 << 10
+
+	// defaultPipeline is the number of READs one ReadAt keeps in flight
+	// when Config.Pipeline is 0.
+	defaultPipeline = 32
 
 	// closeTimeout bounds a CLOSE sent without the caller waiting.
 	closeTimeout = 5 * time.Second
@@ -66,27 +73,57 @@ type Info struct {
 // IsDir reports whether the file is a directory.
 func (i *Info) IsDir() bool { return i.Attributes&wire.AttrDirectory != 0 }
 
-// Client runs file operations on one tree.
-type Client struct {
-	tree   *session.Tree
-	log    logx.Logger
-	serial uint32
-	dirBuf uint32
-	chunk  int
+// Config configures a Client. Zero fields take their defaults.
+type Config struct {
+	// DirBuffer is the QUERY_DIRECTORY output buffer size in bytes.
+	// Default 64 KiB.
+	DirBuffer uint32
+
+	// ReadSize is the largest READ in bytes. Default 1 MiB.
+	ReadSize uint32
+
+	// Pipeline is the number of READs one ReadAt keeps in flight.
+	// Default 32.
+	Pipeline int
+
+	// Log receives Debug records.
+	Log logx.Logger
 }
 
-// New returns a Client on tree that asks for directory listings dirBuf
-// bytes at a time (0 for DefaultDirBuffer). It reads the volume serial number, which
-// file ids are qualified with, in one compound round trip.
-func New(ctx context.Context, tree *session.Tree, log logx.Logger, dirBuf uint32) (*Client, error) {
-	if dirBuf == 0 {
-		dirBuf = defaultDirBuffer
+// Client runs file operations on one tree.
+type Client struct {
+	tree     *session.Tree
+	log      logx.Logger
+	serial   uint32
+	dirBuf   uint32
+	chunk    int
+	pipeline int
+}
+
+// New returns a Client on tree. The server's limits lower the sizes in
+// cfg; without multi-credit support no request carries more than 64 KiB.
+// New reads the volume serial number, which file ids are qualified with,
+// in one compound round trip.
+func New(ctx context.Context, tree *session.Tree, cfg Config) (*Client, error) {
+	if cfg.DirBuffer == 0 {
+		cfg.DirBuffer = defaultDirBuffer
 	}
-	c := &Client{tree: tree, log: log, dirBuf: dirBuf, chunk: maxReadChunk}
-	if n := tree.Session().Conn().Negotiated(); n != nil {
-		c.chunk = int(min(uint32(maxReadChunk), n.MaxReadSize))
-		c.dirBuf = min(c.dirBuf, n.MaxTransactSize)
+	if cfg.ReadSize == 0 {
+		cfg.ReadSize = defaultReadSize
 	}
+	if cfg.Pipeline <= 0 {
+		cfg.Pipeline = defaultPipeline
+	}
+	conn := tree.Session().Conn()
+	if !conn.MultiCredit() {
+		cfg.ReadSize = min(cfg.ReadSize, singleCredit)
+		cfg.DirBuffer = min(cfg.DirBuffer, singleCredit)
+	}
+	if n := conn.Negotiated(); n != nil {
+		cfg.ReadSize = min(cfg.ReadSize, n.MaxReadSize)
+		cfg.DirBuffer = min(cfg.DirBuffer, n.MaxTransactSize)
+	}
+	c := &Client{tree: tree, log: cfg.Log, dirBuf: cfg.DirBuffer, chunk: int(cfg.ReadSize), pipeline: cfg.Pipeline}
 	resps, err := tree.Compound(ctx,
 		c.createReq("", statAccess, wire.OptDirectoryFile),
 		c.queryInfoReq(wire.InfoFilesystem, wire.ClassFileFsVolumeInformation, wire.RelatedFileID),
@@ -148,9 +185,11 @@ func (c *Client) queryDirReq(id wire.FileID, flags uint8) *session.Request {
 		Pattern:            "*",
 		OutputBufferLength: c.dirBuf,
 	}
-	return c.tree.Request(wire.CmdQueryDirectory, func(b []byte, base int) ([]byte, error) {
+	req := c.tree.Request(wire.CmdQueryDirectory, func(b []byte, base int) ([]byte, error) {
 		return wire.AppendQueryDirectoryRequest(b, base, r)
 	})
+	req.Size = c.dirBuf
+	return req
 }
 
 // statusOf returns a *session.StatusError for a failed response.
@@ -374,52 +413,6 @@ func (c *Client) closeDetached(id wire.FileID) {
 			c.log.Debug(ctx, "smb close failed", slog.Any(logx.KeyErr, err))
 		}
 	}()
-}
-
-// ReadAt reads len(p) bytes at off from h, in chunks of at most
-// ReadChunk bytes. It returns io.EOF, with n < len(p), at the end of the
-// file, like io.ReaderAt.
-func (c *Client) ReadAt(ctx context.Context, h *Handle, p []byte, off int64) (int, error) {
-	if off < 0 {
-		return 0, errors.New("smb: negative offset")
-	}
-	n := 0
-	for n < len(p) {
-		want := min(len(p)-n, c.chunk)
-		got, err := c.read(ctx, h.ID, p[n:n+want], off+int64(n))
-		n += got
-		if err != nil {
-			return n, err
-		}
-		if got < want {
-			return n, io.EOF
-		}
-	}
-	return n, nil
-}
-
-func (c *Client) read(ctx context.Context, id wire.FileID, p []byte, off int64) (int, error) {
-	r := &wire.ReadRequest{FileID: id, Offset: uint64(off), Length: uint32(len(p))} //nolint:gosec // off >= 0, len <= chunk
-	resps, err := c.tree.Compound(ctx, c.tree.Request(wire.CmdRead, func(b []byte, base int) ([]byte, error) {
-		return wire.AppendReadRequest(b, base, r)
-	}))
-	if err != nil {
-		return 0, err
-	}
-	if resps[0].Header.Status == wire.StatusEndOfFile {
-		return 0, io.EOF
-	}
-	if err := statusOf(wire.CmdRead, resps[0]); err != nil {
-		return 0, err
-	}
-	data, err := wire.DecodeReadResponse(resps[0].Msg)
-	if err != nil {
-		return 0, fmt.Errorf("%w: %w", session.ErrProtocol, err)
-	}
-	if len(data) > len(p) {
-		return 0, fmt.Errorf("%w: READ returned %d bytes for %d requested", session.ErrProtocol, len(data), len(p))
-	}
-	return copy(p, data), nil
 }
 
 // ReadDir returns the next batch of entries of the open directory h,
