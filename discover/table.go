@@ -136,6 +136,9 @@ func (t *table) openOptions(s *Server) []fs.OpenOption {
 	out := []fs.OpenOption{
 		fs.WithCredentials(s.provider(t.cfg.Credentials, t.opts.DiscoveredCredentials)),
 	}
+	if addr := s.pinnedAddr(); addr.IsValid() {
+		out = append(out, fs.WithAddress(addr))
+	}
 	if pins := t.cfg.TrustedFingerprints(); len(pins) > 0 {
 		out = append(out, fs.TrustFingerprints(pins...))
 	}
@@ -507,6 +510,7 @@ func (t *table) refresh(s *Server) {
 		return cmp.Or(cmp.Compare(priority(a.key.src), priority(b.key.src)), cmp.Compare(a.key.src, b.key.src), cmp.Compare(a.key.id, b.key.id))
 	})
 	next := ServerInfo{Kind: s.kind, FirstSeen: s.info.FirstSeen, Version: s.info.Version}
+	var hostSrc registry.Source // the source of next.Host
 	var domains []*observation
 	domains = append(domains, obs...)
 	slices.SortStableFunc(domains, func(a, b *observation) int {
@@ -521,7 +525,7 @@ func (t *table) refresh(s *Server) {
 		a := o.a
 		next.Name = cmp.Or(next.Name, a.Name)
 		if next.Host == "" && a.Host != "" {
-			next.Host = a.Host
+			next.Host, hostSrc = a.Host, o.key.src
 		}
 		next.Path = cmp.Or(next.Path, a.Path)
 		next.User = cmp.Or(next.User, a.User)
@@ -557,9 +561,9 @@ func (t *table) refresh(s *Server) {
 	if s.pin == nil {
 		s.pin = &urlPin{host: next.Host, name: next.Name, port: next.Port, path: next.Path, user: next.User, domain: next.Domain}
 		if len(next.Addrs) > 0 {
-			s.pin.host = "" // the URL uses an observed address, never a name
-		}
-		if s.pin.host == "" && len(next.Addrs) > 0 {
+			if !pinnableHost(hostSrc, next.Host) {
+				s.pin.host = "" // the URL uses an observed address, never a bare name
+			}
 			s.pin.addr = next.Addrs[0]
 			for _, ap := range next.Addrs {
 				if next.Port == 0 || ap.Port() == next.Port {
@@ -582,6 +586,18 @@ func (t *table) refresh(s *Server) {
 	t.notify()
 }
 
+// pinnableHost reports whether a server may be opened by the host name h
+// that source src announced. Only an mDNS ".local" name qualifies: it names
+// the server for known_hosts, certificate and NTLM checks, and the
+// connection itself goes to the observed address (fs.WithAddress), so the
+// name is never resolved through unicast DNS. A bare NetBIOS or WS-Discovery
+// name is not a safe identity, so such a server is opened by the address it
+// answered from. A later mDNS name does not replace that: any host on the
+// link can send it.
+func pinnableHost(src registry.Source, h string) bool {
+	return src == registry.MDNS && strings.HasSuffix(strings.ToLower(h), ".local")
+}
+
 // urlPin holds the fields of a server's URL as its first observation set
 // them. Later observations, which any machine on the network can send, must
 // not redirect the URL of a server the application already knows, so refresh
@@ -589,7 +605,7 @@ func (t *table) refresh(s *Server) {
 type urlPin struct {
 	host, name, path, user, domain string
 	port                           uint16
-	addr                           netip.AddrPort // the address the URL uses when host is empty
+	addr                           netip.AddrPort // the observed address: the URL host when host is empty, else the connection target
 }
 
 // apply overwrites the URL fields of next with the pinned ones. The domain

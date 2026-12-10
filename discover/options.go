@@ -1,6 +1,7 @@
 package discover
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -139,9 +140,7 @@ func (o Options) resolved() (Options, error) {
 		if oo == nil {
 			continue
 		}
-		var c fs.OpenConfig
-		oo.ApplyOpen(&c)
-		if c.Credentials != nil {
+		if touchesCredentials(oo) {
 			return o, errors.New("discover: OpenOptions must not carry fs.WithCredentials, which would replace the provider discover wraps; " +
 				"pass fs.WithCredentials to discover itself and set WithDiscoveredCredentials")
 		}
@@ -153,6 +152,24 @@ func (o Options) resolved() (Options, error) {
 		return o, fmt.Errorf("discover: max servers %d outside 1 to %d", o.MaxServers, maxMaxServers)
 	}
 	return o, nil
+}
+
+// credentialsSentinel marks an OpenConfig preset in touchesCredentials.
+var credentialsSentinel fs.CredentialsProvider = &sentinelProvider{}
+
+// sentinelProvider is a comparable CredentialsProvider that answers nothing.
+type sentinelProvider struct{ _ byte }
+
+func (*sentinelProvider) Credentials(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+	return fs.Credentials{}, fs.ErrNoCredentials
+}
+
+// touchesCredentials reports whether o sets the credentials provider, to
+// any value including nil.
+func touchesCredentials(o fs.OpenOption) bool {
+	c := fs.OpenConfig{Credentials: credentialsSentinel}
+	o.ApplyOpen(&c)
+	return c.Credentials != credentialsSentinel
 }
 
 // Option configures discovery. It implements fs.OpenOption, so it is passed

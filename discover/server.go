@@ -3,6 +3,7 @@ package discover
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	gofs "io/fs"
 	"net/netip"
@@ -30,11 +31,13 @@ type ServerInfo struct {
 	// Name is the advertised service name.
 	Name string
 
-	// Host is the host name the server announced, for display, or "" if
-	// only addresses are known. The URL uses it only for a server with no
-	// known address; otherwise the URL holds the first observed address,
-	// because a pure-Go resolver sends a ".local" name to unicast DNS, which
-	// a rogue DHCP or DNS server controls.
+	// Host is the host name the server announced, or "" if only addresses
+	// are known. The URL uses an mDNS ".local" name, so host keys and
+	// certificates stay bound to it, and the connection goes to the first
+	// observed address through fs.WithAddress, never through unicast DNS,
+	// which a rogue DHCP or DNS server controls. Any other name (NetBIOS,
+	// WS-Discovery) is for display only: the URL holds the first observed
+	// address.
 	Host string
 
 	// Addrs are the known addresses with their ports, most preferred first.
@@ -165,6 +168,12 @@ func hostOfAddr(a netip.Addr) string {
 // has registered reports Supported false and fails every file operation with
 // an error wrapping errors.ErrUnsupported.
 //
+// A Server whose open fails is not retried without limit: after three failed
+// opens within ten minutes, file operations return an error wrapping the
+// last one ("retry later") without contacting the server, until the oldest
+// failure is ten minutes old. A successful open clears the count. A caller's
+// context cancellation does not count as a failure.
+//
 // A Server stays usable after it disappears from the network, until Close.
 // A Server is safe for concurrent use.
 type Server struct {
@@ -186,6 +195,38 @@ type Server struct {
 	cur     *connection   // the open file system, if any
 	opening chan struct{} // non-nil while one caller connects
 	closed  bool
+	failed  []time.Time // times of recent failed opens, oldest first
+	lastErr error       // the error of the latest failed open
+}
+
+const (
+	// maxFailedOpens is how many failed opens a Server tolerates within
+	// failedOpenWindow before it stops calling fs.Open.
+	maxFailedOpens   = 3
+	failedOpenWindow = 10 * time.Minute
+)
+
+// backoff returns an error once the server has failed maxFailedOpens opens
+// within failedOpenWindow, so a hostile machine that refuses every login
+// cannot collect one credential response per application operation.
+// s.omu must be held.
+func (s *Server) backoff(now time.Time) error {
+	s.failed = slices.DeleteFunc(s.failed, func(t time.Time) bool { return now.Sub(t) >= failedOpenWindow })
+	if len(s.failed) < maxFailedOpens {
+		return nil
+	}
+	return fmt.Errorf("discover: %d failed opens in the last %v, retry later: %w", len(s.failed), failedOpenWindow, s.lastErr)
+}
+
+// noteOpenFailure remembers a failed open. A caller's own cancellation and a
+// closed Server say nothing about the remote machine and do not count.
+// s.omu must be held.
+func (s *Server) noteOpenFailure(ctx context.Context, err error) {
+	if errors.Is(err, fs.ErrClosed) || (ctx.Err() != nil && errors.Is(err, ctx.Err())) {
+		return
+	}
+	s.failed = append(s.failed, time.Now())
+	s.lastErr = err
 }
 
 var (
@@ -279,7 +320,9 @@ func (s *Server) result(c *connection, err error) error {
 
 // fs returns the connected file system, connecting if needed. The first
 // caller connects with its ctx; others wait for the result or their own ctx.
-// A failed connection is not cached.
+// A failed connection is not cached, but after maxFailedOpens failures
+// within failedOpenWindow the server returns the last error without opening
+// again until the oldest failure ages out.
 func (s *Server) fs(ctx context.Context, op, name string) (*connection, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -301,6 +344,10 @@ func (s *Server) fs(ctx context.Context, op, name string) (*connection, error) {
 			s.omu.Unlock()
 			return c, nil
 		case s.opening == nil:
+			if err := s.backoff(time.Now()); err != nil {
+				s.omu.Unlock()
+				return fail(err)
+			}
 			ch := make(chan struct{})
 			s.opening = ch
 			s.omu.Unlock()
@@ -314,7 +361,10 @@ func (s *Server) fs(ctx context.Context, op, name string) (*connection, error) {
 			if err == nil {
 				c = &connection{f}
 				s.cur = c
+				s.failed, s.lastErr = nil, nil
 				s.tbl.noteOpened(s)
+			} else {
+				s.noteOpenFailure(ctx, err)
 			}
 			s.omu.Unlock()
 			close(ch)
@@ -348,6 +398,17 @@ func (s *Server) pinnedName() string {
 		return s.pin.name
 	}
 	return s.info.Name
+}
+
+// pinnedAddr returns the address the server's first observation pinned, with
+// its IPv6 zone, or the zero Addr.
+func (s *Server) pinnedAddr() netip.Addr {
+	s.tbl.mu.RLock()
+	defer s.tbl.mu.RUnlock()
+	if s.pin == nil || !s.pin.addr.IsValid() {
+		return netip.Addr{}
+	}
+	return s.pin.addr.Addr().Unmap()
 }
 
 // provider returns the credentials provider for opening this server. It

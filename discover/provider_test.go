@@ -148,3 +148,12 @@ func TestOpenOptionsRejectCredentials(t *testing.T) {
 		t.Errorf("Open with WithCredentials in OpenOptions = %v, want an error naming WithDiscoveredCredentials", err)
 	}
 }
+
+func TestOpenOptionsRejectNilCredentials(t *testing.T) {
+	t.Parallel()
+	for _, o := range []fs.OpenOption{fs.WithCredentials(nil), fs.WithCredentials(fs.NewHelper(fs.Helper{}))} {
+		if _, err := Open(context.Background(), WithOpenOptions(o)); err == nil || !strings.Contains(err.Error(), "WithDiscoveredCredentials") {
+			t.Errorf("Open with credentials option %T = %v, want an error naming WithDiscoveredCredentials", o, err)
+		}
+	}
+}

@@ -51,9 +51,10 @@ var (
 	fakeMu     sync.Mutex
 	fakeOpens  = map[string]int{}
 	fakeClosed = map[string]int{}
-	fakeCreds  atomic.Value // pfs.CredentialsProvider seen by the last open
-	fakeLog    atomic.Value // *slog.Logger seen by the last open
-	fakeOpts   atomic.Value // []string, the option names the last open received
+	fakeAddrs  = map[string]netip.Addr{} // fs.WithAddress seen by the last open of each URL
+	fakeCreds  atomic.Value              // pfs.CredentialsProvider seen by the last open
+	fakeLog    atomic.Value              // *slog.Logger seen by the last open
+	fakeOpts   atomic.Value              // []string, the option names the last open received
 )
 
 type testOpt string
@@ -81,13 +82,19 @@ func (f fakeFS) Close() error {
 func init() {
 	fs.Register(testKind, func(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 		key := u.String()
+		// The address the connection goes to: fs.WithAddress, else the host.
+		host := u.Hostname()
+		if a := cfg.Address(); a.IsValid() {
+			host = a.String()
+		}
 		fakeMu.Lock()
 		fakeOpens[key]++
+		fakeAddrs[key] = cfg.Address()
 		fakeMu.Unlock()
-		if u.Hostname() == "192.168.1.50" {
+		if host == "192.168.1.50" {
 			return nil, fs.ErrPermission
 		}
-		if u.Hostname() == loginHost {
+		if host == loginHost {
 			if cfg.Credentials == nil {
 				return nil, fs.ErrPermission
 			}
@@ -95,11 +102,11 @@ func init() {
 				return nil, err
 			}
 		}
-		if u.Hostname() == dyingAddr || u.Hostname() == flakyAddr {
+		if host == dyingAddr || host == flakyAddr {
 			files := map[string][]byte{"hello.txt": []byte("hello\n")}
 			f := fakeFS{Memory: fs.NewMemory(files), key: key}
 			if fakeOpensOf(key) == 1 { // only the first connection is bad
-				return flakyFS{fakeFS: f, err: errFlaky(u.Hostname())}, nil
+				return flakyFS{fakeFS: f, err: errFlaky(host)}, nil
 			}
 			return f, nil
 		}
@@ -111,7 +118,7 @@ func init() {
 		}
 		fakeOpts.Store(names)
 		files := map[string][]byte{
-			"hello.txt":       []byte("hello from " + u.Hostname() + "\n"),
+			"hello.txt":       []byte("hello from " + host + "\n"),
 			"Albums/a.mp3":    []byte("a"),
 			"Albums/b/c.flac": []byte("cc"),
 		}

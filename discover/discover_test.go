@@ -230,7 +230,7 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 		m.send(a)
 		synctest.Wait()
 		const entry = "Music (disctest)"
-		u := "disctest://192.168.1.20:2049/"
+		u := "disctest://nas.local:2049/"
 		info, err := nb.Stat(entry)
 		if err != nil {
 			t.Fatal(err)
@@ -372,7 +372,7 @@ func TestCredentialRequestNamesDiscoveredServer(t *testing.T) {
 		if _, err := fs.ReadFile(nb, "Rogue (disctest)/hello.txt"); err != nil {
 			t.Fatal(err)
 		}
-		if got.Source != "mdns" || got.Name != "Rogue" || got.URL == nil || got.URL.Hostname() != loginHost {
+		if got.Source != "mdns" || got.Name != "Rogue" || got.URL == nil || got.URL.Hostname() != "login.local" {
 			t.Errorf("request = %+v", got)
 		}
 	})
@@ -469,7 +469,7 @@ func TestFailedConnectIsNotCached(t *testing.T) {
 				t.Errorf("ReadDir = %v, want the opener's error", err)
 			}
 		}
-		if n := opens("disctest://192.168.1.50:1/"); n != 2 {
+		if n := opens("disctest://broken.local:1/"); n != 2 {
 			t.Errorf("%d connection attempts, want 2 (failures are not cached)", n)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -498,7 +498,7 @@ func TestConcurrentFirstUseConnectsOnce(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		if n := opens("disctest://192.168.1.60:1/"); n != 1 {
+		if n := opens("disctest://busy.local:1/"); n != 1 {
 			t.Errorf("%d connections, want 1", n)
 		}
 	})
@@ -795,7 +795,7 @@ func TestInfoSnapshotsAreIndependent(t *testing.T) {
 		if got := s.Info(); got.Attrs["k"] != "v" || !got.Addrs[0].IsValid() {
 			t.Errorf("Info shares state: %+v", got)
 		}
-		if got := s.URL(); got.Host != "192.168.1.1:1" || got.User.Username() != "bob" {
+		if got := s.URL(); got.Host != "s.local:1" || got.User.Username() != "bob" {
 			t.Errorf("URL shares state: %v", got)
 		}
 	})
@@ -841,7 +841,7 @@ func TestBareNameIsNotPinnedAsHost(t *testing.T) {
 	}{
 		{"netbios", registry.NetBIOS, "NAS", "disctest://192.168.1.20:445/"},
 		{"wsd", registry.WSD, "NAS", "disctest://192.168.1.20:445/"},
-		{"mdns local", registry.MDNS, "nas.local", "disctest://192.168.1.20:445/"},
+		{"mdns local", registry.MDNS, "nas.local", "disctest://nas.local:445/"},
 		{"mdns not local", registry.MDNS, "nas.example.com", "disctest://192.168.1.20:445/"},
 	}
 	for _, tt := range tests {
@@ -900,18 +900,18 @@ func TestDeadFileSystemIsOpenedAgain(t *testing.T) {
 	}
 }
 
-func TestMDNSServerOpensByObservedAddress(t *testing.T) {
+func TestMDNSServerKeepsNameAndConnectsToObservedAddress(t *testing.T) {
 	tests := []struct {
 		name     string
 		host     string
 		addr     string
 		wantURL  string
-		wantHost string // ServerInfo.Host
+		wantAddr string // the fs.WithAddress the opener sees
 	}{
-		{"ipv4", "nas.local", "10.0.0.5:445", "disctest://10.0.0.5:445/", "nas.local"},
-		{"ipv6", "nas.local", "[2001:db8::5]:445", "disctest://[2001:db8::5]:445/", "nas.local"},
-		{"ipv6 zone", "nas.local", "[fe80::5%eth0]:445", "disctest://[fe80::5%25eth0]:445/", "nas.local"},
-		{"no address keeps the name", "nas.local", "", "disctest://nas.local/", "nas.local"},
+		{"ipv4", "nas.local", "10.0.0.5:445", "disctest://nas.local:445/", "10.0.0.5"},
+		{"ipv6", "nas.local", "[2001:db8::5]:445", "disctest://nas.local:445/", "2001:db8::5"},
+		{"ipv6 zone", "nas.local", "[fe80::5%eth0]:445", "disctest://nas.local:445/", "fe80::5%eth0"},
+		{"no address keeps the name", "nas.local", "", "disctest://nas.local/", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -924,15 +924,116 @@ func TestMDNSServerOpensByObservedAddress(t *testing.T) {
 				if len(servers) != 1 {
 					t.Fatalf("%d servers, want 1", len(servers))
 				}
-				if got := servers[0].URL().String(); got != tt.wantURL {
+				s := servers[0]
+				if got := s.URL().String(); got != tt.wantURL {
 					t.Errorf("URL = %q, want %q", got, tt.wantURL)
 				}
-				if got := servers[0].Info().Host; got != tt.wantHost {
-					t.Errorf("Info.Host = %q, want %q", got, tt.wantHost)
+				if got := s.Info().Host; got != tt.host {
+					t.Errorf("Info.Host = %q, want %q", got, tt.host)
+				}
+				if _, err := s.Stat("hello.txt"); err != nil {
+					t.Fatal(err)
+				}
+				fakeMu.Lock()
+				got := fakeAddrs[s.URL().String()]
+				fakeMu.Unlock()
+				if got.IsValid() != (tt.wantAddr != "") || (tt.wantAddr != "" && got.String() != tt.wantAddr) {
+					t.Errorf("WithAddress = %v, want %q", got, tt.wantAddr)
 				}
 			})
 		})
 	}
+}
+
+func TestNetBIOSServerKeepsAddressURL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeBackend(registry.NetBIOS)
+		nb := browse(t, []*fakeBackend{n})
+		n.send(ann(registry.NetBIOS, "x", "NAS", "NAS", "192.168.1.20:445"))
+		synctest.Wait()
+		servers, _ := nb.b.tbl.snapshot()
+		if got := servers[0].URL().String(); got != "disctest://192.168.1.20:445/" {
+			t.Errorf("URL = %q, want the address", got)
+		}
+	})
+}
+
+func TestLaterAddressDoesNotMoveConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		nb := browse(t, []*fakeBackend{m})
+		m.send(ann(registry.MDNS, "x", "NAS", "nas.local", "10.0.0.5:445"))
+		synctest.Wait()
+		m.send(ann(registry.MDNS, "x", "NAS", "nas.local", "10.0.0.66:445"))
+		synctest.Wait()
+		if got := nb.b.tbl.lookup("NAS (disctest)").pinnedAddr().String(); got != "10.0.0.5" {
+			t.Errorf("pinned address = %s, want the first observed", got)
+		}
+	})
+}
+
+func TestFailedOpensBackOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		nb := browse(t, []*fakeBackend{m})
+		m.send(ann(registry.MDNS, "x", "Broken", "refuse.local", "192.168.1.50:7"))
+		synctest.Wait()
+		s := nb.b.tbl.lookup("Broken (disctest)")
+		const u = "disctest://refuse.local:7/"
+		for range 20 {
+			_, err := s.Stat("x")
+			if !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("Stat = %v, want the opener's error", err)
+			}
+		}
+		if n := opens(u); n != maxFailedOpens {
+			t.Errorf("%d opens after 20 operations, want %d", n, maxFailedOpens)
+		}
+		_, err := s.Stat("x")
+		if err == nil || !strings.Contains(err.Error(), "retry later") {
+			t.Errorf("Stat = %v, want a retry-later error", err)
+		}
+		time.Sleep(failedOpenWindow + time.Second)
+		_, _ = s.Stat("x")
+		if n := opens(u); n != maxFailedOpens+1 {
+			t.Errorf("%d opens after the window, want %d", n, maxFailedOpens+1)
+		}
+	})
+}
+
+func TestCancelledOpenIsNotAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		nb := browse(t, []*fakeBackend{m})
+		m.send(ann(registry.MDNS, "x", "Slow", "slow.local", "192.168.1.61:7"))
+		synctest.Wait()
+		s := nb.b.tbl.lookup("Slow (disctest)")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		for range 10 {
+			_, _ = s.StatContext(ctx, "hello.txt")
+		}
+		if _, err := s.Stat("hello.txt"); err != nil {
+			t.Errorf("Stat after cancelled attempts = %v", err)
+		}
+	})
+}
+
+func TestSuccessfulOpenClearsFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		nb := browse(t, []*fakeBackend{m})
+		m.send(ann(registry.MDNS, "x", "Flaky", "flaky.local", "192.168.1.62:7"))
+		synctest.Wait()
+		s := nb.b.tbl.lookup("Flaky (disctest)")
+		s.failed = []time.Time{time.Now(), time.Now()}
+		if _, err := s.Stat("hello.txt"); err != nil {
+			t.Fatal(err)
+		}
+		if len(s.failed) != 0 {
+			t.Errorf("%d failures remembered after a success", len(s.failed))
+		}
+	})
 }
 
 func TestPromptNamesAreFixedByFirstObservation(t *testing.T) {
