@@ -279,14 +279,24 @@ func TestAddrOrdering(t *testing.T) {
 	t.Parallel()
 	c := newCache(&Config{MaxInstances: 4, MaxTXTBytes: 100}, nil, nil)
 	h := &host{}
-	for _, a := range []string{"fe80::1%en0", "169.254.1.1", "2001:db8::5", "192.168.1.5"} {
-		h.addrs = append(h.addrs, &addrRec{addr: netip.MustParseAddr(a)})
+	for _, a := range []struct {
+		addr   string
+		onLink bool
+	}{
+		{"fe80::1%en0", true},
+		{"fd00::7", false},
+		{"10.1.2.3", false},
+		{"169.254.1.1", true},
+		{"2001:db8::5", true},
+		{"192.168.1.5", true},
+	} {
+		h.addrs = append(h.addrs, &addrRec{addr: netip.MustParseAddr(a.addr), onLink: a.onLink})
 	}
 	var got []string
 	for _, ap := range c.addrPorts(h, 80) {
 		got = append(got, ap.Addr().String())
 	}
-	want := []string{"192.168.1.5", "2001:db8::5", "169.254.1.1", "fe80::1%en0"}
+	want := []string{"192.168.1.5", "2001:db8::5", "10.1.2.3", "fd00::7", "169.254.1.1", "fe80::1%en0"}
 	if !slices.Equal(got, want) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
@@ -334,4 +344,21 @@ func FuzzMDNSResponse(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestDeviceModel(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in, want string
+	}{
+		{"MacPro7,1@ECOLOR=226,226,224", "MacPro7,1"},
+		{"TimeCapsule8,119", "TimeCapsule8,119"},
+		{"@ECOLOR=1,2,3", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := deviceModel(tt.in); got != tt.want {
+			t.Errorf("deviceModel(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
 }

@@ -11,5 +11,7 @@
 // to see announcements and goodbyes; when binding fails it keeps the
 // periodic one-shot queries. Everything received is untrusted: packets are
 // size-limited and rate-limited per source, checked for on-link source and
-// TTL 255, and every collection is bounded.
+// TTL 255, and every collection is bounded. Host addresses outside the
+// interface's subnets are kept only when private (RFC 1918, RFC 4193),
+// which is what an mDNS reflector between VLANs hands out.
 package mdns

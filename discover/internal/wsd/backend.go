@@ -272,6 +272,9 @@ func (r *run) handle(pkt []byte, src netip.AddrPort, iface string, ep Endpoint) 
 		return
 	}
 	m, err := parseMessage(pkt)
+	if errors.Is(err, errQuery) {
+		return
+	}
 	if err != nil {
 		r.o.Log.Debug(r.ctx, "wsd bad packet", slog.Any(logx.KeyErr, err))
 		return
