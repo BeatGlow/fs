@@ -1,5 +1,6 @@
-// Package fs provides a read-only file system abstraction that extends
-// io/fs.FS with Type discovery and context-aware operations.
+// Package fs is a read-only file system abstraction. It extends io/fs.FS
+// with a Type method that names the kind of file system, and with
+// context-aware variants of every operation.
 //
 // The package provides these file systems and helpers:
 //   - Any io/fs.FS can be adapted with Wrap, which adds a Type string.
@@ -14,12 +15,13 @@
 //	// Built-in kinds: "file" (Root) and "memory" (Memory)
 //	fsys, err := fs.Open(ctx, "file:///srv/data")
 //
-// Other packages register new kinds, for example an NFS client:
+// Protocol packages such as github.com/BeatGlow/fs/nfs register their kinds
+// when imported. Another package can add a kind the same way:
 //
-//	fs.Register("nfs", func(ctx context.Context, u *url.URL) (fs.FS, error) {
-//		return dialNFS(ctx, u)
+//	fs.Register("ftp", func(ctx context.Context, u *url.URL) (fs.FS, error) {
+//		return dialFTP(ctx, u)
 //	})
-//	nfs, err := fs.Open(ctx, "nfs://server/export")
+//	ftp, err := fs.Open(ctx, "ftp://server/pub")
 //
 // # Contexts
 //

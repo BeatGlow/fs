@@ -13,7 +13,8 @@
 //
 // # Opening
 //
-// Both http and https URLs are registered with the github.com/BeatGlow/fs registry:
+// Both http and https URLs are registered with the github.com/BeatGlow/fs
+// registry:
 //
 //	fsys, err := fs.Open(ctx, "https://mirror.example.org/pub/?format=json&tz=Europe/Amsterdam")
 //
