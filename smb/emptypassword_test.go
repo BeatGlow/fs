@@ -216,8 +216,8 @@ func TestEmptyPasswordGuestWarns(t *testing.T) {
 		users map[string]string
 		want  string
 	}{
-		{name: "guest account is a real user", users: map[string]string{"guest": ""}, want: "empty password"},
-		{name: "server maps to its guest session", users: map[string]string{"alice": "pw"}, want: "unsigned"},
+		{name: "guest account is a real user", users: map[string]string{"guest": ""}, want: "smb login with an empty password"},
+		{name: "server maps to its guest session", users: map[string]string{"alice": "pw"}, want: "smb session is unsigned"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -240,8 +240,10 @@ func TestEmptyPasswordGuestWarns(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = f.Close()
-			if !strings.Contains(buf.String(), tt.want) {
-				t.Errorf("no Warn containing %q; log:\n%s", tt.want, buf.String())
+			out := buf.String()
+			n := strings.Count(out, "smb login with an empty password") + strings.Count(out, "smb session is unsigned")
+			if n != 1 || !strings.Contains(out, tt.want) {
+				t.Errorf("got %d unsigned-session Warns, want one saying %q; log:\n%s", n, tt.want, out)
 			}
 		})
 	}
