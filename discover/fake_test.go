@@ -1,0 +1,156 @@
+package discover
+
+import (
+	"context"
+	"net/netip"
+	"net/url"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	pfs "personal/fs"
+	"personal/fs/discover/internal/registry"
+	"personal/fs/internal/logx"
+)
+
+// fakeBackend is a registry.Backend driven by the test.
+type fakeBackend struct {
+	src registry.Source
+	ch  chan registry.Announcement
+	err error // returned by Run at once, if set
+}
+
+func newFakeBackend(src registry.Source) *fakeBackend {
+	return &fakeBackend{src: src, ch: make(chan registry.Announcement, 64)}
+}
+
+func (b *fakeBackend) Source() registry.Source { return b.src }
+
+func (b *fakeBackend) Run(ctx context.Context, emit func(registry.Announcement)) error {
+	if b.err != nil {
+		return b.err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case a := <-b.ch:
+			emit(a)
+		}
+	}
+}
+
+func (b *fakeBackend) send(a registry.Announcement) { b.ch <- a }
+
+const testKind = "disctest"
+
+// fakeOpens counts connections per URL; fakeClosed counts closes.
+var (
+	fakeMu     sync.Mutex
+	fakeOpens  = map[string]int{}
+	fakeClosed = map[string]int{}
+	fakeCreds  atomic.Value // pfs.CredentialsProvider seen by the last open
+	fakeLog    atomic.Value // *slog.Logger seen by the last open
+	fakeOpts   atomic.Value // []string, the option names the last open received
+)
+
+type testOpt string
+
+func (o testOpt) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, testKind) }
+
+type otherOpt string
+
+func (o otherOpt) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "othertest") }
+
+type fakeFS struct {
+	*pfs.Memory
+	key string
+}
+
+func (fakeFS) Type() string { return testKind }
+
+func (f fakeFS) Close() error {
+	fakeMu.Lock()
+	fakeClosed[f.key]++
+	fakeMu.Unlock()
+	return nil
+}
+
+func init() {
+	pfs.Register(testKind, func(_ context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+		key := u.String()
+		fakeMu.Lock()
+		fakeOpens[key]++
+		fakeMu.Unlock()
+		if u.Hostname() == "broken.local" {
+			return nil, pfs.ErrPermission
+		}
+		fakeCreds.Store(&cfg.Credentials)
+		fakeLog.Store(cfg.Logger)
+		var names []string
+		for _, v := range cfg.ProtocolOptions(testKind) {
+			names = append(names, string(v.(testOpt)))
+		}
+		fakeOpts.Store(names)
+		files := map[string][]byte{
+			"hello.txt":       []byte("hello from " + u.Hostname() + "\n"),
+			"Albums/a.mp3":    []byte("a"),
+			"Albums/b/c.flac": []byte("cc"),
+		}
+		return fakeFS{Memory: pfs.NewMemory(files), key: key}, nil
+	})
+}
+
+func opens(u string) int {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	return fakeOpens[u]
+}
+
+func closes(u string) int {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	return fakeClosed[u]
+}
+
+// ann builds a test announcement of the disctest kind.
+func ann(src registry.Source, id, name, host string, addr string) registry.Announcement {
+	a := registry.Announcement{Source: src, Kind: testKind, ID: id, Name: name, Host: host}
+	if addr != "" {
+		a.Addrs = []netip.AddrPort{netip.MustParseAddrPort(addr)}
+	}
+	return a
+}
+
+// browse starts discovery with the given fake backends and extra options.
+func browse(t *testing.T, bs []*fakeBackend, opts ...pfs.OpenOption) *FS {
+	t.Helper()
+	var all []pfs.OpenOption
+	for _, b := range bs {
+		all = append(all, withBackends(b))
+	}
+	nb, err := Open(context.Background(), append(all, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = nb.Close() })
+	return nb
+}
+
+func names(t *testing.T, nb *FS) []string {
+	t.Helper()
+	ents, err := nb.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, len(ents))
+	for i, e := range ents {
+		out[i] = e.Name()
+	}
+	return out
+}
+
+var _ = time.Second
+
+var logxNone logx.Logger

@@ -1,0 +1,207 @@
+package discover
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	pfs "personal/fs"
+	"personal/fs/discover/internal/registry"
+)
+
+// optionKind is the kind name under which discover options are recorded in
+// an fs.OpenConfig. discover is not opened by URL, so no opener is
+// registered for it.
+const optionKind = "discover"
+
+// Source names a discovery backend.
+type Source string
+
+// Discovery sources.
+const (
+	// MDNS is multicast DNS service discovery (Bonjour, Avahi).
+	MDNS Source = Source(registry.MDNS)
+
+	// SSDP is the UPnP Simple Service Discovery Protocol.
+	SSDP Source = Source(registry.SSDP)
+
+	// WSD is WS-Discovery, used by Windows hosts.
+	WSD Source = Source(registry.WSD)
+
+	// NetBIOS is NetBIOS name service browsing.
+	NetBIOS Source = Source(registry.NetBIOS)
+)
+
+// Defaults and limits for Options.
+const (
+	DefaultScanInterval = 30 * time.Second
+	DefaultMaxTTL       = 2 * time.Hour
+	DefaultMaxServers   = 1024
+
+	minScanInterval = time.Second
+	maxScanInterval = time.Hour
+	maxMaxServers   = 65536
+)
+
+// Options configures [Open], [Servers] and [Scan]. The zero value selects the
+// defaults. Set it with the With* functions, which are fs.OpenOption values.
+// discover is not opened from a URL, so no field has a query parameter.
+type Options struct {
+	// Sources lists the discovery backends to run. Default: every
+	// backend this build includes.
+	Sources []Source
+
+	// Kinds limits discovery to these file system kinds, for example
+	// "nfs" or "smb". Default: all kinds.
+	Kinds []string
+
+	// Interfaces names the network interfaces to use, for example "en0".
+	// Default: every interface that is up, multicast-capable and not
+	// loopback.
+	Interfaces []string
+
+	// ScanInterval is the longest delay between the queries a backend
+	// repeats while it cannot listen for announcements. Default 30s;
+	// limits 1s to 1h.
+	ScanInterval time.Duration
+
+	// MinTTL raises the lifetime of every observation to at least this
+	// long. Default 0 (no floor).
+	MinTTL time.Duration
+
+	// MaxTTL caps the lifetime of every observation. Default 2h. It must
+	// not be below MinTTL.
+	MaxTTL time.Duration
+
+	// MaxServers bounds the servers held; further ones are ignored until
+	// others expire. Default 1024; limit 65536.
+	MaxServers int
+
+	// OpenOptions are passed to fs.Open for every server, after the
+	// credentials and logger discover inherited. An option meant for
+	// another kind than the server's is left out for that server, so
+	// WithOpenOptions(nfs.WithReadAhead(8)) affects only NFS servers.
+	OpenOptions []pfs.OpenOption
+
+	// backends replaces the registered backends in tests.
+	backends []registry.Backend
+}
+
+// resolved returns o with defaults applied, or an error for an invalid value.
+func (o Options) resolved() (Options, error) {
+	if len(o.Sources) == 0 {
+		o.Sources = registeredSources()
+	}
+	for _, s := range o.Sources {
+		if len(o.backends) == 0 && !hasFactory(registry.Source(s)) {
+			return o, fmt.Errorf("discover: source %q is not available", s)
+		}
+	}
+	o.Sources = slices.Compact(slices.Sorted(slices.Values(o.Sources)))
+	for i, k := range o.Kinds {
+		o.Kinds[i] = strings.ToLower(k)
+	}
+	if o.ScanInterval == 0 {
+		o.ScanInterval = DefaultScanInterval
+	}
+	if o.ScanInterval < minScanInterval || o.ScanInterval > maxScanInterval {
+		return o, fmt.Errorf("discover: scan interval %v outside %v to %v", o.ScanInterval, minScanInterval, maxScanInterval)
+	}
+	if o.MaxTTL == 0 {
+		o.MaxTTL = max(DefaultMaxTTL, o.MinTTL)
+	}
+	if o.MinTTL < 0 || o.MaxTTL < o.MinTTL {
+		return o, errors.New("discover: TTL limits need 0 <= min <= max")
+	}
+	if o.MaxServers == 0 {
+		o.MaxServers = DefaultMaxServers
+	}
+	if o.MaxServers < 0 || o.MaxServers > maxMaxServers {
+		return o, fmt.Errorf("discover: max servers %d outside 1 to %d", o.MaxServers, maxMaxServers)
+	}
+	return o, nil
+}
+
+// Option configures discovery. It implements fs.OpenOption, so it is passed
+// to [Open], [Servers] and [Scan] next to fs.WithCredentials and
+// fs.WithLogger. The defaults apply first, then the options in the order
+// given.
+type Option func(*Options)
+
+// ApplyOpen implements [pfs.OpenOption]. A nil Option does nothing.
+func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+	if o == nil {
+		return
+	}
+	c.AddProtocolOption(o, optionKind)
+}
+
+var _ pfs.OpenOption = Option(nil)
+
+// WithSources sets Options.Sources.
+func WithSources(sources ...Source) Option {
+	return func(o *Options) { o.Sources = slices.Clone(sources) }
+}
+
+// WithKinds sets Options.Kinds.
+func WithKinds(kinds ...string) Option {
+	return func(o *Options) { o.Kinds = slices.Clone(kinds) }
+}
+
+// WithInterfaces sets Options.Interfaces.
+func WithInterfaces(names ...string) Option {
+	return func(o *Options) { o.Interfaces = slices.Clone(names) }
+}
+
+// WithScanInterval sets Options.ScanInterval.
+func WithScanInterval(d time.Duration) Option {
+	return func(o *Options) { o.ScanInterval = d }
+}
+
+// WithTTLLimits sets Options.MinTTL and Options.MaxTTL. A zero argument
+// leaves that field as it was.
+func WithTTLLimits(minTTL, maxTTL time.Duration) Option {
+	return func(o *Options) {
+		if minTTL != 0 {
+			o.MinTTL = minTTL
+		}
+		if maxTTL != 0 {
+			o.MaxTTL = maxTTL
+		}
+	}
+}
+
+// WithMaxServers sets Options.MaxServers.
+func WithMaxServers(n int) Option {
+	return func(o *Options) { o.MaxServers = n }
+}
+
+// WithOpenOptions appends to Options.OpenOptions.
+func WithOpenOptions(opts ...pfs.OpenOption) Option {
+	return func(o *Options) { o.OpenOptions = append(o.OpenOptions, opts...) }
+}
+
+// withBackends replaces the registered backends; for tests.
+func withBackends(b ...registry.Backend) Option {
+	return func(o *Options) { o.backends = append(o.backends, b...) }
+}
+
+// settings applies opts to a new OpenConfig for discover and returns the
+// resolved Options with the config, which carries the credentials and logger
+// the servers inherit. Options of other kinds are an error.
+func settings(opts []pfs.OpenOption) (Options, *pfs.OpenConfig, error) {
+	cfg, err := pfs.NewOpenConfig(optionKind, opts...)
+	if err != nil {
+		return Options{}, nil, err
+	}
+	var o Options
+	for _, v := range cfg.ProtocolOptions(optionKind) {
+		if f, ok := v.(Option); ok {
+			f(&o)
+		}
+	}
+	o, err = o.resolved()
+	return o, cfg, err
+}

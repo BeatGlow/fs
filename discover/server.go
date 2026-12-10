@@ -1,0 +1,349 @@
+package discover
+
+import (
+	"context"
+	"errors"
+	"io"
+	iofs "io/fs"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	pfs "personal/fs"
+)
+
+// ServerInfo describes a discovered server. It is a snapshot; Server.Info
+// returns a new one each call.
+type ServerInfo struct {
+	// ID identifies the server within the neighbourhood: kind, host
+	// identity and path. It is stable for the server's lifetime.
+	ID string
+
+	// Kind is the file system kind: "smb", "nfs", "webdav", "webdavs",
+	// "sftp", "ftp" or "upnp".
+	Kind string
+
+	// Name is the advertised service name.
+	Name string
+
+	// Host is the host name used in the URL, or "" if only addresses are
+	// known.
+	Host string
+
+	// Addrs are the known addresses with their ports, most preferred first.
+	Addrs []netip.AddrPort
+
+	// Port is the port used in the URL, 0 if unknown.
+	Port uint16
+
+	// Path is the path part of the URL: an NFS export, a WebDAV root.
+	Path string
+
+	// User is a user name hint from the advertisement, never a password.
+	User string
+
+	// Domain is the Windows domain or NetBIOS workgroup, if any.
+	Domain string
+
+	// Model is the device model, if advertised.
+	Model string
+
+	// Attrs holds other advertised data (DNS-SD TXT keys, lower-cased).
+	Attrs map[string]string
+
+	// Sources lists the backends that saw the server.
+	Sources []Source
+
+	// FirstSeen is when the server first appeared.
+	FirstSeen time.Time
+
+	// Version changes whenever any other field changes.
+	Version uint64
+}
+
+func (i ServerInfo) clone() ServerInfo {
+	i.Addrs = slices.Clone(i.Addrs)
+	i.Sources = slices.Clone(i.Sources)
+	if i.Attrs != nil {
+		m := make(map[string]string, len(i.Attrs))
+		for k, v := range i.Attrs {
+			m[k] = v
+		}
+		i.Attrs = m
+	}
+	return i
+}
+
+// equalContent reports whether a and b agree on everything except Version.
+func (i ServerInfo) equalContent(o ServerInfo) bool {
+	if len(i.Attrs) != len(o.Attrs) {
+		return false
+	}
+	for k, v := range i.Attrs {
+		if ov, ok := o.Attrs[k]; !ok || ov != v {
+			return false
+		}
+	}
+	return i.ID == o.ID && i.Kind == o.Kind && i.Name == o.Name && i.Host == o.Host && i.Port == o.Port &&
+		i.Path == o.Path && i.User == o.User && i.Domain == o.Domain && i.Model == o.Model &&
+		slices.Equal(i.Addrs, o.Addrs) && slices.Equal(i.Sources, o.Sources)
+}
+
+// defaultPorts are omitted from URLs.
+var defaultPorts = map[string]uint16{
+	"smb": 445, "nfs": 2049, "webdav": 80, "webdavs": 443, "sftp": 22, "ftp": 21,
+}
+
+// buildURL returns the URL a server opens: kind://[DOMAIN;user@]host[:port]/path.
+// host is a name, or "" to use the first address of addrs that has port; the
+// default port of the kind is left out, and for smb a domain goes in the user
+// part as "DOMAIN;user".
+func buildURL(info ServerInfo) *url.URL {
+	u := &url.URL{Scheme: info.Kind, Path: info.Path}
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	host := info.Host
+	if host == "" {
+		for _, ap := range info.Addrs {
+			if info.Port == 0 || ap.Port() == info.Port {
+				host = hostOfAddr(ap.Addr())
+				break
+			}
+		}
+		if host == "" && len(info.Addrs) > 0 {
+			host = hostOfAddr(info.Addrs[0].Addr())
+		}
+	}
+	u.Host = host
+	if info.Port != 0 && info.Port != defaultPorts[info.Kind] {
+		u.Host += ":" + strconv.Itoa(int(info.Port))
+	}
+	switch {
+	case info.Kind == "smb" && info.Domain != "":
+		u.User = url.User(info.Domain + ";" + info.User)
+	case info.User != "":
+		u.User = url.User(info.User)
+	}
+	return u
+}
+
+// hostOfAddr formats an address for a URL host: IPv6 in brackets, with the
+// zone after a percent sign (URL.String escapes it as %25).
+func hostOfAddr(a netip.Addr) string {
+	if a.Is6() && !a.Is4In6() {
+		return "[" + a.String() + "]"
+	}
+	return a.Unmap().String()
+}
+
+// Server is a discovered service. It is a file system of its own kind: its
+// methods connect on first use through fs.Open with the options discover
+// was given, and cache the connection. A Server of a kind that no package
+// has registered reports Supported false and fails every file operation with
+// an error wrapping errors.ErrUnsupported.
+//
+// A Server stays usable after it disappears from the network, until Close.
+// A Server is safe for concurrent use.
+type Server struct {
+	tbl   *table
+	kind  string
+	entry string // neighbourhood directory name, fixed at creation
+
+	// info, url and the observations are guarded by tbl.mu.
+	info ServerInfo
+	url  *url.URL
+	obs  map[obsKey]*observation
+
+	omu     sync.Mutex
+	fsys    pfs.FS
+	opening chan struct{} // non-nil while one caller connects
+	closed  bool
+}
+
+var (
+	_ pfs.FS         = (*Server)(nil)
+	_ pfs.ReadDirFS  = (*Server)(nil)
+	_ pfs.ReadFileFS = (*Server)(nil)
+	_ pfs.StatFS     = (*Server)(nil)
+)
+
+// Type returns the file system kind of the server: "nfs", "smb", ...
+func (s *Server) Type() string { return s.kind }
+
+// Info returns a snapshot of what is known about the server.
+func (s *Server) Info() ServerInfo {
+	s.tbl.mu.RLock()
+	defer s.tbl.mu.RUnlock()
+	return s.info.clone()
+}
+
+// URL returns the URL fs.Open is given to connect. It never has a password.
+func (s *Server) URL() *url.URL {
+	s.tbl.mu.RLock()
+	defer s.tbl.mu.RUnlock()
+	u := *s.url
+	if s.url.User != nil {
+		ui := *s.url.User
+		u.User = &ui
+	}
+	return &u
+}
+
+// Supported reports whether a file system of the server's kind is registered,
+// so file operations can succeed.
+func (s *Server) Supported() bool { return slices.Contains(pfs.Kinds(), s.kind) }
+
+// Close closes the connection, if one was opened. Later file operations fail
+// with an error wrapping fs.ErrClosed. Closing twice is not an error.
+func (s *Server) Close() error {
+	s.omu.Lock()
+	if s.closed {
+		s.omu.Unlock()
+		return nil
+	}
+	s.closed = true
+	f := s.fsys
+	s.fsys = nil
+	s.omu.Unlock()
+	s.tbl.forgetOpened(s)
+	if c, ok := f.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
+}
+
+// fs returns the connected file system, connecting if needed. The first
+// caller connects with its ctx; others wait for the result or their own ctx.
+// A failed connection is not cached.
+func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fail := func(err error) (pfs.FS, error) { return nil, &pfs.PathError{Op: op, Path: name, Err: err} }
+	if !s.Supported() {
+		return fail(errors.ErrUnsupported)
+	}
+	for {
+		s.omu.Lock()
+		switch {
+		case s.closed:
+			s.omu.Unlock()
+			return fail(pfs.ErrClosed)
+		case s.fsys != nil:
+			f := s.fsys
+			s.omu.Unlock()
+			return f, nil
+		case s.opening == nil:
+			ch := make(chan struct{})
+			s.opening = ch
+			s.omu.Unlock()
+			f, err := s.connect(ctx)
+			s.omu.Lock()
+			s.opening = nil
+			if err == nil && s.closed {
+				err = pfs.ErrClosed
+			}
+			if err == nil {
+				s.fsys = f
+			}
+			s.omu.Unlock()
+			close(ch)
+			if err != nil {
+				if f != nil && errors.Is(err, pfs.ErrClosed) {
+					if c, ok := f.(io.Closer); ok {
+						_ = c.Close()
+					}
+				}
+				return fail(err)
+			}
+			s.tbl.noteOpened(s)
+			return f, nil
+		default:
+			ch := s.opening
+			s.omu.Unlock()
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return fail(ctx.Err())
+			}
+		}
+	}
+}
+
+// connect opens the file system for the server's URL.
+func (s *Server) connect(ctx context.Context) (pfs.FS, error) {
+	return pfs.Open(ctx, s.URL().String(), s.tbl.openOptions(s.kind)...)
+}
+
+// OpenContext opens the named file, connecting first if needed.
+func (s *Server) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+	f, err := s.fs(ctx, "open", name)
+	if err != nil {
+		return nil, err
+	}
+	return f.OpenContext(ctx, name)
+}
+
+// Open opens the named file.
+func (s *Server) Open(name string) (iofs.File, error) {
+	f, err := s.OpenContext(nil, name) //nolint:staticcheck // a nil context is valid in this module
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// StatContext returns the FileInfo of the named file, connecting first if needed.
+func (s *Server) StatContext(ctx context.Context, name string) (pfs.FileInfo, error) {
+	f, err := s.fs(ctx, "stat", name)
+	if err != nil {
+		return nil, err
+	}
+	return f.StatContext(ctx, name)
+}
+
+// Stat returns the FileInfo of the named file.
+func (s *Server) Stat(name string) (pfs.FileInfo, error) { return s.StatContext(nil, name) } //nolint:staticcheck // nil context is valid
+
+// ReadDirContext reads the named directory, connecting first if needed.
+func (s *Server) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
+	f, err := s.fs(ctx, "readdir", name)
+	if err != nil {
+		return nil, err
+	}
+	return f.ReadDirContext(ctx, name)
+}
+
+// ReadDir reads the named directory.
+func (s *Server) ReadDir(name string) ([]pfs.DirEntry, error) { return s.ReadDirContext(nil, name) } //nolint:staticcheck // nil context is valid
+
+// ReadFileContext reads the named file, connecting first if needed.
+func (s *Server) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
+	f, err := s.fs(ctx, "readfile", name)
+	if err != nil {
+		return nil, err
+	}
+	return f.ReadFileContext(ctx, name)
+}
+
+// ReadFile reads the named file.
+func (s *Server) ReadFile(name string) ([]byte, error) { return s.ReadFileContext(nil, name) } //nolint:staticcheck // nil context is valid
+
+// entryName builds the neighbourhood directory name from a display name.
+func entryName(name, kind string) string {
+	name = strings.Map(func(r rune) rune {
+		if r == '/' || r < 0x20 || r == 0x7f {
+			return '_'
+		}
+		return r
+	}, strings.TrimSpace(name))
+	if name == "" || name == "." || name == ".." {
+		name = "server"
+	}
+	return name + " (" + kind + ")"
+}
