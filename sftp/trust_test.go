@@ -1,0 +1,242 @@
+package sftp
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+
+	pfs "personal/fs"
+	"personal/fs/sftp/internal/sftptest"
+)
+
+func dialNoHostOpts(srv *sftptest.Server, opts ...pfs.OpenOption) (*FS, error) {
+	return Dial(context.Background(), urlFor(srv, "/"), append([]pfs.OpenOption{WithAgent(AgentOff)}, opts...)...)
+}
+
+func TestAcceptNewProvider(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	if ok, err := AcceptNew.Trust(ctx, pfs.TrustRequest{}); !ok || err != nil {
+		t.Fatalf("unknown: %v, %v", ok, err)
+	}
+	if ok, err := AcceptNew.Trust(ctx, pfs.TrustRequest{Changed: true}); ok || err != nil {
+		t.Fatalf("changed: %v, %v", ok, err)
+	}
+}
+
+func TestDefaultTrustOnFirstUse(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), nil)
+	kh := filepath.Join(t.TempDir(), "ssh", "known_hosts")
+	f, err := dialNoHostOpts(srv, WithKnownHosts(kh))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	data, err := os.ReadFile(kh)
+	if err != nil || !strings.HasPrefix(string(data), "|1|") {
+		t.Fatalf("known_hosts = %q, %v", data, err)
+	}
+	// Second connect: the key is known.
+	g, err := dialNoHostOpts(srv, WithKnownHosts(kh))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = g.Close()
+	// A different key for the same host: the default declines a changed key.
+	other, _ := newKey(t)
+	if err := os.WriteFile(kh, []byte(knownhosts.Line([]string{srv.Addr()}, other.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = dialNoHostOpts(srv, WithKnownHosts(kh))
+	var he *HostKeyError
+	if !errors.As(err, &he) || !he.Changed {
+		t.Fatalf("changed key: err = %v", err)
+	}
+	if !strings.Contains(err.Error(), kh) {
+		t.Fatalf("error does not name the known_hosts line: %v", err)
+	}
+}
+
+func TestDefaultKnownHostsInHome(t *testing.T) {
+	srv := start(t, testTree(), nil) // not parallel: HOME changes
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	f, err := dialNoHostOpts(srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if data, err := os.ReadFile(filepath.Join(home, ".ssh", "known_hosts")); err != nil || len(data) == 0 {
+		t.Fatalf("~/.ssh/known_hosts = %q, %v", data, err)
+	}
+}
+
+func TestApplicationTrustProvider(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), nil)
+	other, _ := newKey(t)
+	var reqs []pfs.TrustRequest
+	answer := false
+	helper := pfs.NewHelper(pfs.Helper{
+		Credentials: func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
+			return pfs.Credentials{Username: sftptest.DefaultUser, Password: sftptest.DefaultPassword}, nil
+		},
+		Trust: func(_ context.Context, req pfs.TrustRequest) (bool, error) {
+			reqs = append(reqs, req)
+			return answer, nil
+		},
+	})
+	kh := filepath.Join(t.TempDir(), "known_hosts")
+	open := func(opts ...pfs.OpenOption) (*FS, error) {
+		return Dial(context.Background(), noPasswordURL(srv, "", "/"),
+			append([]pfs.OpenOption{WithAgent(AgentOff), WithKnownHosts(kh), pfs.WithCredentials(helper)}, opts...)...)
+	}
+
+	// The application declines an unknown host; nothing is recorded.
+	if _, err := open(); !errors.Is(err, ErrHostKey) {
+		t.Fatalf("declined: err = %v", err)
+	}
+	if len(reqs) != 1 || reqs[0].Changed || reqs[0].Type != "ssh-ed25519" || reqs[0].Fingerprint != ssh.FingerprintSHA256(srv.HostKey()) ||
+		reqs[0].URL == nil || reqs[0].URL.Scheme != "sftp" {
+		t.Fatalf("requests = %+v", reqs)
+	}
+	if data, _ := os.ReadFile(kh); len(data) != 0 {
+		t.Fatalf("a declined key was recorded: %q", data)
+	}
+	// It accepts: recorded, and the next connect does not ask.
+	answer = true
+	f, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	n := len(reqs)
+	g, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = g.Close()
+	if len(reqs) != n {
+		t.Fatal("asked about a key that is on file")
+	}
+	// Changed key: asked with Changed, and an accept replaces the line.
+	if err := os.WriteFile(kh, []byte(knownhosts.Line([]string{srv.Addr()}, other.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answer = false
+	if _, err := open(); !errors.Is(err, ErrHostKey) || !reqs[len(reqs)-1].Changed {
+		t.Fatalf("changed, declined: err = %v", err)
+	}
+	answer = true
+	h, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.Close()
+	if data, _ := os.ReadFile(kh); strings.Count(string(data), "\n") != 1 || strings.Contains(string(data), ssh.FingerprintSHA256(other.PublicKey())) {
+		t.Fatalf("known_hosts = %q", data)
+	}
+	// Strict ignores the application, and accept-new overrides it.
+	if err := os.WriteFile(kh, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n = len(reqs)
+	if _, err := open(WithHostKeyPolicy(HostKeyStrict)); !errors.Is(err, ErrHostKey) {
+		t.Fatalf("strict: err = %v", err)
+	}
+	k, err := open(WithHostKeyPolicy(HostKeyAcceptNew))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = k.Close()
+	if len(reqs) != n {
+		t.Fatal("strict or accept-new asked the application")
+	}
+}
+
+func TestTrustFingerprintPin(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), nil)
+	kh := filepath.Join(t.TempDir(), "known_hosts")
+	asked := false
+	helper := pfs.NewHelper(pfs.Helper{Trust: func(context.Context, pfs.TrustRequest) (bool, error) { asked = true; return false, nil }})
+	opts := func(extra ...pfs.OpenOption) []pfs.OpenOption {
+		return append([]pfs.OpenOption{WithKnownHosts(kh), WithHostKeyPolicy(HostKeyStrict)}, extra...)
+	}
+	f, err := dialNoHostOpts(srv, opts(pfs.TrustFingerprints(ssh.FingerprintSHA256(srv.HostKey())), pfs.WithCredentials(helper))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if asked {
+		t.Fatal("a pinned key was asked about")
+	}
+	if _, err := dialNoHostOpts(srv, opts(pfs.TrustFingerprints("SHA256:"+strings.Repeat("A", 43)))...); !errors.Is(err, ErrHostKey) {
+		t.Fatalf("wrong pin: err = %v", err)
+	}
+}
+
+func TestWithTrustAndManagedStore(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), nil)
+	kh := filepath.Join(t.TempDir(), "known_hosts")
+	store := KnownHosts(kh, AcceptNew)
+	f, err := dialNoHostOpts(srv, WithTrust(store))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	es, err := store.TrustEntries(context.Background())
+	if err != nil || len(es) != 1 || es[0].Host != "" || es[0].Fingerprint != ssh.FingerprintSHA256(srv.HostKey()) {
+		t.Fatalf("entries = %+v, %v", es, err)
+	}
+	if err := store.RemoveTrust(context.Background(), es[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if es, _ = store.TrustEntries(context.Background()); len(es) != 0 {
+		t.Fatalf("entries after remove = %+v", es)
+	}
+	// Strict store: nothing on file, so the connection fails.
+	if _, err := dialNoHostOpts(srv, WithTrust(KnownHosts(kh, nil))); !errors.Is(err, ErrHostKey) {
+		t.Fatalf("err = %v", err)
+	}
+	// Insecure beats WithTrust.
+	g, err := dialNoHostOpts(srv, WithTrust(KnownHosts(kh, nil)), WithInsecureHostKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = g.Close()
+}
+
+func TestKeyProviderLogin(t *testing.T) {
+	t.Parallel()
+	signer, priv := newKey(t)
+	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
+	var asked atomic.Int32
+	helper := pfs.NewHelper(pfs.Helper{
+		Keys: func(_ context.Context, u *url.URL) ([]pfs.Key, error) {
+			asked.Add(1)
+			if u.User.Username() != "alice" || u.Scheme != "sftp" {
+				t.Errorf("Keys URL = %v", u)
+			}
+			return []pfs.Key{{Signer: priv}}, nil
+		},
+	})
+	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(AgentOff), pfs.WithCredentials(helper))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if asked.Load() == 0 {
+		t.Fatal("key provider not called")
+	}
+}

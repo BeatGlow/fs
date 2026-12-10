@@ -42,12 +42,19 @@ type HostKeyPolicy = session.HostKeyPolicy
 
 // Host key policies.
 const (
-	// HostKeyStrict accepts only keys listed in a known_hosts file. It is
+	// HostKeyDefault checks known_hosts and asks the trust provider of the
+	// credentials helper (fs.WithCredentials) about unknown and changed
+	// keys. Without one it is [HostKeyAcceptNew]: trust on first use. It is
 	// the default.
+	HostKeyDefault = session.HostKeyDefault
+
+	// HostKeyStrict accepts only keys listed in a known_hosts file, and
+	// never asks anyone.
 	HostKeyStrict = session.HostKeyStrict
 
 	// HostKeyAcceptNew appends the key of an unknown host to the first
-	// known_hosts file (trust on first use) and rejects a changed key.
+	// known_hosts file (trust on first use) and rejects a changed key. It
+	// ignores the application's trust provider.
 	HostKeyAcceptNew = session.HostKeyAcceptNew
 
 	// HostKeyInsecure accepts any key and logs a warning. Go code only.
@@ -112,23 +119,34 @@ type Options struct {
 	// asks. Query parameter: agent.
 	Agent AgentMode `url:"agent"`
 
-	// HostKeyPolicy decides what happens with the server's host key: strict
-	// (the default) accepts only keys in a known_hosts file, accept-new
-	// records an unknown host in the first known_hosts file and rejects a
-	// changed key, insecure checks nothing. Query parameter: hostkey, which
-	// refuses "insecure".
+	// HostKeyPolicy decides what happens with the server's host key. The
+	// default is known_hosts as the store, with the trust provider of the
+	// credentials helper (if it has one) deciding about unknown and changed
+	// keys, and trust on first use otherwise, as OpenSSH's accept-new does.
+	// strict accepts only keys in known_hosts, accept-new always records an
+	// unknown host and rejects a changed key, insecure checks nothing.
+	// Fingerprints pinned with fs.TrustFingerprints are accepted first.
+	// Query parameter: hostkey (default, strict or accept-new); it refuses
+	// "insecure".
 	HostKeyPolicy HostKeyPolicy `url:"hostkey"`
 
-	// KnownHosts lists the known_hosts files to read. Under accept-new the
-	// first one receives new keys; it is created, with its directory, if it
-	// does not exist. Default: ~/.ssh/known_hosts. Query parameter:
-	// knownhosts (comma-separated or repeated).
+	// KnownHosts lists the known_hosts files to read. The first one is
+	// created, with its directory, if it does not exist, and receives new
+	// keys. Default: ~/.ssh/known_hosts. Query parameter: knownhosts
+	// (comma-separated or repeated).
 	KnownHosts []string `url:"knownhosts"`
 
-	// HostKeyCallback replaces the host key policy and the known_hosts
-	// files. A nil value means the policy applies; it never means
+	// HostKeyCallback replaces the host key policy, the known_hosts files
+	// and the pins. A nil value means they apply; it never means
 	// "insecure". Go only.
 	HostKeyCallback ssh.HostKeyCallback
+
+	// trust, from [WithTrust], decides about every host key and replaces
+	// the known_hosts handling.
+	trust pfs.TrustProvider
+
+	// pins are the fingerprints from fs.TrustFingerprints.
+	pins []string
 
 	// Dialer connects the TCP socket. Default: a net.Dialer. Go only.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -233,6 +251,15 @@ func WithHostKeyPolicy(p HostKeyPolicy) Option {
 // WithKnownHosts sets Options.KnownHosts (URL parameter knownhosts).
 func WithKnownHosts(paths ...string) Option {
 	return func(o *Options) { o.KnownHosts = slices.Clone(paths) }
+}
+
+// WithTrust makes p decide about every host key, instead of the known_hosts
+// files: p.Trust runs for each key the server presents (after pins). Use
+// [KnownHosts] to build a provider over a file and keep it for listing and
+// removing entries. It overrides [WithKnownHosts] and the host key policy
+// except [HostKeyInsecure]. It has no URL parameter.
+func WithTrust(p pfs.TrustProvider) Option {
+	return func(o *Options) { o.trust = p }
 }
 
 // WithHostKeyCallback sets Options.HostKeyCallback. It has no URL parameter.
@@ -360,7 +387,7 @@ func (o *Options) resolved() (Options, error) {
 	if r.MaxReadFile == 0 {
 		r.MaxReadFile = DefaultMaxReadFile
 	}
-	if r.HostKeyPolicy < HostKeyStrict || r.HostKeyPolicy > HostKeyInsecure {
+	if r.HostKeyPolicy < HostKeyDefault || r.HostKeyPolicy > HostKeyInsecure {
 		return r, fmt.Errorf("%w: unknown HostKeyPolicy %d", errInvalidOption, int(r.HostKeyPolicy))
 	}
 	if r.Agent < AgentAuto || r.Agent > AgentOff {
@@ -385,8 +412,9 @@ func (o *Options) sessionConfig(addr, host string) session.Config {
 		RetryTimeout:    max(o.RetryTimeout, 0),
 		KeepAlive:       max(o.KeepAlive, 0),
 		Policy:          o.HostKeyPolicy,
-		KnownHosts:      o.KnownHosts,
 		HostKeyCallback: o.HostKeyCallback,
+		Pins:            o.pins,
+		Trust:           o.trustProvider(),
 		Creds:           o.creds,
 		Password:        o.password,
 		KeyFiles:        o.KeyFiles,
@@ -394,9 +422,32 @@ func (o *Options) sessionConfig(addr, host string) session.Config {
 		AgentSock:       o.agentSock,
 		Logger:          o.log,
 	}
+	if k, ok := o.creds.(pfs.KeyProvider); ok {
+		cfg.Keys = k
+	}
 	cfg.Client.MaxInFlight = o.MaxInFlight
 	cfg.Client.MaxReadSize = o.ReadSize
 	return cfg
+}
+
+// trustProvider returns the provider that decides about host keys: the one
+// from WithTrust, or known_hosts with the ask the policy selects.
+func (o *Options) trustProvider() pfs.TrustProvider {
+	if o.trust != nil {
+		return o.trust
+	}
+	var ask pfs.TrustProvider
+	switch o.HostKeyPolicy {
+	case HostKeyStrict:
+	case HostKeyAcceptNew:
+		ask = AcceptNew
+	default:
+		ask = AcceptNew
+		if tp, ok := o.creds.(pfs.TrustProvider); ok {
+			ask = tp
+		}
+	}
+	return session.NewKnownHosts(o.KnownHosts, ask)
 }
 
 var errNoHost = errors.New("sftp: URL has no host")

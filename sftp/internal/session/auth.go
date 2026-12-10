@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -49,8 +50,8 @@ func (a *auth) methods(withInteractive bool) ([]ssh.AuthMethod, error) {
 	if m != nil {
 		ms = append(ms, m)
 	}
-	if len(a.cfg.KeyFiles) > 0 {
-		ms = append(ms, ssh.PublicKeysCallback(a.fileSigners))
+	if len(a.cfg.KeyFiles) > 0 || a.cfg.Keys != nil {
+		ms = append(ms, ssh.PublicKeysCallback(a.keySigners))
 	}
 	if a.cfg.Creds != nil || a.cfg.Password != "" {
 		ms = append(ms, ssh.RetryableAuthMethod(ssh.PasswordCallback(a.password), maxAttempts))
@@ -115,6 +116,11 @@ func (a *auth) password() (string, error) {
 	}
 	if a.cfg.Creds != nil {
 		cr, err := a.cfg.Creds.Credentials(a.ctx, a.request("", attempt))
+		if errors.Is(err, pfs.ErrNoCredentials) && attempt == 1 && a.cfg.Password != "" {
+			// A helper that only supplies keys or trust still lets the
+			// password of the URL through.
+			return a.cfg.Password, nil
+		}
 		if err != nil {
 			return "", credErr(err)
 		}
@@ -151,17 +157,44 @@ func (a *auth) interactive(_, _ string, questions []string, echos []bool) ([]str
 	return answers, nil
 }
 
-// fileSigners loads the key files. A file that cannot be used is skipped and
-// noted for the final error message, so the other methods still get a turn.
-func (a *auth) fileSigners() ([]ssh.Signer, error) {
+// keySigners returns the keys of the key provider, then those of the key
+// files. A key that cannot be used is skipped and noted for the final error
+// message, so the other methods still get a turn.
+func (a *auth) keySigners() ([]ssh.Signer, error) {
 	var out []ssh.Signer
+	skip := func(label string, err error) {
+		a.cfg.Logger.Debug(a.ctx, "sftp key skipped", slog.String("key", label), slog.Any(logx.KeyErr, err))
+		a.mu.Lock()
+		a.keyErrs = append(a.keyErrs, fmt.Sprintf("key %s: %v", label, err))
+		a.mu.Unlock()
+	}
+	if a.cfg.Keys != nil {
+		keys, err := a.cfg.Keys.Keys(a.ctx, a.cfg.requestURL())
+		if err != nil {
+			skip("from the key provider", err)
+		}
+		for i, k := range keys {
+			label := "from the key provider #" + strconv.Itoa(i+1)
+			var s ssh.Signer
+			switch {
+			case k.Signer != nil:
+				s, err = ssh.NewSignerFromSigner(k.Signer)
+			case len(k.PEM) > 0:
+				s, err = a.parseKey(k.PEM, label)
+			default:
+				err = errors.New("empty key")
+			}
+			if err != nil {
+				skip(label, err)
+				continue
+			}
+			out = append(out, s)
+		}
+	}
 	for _, name := range a.cfg.KeyFiles {
 		s, err := a.loadKey(name)
 		if err != nil {
-			a.cfg.Logger.Debug(a.ctx, "sftp key file skipped", slog.String(logx.KeyPath, name), slog.Any(logx.KeyErr, err))
-			a.mu.Lock()
-			a.keyErrs = append(a.keyErrs, fmt.Sprintf("key %s: %v", name, err))
-			a.mu.Unlock()
+			skip(name, err)
 			continue
 		}
 		out = append(out, s)
@@ -179,8 +212,16 @@ func (a *auth) loadKey(name string) (ssh.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
+	return a.parseKey(pem, name)
+}
+
+// parseKey parses a private key. For an encrypted one it asks the
+// credentials provider for the passphrase, with the realm
+// "key:<fingerprint>" (the fingerprint of the public key when the format
+// stores it in the clear, else the label).
+func (a *auth) parseKey(pem []byte, label string) (ssh.Signer, error) {
 	if len(pem) > maxKeyFile {
-		return nil, errors.New("file too large")
+		return nil, errors.New("key too large")
 	}
 	s, err := ssh.ParsePrivateKey(pem)
 	var missing *ssh.PassphraseMissingError
@@ -190,7 +231,10 @@ func (a *auth) loadKey(name string) (ssh.Signer, error) {
 	if a.cfg.Creds == nil {
 		return nil, errors.New("key is encrypted and there is no credentials provider")
 	}
-	realm := "key:" + name
+	realm := "key:" + label
+	if missing.PublicKey != nil {
+		realm = "key:" + ssh.FingerprintSHA256(missing.PublicKey)
+	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		cr, err := a.cfg.Creds.Credentials(a.ctx, a.request(realm, attempt))
 		if err != nil {

@@ -132,10 +132,13 @@ func TestDialErrors(t *testing.T) {
 		}, nil, "boom"},
 		{"agent on without socket", func(c *Config) { c.Agent = AgentOn }, nil, "SSH_AUTH_SOCK"},
 		{"agent on unreachable", func(c *Config) { c.Agent = AgentOn; c.AgentSock = filepath.Join(t.TempDir(), "nope") }, nil, "ssh-agent"},
-		{"known_hosts missing", func(c *Config) {
-			c.Policy = HostKeyStrict
-			c.KnownHosts = []string{filepath.Join(t.TempDir(), "nope")}
+		{"known_hosts cannot be created", func(c *Config) {
+			c.Policy = HostKeyDefault
+			blocker := filepath.Join(t.TempDir(), "file")
+			_ = os.WriteFile(blocker, nil, 0o600)
+			c.Trust = NewKnownHosts([]string{filepath.Join(blocker, "known_hosts")}, nil)
 		}, nil, "known_hosts"},
+		{"no trust provider", func(c *Config) { c.Policy = HostKeyDefault }, nil, "no host key trust provider"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,7 +218,7 @@ func TestKeyFileAuth(t *testing.T) {
 
 	passphrase := func(want string) pfs.CredentialsProvider {
 		return pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
-			if req.Realm != "key:"+enc {
+			if req.Realm != "key:"+ssh.FingerprintSHA256(signer.PublicKey()) {
 				t.Errorf("realm = %q", req.Realm)
 			}
 			return pfs.Credentials{Password: want}, nil
@@ -392,142 +395,6 @@ func TestInteractiveAnswers(t *testing.T) {
 	if _, err := a.interactive("", "", []string{"p"}, []bool{false}); !errors.Is(err, ErrAuth) {
 		t.Fatalf("second attempt err = %v", err)
 	}
-}
-
-func TestHostKeyPolicies(t *testing.T) {
-	t.Parallel()
-	srv := newServer(t, nil)
-	other, _ := newKey(t)
-	line := func(key ssh.PublicKey) string { return knownhosts.Line([]string{srv.Addr()}, key) + "\n" }
-	write := func(t *testing.T, content string) string {
-		p := filepath.Join(t.TempDir(), "known_hosts")
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	fp := ssh.FingerprintSHA256(srv.HostKey())
-
-	t.Run("strict unknown", func(t *testing.T) {
-		t.Parallel()
-		cfg := baseConfig(srv)
-		cfg.Policy, cfg.KnownHosts = HostKeyStrict, []string{write(t, "")}
-		_, err := Dial(context.Background(), cfg)
-		var he *HostKeyError
-		if !errors.As(err, &he) || !errors.Is(err, ErrHostKey) {
-			t.Fatalf("err = %v, want *HostKeyError", err)
-		}
-		if he.Changed || he.Revoked || he.Fingerprint != fp || he.KeyType != "ssh-ed25519" || he.Host != srv.Addr() {
-			t.Fatalf("HostKeyError = %+v", he)
-		}
-		if !strings.Contains(he.Error(), "not in known_hosts") {
-			t.Fatalf("message = %q", he.Error())
-		}
-	})
-	t.Run("strict known", func(t *testing.T) {
-		t.Parallel()
-		cfg := baseConfig(srv)
-		cfg.Policy, cfg.KnownHosts = HostKeyStrict, []string{write(t, line(srv.HostKey()))}
-		dial(t, cfg)
-	})
-	t.Run("strict changed", func(t *testing.T) {
-		t.Parallel()
-		cfg := baseConfig(srv)
-		cfg.Policy, cfg.KnownHosts = HostKeyStrict, []string{write(t, line(other.PublicKey()))}
-		_, err := Dial(context.Background(), cfg)
-		var he *HostKeyError
-		if !errors.As(err, &he) || !he.Changed || len(he.Known) != 1 || he.Known[0] != ssh.FingerprintSHA256(other.PublicKey()) {
-			t.Fatalf("err = %v (%+v)", err, he)
-		}
-		if !strings.Contains(err.Error(), "changed") {
-			t.Fatalf("message = %q", err)
-		}
-	})
-	t.Run("strict revoked", func(t *testing.T) {
-		t.Parallel()
-		cfg := baseConfig(srv)
-		cfg.Policy, cfg.KnownHosts = HostKeyStrict, []string{write(t, "@revoked "+line(srv.HostKey()))}
-		_, err := Dial(context.Background(), cfg)
-		var he *HostKeyError
-		if !errors.As(err, &he) || !he.Revoked || !strings.Contains(err.Error(), "revoked") {
-			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("accept-new writes the file", func(t *testing.T) {
-		t.Parallel()
-		p := filepath.Join(t.TempDir(), "sub", "known_hosts") // directory does not exist yet
-		cfg := baseConfig(srv)
-		cfg.Policy, cfg.KnownHosts = HostKeyAcceptNew, []string{p}
-		s := dial(t, cfg)
-		_ = s.Close()
-		got, err := os.ReadFile(p)
-		if err != nil || string(got) != line(srv.HostKey()) {
-			t.Fatalf("known_hosts = %q, %v", got, err)
-		}
-		// The recorded key now satisfies strict.
-		cfg.Policy = HostKeyStrict
-		dial(t, cfg)
-		// And a second accept-new connection does not add a duplicate.
-		cfg.Policy = HostKeyAcceptNew
-		dial(t, cfg)
-		got, _ = os.ReadFile(p)
-		if bytes.Count(got, []byte("\n")) != 1 {
-			t.Fatalf("known_hosts has duplicate lines: %q", got)
-		}
-		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
-			t.Fatalf("mode = %v, %v", fi.Mode(), err)
-		}
-	})
-	t.Run("accept-new rejects a changed key", func(t *testing.T) {
-		t.Parallel()
-		p := write(t, line(other.PublicKey()))
-		cfg := baseConfig(srv)
-		cfg.Policy, cfg.KnownHosts = HostKeyAcceptNew, []string{p}
-		_, err := Dial(context.Background(), cfg)
-		var he *HostKeyError
-		if !errors.As(err, &he) || !he.Changed {
-			t.Fatalf("err = %v", err)
-		}
-		if got, _ := os.ReadFile(p); string(got) != line(other.PublicKey()) {
-			t.Fatalf("file was modified: %q", got)
-		}
-	})
-	t.Run("callback replaces the policy", func(t *testing.T) {
-		t.Parallel()
-		var seen string
-		cfg := baseConfig(srv)
-		cfg.Policy = HostKeyStrict
-		cfg.KnownHosts = []string{filepath.Join(t.TempDir(), "never read")}
-		cfg.HostKeyCallback = func(_ string, _ net.Addr, k ssh.PublicKey) error {
-			seen = ssh.FingerprintSHA256(k)
-			return nil
-		}
-		dial(t, cfg)
-		if seen != fp {
-			t.Fatalf("callback saw %q, want %q", seen, fp)
-		}
-		cfg.HostKeyCallback = func(string, net.Addr, ssh.PublicKey) error { return errors.New("no way") }
-		if _, err := Dial(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "no way") {
-			t.Fatalf("err = %v", err)
-		}
-	})
-}
-
-// TestHostKeyHomeDefault changes HOME, so it does not run in parallel.
-func TestHostKeyHomeDefault(t *testing.T) {
-	srv := newServer(t, nil)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	line := knownhosts.Line([]string{srv.Addr()}, srv.HostKey()) + "\n"
-	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), []byte(line), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := baseConfig(srv)
-	cfg.Policy = HostKeyStrict
-	dial(t, cfg)
 }
 
 func TestKnownAlgorithms(t *testing.T) {

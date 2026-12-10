@@ -251,7 +251,7 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 	ctx, cancel := context.WithTimeout(ctx, cfg.dialTimeout())
 	defer cancel()
 
-	hk, algs, err := cfg.hostKey(ctx, cfg.Addr)
+	hk, algs, err := cfg.hostKey(ctx)
 	if err != nil {
 		return nil, err
 	}
