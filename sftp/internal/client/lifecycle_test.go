@@ -402,3 +402,59 @@ func TestDetachedCloseBoundedByInFlight(t *testing.T) {
 		}
 	})
 }
+
+// slowCloseConn is a net.Conn whose Close reports that it started and then
+// waits for release, as an SSH channel's Close waits for the peer.
+type slowCloseConn struct {
+	net.Conn
+	closing chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *slowCloseConn) Close() error {
+	c.once.Do(func() { close(c.closing) })
+	<-c.release
+	return c.Conn.Close()
+}
+
+// TestDeadBeforeFailureIsVisible checks that no call reports the connection's
+// failure while Done is still open. The retry loop in package sftp decides by
+// Done whether an error means a lost connection, so an error seen early
+// escapes the retry. It used to happen to a request sent while fail was still
+// closing the connection.
+func TestDeadBeforeFailureIsVisible(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cc, sc := net.Pipe()
+		b := sftptest.NewBackend(testFS(), nil)
+		served := make(chan struct{})
+		go func() { defer close(served); _ = b.Serve(sc) }()
+		conn := &slowCloseConn{Conn: cc, closing: make(chan struct{}), release: make(chan struct{})}
+		c := New(conn, Config{})
+		if _, err := c.Init(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		b.Faults().Add(sftptest.Fault{Op: wire.TypeStat, Times: 1, Drop: true})
+		first := make(chan error, 1)
+		go func() { _, err := c.Stat(context.Background(), "/x"); first <- err }()
+		<-conn.closing // the reader saw EOF and fail is closing the connection
+
+		_, err := c.Stat(context.Background(), "/hello.txt")
+		select {
+		case <-c.Done():
+		default:
+			t.Errorf("Stat returned %v while Done was still open", err)
+		}
+		if err == nil {
+			t.Error("Stat on a failing client succeeded")
+		}
+
+		close(conn.release)
+		if err := <-first; err == nil {
+			t.Error("Stat with a dropped connection succeeded")
+		}
+		_ = c.Close()
+		<-served
+	})
+}
