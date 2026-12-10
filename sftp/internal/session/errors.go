@@ -37,6 +37,9 @@ type HostKeyError struct {
 	// when Changed is true.
 	Known []string
 
+	// Lines names the known_hosts lines ("file:line") that list those keys.
+	Lines []string
+
 	// Revoked is true when the offered key is marked revoked.
 	Revoked bool
 }
@@ -47,10 +50,10 @@ func (e *HostKeyError) Error() string {
 	case e.Revoked:
 		return fmt.Sprintf("sftp: host key for %s is revoked (%s %s)", e.Host, e.KeyType, e.Fingerprint)
 	case e.Changed:
-		return fmt.Sprintf("sftp: host key for %s changed: offered %s %s, known %s; this can mean an attack",
-			e.Host, e.KeyType, e.Fingerprint, strings.Join(e.Known, ", "))
+		return fmt.Sprintf("sftp: host key for %s changed: offered %s %s, known %s (%s); this can mean an attack",
+			e.Host, e.KeyType, e.Fingerprint, strings.Join(e.Known, ", "), strings.Join(e.Lines, ", "))
 	}
-	return fmt.Sprintf("sftp: host key for %s is not in known_hosts (offered %s %s)", e.Host, e.KeyType, e.Fingerprint)
+	return fmt.Sprintf("sftp: host key for %s was not accepted (offered %s %s)", e.Host, e.KeyType, e.Fingerprint)
 }
 
 // Unwrap returns [ErrHostKey].

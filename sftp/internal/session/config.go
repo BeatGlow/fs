@@ -21,10 +21,14 @@ const DefaultDialTimeout = 15 * time.Second
 // HostKeyPolicy says how the server's host key is checked.
 type HostKeyPolicy int
 
-// Host key policies. The zero value is [HostKeyStrict].
+// Host key policies. The zero value is [HostKeyDefault].
 const (
+	// HostKeyDefault is known_hosts with the application's trust provider
+	// for unknown and changed keys, or trust on first use without one.
+	HostKeyDefault HostKeyPolicy = iota
+
 	// HostKeyStrict accepts only keys listed in known_hosts.
-	HostKeyStrict HostKeyPolicy = iota
+	HostKeyStrict
 
 	// HostKeyAcceptNew records the key of an unknown host in the first
 	// known_hosts file and rejects a changed key.
@@ -38,6 +42,8 @@ const (
 // String returns the policy name used in URLs.
 func (p HostKeyPolicy) String() string {
 	switch p {
+	case HostKeyDefault:
+		return "default"
 	case HostKeyStrict:
 		return "strict"
 	case HostKeyAcceptNew:
@@ -56,6 +62,8 @@ func (p HostKeyPolicy) MarshalText() ([]byte, error) { return []byte(p.String())
 // host key checking off.
 func (p *HostKeyPolicy) UnmarshalText(b []byte) error {
 	switch string(b) {
+	case "default":
+		*p = HostKeyDefault
 	case "strict":
 		*p = HostKeyStrict
 	case "accept-new":
@@ -63,7 +71,7 @@ func (p *HostKeyPolicy) UnmarshalText(b []byte) error {
 	case "insecure":
 		return errors.New(`host key policy "insecure" cannot be set from text; use the Go option`)
 	default:
-		return fmt.Errorf("unknown host key policy %q (want strict or accept-new)", b)
+		return fmt.Errorf("unknown host key policy %q (want default, strict or accept-new)", b)
 	}
 	return nil
 }
@@ -141,15 +149,18 @@ type Config struct {
 	// Zero or negative disables them.
 	KeepAlive time.Duration
 
-	// Policy, KnownHosts and HostKeyCallback decide about host keys; see
-	// the package documentation. KnownHosts defaults to
-	// ~/.ssh/known_hosts.
+	// HostKeyCallback replaces all host key checking. Policy
+	// [HostKeyInsecure] skips it. Otherwise Pins (fingerprints accepted
+	// outright) and Trust (which decides about every other key) apply.
 	Policy          HostKeyPolicy
-	KnownHosts      []string
 	HostKeyCallback ssh.HostKeyCallback
+	Pins            []string
+	Trust           pfs.TrustProvider
 
-	// Creds supplies the password and key passphrases lazily.
+	// Creds supplies the password and key passphrases lazily. Keys supplies
+	// private keys to offer.
 	Creds pfs.CredentialsProvider
+	Keys  pfs.KeyProvider
 
 	// Password is used when Creds is nil, once.
 	Password string

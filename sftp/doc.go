@@ -18,22 +18,28 @@
 //
 // # Host keys
 //
-// By default the server's key must be listed in ~/.ssh/known_hosts
-// ([HostKeyStrict]); an unknown or changed key fails with a [*HostKeyError]
-// that carries the fingerprint. [HostKeyAcceptNew] records an unknown host
-// on first use, in the first known_hosts file, and still rejects a changed
-// key. Skipping the check is possible only from Go code
+// By default the host key is checked against ~/.ssh/known_hosts and an unknown
+// host is recorded on first use, as OpenSSH does with
+// StrictHostKeyChecking=accept-new; a changed key fails with a
+// [*HostKeyError] that carries the fingerprints and the known_hosts lines.
+// An application that passes a credentials helper with a trust provider
+// (fs.NewHelper with a Trust function) decides about unknown and changed
+// keys itself, and known_hosts stays the store. [HostKeyStrict] never asks,
+// [HostKeyAcceptNew] ignores the application, and [WithTrust] hands every
+// decision to a provider such as [KnownHosts], which also lists and removes
+// entries for a settings screen. Fingerprints pinned with fs.TrustFingerprints
+// are accepted first. Skipping the check is possible only from Go code
 // ([WithInsecureHostKey]), never from a URL.
 //
 // # Authentication
 //
-// In order: keys of the ssh-agent at SSH_AUTH_SOCK, private key files
-// ([WithKeyFiles]), the password, then keyboard-interactive answered with
-// the password. Passwords and key passphrases come from the
-// fs.CredentialsProvider when a method needs one, with the Password field
-// carrying the passphrase of an encrypted key. A password in the URL is the
-// static fallback when there is no provider. Secrets are never logged and
-// never appear in errors.
+// In order: keys of the ssh-agent at SSH_AUTH_SOCK, keys from the credentials
+// helper's KeyProvider, private key files ([WithKeyFiles]), the password,
+// then keyboard-interactive answered with the password. Passwords and key
+// passphrases come from the fs.CredentialsProvider when a method needs one;
+// a passphrase is asked with the realm "key:<fingerprint>" and carried in the
+// Password field. A password in the URL is the static fallback when the
+// provider has none. Secrets are never logged and never appear in errors.
 //
 // # Files and listings
 //

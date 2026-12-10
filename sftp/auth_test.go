@@ -80,7 +80,7 @@ func TestKeyFileLogin(t *testing.T) {
 		{"key from URL", noPasswordURL(srv, "alice", "/") + "?keyfile=" + url.QueryEscape(plain), nil, true},
 		{"encrypted key with passphrase", noPasswordURL(srv, "alice", "/"), []pfs.OpenOption{WithKeyFiles(enc),
 			pfs.WithCredentials(pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
-				if req.Realm != "key:"+enc || req.URL == nil || req.URL.Scheme != "sftp" || req.URL.User.Username() != "alice" {
+				if req.Realm != "key:"+ssh.FingerprintSHA256(signer.PublicKey()) || req.URL == nil || req.URL.Scheme != "sftp" || req.URL.User.Username() != "alice" {
 					t.Errorf("request = %+v", req)
 				}
 				return pfs.Credentials{Password: "open sesame"}, nil
@@ -268,9 +268,9 @@ func TestHostKeyPolicies(t *testing.T) {
 		return Dial(context.Background(), urlFor(srv, "/"), append([]pfs.OpenOption{WithAgent(AgentOff)}, opts...)...)
 	}
 
-	t.Run("strict is the default and rejects an unknown host", func(t *testing.T) {
+	t.Run("strict rejects an unknown host", func(t *testing.T) {
 		t.Parallel()
-		_, err := dialWith(WithKnownHosts(file(t, "")))
+		_, err := dialWith(WithHostKeyPolicy(HostKeyStrict), WithKnownHosts(file(t, "")))
 		var he *HostKeyError
 		if !errors.As(err, &he) || !errors.Is(err, ErrHostKey) || he.Changed {
 			t.Fatalf("err = %v", err)
@@ -281,7 +281,7 @@ func TestHostKeyPolicies(t *testing.T) {
 	})
 	t.Run("strict accepts a listed key", func(t *testing.T) {
 		t.Parallel()
-		f, err := dialWith(WithKnownHosts(file(t, knownLine(srv, srv.HostKey()))))
+		f, err := dialWith(WithHostKeyPolicy(HostKeyStrict), WithKnownHosts(file(t, knownLine(srv, srv.HostKey()))))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -289,7 +289,7 @@ func TestHostKeyPolicies(t *testing.T) {
 	})
 	t.Run("strict rejects a mismatch", func(t *testing.T) {
 		t.Parallel()
-		_, err := dialWith(WithKnownHosts(file(t, knownLine(srv, other.PublicKey()))))
+		_, err := dialWith(WithHostKeyPolicy(HostKeyStrict), WithKnownHosts(file(t, knownLine(srv, other.PublicKey()))))
 		var he *HostKeyError
 		if !errors.As(err, &he) || !he.Changed || len(he.Known) != 1 {
 			t.Fatalf("err = %v", err)
@@ -318,10 +318,10 @@ func TestHostKeyPolicies(t *testing.T) {
 		}
 		_ = f.Close()
 		got, err := os.ReadFile(p)
-		if err != nil || string(got) != knownLine(srv, srv.HostKey()) {
+		if err != nil || !strings.HasPrefix(string(got), "|1|") {
 			t.Fatalf("known_hosts = %q, %v", got, err)
 		}
-		g, err := dialWith(WithKnownHosts(p)) // strict now passes
+		g, err := dialWith(WithHostKeyPolicy(HostKeyStrict), WithKnownHosts(p)) // strict now passes
 		if err != nil {
 			t.Fatalf("strict after accept-new: %v", err)
 		}
@@ -351,7 +351,7 @@ func TestHostKeyPolicies(t *testing.T) {
 	})
 	t.Run("a nil callback is not insecure", func(t *testing.T) {
 		t.Parallel()
-		if _, err := dialWith(WithHostKeyCallback(nil), WithKnownHosts(file(t, ""))); !errors.Is(err, ErrHostKey) {
+		if _, err := dialWith(WithHostKeyCallback(nil), WithHostKeyPolicy(HostKeyStrict), WithKnownHosts(file(t, ""))); !errors.Is(err, ErrHostKey) {
 			t.Fatalf("err = %v", err)
 		}
 	})

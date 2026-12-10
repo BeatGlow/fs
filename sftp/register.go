@@ -57,6 +57,7 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, erro
 	// Credentials and the logger come from the fs options, after the Option
 	// values, which cannot touch them.
 	o.creds = cfg.Credentials
+	o.pins = cfg.TrustedFingerprints()
 	addr := net.JoinHostPort(host, port)
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "sftp", logx.KeyHost, addr)
 	if o.agentSock == "" {
