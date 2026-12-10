@@ -84,3 +84,15 @@ func dialTo(t testing.TB, srv *sftptest.Server, p string, opts ...pfs.OpenOption
 	t.Cleanup(func() { _ = f.Close() })
 	return f
 }
+
+// fsTestTree is testTree without the big file and the symbolic links that
+// loop or escape, which fstest.TestFS cannot open.
+func fsTestTree() fstest.MapFS {
+	m := testTree()
+	delete(m, "big.bin")
+	for _, n := range []string{"jail/loop1", "jail/loop2", "jail/up", "jail/abs", "jail/dotdot"} {
+		delete(m, n)
+	}
+	m["medium.bin"] = &fstest.MapFile{Data: content(2, 40_000), Mode: 0o644, ModTime: modTime}
+	return m
+}

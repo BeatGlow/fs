@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -168,6 +169,16 @@ func (s *Session) Close() error {
 }
 
 func (s *Session) redial(ctx context.Context) (*Conn, error) {
+	if s.cfg.RetryTimeout <= 0 {
+		s.mu.Lock()
+		cur := s.cur
+		s.mu.Unlock()
+		var cause error
+		if cur != nil {
+			cause = cur.Client.Err()
+		}
+		return nil, fmt.Errorf("sftp: connection lost and reconnecting is disabled: %w", cause)
+	}
 	start := time.Now()
 	backoff := backoffStart
 	for attempt := 1; ; attempt++ {
@@ -187,7 +198,7 @@ func (s *Session) redial(ctx context.Context) (*Conn, error) {
 			s.log.Debug(ctx, "sftp reconnected", slog.Int(logx.KeyAttempt, attempt), slog.Uint64("gen", c.Gen))
 			return c, nil
 		}
-		if permanent(err) || s.cfg.RetryTimeout <= 0 || ctx.Err() != nil || time.Since(start)+backoff > s.cfg.RetryTimeout {
+		if permanent(err) || ctx.Err() != nil || time.Since(start)+backoff > s.cfg.RetryTimeout {
 			return nil, fmt.Errorf("sftp: reconnect: %w", err)
 		}
 		s.log.Debug(ctx, "sftp reconnect failed", slog.Int(logx.KeyAttempt, attempt), slog.Any(logx.KeyErr, err))
@@ -300,6 +311,10 @@ func (s *Session) handshakeErr(ctx context.Context, err error, a *auth) error {
 	}
 	if ctx.Err() != nil {
 		return fmt.Errorf("sftp: connect %s: %w", s.cfg.Addr, ctx.Err())
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		// The socket deadline is the context's deadline.
+		return fmt.Errorf("sftp: connect %s: %w: %w", s.cfg.Addr, context.DeadlineExceeded, err)
 	}
 	if strings.Contains(err.Error(), "unable to authenticate") {
 		a.mu.Lock()

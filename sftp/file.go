@@ -63,23 +63,27 @@ func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
 		return nil, err
 	}
 	defer done()
+	file := &File{c: f.c, fsys: f, name: name}
+	var r resolution
+	err = f.c.call(ctx, func(ctx context.Context, cn *session.Conn) (err error) {
+		r, err = f.resolve(ctx, cn.Client, name)
+		return err
+	})
+	if err != nil {
+		return nil, f.c.pathError(op, name, err)
+	}
+	file.real, file.info = r.real, newInfo(baseName(name), r.attrs)
+	if r.attrs.HasPerm() && r.attrs.IsDir() {
+		file.dir = true // a directory holds no handle and no slot
+		return file, nil
+	}
+	if r.attrs.HasPerm() && !file.info.mode.IsRegular() {
+		return nil, f.c.pathError(op, name, errIrreg)
+	}
 	if err := f.c.acquire(ctx); err != nil {
 		return nil, &fs.PathError{Op: op, Path: name, Err: err}
 	}
-	file := &File{c: f.c, fsys: f, name: name}
 	err = f.c.call(ctx, func(ctx context.Context, cn *session.Conn) error {
-		r, err := f.resolve(ctx, cn.Client, name)
-		if err != nil {
-			return err
-		}
-		file.real, file.info = r.real, newInfo(baseName(name), r.attrs)
-		if r.attrs.HasPerm() && r.attrs.IsDir() {
-			file.dir = true
-			return nil
-		}
-		if r.attrs.HasPerm() && !file.info.mode.IsRegular() {
-			return errIrreg
-		}
 		h, err := cn.Client.Open(ctx, r.real)
 		if err != nil {
 			return err
@@ -92,9 +96,6 @@ func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
 	if err != nil {
 		f.c.release()
 		return nil, f.c.pathError(op, name, err)
-	}
-	if file.dir {
-		f.c.release() // a directory holds no handle
 	}
 	return file, nil
 }

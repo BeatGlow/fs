@@ -347,12 +347,14 @@ func (c *core) list(ctx context.Context, cl *client.Client, dir string) ([]pfs.D
 		if err := c.fillAttrs(ctx, cl, dir, out, missing); err != nil {
 			return nil, err
 		}
+		out = slices.DeleteFunc(out, func(e pfs.DirEntry) bool { return e == nil })
 	}
 	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return out, nil
 }
 
-// fillAttrs sends an LSTAT for each entry in idx and stores the result.
+// fillAttrs sends an LSTAT for each entry in idx and stores the result. An
+// entry that no longer exists becomes nil.
 func (c *core) fillAttrs(ctx context.Context, cl *client.Client, dir string, out []pfs.DirEntry, idx []int) error {
 	var (
 		wg           sync.WaitGroup
@@ -372,6 +374,11 @@ func (c *core) fillAttrs(ctx context.Context, cl *client.Client, dir string, out
 			a, err := cl.LStat(ictx, p)
 			mu.Lock()
 			defer mu.Unlock()
+			var se *client.StatusError
+			if errors.As(err, &se) && se.Code == wire.StatusNoSuchFile {
+				out[i] = nil // removed since the listing
+				return
+			}
 			if err != nil {
 				if first == nil {
 					first = err
