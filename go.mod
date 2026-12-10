@@ -1,6 +1,6 @@
 module github.com/BeatGlow/fs
 
-go 1.27.4
+go 1.27.5
 
 require (
 	golang.org/x/crypto v0.60.0
