@@ -37,8 +37,11 @@ var (
 	// (a failed keepalive, repeated timeouts, a protocol error) and the
 	// operation could not be repeated on a new one, for example because
 	// reconnecting is disabled or its time ran out. The FS itself is
-	// still open and the next operation dials again. It does not match
-	// [io/fs.ErrClosed], which is only for an FS that was closed.
+	// still open. When reconnecting is enabled the next operation dials
+	// again; when it is disabled (a negative RetryTimeout) every later
+	// operation fails with ErrConnLost, and the caller closes the FS and
+	// opens a new one. It does not match [io/fs.ErrClosed], which is only
+	// for an FS that was closed.
 	ErrConnLost = errors.New("smb: connection lost")
 
 	// ErrProtocol matches errors caused by a server that breaks the
