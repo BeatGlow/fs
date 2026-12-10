@@ -49,6 +49,12 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzHeader -fuzztime 30s -parallel 2 ./smb/internal/wire
 	go test -run '^$$' -fuzz FuzzNegotiateResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
 	go test -run '^$$' -fuzz FuzzFrameReader -fuzztime 30s -parallel 2 ./smb/internal/session
+	go test -run '^$$' -fuzz FuzzCompound -fuzztime 30s -parallel 2 ./smb/internal/session
+	go test -run '^$$' -fuzz FuzzDirectoryInfo -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzNegTokenResp -fuzztime 30s -parallel 2 ./internal/spnego
+	go test -run '^$$' -fuzz FuzzHintMechs -fuzztime 30s -parallel 2 ./internal/spnego
+	go test -run '^$$' -fuzz FuzzChallenge -fuzztime 30s -parallel 2 ./internal/ntlm
 
 .PHONY: check
 check: fmt-check pure-go vet lint race

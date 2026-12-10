@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -11,8 +12,8 @@ const maxCredits = 8192
 
 // window is the client's sequence window (MS-SMB2 section 3.2.4.1.6): the
 // ids in [next, limit) may be used. It starts as {0} and grows by the
-// credits each response grants. Every request in this version charges one
-// credit; multi-credit requests come with large reads.
+// credits each response grants. Every request in this version takes one
+// message id; multi-credit requests come with large reads.
 type window struct {
 	mu    sync.Mutex
 	next  uint64
@@ -22,19 +23,28 @@ type window struct {
 
 func newWindow() *window { return &window{limit: 1, wake: make(chan struct{})} }
 
-// acquire takes the lowest available message id, waiting for credits if
-// none is free. It gives up when ctx ends or done is closed.
-func (w *window) acquire(ctx context.Context, done <-chan struct{}) (uint64, error) {
+// errNoCredits means the client needs more message ids than the server
+// has granted and has nothing in flight that could bring more.
+var errNoCredits = errors.New("smb session: server granted too few credits")
+
+// acquire takes n consecutive message ids, the lowest available, waiting
+// for credits if too few are free. idle reports whether no request is in
+// flight; then no credits can arrive and acquire fails instead of waiting.
+// It gives up when ctx ends or done is closed.
+func (w *window) acquire(ctx context.Context, done <-chan struct{}, n uint64, idle func() bool) (uint64, error) {
 	for {
 		w.mu.Lock()
-		if w.next < w.limit {
+		if w.limit-w.next >= n {
 			id := w.next
-			w.next++
+			w.next += n
 			w.mu.Unlock()
 			return id, nil
 		}
 		wake := w.wake
 		w.mu.Unlock()
+		if idle() {
+			return 0, errNoCredits
+		}
 		select {
 		case <-wake:
 		case <-ctx.Done():

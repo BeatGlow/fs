@@ -664,13 +664,19 @@ func TestOtherCommandAfterNegotiate(t *testing.T) {
 	roundTrip(t, c, neg)
 	sess := append(hdr(1, 0, 1), make([]byte, 25)...)
 	create := append(hdr(5, 0, 2), make([]byte, 57)...)
-	for _, req := range [][]byte{sess, create} {
+	// A zeroed SESSION_SETUP has StructureSize 0 (3.3.5.2.6); a CREATE
+	// without a session names no session (3.3.5.2.9).
+	for _, tc := range []struct {
+		req  []byte
+		want uint32
+	}{{sess, StatusInvalidParameter}, {create, StatusUserSessionDeleted}} {
+		req := tc.req
 		resp := roundTrip(t, c, req)
 		le := binary.LittleEndian
 		cmd, mid := le.Uint16(req[12:]), le.Uint64(req[24:])
-		if st, gotCmd, gotMid, fl := le.Uint32(resp[8:]), le.Uint16(resp[12:]), le.Uint64(resp[24:]), le.Uint32(resp[16:]); st != StatusNotSupported || gotCmd != cmd || gotMid != mid || fl != 1 {
+		if st, gotCmd, gotMid, fl := le.Uint32(resp[8:]), le.Uint16(resp[12:]), le.Uint64(resp[24:]), le.Uint32(resp[16:]); st != tc.want || gotCmd != cmd || gotMid != mid || fl != 1 {
 			t.Errorf("response to command %d = status %#x command %d message ID %d flags %#x, want %#x, %d, %d, 1",
-				cmd, st, gotCmd, gotMid, fl, StatusNotSupported, cmd, mid)
+				cmd, st, gotCmd, gotMid, fl, tc.want, cmd, mid)
 		}
 		if !bytes.Equal(resp[64:], []byte{9, 0, 0, 0, 0, 0, 0, 0, 0}) {
 			t.Errorf("ERROR body for command %d = %x", cmd, resp[64:])

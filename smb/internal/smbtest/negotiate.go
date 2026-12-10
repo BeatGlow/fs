@@ -10,6 +10,7 @@ import (
 type negotiateResult struct {
 	status  uint32 // 0 on success, else the status of the ERROR response
 	dialect uint16
+	caps    uint32 // Capabilities sent in the response
 	body    []byte // response body after the header, when status is 0
 }
 
@@ -71,7 +72,8 @@ func (o *Options) negotiate(msg []byte, now time.Time) negotiateResult {
 		}
 	}
 
-	return negotiateResult{dialect: dialect, body: o.negotiateBody(dialect, clientCaps, cc, now)}
+	resp := o.negotiateBody(dialect, clientCaps, cc, now)
+	return negotiateResult{dialect: dialect, caps: le.Uint32(resp[24:]), body: resp}
 }
 
 // parseContexts walks the NegotiateContextList of a 3.1.1 request and

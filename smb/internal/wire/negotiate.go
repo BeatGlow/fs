@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"errors"
 	"fmt"
 	"unicode/utf16"
 )
@@ -131,8 +130,8 @@ const negotiateRequestSize = 36
 // offsets are measured from starts at b[base]; the body must follow it
 // directly, so len(b) must be base+HeaderSize.
 func AppendNegotiateRequest(b []byte, base int, r *NegotiateRequest) ([]byte, error) {
-	if len(b) != base+HeaderSize {
-		return b, errors.New("smb wire: negotiate body must follow its header")
+	if err := afterHeader(b, base); err != nil {
+		return b, err
 	}
 	if len(r.Dialects) == 0 || len(r.Dialects) > 0xFFFF {
 		return b, fmt.Errorf("negotiate: %d dialects: %w", len(r.Dialects), ErrMalformed)

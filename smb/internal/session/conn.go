@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -213,71 +214,157 @@ type Request struct {
 	Body      func(b []byte, base int) ([]byte, error)
 }
 
-// roundTrip sends req and waits for its response. It returns the response
-// and the request message as sent (header to last byte, no transport
-// header), which the pre-authentication hash needs. A response with an
-// error status is returned as a *StatusError together with the response.
+// creditTarget is the number of unused message ids the client asks the
+// server to keep available.
+const creditTarget = 64
+
+// roundTrip sends one request and waits for its response. It returns the
+// response and the request message as sent (header to last byte, no
+// transport header), which the pre-authentication hash needs. A response
+// with an error status other than STATUS_MORE_PROCESSING_REQUIRED is
+// returned as a *StatusError together with the response.
 func (c *Conn) roundTrip(ctx context.Context, req *Request) (*Response, []byte, error) {
-	if err := checkCommand(req.Command); err != nil {
+	resps, sent, err := c.send(ctx, []*Request{req})
+	if err != nil {
 		return nil, nil, err
+	}
+	r := resps[0]
+	if st := r.Header.Status; st != wire.StatusSuccess && st != wire.StatusMoreProcessingRequired {
+		return r, sent[0], &StatusError{Command: req.Command, Status: st}
+	}
+	return r, sent[0], nil
+}
+
+// Compound sends reqs as one related compound chain (MS-SMB2 section
+// 3.2.4.1.4) and returns one response per request, in order. Statuses are
+// not interpreted: a failed request has a response with an error status,
+// and the server fails the related requests after it with the same one.
+func (c *Conn) Compound(ctx context.Context, reqs ...*Request) ([]*Response, error) {
+	resps, _, err := c.send(ctx, reqs)
+	return resps, err
+}
+
+// send writes reqs in one transport frame, compounded when there is more
+// than one, and waits for all responses.
+func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte, error) {
+	if len(reqs) == 0 {
+		return nil, nil, errors.New("smb session: empty request list")
+	}
+	for _, r := range reqs {
+		if err := checkCommand(r.Command); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err := c.deadErr(); err != nil {
 		return nil, nil, err
 	}
-	mid, err := c.win.acquire(ctx, c.done)
+	n := uint64(len(reqs))
+	first, err := c.win.acquire(ctx, c.done, n, c.idle)
 	if err != nil {
 		if errors.Is(err, ErrClosed) {
 			err = c.Err()
 		}
 		return nil, nil, err
 	}
-	h := wire.Header{
-		Command:   req.Command,
-		Credits:   1,
-		MessageID: mid,
-		SessionID: req.SessionID,
-		TreeID:    req.TreeID,
-	}
-	if c.multiCredit.Load() {
-		h.CreditCharge = 1
-	}
+	ask := max(1, (creditTarget-int(min(c.win.available(), creditTarget))+len(reqs)-1)/len(reqs))
 	b := startFrame(nil)
-	b = wire.AppendHeader(b, &h)
-	if b, err = req.Body(b, frameHeaderSize); err != nil {
-		return nil, nil, err
+	starts := make([]int, len(reqs))
+	for i, r := range reqs {
+		if i > 0 {
+			// Pad the previous message to 8 bytes and point its
+			// NextCommand here.
+			b = pad8frame(b)
+			le32(b[starts[i-1]+20:], uint32(len(b)-starts[i-1])) //nolint:gosec // frames are below 16 MiB
+		}
+		starts[i] = len(b)
+		h := wire.Header{
+			Command:   r.Command,
+			Credits:   uint16(min(ask, creditTarget)), //nolint:gosec // at most creditTarget
+			MessageID: first + uint64(i),
+			SessionID: r.SessionID,
+			TreeID:    r.TreeID,
+		}
+		if i > 0 {
+			h.Flags = wire.FlagRelatedOperations
+		}
+		if c.multiCredit.Load() {
+			h.CreditCharge = 1
+		}
+		b = wire.AppendHeader(b, &h)
+		if b, err = r.Body(b, starts[i]); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err := finishFrame(b); err != nil {
 		return nil, nil, err
 	}
+	sent := make([][]byte, len(reqs))
+	for i := range reqs {
+		end := len(b)
+		if i+1 < len(reqs) {
+			end = starts[i+1]
+		}
+		sent[i] = b[starts[i]:end]
+	}
 
-	cl := &call{cmd: req.Command, ch: make(chan callResult, 1)}
+	calls := make([]*call, len(reqs))
 	c.mu.Lock()
 	if c.err != nil {
 		err := c.err
 		c.mu.Unlock()
 		return nil, nil, err
 	}
-	c.pending[mid] = cl
+	for i, r := range reqs {
+		calls[i] = &call{cmd: r.Command, ch: make(chan callResult, 1)}
+		c.pending[first+uint64(i)] = calls[i]
+	}
 	c.mu.Unlock()
 
 	if err := c.write(ctx, b); err != nil {
-		c.forget(mid, cl)
+		for i, cl := range calls {
+			c.forget(first+uint64(i), cl)
+		}
 		return nil, nil, err
 	}
-	select {
-	case r := <-cl.ch:
-		if r.err != nil {
-			return nil, nil, r.err
+	resps := make([]*Response, len(reqs))
+	for i, cl := range calls {
+		select {
+		case r := <-cl.ch:
+			if r.err != nil {
+				c.abandonFrom(first, calls, i+1)
+				return nil, nil, r.err
+			}
+			resps[i] = r.resp
+		case <-ctx.Done():
+			c.abandonFrom(first, calls, i)
+			return nil, nil, ctx.Err()
 		}
-		if st := r.resp.Header.Status; st != wire.StatusSuccess && st != wire.StatusMoreProcessingRequired {
-			return r.resp, b[frameHeaderSize:], &StatusError{Command: req.Command, Status: st}
-		}
-		return r.resp, b[frameHeaderSize:], nil
-	case <-ctx.Done():
-		c.abandon(mid, cl)
-		return nil, nil, ctx.Err()
+	}
+	return resps, sent, nil
+}
+
+// abandonFrom abandons calls[i:], whose ids start at first+i.
+func (c *Conn) abandonFrom(first uint64, calls []*call, i int) {
+	for ; i < len(calls); i++ {
+		c.abandon(first+uint64(i), calls[i]) //nolint:gosec // i >= 0
 	}
 }
+
+// idle reports whether no request is waiting for a response.
+func (c *Conn) idle() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.pending) == 0
+}
+
+func pad8frame(b []byte) []byte {
+	for (len(b)-frameHeaderSize)%8 != 0 {
+		b = append(b, 0)
+	}
+	return b
+}
+
+func le32(b []byte, v uint32) { binary.LittleEndian.PutUint32(b, v) }
 
 func (c *Conn) deadErr() error {
 	select {

@@ -5,11 +5,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"net"
 	"slices"
 	"sync"
-	"time"
 )
 
 // Options configures a Server. Zero values select the defaults noted.
@@ -66,7 +65,8 @@ type Options struct {
 
 	// Mutate, if set, is called with every complete encoded response
 	// message (header and body, without the 4-byte transport header)
-	// before it is framed. Its result is sent instead; it may modify,
+	// before it is framed. A compounded response is passed as one slice
+	// holding the whole chain. Its result is sent instead; it may modify,
 	// extend or truncate the slice. It is called from connection
 	// goroutines and must be safe for concurrent use if several
 	// connections are open.
@@ -81,7 +81,44 @@ type Options struct {
 	// with an SMB2 ERROR response carrying this status instead of a
 	// NEGOTIATE response. The connection stays unnegotiated.
 	Status uint32
+
+	// Shares maps share names to their contents. A TREE_CONNECT to
+	// \\host\NAME connects to the share whose key matches NAME ignoring
+	// case; the host part is not checked. Default: no shares.
+	Shares map[string]fs.FS
+
+	// DenyAnonymous makes an anonymous NTLM AUTHENTICATE fail with
+	// STATUS_ACCESS_DENIED instead of creating a null session.
+	DenyAnonymous bool
+
+	// DirBatch, if positive, caps the number of entries in one
+	// QUERY_DIRECTORY response, to force clients to page. Default: no cap
+	// beyond OutputBufferLength.
+	DirBatch int
+
+	// ZeroFileIDs reports 0 as every file's IndexNumber
+	// (FileInternalInformation) and as the FileId of directory entries,
+	// like a server without file IDs. CREATE FileIds are not affected.
+	ZeroFileIDs bool
+
+	// ZeroChangeTime reports 0 as every file's ChangeTime.
+	ZeroChangeTime bool
+
+	// VolumeSerial is the VolumeSerialNumber of FileFsVolumeInformation.
+	// Default: DefaultVolumeSerial.
+	VolumeSerial uint32
+
+	// Fail, if set, is called with every request after it is logged and
+	// its MessageId is checked. A non-zero result makes the server answer
+	// the request with an SMB2 ERROR response carrying that status instead
+	// of processing it. It is called from connection goroutines and must be
+	// safe for concurrent use if several connections are open.
+	Fail func(r Request) uint32
 }
+
+// DefaultVolumeSerial is the VolumeSerialNumber reported when
+// Options.VolumeSerial is zero.
+const DefaultVolumeSerial uint32 = 0x534D4254
 
 // DefaultServerGUID is the ServerGuid sent when Options.ServerGUID is zero.
 var DefaultServerGUID = [16]byte{
@@ -129,10 +166,14 @@ func (o Options) resolved() (Options, error) {
 	if o.Credits == 0 {
 		o.Credits = 1
 	}
+	if o.VolumeSerial == 0 {
+		o.VolumeSerial = DefaultVolumeSerial
+	}
 	return o, nil
 }
 
-// Request is one request the server received.
+// Request is one request the server received. Fields that do not apply to
+// the command, or that the request was too short to carry, are zero.
 type Request struct {
 	// Command is the header's Command field.
 	Command uint16
@@ -140,21 +181,94 @@ type Request struct {
 	// MessageID is the header's MessageId field.
 	MessageID uint64
 
-	// Raw is the full request message (header and body) as received,
-	// without the transport header.
+	// Raw is the request message (header and body) as received, without
+	// the transport header. For a compounded request it is this request's
+	// part of the frame, up to the next header.
 	Raw []byte
+
+	// Conn is the index of the connection the request arrived on, counting
+	// accepted connections from 0.
+	Conn int
+
+	// Frame is the index of the transport frame on its connection, from 0.
+	// Compounded requests share one Frame.
+	Frame int
+
+	// SessionID and TreeID are the header's SessionId and TreeId as sent.
+	// In a related compound chain they may be placeholders.
+	SessionID uint64
+
+	// TreeID is the header's TreeId as sent (0 for an ASYNC header).
+	TreeID uint32
+
+	// Related reports SMB2_FLAGS_RELATED_OPERATIONS in the header.
+	Related bool
+
+	// Signed reports SMB2_FLAGS_SIGNED in the header.
+	Signed bool
+
+	// Name is the CREATE file name, decoded from UTF-16.
+	Name string
+
+	// DesiredAccess is the CREATE DesiredAccess.
+	DesiredAccess uint32
+
+	// ShareAccess is the CREATE ShareAccess.
+	ShareAccess uint32
+
+	// CreateDisposition is the CREATE CreateDisposition.
+	CreateDisposition uint32
+
+	// CreateOptions is the CREATE CreateOptions.
+	CreateOptions uint32
+
+	// OplockLevel is the CREATE RequestedOplockLevel.
+	OplockLevel uint8
+
+	// ImpersonationLevel is the CREATE ImpersonationLevel.
+	ImpersonationLevel uint32
+
+	// CreateContexts is the number of create contexts in a CREATE request.
+	// The server ignores them.
+	CreateContexts int
+
+	// InfoType is the QUERY_INFO InfoType.
+	InfoType uint8
+
+	// InfoClass is the QUERY_INFO FileInfoClass or the QUERY_DIRECTORY
+	// FileInformationClass.
+	InfoClass uint8
+
+	// Pattern is the QUERY_DIRECTORY search pattern, decoded from UTF-16.
+	Pattern string
+
+	// Flags is the QUERY_DIRECTORY Flags field.
+	Flags uint8
+
+	// Offset is the READ Offset.
+	Offset uint64
+
+	// Length is the READ Length.
+	Length uint32
+
+	// CtlCode is the IOCTL CtlCode.
+	CtlCode uint32
+
+	// Path is the TREE_CONNECT path, decoded from UTF-16.
+	Path string
 }
 
-// Server is an in-process SMB2 server on a loopback TCP port. It answers
-// SMB2 NEGOTIATE requests and fails every other command with
-// STATUS_NOT_SUPPORTED. Its methods are safe for concurrent use.
+// Server is an in-process SMB2 server on a loopback TCP port that serves
+// Options.Shares read-only to anonymous NTLM sessions. Its methods are safe
+// for concurrent use.
 //
 // Each connection follows [MS-SMB2] 3.3.5.2: frames with a non-zero first
 // byte, a length over 1 MiB or an invalid SMB2 header close the connection
 // without a reply. A request other than NEGOTIATE before a successful
 // negotiation, or a second NEGOTIATE after one (3.3.5.4), is logged and then
-// closes the connection without a reply. Compounded requests are not
-// split: NextCommand is ignored and the first command is answered.
+// closes the connection without a reply, and so does a request whose
+// MessageId range is outside the sequence window or already used
+// (3.3.5.2.3). See the package documentation for the commands it answers.
 type Server struct {
 	opts Options
 	ln   net.Listener
@@ -162,10 +276,12 @@ type Server struct {
 
 	closeOnce sync.Once
 
-	mu     sync.Mutex
-	closed bool
-	conns  map[net.Conn]struct{}
-	log    []Request
+	mu      sync.Mutex
+	closed  bool
+	conns   map[net.Conn]struct{}
+	nconns  int
+	log     []Request
+	nextIDs uint64 // session and persistent file IDs, unique across connections
 }
 
 // NewServer starts a server listening on 127.0.0.1 on a free port. Close
@@ -234,76 +350,49 @@ func (s *Server) acceptLoop() {
 			return
 		}
 		s.conns[c] = struct{}{}
-		s.wg.Go(func() { s.serveConn(c) })
+		cn := &conn{s: s, nc: c, index: s.nconns, sessions: map[uint64]*session{}}
+		s.nconns++
+		s.wg.Go(func() { s.serveConn(cn) })
 		s.mu.Unlock()
 	}
 }
 
-// serveConn answers requests on c until it fails or is closed.
-func (s *Server) serveConn(c net.Conn) {
+// serveConn runs one connection until it fails or is closed.
+func (s *Server) serveConn(c *conn) {
 	defer func() {
-		_ = c.Close()
+		_ = c.nc.Close()
 		s.mu.Lock()
-		delete(s.conns, c)
+		delete(s.conns, c.nc)
 		s.mu.Unlock()
 	}()
-	negotiated := false
-	var hdr [transportHeaderSize]byte
-	for {
-		if _, err := io.ReadFull(c, hdr[:]); err != nil {
-			return
-		}
-		// 2.1: Zero, then a 3-byte big-endian length.
-		if hdr[0] != 0 {
-			return
-		}
-		n := int(hdr[1])<<16 | int(hdr[2])<<8 | int(hdr[3])
-		if n > maxFrame {
-			return
-		}
-		msg := make([]byte, n)
-		if _, err := io.ReadFull(c, msg); err != nil {
-			return
-		}
-		h, ok := parseHeader(msg)
-		if !ok {
-			return
-		}
-		s.record(h, msg)
-
-		var resp []byte
-		switch {
-		case h.command == commandNegotiate && !negotiated:
-			if s.opts.Status != 0 {
-				resp = errorResponse(msg, h, s.opts.Status, s.opts.Credits)
-				break
-			}
-			r := s.opts.negotiate(msg, time.Now())
-			if r.status != 0 {
-				resp = errorResponse(msg, h, r.status, s.opts.Credits)
-				break
-			}
-			negotiated = true
-			resp = responseHeader(msg, h, 0, s.opts.Credits)
-			clear(resp[36:48]) // 2.2.1: TreeId and SessionId are 0
-			resp = append(resp, r.body...)
-		case !negotiated, h.command == commandNegotiate:
-			// 3.3.5.2.2 and 3.3.5.4: disconnect without a reply.
-			return
-		default:
-			resp = errorResponse(msg, h, StatusNotSupported, s.opts.Credits)
-		}
-		if err := s.send(c, resp); err != nil {
-			return
-		}
-	}
+	c.serve()
 }
 
-// record appends a request to the op log.
-func (s *Server) record(h header, msg []byte) {
+// record appends a request to the op log and returns the logged entry.
+func (s *Server) record(connIndex, frame int, h header, msg []byte) Request {
+	r := decodeRequest(h, msg)
+	r.Conn, r.Frame = connIndex, frame
 	s.mu.Lock()
-	s.log = append(s.log, Request{Command: h.command, MessageID: h.messageID, Raw: msg})
+	s.log = append(s.log, r)
 	s.mu.Unlock()
+	return r
+}
+
+// failHook returns Options.Fail's verdict on r, or 0 without a hook.
+func (s *Server) failHook(r Request) uint32 {
+	if s.opts.Fail == nil {
+		return 0
+	}
+	r.Raw = bytes.Clone(r.Raw)
+	return s.opts.Fail(r)
+}
+
+// newID returns a fresh non-zero identifier.
+func (s *Server) newID() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextIDs++
+	return s.nextIDs
 }
 
 // send frames resp per 2.1 and writes it, after applying the fault options.
