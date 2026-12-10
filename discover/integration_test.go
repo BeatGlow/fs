@@ -17,7 +17,7 @@ import (
 	"github.com/BeatGlow/fs/discover"
 	_ "github.com/BeatGlow/fs/nfs"
 	"github.com/BeatGlow/fs/sftp"
-	_ "github.com/BeatGlow/fs/smb"
+	"github.com/BeatGlow/fs/smb"
 	_ "github.com/BeatGlow/fs/upnp"
 	_ "github.com/BeatGlow/fs/webdav"
 )
@@ -53,10 +53,8 @@ func TestDiscoverCompose(t *testing.T) {
 		fs.WithCredentials(helper),
 		// Discovered servers get no credentials unless asked.
 		discover.WithDiscoveredCredentials(),
-		// TODO: the Samba guest share is unsigned, which smb refuses by
-		// default. Once package smb has WithAllowUnsigned, pass it here:
-		// discover.WithOpenOptions(sftp.WithKnownHosts(knownHosts), smb.WithAllowUnsigned()),
-		discover.WithOpenOptions(sftp.WithKnownHosts(knownHosts)),
+		// The Samba test share is a guest share, which is unsigned.
+		discover.WithOpenOptions(sftp.WithKnownHosts(knownHosts), smb.WithAllowUnsigned()),
 	}
 
 	if os.Getenv("DISCOVER_TEST_DEBUG") == "1" {
