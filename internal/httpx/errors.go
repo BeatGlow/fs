@@ -1,5 +1,5 @@
 // Package httpx is the HTTP layer shared by the HTTP-family file systems
-// (webdav, the directory-index package and, later, s3).
+// (webdav, the directory-index package and upnp).
 //
 // It wraps net/http with the policy those file systems need: redirects that
 // keep the method and body, retries with Retry-After, a limit on concurrent
