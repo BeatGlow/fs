@@ -450,6 +450,9 @@ func TestDial(t *testing.T) {
 			if tt.want != nil && !errors.Is(err, tt.want) {
 				t.Errorf("Dial(%q) = %v, want %v", tt.url, err, tt.want)
 			}
+			if strings.HasSuffix(tt.url, "/nope") && !strings.Contains(err.Error(), `share "nope"`) {
+				t.Errorf("Dial(%q) = %v, want the share named", tt.url, err)
+			}
 		})
 	}
 	f, err := pfs.Open(t.Context(), "smb://"+open.Addr()+"/share/dir")

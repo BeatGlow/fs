@@ -95,7 +95,7 @@ func dial(ctx context.Context, log logx.Logger, addr, host, share, root string) 
 	log.Warn(ctx, "smb session is anonymous and unsigned")
 	tree, err := sess.TreeConnect(ctx, host, share)
 	if err != nil {
-		return nil, authError(err)
+		return nil, fmt.Errorf("smb: share %q: %w", share, authError(err))
 	}
 	cl, err := client.New(ctx, tree, log)
 	if err != nil {
