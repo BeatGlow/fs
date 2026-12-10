@@ -2,6 +2,7 @@ package discover
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"net/url"
 	"sync"
@@ -94,6 +95,14 @@ func init() {
 				return nil, err
 			}
 		}
+		if u.Hostname() == "dying.local" || u.Hostname() == "flaky.local" {
+			files := map[string][]byte{"hello.txt": []byte("hello\n")}
+			f := fakeFS{Memory: fs.NewMemory(files), key: key}
+			if fakeOpensOf(key) == 1 { // only the first connection is bad
+				return flakyFS{fakeFS: f, err: errFlaky(u.Hostname())}, nil
+			}
+			return f, nil
+		}
 		fakeCreds.Store(&cfg.Credentials)
 		fakeLog.Store(cfg.Logger)
 		var names []string
@@ -108,6 +117,32 @@ func init() {
 		}
 		return fakeFS{Memory: fs.NewMemory(files), key: key}, nil
 	})
+}
+
+// flakyFS fails every read with err.
+type flakyFS struct {
+	fakeFS
+	err error
+}
+
+func (f flakyFS) ReadFileContext(context.Context, string) ([]byte, error) {
+	return nil, &fs.PathError{Op: "readfile", Path: "x", Err: f.err}
+}
+
+// errFlaky returns what a dead connection reports: fs.ErrClosed for
+// dying.local, another error (one that says the server changed, say) for
+// flaky.local.
+func errFlaky(host string) error {
+	if host == "dying.local" {
+		return fs.ErrClosed
+	}
+	return errors.New("server changed")
+}
+
+func fakeOpensOf(key string) int {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	return fakeOpens[key]
 }
 
 func opens(u string) int {

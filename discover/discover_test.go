@@ -855,3 +855,40 @@ func TestBareNameIsNotPinnedAsHost(t *testing.T) {
 		})
 	}
 }
+
+func TestDeadFileSystemIsOpenedAgain(t *testing.T) {
+	tests := []struct {
+		name      string
+		host      string
+		wantOpens int
+		wantErr   bool
+	}{
+		{"closed", "dying.local", 2, false},
+		{"other error keeps the connection", "flaky.local", 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newFakeBackend(registry.MDNS)
+				nb := browse(t, []*fakeBackend{m})
+				m.send(ann(registry.MDNS, "x", "Dead "+tt.name, tt.host, "192.168.1.77:1"))
+				synctest.Wait()
+				servers, _ := nb.b.tbl.snapshot()
+				s := servers[0]
+				if _, err := s.ReadFile("hello.txt"); err == nil {
+					t.Fatal("the first read succeeded on a dead file system")
+				}
+				_, err := s.ReadFile("hello.txt")
+				if (err != nil) != tt.wantErr {
+					t.Errorf("second read error = %v, want error %v", err, tt.wantErr)
+				}
+				if n := opens(s.URL().String()); n != tt.wantOpens {
+					t.Errorf("%d opens, want %d", n, tt.wantOpens)
+				}
+				if got := len(nb.b.tbl.openedServers()); got != 1 {
+					t.Errorf("%d opened servers, want 1", got)
+				}
+			})
+		})
+	}
+}

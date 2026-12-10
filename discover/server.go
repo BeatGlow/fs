@@ -180,7 +180,7 @@ type Server struct {
 	origin Source
 
 	omu     sync.Mutex
-	fsys    fs.FS
+	cur     *connection   // the open file system, if any
 	opening chan struct{} // non-nil while one caller connects
 	closed  bool
 }
@@ -230,24 +230,58 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.closed = true
-	f := s.fsys
-	s.fsys = nil
+	c := s.cur
+	s.cur = nil
 	s.omu.Unlock()
 	s.tbl.forgetOpened(s)
-	if c, ok := f.(io.Closer); ok {
-		return c.Close()
+	if c != nil {
+		return c.close()
 	}
 	return nil
+}
+
+// connection is one opened file system. Server keeps it until it is closed
+// or an operation shows it is dead.
+type connection struct{ fs.FS }
+
+func (c *connection) close() error {
+	if cl, ok := c.FS.(io.Closer); ok {
+		return cl.Close()
+	}
+	return nil
+}
+
+// result passes err through after dropping c when it says the file system
+// is closed: a closed file system never comes back, so the next operation
+// connects again instead of failing for good. Other errors, including the
+// ones about a server that changed, leave c alone; the file system itself
+// reconnects when it can, and a changed server is for the application to
+// decide.
+func (s *Server) result(c *connection, err error) error {
+	if err == nil || !errors.Is(err, fs.ErrClosed) {
+		return err
+	}
+	s.omu.Lock()
+	dropped := s.cur == c
+	if dropped {
+		s.cur = nil
+		s.tbl.forgetOpened(s)
+	}
+	s.omu.Unlock()
+	if dropped {
+		_ = c.close()
+	}
+	return err
 }
 
 // fs returns the connected file system, connecting if needed. The first
 // caller connects with its ctx; others wait for the result or their own ctx.
 // A failed connection is not cached.
-func (s *Server) fs(ctx context.Context, op, name string) (fs.FS, error) {
+func (s *Server) fs(ctx context.Context, op, name string) (*connection, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	fail := func(err error) (fs.FS, error) {
+	fail := func(err error) (*connection, error) {
 		return nil, &fs.PathError{Op: op, Path: name, Err: err}
 	}
 	if !s.Supported() {
@@ -259,35 +293,35 @@ func (s *Server) fs(ctx context.Context, op, name string) (fs.FS, error) {
 		case s.closed:
 			s.omu.Unlock()
 			return fail(fs.ErrClosed)
-		case s.fsys != nil:
-			f := s.fsys
+		case s.cur != nil:
+			c := s.cur
 			s.omu.Unlock()
-			return f, nil
+			return c, nil
 		case s.opening == nil:
 			ch := make(chan struct{})
 			s.opening = ch
 			s.omu.Unlock()
 			f, err := s.connect(ctx)
+			var c *connection
 			s.omu.Lock()
 			s.opening = nil
 			if err == nil && s.closed {
 				err = fs.ErrClosed
 			}
 			if err == nil {
-				s.fsys = f
+				c = &connection{f}
+				s.cur = c
+				s.tbl.noteOpened(s)
 			}
 			s.omu.Unlock()
 			close(ch)
 			if err != nil {
 				if f != nil && errors.Is(err, fs.ErrClosed) {
-					if c, ok := f.(io.Closer); ok {
-						_ = c.Close()
-					}
+					_ = (&connection{f}).close()
 				}
 				return fail(err)
 			}
-			s.tbl.noteOpened(s)
-			return f, nil
+			return c, nil
 		default:
 			ch := s.opening
 			s.omu.Unlock()
@@ -345,7 +379,8 @@ func (s *Server) OpenContext(ctx context.Context, name string) (fs.File, error) 
 	if err != nil {
 		return nil, err
 	}
-	return f.OpenContext(ctx, name)
+	file, err := f.OpenContext(ctx, name)
+	return file, s.result(f, err)
 }
 
 // Open opens the named file.
@@ -363,7 +398,8 @@ func (s *Server) StatContext(ctx context.Context, name string) (fs.FileInfo, err
 	if err != nil {
 		return nil, err
 	}
-	return f.StatContext(ctx, name)
+	info, err := f.StatContext(ctx, name)
+	return info, s.result(f, err)
 }
 
 // Stat returns the FileInfo of the named file.
@@ -375,7 +411,8 @@ func (s *Server) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry
 	if err != nil {
 		return nil, err
 	}
-	return f.ReadDirContext(ctx, name)
+	entries, err := f.ReadDirContext(ctx, name)
+	return entries, s.result(f, err)
 }
 
 // ReadDir reads the named directory.
@@ -387,7 +424,8 @@ func (s *Server) ReadFileContext(ctx context.Context, name string) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	return f.ReadFileContext(ctx, name)
+	data, err := f.ReadFileContext(ctx, name)
+	return data, s.result(f, err)
 }
 
 // ReadFile reads the named file.
