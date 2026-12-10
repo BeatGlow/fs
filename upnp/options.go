@@ -7,9 +7,9 @@ import (
 	"time"
 
 	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
-	"github.com/BeatGlow/fs/internal/timeouts"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -18,15 +18,15 @@ const (
 	DefaultPageSize        = 200
 	DefaultMaxResponseSize = 8 << 20
 	DefaultMaxDIDLSize     = 4 << 20
-	DefaultMaxChildren     = 200000
+	DefaultMaxChildren     = defaults.MaxEntries
 	DefaultMaxDepth        = 64
 	DefaultMaxConns        = 4
-	DefaultDialTimeout     = 5 * time.Second  // shorter than timeouts.Dial: media servers are on the LAN
-	DefaultCallTimeout     = 15 * time.Second // shorter than timeouts.Call: SOAP calls are small
-	DefaultStallTimeout    = timeouts.Stall
+	DefaultDialTimeout     = 5 * time.Second  // shorter than defaults.DialTimeout: media servers are on the LAN
+	DefaultCallTimeout     = 15 * time.Second // shorter than defaults.CallTimeout: SOAP calls are small
+	DefaultStallTimeout    = defaults.StallTimeout
 	DefaultListingTTL      = 30 * time.Second
-	DefaultMaxReadFile     = 256 << 20
-	DefaultUserAgent       = "github.com/BeatGlow/fs UPnP/1.1"
+	DefaultMaxReadFile     = defaults.MaxReadFile
+	DefaultUserAgent       = defaults.UserAgent + " UPnP/1.1"
 )
 
 // Upper bounds of the options that have one.
@@ -64,7 +64,7 @@ type Options struct {
 	MaxDIDLSize int64 `url:"maxdidl"`
 
 	// MaxChildren bounds the entries of one container. A larger container
-	// fails to list with an error matching [ErrLimit]. Default 200000.
+	// fails to list with an error matching [ErrLimit]. Default 100000.
 	// Query parameter: maxchildren.
 	MaxChildren int `url:"maxchildren"`
 

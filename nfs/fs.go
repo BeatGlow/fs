@@ -539,32 +539,32 @@ const readFileSlack = 1 << 20
 
 // readLimit returns the most bytes readAll accepts for a file the server
 // reported as size bytes long, given the Options.MaxReadFile cap.
-func readLimit(size uint64, maxFile int) int {
+func readLimit(size uint64, maxFile int64) int64 {
 	if size >= uint64(maxFile) { //nolint:gosec // maxFile is positive after resolved
 		return maxFile
 	}
-	return int(min(size+readFileSlack, uint64(maxFile))) //nolint:gosec // below maxFile, an int
+	return int64(min(size+readFileSlack, uint64(maxFile))) //nolint:gosec // below maxFile, an int64
 }
 
 // readAll reads of to the end. size is only a hint: it comes from the
 // server, so the buffer grows with the data that arrives, and a file that
 // yields more than size plus [readFileSlack] bytes, or more than maxFile,
 // fails with [errBigFile].
-func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk, maxFile int) ([]byte, error) {
+func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk int, maxFile int64) ([]byte, error) {
 	chunk = max(chunk, 4096)
 	limit := readLimit(size, maxFile)
-	buf := make([]byte, 0, min(limit, 1<<20)+1)
+	buf := make([]byte, 0, int(min(limit, 1<<20))+1)
 	for {
 		// Ask for one byte more than the limit is worth: seeing it is the proof
 		// that the file is too big, and nothing larger is ever buffered.
-		want := min(chunk, limit+1-len(buf))
+		want := int(min(int64(chunk), limit+1-int64(len(buf))))
 		buf = slices.Grow(buf, want)
 		n, eof, err := of.ReadAt(ctx, buf[len(buf):len(buf)+want], int64(len(buf)))
 		buf = buf[:len(buf)+n]
 		if err != nil {
 			return nil, err
 		}
-		if len(buf) > limit {
+		if int64(len(buf)) > limit {
 			return nil, errBigFile
 		}
 		if eof {

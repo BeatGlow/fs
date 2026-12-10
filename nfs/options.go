@@ -10,24 +10,24 @@ import (
 	"time"
 
 	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/sunrpc"
-	"github.com/BeatGlow/fs/internal/timeouts"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
 const (
 	DefaultPort        = "2049"
-	DefaultDialTimeout = timeouts.Dial
-	DefaultCallTimeout = timeouts.Call
-	// DefaultRetryTimeout is longer than timeouts.Retry so that retries
+	DefaultDialTimeout = defaults.DialTimeout
+	DefaultCallTimeout = defaults.CallTimeout
+	// DefaultRetryTimeout is longer than defaults.RetryTimeout so that retries
 	// outlast a restarted server's grace period, which lasts one lease time.
 	DefaultRetryTimeout = 90 * time.Second
-	DefaultMaxOpenFiles = 64
+	DefaultMaxOpenFiles = defaults.MaxOpenFiles
 	DefaultMaxInFlight  = 16
 	DefaultMaxReadSize  = 1 << 20
-	DefaultMaxReadFile  = 256 << 20
+	DefaultMaxReadFile  = defaults.MaxReadFile
 )
 
 // defaultVersions is the order in which [Dial] tries protocol versions.
@@ -98,7 +98,7 @@ type Options struct {
 	// Open. ReadFile also stops 1 MiB past the size the server reported
 	// for the file. Default: 268435456 (256 MiB), as for the other
 	// protocols. Query parameter: maxreadfile.
-	MaxReadFile int `url:"maxreadfile"`
+	MaxReadFile int64 `url:"maxreadfile"`
 
 	// ReadAhead is the number of MaxReadSize-sized chunks prefetched after
 	// sequential reads of a file. Zero selects the default of 2; a
@@ -169,7 +169,6 @@ func (o *Options) resolved() (Options, error) {
 		{"MaxInFlight", &r.MaxInFlight, DefaultMaxInFlight},
 		{"MaxReadSize", &r.MaxReadSize, DefaultMaxReadSize},
 		{"MaxRecordSize", &r.MaxRecordSize, sunrpc.DefaultMaxRecordSize},
-		{"MaxReadFile", &r.MaxReadFile, DefaultMaxReadFile},
 	} {
 		if *n.v < 0 {
 			return r, fmt.Errorf("nfs: Options.%s is negative", n.name)
@@ -177,6 +176,12 @@ func (o *Options) resolved() (Options, error) {
 		if *n.v == 0 {
 			*n.v = n.def
 		}
+	}
+	switch {
+	case r.MaxReadFile < 0:
+		return r, errors.New("nfs: Options.MaxReadFile is negative")
+	case r.MaxReadFile == 0:
+		r.MaxReadFile = DefaultMaxReadFile
 	}
 	const maxUint32 = 1<<32 - 1
 	if int64(r.MaxReadSize) > maxUint32 || int64(r.MaxRecordSize) > maxUint32 {
@@ -335,7 +340,7 @@ func setIfNonZero[T comparable](p *T, v T) {
 
 // WithMaxReadFile sets [Options.MaxReadFile], the most bytes [FS.ReadFile]
 // returns. Zero selects the default. URL parameter: maxreadfile.
-func WithMaxReadFile(n int) Option { return func(o *Options) { o.MaxReadFile = n } }
+func WithMaxReadFile(n int64) Option { return func(o *Options) { o.MaxReadFile = n } }
 
 // WithReadAhead sets [Options.ReadAhead], the chunks prefetched after
 // sequential reads: zero selects the default, a negative value disables

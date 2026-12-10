@@ -16,13 +16,32 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
-	"github.com/BeatGlow/fs/internal/timeouts"
+)
+
+// Defaults shared by the http and webdav packages, which export them as
+// their own Default* constants. Config applies the first three to zero
+// fields.
+const (
+	// DefaultMaxConnsPerHost caps concurrent connections to one server.
+	DefaultMaxConnsPerHost = 8
+
+	// DefaultMaxInFlight caps concurrent requests of one file system.
+	DefaultMaxInFlight = 16
+
+	// DefaultMaxRedirects caps the redirects followed for one request.
+	DefaultMaxRedirects = 5
+
+	// DefaultMaxRangeBytes is the largest single Range request: 8 MiB.
+	DefaultMaxRangeBytes = 8 << 20
+
+	// DefaultReadAheadBytes is the buffer that serves sequential reads:
+	// 256 KiB.
+	DefaultReadAheadBytes = 256 << 10
 )
 
 const (
-	defaultUserAgent = "github.com/BeatGlow/fs"
-
 	maxAttempts  = 8 // sends per request, retries included
 	maxAuthRound = 4 // 401 round trips per request
 	backoffBase  = 100 * time.Millisecond
@@ -114,17 +133,17 @@ type Client struct {
 func New(cfg Config) (*Client, error) {
 	c := &Client{
 		rt:           cfg.Transport,
-		stall:        orDefault(cfg.StallTimeout, timeouts.Stall),
-		retryBudget:  orDefault(cfg.RetryTimeout, timeouts.Retry),
-		maxRedirects: orDefaultInt(cfg.MaxRedirects, 5),
+		stall:        orDefault(cfg.StallTimeout, defaults.StallTimeout),
+		retryBudget:  orDefault(cfg.RetryTimeout, defaults.RetryTimeout),
+		maxRedirects: orDefaultInt(cfg.MaxRedirects, DefaultMaxRedirects),
 		crossOrigin:  cfg.AllowCrossOrigin,
 		userAgent:    cfg.UserAgent,
 		log:          cfg.Logger,
 	}
 	if c.userAgent == "" {
-		c.userAgent = defaultUserAgent
+		c.userAgent = defaults.UserAgent
 	}
-	c.sem = make(chan struct{}, max(orDefaultInt(cfg.MaxInFlight, 16), 1))
+	c.sem = make(chan struct{}, max(orDefaultInt(cfg.MaxInFlight, DefaultMaxInFlight), 1))
 	if cfg.Auth != nil {
 		c.auth = newAuthState(cfg.Auth)
 	}
@@ -166,14 +185,14 @@ func newTransport(cfg Config) *http.Transport {
 	if proxy == nil {
 		proxy = http.ProxyFromEnvironment
 	}
-	conns := orDefaultInt(cfg.MaxConnsPerHost, 8)
-	dialer := &net.Dialer{Timeout: orDefault(cfg.DialTimeout, timeouts.Dial), KeepAlive: 30 * time.Second}
+	conns := orDefaultInt(cfg.MaxConnsPerHost, DefaultMaxConnsPerHost)
+	dialer := &net.Dialer{Timeout: orDefault(cfg.DialTimeout, defaults.DialTimeout), KeepAlive: 30 * time.Second}
 	return &http.Transport{
 		Proxy:                 proxy,
 		DialContext:           dialer.DialContext,
 		TLSClientConfig:       tlsCfg,
-		TLSHandshakeTimeout:   orDefault(cfg.TLSHandshakeTimeout, timeouts.TLSHandshake),
-		ResponseHeaderTimeout: orDefault(cfg.ResponseHeaderTimeout, timeouts.Call),
+		TLSHandshakeTimeout:   orDefault(cfg.TLSHandshakeTimeout, defaults.TLSHandshakeTimeout),
+		ResponseHeaderTimeout: orDefault(cfg.ResponseHeaderTimeout, defaults.CallTimeout),
 		MaxConnsPerHost:       conns,
 		MaxIdleConnsPerHost:   conns,
 		IdleConnTimeout:       90 * time.Second,

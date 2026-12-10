@@ -17,7 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/BeatGlow/fs/internal/timeouts"
+	"github.com/BeatGlow/fs/internal/defaults"
 )
 
 func newTestClient(t *testing.T, cfg Config) *Client {
@@ -58,7 +58,7 @@ func do(t *testing.T, c *Client, req *http.Request) (int, string, error) {
 func TestNewDefaults(t *testing.T) {
 	t.Parallel()
 	c := newTestClient(t, Config{})
-	if c.maxRedirects != 5 || c.stall != timeouts.Stall || c.retryBudget != timeouts.Retry || cap(c.sem) != 16 || c.userAgent != "github.com/BeatGlow/fs" {
+	if c.maxRedirects != 5 || c.stall != defaults.StallTimeout || c.retryBudget != defaults.RetryTimeout || cap(c.sem) != 16 || c.userAgent != "github.com/BeatGlow/fs" {
 		t.Errorf("defaults: %+v", c)
 	}
 	tr, ok := c.rt.(*http.Transport)

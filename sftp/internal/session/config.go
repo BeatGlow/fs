@@ -15,7 +15,7 @@ import (
 )
 
 // DefaultDialTimeout bounds one connection attempt when [Config.DialTimeout]
-// is zero. It is longer than timeouts.Dial because it also covers the SSH
+// is zero. It is longer than defaults.DialTimeout because it also covers the SSH
 // handshake, authentication and the SFTP version exchange.
 const DefaultDialTimeout = 15 * time.Second
 
