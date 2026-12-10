@@ -105,8 +105,16 @@ var defaultPorts = map[string]uint16{
 // host is a name, or "" to use the first address of addrs that has port; the
 // default port of the kind is left out, and for smb a domain goes in the user
 // part as "DOMAIN;user".
+//
+// For upnp the advertised path is the device description, which the upnp
+// package takes as the desc query parameter; the URL path stays "/", the root
+// container.
 func buildURL(info ServerInfo) *url.URL {
 	u := &url.URL{Scheme: info.Kind, Path: info.Path}
+	if info.Kind == "upnp" && info.Path != "" {
+		u.Path = "/"
+		u.RawQuery = url.Values{"desc": {info.Path}}.Encode()
+	}
 	if u.Path == "" {
 		u.Path = "/"
 	}

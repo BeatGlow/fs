@@ -41,7 +41,8 @@ func TestBuildURL(t *testing.T) {
 		{"ipv6 literal", ServerInfo{Kind: "sftp", Port: 22, Addrs: []netip.AddrPort{ap("[2001:db8::1]:22")}}, "sftp://[2001:db8::1]/"},
 		{"ipv6 zone", ServerInfo{Kind: "sftp", Port: 22, Addrs: []netip.AddrPort{ap("[fe80::1%en0]:22")}}, "sftp://[fe80::1%25en0]/"},
 		{"address matching the port first", ServerInfo{Kind: "ftp", Port: 21, Addrs: []netip.AddrPort{ap("10.0.0.1:99"), ap("10.0.0.2:21")}}, "ftp://10.0.0.2/"},
-		{"port unknown", ServerInfo{Kind: "upnp", Host: "h", Path: "/desc.xml"}, "upnp://h/desc.xml"},
+		{"port unknown", ServerInfo{Kind: "upnp", Host: "h", Path: "/desc.xml"}, "upnp://h/?desc=%2Fdesc.xml"},
+		{"upnp description path", ServerInfo{Kind: "upnp", Port: 8200, Addrs: []netip.AddrPort{ap("192.168.1.5:8200")}, Path: "/rootDesc.xml"}, "upnp://192.168.1.5:8200/?desc=%2FrootDesc.xml"},
 		{"user needing escapes", ServerInfo{Kind: "ftp", Host: "h", Port: 21, User: "a b"}, "ftp://a%20b@h/"},
 	}
 	for _, tt := range tests {
