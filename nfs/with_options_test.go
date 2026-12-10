@@ -32,7 +32,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		{"max read file", WithMaxReadFile(9), Options{MaxReadFile: 9}},
 		{"read-ahead", WithReadAhead(-1), Options{ReadAhead: -1}},
 		{"dialer", WithDialer(dialer), Options{Dialer: dialer}},
-		{"reserved port", WithReservedPort(), Options{ReservedPort: true}},
+		{"privileged port", WithPrivilegedPort(), Options{PrivilegedPort: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

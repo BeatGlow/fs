@@ -13,7 +13,7 @@ import (
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
-func TestReservedPortDialer(t *testing.T) {
+func TestPrivilegedPortDialer(t *testing.T) {
 	t.Parallel()
 	refused := errors.New("connection refused")
 	tests := []struct {
@@ -27,7 +27,7 @@ func TestReservedPortDialer(t *testing.T) {
 		{"first port free", nil, 1023, "", nil, []int{1023}},
 		{"busy ports skipped", map[int]error{1023: syscall.EADDRINUSE, 1022: syscall.EADDRNOTAVAIL}, 1021, "", nil, []int{1023, 1022, 1021}},
 		{"no privileges stops at once", map[int]error{1023: syscall.EACCES}, 0, "needs privileges", syscall.EACCES, []int{1023}},
-		{"all busy", map[int]error{1023: syscall.EADDRINUSE, 1022: syscall.EADDRINUSE, 1021: syscall.EADDRINUSE}, 0, "no free reserved source port in 1021-1023", syscall.EADDRINUSE, []int{1023, 1022, 1021}},
+		{"all busy", map[int]error{1023: syscall.EADDRINUSE, 1022: syscall.EADDRINUSE, 1021: syscall.EADDRINUSE}, 0, "no free privileged source port in 1021-1023", syscall.EADDRINUSE, []int{1023, 1022, 1021}},
 		{"other errors returned unchanged", map[int]error{1023: refused}, 0, "connection refused", refused, []int{1023}},
 	}
 	for _, tt := range tests {
@@ -35,7 +35,7 @@ func TestReservedPortDialer(t *testing.T) {
 			t.Parallel()
 			var tried []int
 			var got int
-			d := reservedPortDialer{low: 1021, high: 1023, dialFrom: func(_ context.Context, port int, network, addr string) (net.Conn, error) {
+			d := privilegedPortDialer{low: 1021, high: 1023, dialFrom: func(_ context.Context, port int, network, addr string) (net.Conn, error) {
 				tried = append(tried, port)
 				if network != "tcp" || addr != "srv:2049" {
 					t.Errorf("dial(%q, %q)", network, addr)
@@ -67,11 +67,11 @@ func TestReservedPortDialer(t *testing.T) {
 	}
 }
 
-func TestReservedPortDialerStopsWhenCancelled(t *testing.T) {
+func TestPrivilegedPortDialerStopsWhenCancelled(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	calls := 0
-	d := reservedPortDialer{low: 1000, high: 1023, dialFrom: func(context.Context, int, string, string) (net.Conn, error) {
+	d := privilegedPortDialer{low: 1000, high: 1023, dialFrom: func(context.Context, int, string, string) (net.Conn, error) {
 		calls++
 		cancel()
 		return nil, syscall.EADDRINUSE
@@ -81,9 +81,9 @@ func TestReservedPortDialerStopsWhenCancelled(t *testing.T) {
 	}
 }
 
-// TestReservedPortDialerRealSocket checks the default dialFrom against a
+// TestPrivilegedPortDialerRealSocket checks the default dialFrom against a
 // local listener, using an unprivileged range so it runs as any user.
-func TestReservedPortDialerRealSocket(t *testing.T) {
+func TestPrivilegedPortDialerRealSocket(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -107,7 +107,7 @@ func TestReservedPortDialerRealSocket(t *testing.T) {
 		accepted <- c.RemoteAddr().(*net.TCPAddr).Port
 		_ = c.Close()
 	}()
-	d := reservedPortDialer{low: port - 1, high: port}
+	d := privilegedPortDialer{low: port - 1, high: port}
 	conn, err := d.dial(t.Context(), "tcp", ln.Addr().String())
 	if err != nil {
 		t.Skipf("port %d not free: %v", port-1, err)
@@ -118,9 +118,9 @@ func TestReservedPortDialerRealSocket(t *testing.T) {
 	}
 }
 
-func TestReservedPortOption(t *testing.T) {
+func TestPrivilegedPortOption(t *testing.T) {
 	t.Parallel()
-	u, _ := url.Parse("nfs://srv/e?resvport")
+	u, _ := url.Parse("nfs://srv/e?privilegedport")
 	var cfg proto.Config
 	fsys, err := openURL(t.Context(), u, func(_ context.Context, c proto.Config, _ string) (proto.Backend, error) {
 		cfg = c
@@ -131,11 +131,11 @@ func TestReservedPortOption(t *testing.T) {
 	}
 	defer fsys.Close() //nolint:errcheck // test
 	if cfg.Dialer == nil {
-		t.Error("resvport did not install a dialer")
+		t.Error("privilegedport did not install a dialer")
 	}
-	o := Options{ReservedPort: true, Dialer: dialFromPortAny}
+	o := Options{PrivilegedPort: true, Dialer: dialFromPortAny}
 	if _, err := o.resolved(); err == nil || !strings.Contains(err.Error(), "cannot both be set") {
-		t.Errorf("ReservedPort with Dialer: err = %v", err)
+		t.Errorf("PrivilegedPort with Dialer: err = %v", err)
 	}
 }
 

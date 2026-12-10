@@ -8,16 +8,16 @@ import (
 	"syscall"
 )
 
-// Reserved source ports tried by [Options.ReservedPort], highest first. 600
-// is where the BSDs start their reserved range for the same purpose.
+// Source ports tried by [Options.PrivilegedPort], highest first. 600 is where
+// the BSDs start their reserved range for the same purpose.
 const (
-	reservedPortHigh = 1023
-	reservedPortLow  = 600
+	privilegedPortHigh = 1023
+	privilegedPortLow  = 600
 )
 
-// reservedPortDialer connects from a source port in [low, high]. The zero
+// privilegedPortDialer connects from a source port in [low, high]. The zero
 // value uses the default range and a net.Dialer.
-type reservedPortDialer struct {
+type privilegedPortDialer struct {
 	low, high int
 
 	// dialFrom connects from local port port; nil means a net.Dialer.
@@ -32,10 +32,10 @@ func dialFromPort(ctx context.Context, port int, network, addr string) (net.Conn
 // dial tries each port from high to low. A port that is taken, including
 // one still in TIME_WAIT from an earlier connection to the same server, is
 // skipped. A permission error ends the search: no port in the range will do.
-func (d reservedPortDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+func (d privilegedPortDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	low, high := d.low, d.high
 	if low == 0 && high == 0 {
-		low, high = reservedPortLow, reservedPortHigh
+		low, high = privilegedPortLow, privilegedPortHigh
 	}
 	dialFrom := d.dialFrom
 	if dialFrom == nil {
@@ -51,12 +51,12 @@ func (d reservedPortDialer) dial(ctx context.Context, network, addr string) (net
 		case err == nil:
 			return conn, nil
 		case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
-			return nil, fmt.Errorf("nfs: binding reserved source port %d needs privileges (root or CAP_NET_BIND_SERVICE): %w", port, err)
+			return nil, fmt.Errorf("nfs: binding privileged source port %d needs privileges (root or CAP_NET_BIND_SERVICE): %w", port, err)
 		case errors.Is(err, syscall.EADDRINUSE), errors.Is(err, syscall.EADDRNOTAVAIL):
 			last = err
 		default:
 			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("nfs: no free reserved source port in %d-%d: %w", low, high, last)
+	return nil, fmt.Errorf("nfs: no free privileged source port in %d-%d: %w", low, high, last)
 }

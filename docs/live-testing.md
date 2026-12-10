@@ -22,17 +22,17 @@ probe and the servers themselves.
 | bean-kvm | SFTP | mDNS | missing | found, IPv4 and ULA |
 | tv (Jellyfin) | UPnP | SSDP | found | found |
 
-- **mDNS through a reflector (fixed in `a073423`).** The gateway re-sends answers
+- **mDNS through a reflector (fixed in `161b599`).** The gateway re-sends answers
   from other VLANs from its own on-link address. The backend dropped every A and AAAA
   record outside the receiving interface's prefixes, so hosts on other VLANs lost their
   IPv4 address or disappeared. Off-link private addresses (RFC 1918, ULA) are now
   kept and ranked after on-link ones. Off-link public addresses are still dropped.
 - **`_device-info` model.** Samba's vfs_fruit announces `MacPro7,1@ECOLOR=226,226,224`.
-  The `@ECOLOR=` suffix is now stripped (`a073423`).
+  The `@ECOLOR=` suffix is now stripped (`161b599`).
 - **WS-Discovery.** No device answered; the network has no Windows host. The debug log
   filled with "wsd bad packet" records. They turned out to be our own Probes,
   echoed back by the second interface on the same subnet. Probe and Resolve messages
-  are now skipped without a log record (`a073423`). Testing against a real Windows host
+  are now skipped without a log record (`161b599`). Testing against a real Windows host
   is still open.
 - **SSDP** found Jellyfin's DLNA server with manufacturer and model.
 - **NetBIOS** found nothing. Broadcasts don't cross VLANs, so that was expected.
@@ -44,12 +44,12 @@ probe and the servers themselves.
 
 | Protocol | Server | Result |
 |---|---|---|
-| NFS 4.2, 4.1, 4.0 | TrueNAS SCALE 25.10 (Linux knfsd) | All three versions negotiate and list the pseudo-root. With the default `secure` export, `mnt/rust/media` failed with `NFS4ERR_PERM`. Fixed by `?resvport` (`3fed492`) or by ticking "Allow non-root mount" on the server. Both paths verified. |
+| NFS 4.2, 4.1, 4.0 | TrueNAS SCALE 25.10 (Linux knfsd) | All three versions negotiate and list the pseudo-root. With the default `secure` export, `mnt/rust/media` failed with `NFS4ERR_PERM`. Fixed by `?privilegedport` (`ba9da74`) or by ticking "Allow non-root mount" on the server. Both paths verified. |
 | SFTP | OpenSSH on macOS (this Mac) | ssh-agent key and `hostkey=accept-new` into a temporary known_hosts both work. Open 236 ms; a 266-entry walk takes 104 ms cold and 51 ms warm. Version is stable; FileID is empty, as SFTP v3 has no inode. |
 | SFTP | TrueNAS SCALE 25.10 (OpenSSH) | ssh-agent key as the NAS account `wijnand` works. Results below. |
 | WebDAV, HTTP | none on the LAN | Not tested. |
 
-### The reserved-port finding
+### The privileged-port finding
 
 With the same uid (501) and only the source port changed, run twice:
 
