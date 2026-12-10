@@ -470,7 +470,7 @@ func keyCopy(t *testing.T, e env) string {
 		t.Fatal(err)
 	}
 	p := filepath.Join(t.TempDir(), "id_test")
-	if err := os.WriteFile(p, data, 0o600); err != nil {
+	if err := os.WriteFile(p, data, 0o600); err != nil { //nolint:gosec // a temp path
 		t.Fatal(err)
 	}
 	return p
@@ -503,7 +503,7 @@ func TestIntegrationSSHAgent(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "a")
-	cmd := exec.CommandContext(t.Context(), agentBin, "-D", "-a", sock)
+	cmd := exec.CommandContext(t.Context(), agentBin, "-D", "-a", sock) //nolint:gosec // test tools found on PATH
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +514,7 @@ func TestIntegrationSSHAgent(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	add := exec.CommandContext(t.Context(), addBin, key)
+	add := exec.CommandContext(t.Context(), addBin, key) //nolint:gosec // test tools found on PATH
 	add.Env = append(os.Environ(), "SSH_AUTH_SOCK="+sock)
 	if out, err := add.CombinedOutput(); err != nil {
 		t.Fatalf("ssh-add: %v\n%s", err, out)
@@ -542,7 +542,7 @@ func TestIntegrationEncryptedKey(t *testing.T) {
 		t.Skip("ssh-keygen is not installed")
 	}
 	key := keyCopy(t, e)
-	if out, err := exec.CommandContext(t.Context(), keygen, "-p", "-f", key, "-P", "", "-N", "open sesame").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), keygen, "-p", "-f", key, "-P", "", "-N", "open sesame").CombinedOutput(); err != nil { //nolint:gosec // test tool found on PATH
 		t.Fatalf("ssh-keygen -p: %v\n%s", err, out)
 	}
 	var realms []string
