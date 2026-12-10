@@ -1056,6 +1056,35 @@ func TestCancelledOpenAfterCredentialsCounts(t *testing.T) {
 	})
 }
 
+// TestCancelledOpensDoNotBackOff checks that opens the caller cancels (the
+// user navigated away) never count toward the backoff, even after
+// credentials were handed out, so they cannot lock out a good server.
+func TestCancelledOpensDoNotBackOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			return fs.Credentials{Username: "u", Password: "p"}, nil
+		})
+		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov), WithDiscoveredCredentials())
+		m.send(ann(registry.MDNS, "x", "Stall2", "stall2.local", stallAddr+":1"))
+		synctest.Wait()
+		s := nb.b.tbl.lookup("Stall2 (disctest)")
+		const u = "disctest://stall2.local:1/"
+		for range maxFailedOpens + 2 {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(time.Second, cancel)
+			_, err := s.StatContext(ctx, "x")
+			cancel()
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Stat = %v, want the cancellation", err)
+			}
+		}
+		if n := opens(u); n != maxFailedOpens+2 {
+			t.Errorf("%d opens, want %d: a cancel was counted", n, maxFailedOpens+2)
+		}
+	})
+}
+
 func TestSuccessfulOpenClearsFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newFakeBackend(registry.MDNS)

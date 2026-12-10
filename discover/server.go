@@ -227,17 +227,21 @@ func (s *Server) backoff(now time.Time) error {
 }
 
 // noteOpenFailure remembers a failed open. A caller's own cancellation and a
-// closed Server say nothing about the remote machine and do not count,
-// unless the attempt already handed credentials to the server: a machine
-// that takes them and then stalls until the caller's deadline would
-// otherwise collect one response per operation.
+// closed Server say nothing about the remote machine and do not count. An
+// expired caller deadline does count once the attempt handed credentials
+// to the server: a machine that takes them and then stalls until the
+// deadline would otherwise collect one response per operation. A cancel
+// (the user navigated away) never counts, so it cannot lock out a good
+// server.
 // s.omu must be held.
 func (s *Server) noteOpenFailure(ctx context.Context, err error) {
 	if errors.Is(err, fs.ErrClosed) {
 		return
 	}
-	if ctx.Err() != nil && errors.Is(err, ctx.Err()) && !s.handedOut.Load() {
-		return
+	if cerr := ctx.Err(); cerr != nil && errors.Is(err, cerr) {
+		if errors.Is(cerr, context.Canceled) || !s.handedOut.Load() {
+			return
+		}
 	}
 	s.failed = append(s.failed, time.Now())
 	s.lastErr = err
