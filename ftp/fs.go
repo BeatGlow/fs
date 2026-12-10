@@ -802,7 +802,7 @@ func (c *core) probe(ctx context.Context, cn *conn, p string, known bool) (list.
 		if perr != nil || n < 0 {
 			return list.Entry{}, fmt.Errorf("ftp: SIZE: unexpected reply %q", r.String())
 		}
-		e.Size, e.HasSize = n, true
+		e.Size, e.HasSize, e.SizeExact = n, true, true
 	case isUnsupportedCode(r.Code):
 		c.refused(ctx, &c.noSIZE, "SIZE")
 		return c.noSize(ctx, cn, p, known)
@@ -1237,7 +1237,7 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		case err != nil:
 			return err
 		}
-		if err := fi.checkLength(int64(len(b)), true); err != nil {
+		if err := f.c.checkEnd(ctx, cn, fi, f.join(name), int64(len(b))); err != nil {
 			return err
 		}
 		out = b

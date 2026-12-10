@@ -136,6 +136,11 @@ type Options struct {
 	// client's data timeout is a server that drips.
 	ChunkSize int
 
+	// SizeFactDelta is added to the size fact of every MLSD and MLST entry,
+	// so that it is off by that much, which RFC 3659 §7.5.7 allows. SIZE
+	// still answers with the real length.
+	SizeFactDelta int64
+
 	// ShortAfter makes RETR end the data connection after this many
 	// bytes, as if the file were that long, and reply 226 as usual. Zero
 	// means no cut.

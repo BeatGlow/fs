@@ -77,8 +77,18 @@ func TestTruncationNeedsAStatedSize(t *testing.T) {
 	}
 }
 
+// staleSize answers SIZE with the old length of the file, as a server whose
+// SIZE disagrees with what it sends.
+func staleSize(cmd, _ string) *ftptest.Fault {
+	if cmd == "SIZE" {
+		return &ftptest.Fault{Reply: "213 102400"}
+	}
+	return nil
+}
+
 // TestLongerThanStated: the file grew after Open, and the transfer sends
-// more than the size MLST gave.
+// more than the size MLST gave. The MLST size may be approximate, so SIZE
+// decides, and here it names the length from before.
 func TestLongerThanStated(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -91,7 +101,7 @@ func TestLongerThanStated(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := ftptest.NewMutFS(truncTree())
-			srv := start(t, m, nil)
+			srv := start(t, m, &ftptest.Options{Fault: staleSize})
 			f := dialTo(t, srv, "/", tc.opts...)
 			file, err := f.Open("f")
 			if err != nil {
@@ -103,9 +113,6 @@ func TestLongerThanStated(t *testing.T) {
 			if !errors.Is(err, pfs.ErrChanged) {
 				t.Errorf("ReadAll = %d bytes, %v; want ErrChanged", len(got), err)
 			}
-			if len(got) > truncSize {
-				t.Errorf("ReadAll returned %d bytes, more than the %d stated", len(got), truncSize)
-			}
 		})
 	}
 }
@@ -116,11 +123,11 @@ func TestReadFileLongerThanStated(t *testing.T) {
 	t.Parallel()
 	m := ftptest.NewMutFS(truncTree())
 	srv := start(t, m, &ftptest.Options{
-		Fault: func(cmd, _ string) *ftptest.Fault {
+		Fault: func(cmd, arg string) *ftptest.Fault {
 			if cmd == "RETR" {
 				m.Set("f", &fstest.MapFile{Data: content(12, 2*truncSize), Mode: 0o644, ModTime: modTime})
 			}
-			return nil
+			return staleSize(cmd, arg)
 		},
 	})
 	f := dialTo(t, srv, "/")

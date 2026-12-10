@@ -550,11 +550,11 @@ func (ss *session) mlst(arg string) {
 		ss.reply("550 No such file or directory")
 		return
 	}
-	ss.reply("250-Listing "+p, " "+facts(p, fi)+" "+p, "250 End")
+	ss.reply("250-Listing "+p, " "+facts(p, fi, ss.s.opts.SizeFactDelta)+" "+p, "250 End")
 }
 
 // facts formats the MLSD facts of fi.
-func facts(p string, fi fs.FileInfo) string {
+func facts(p string, fi fs.FileInfo, delta int64) string {
 	h := fnv.New64a()
 	_, _ = io.WriteString(h, p)
 	typ, perm := "file", "r"
@@ -562,7 +562,7 @@ func facts(p string, fi fs.FileInfo) string {
 		typ, perm = "dir", "el"
 	}
 	return fmt.Sprintf("type=%s;size=%d;modify=%s;unique=%x;perm=%s;UNIX.mode=0%o;",
-		typ, fi.Size(), fi.ModTime().UTC().Format("20060102150405.000"), h.Sum64(), perm, fi.Mode().Perm())
+		typ, fi.Size()+delta, fi.ModTime().UTC().Format("20060102150405.000"), h.Sum64(), perm, fi.Mode().Perm())
 }
 
 func (ss *session) listen() error {
@@ -866,7 +866,7 @@ func (ss *session) list(w io.Writer, cmd, p string, fi fs.FileInfo) error {
 		case cmd == "NLST":
 			_, _ = fmt.Fprintf(bw, "%s\r\n", e.Name())
 		case cmd == "MLSD":
-			_, _ = fmt.Fprintf(bw, "%s %s\r\n", facts(path.Join(p, e.Name()), e), e.Name())
+			_, _ = fmt.Fprintf(bw, "%s %s\r\n", facts(path.Join(p, e.Name()), e, o.SizeFactDelta), e.Name())
 		case o.ListFormat == ListDOS:
 			_, _ = fmt.Fprintf(bw, "%s\r\n", dosLine(e))
 		case o.ListFormat == ListGarbage:

@@ -107,9 +107,13 @@
 // Reads of an open file that stream, one Read at a time, return as data
 // arrives and are bounded by DataTimeout only. A transfer cut short fails
 // with [ErrTruncated]. So does one that ends before the size the server
-// gave for the file in an MLSD or MLST fact or a SIZE reply, though the
-// server said 226; one that runs past that size fails with fs.ErrChanged.
-// A size read from a LIST line is not held to, and nor is an unknown one.
+// gave for the file, though the server said 226; one that runs past that
+// size fails with fs.ErrChanged. A SIZE reply is exact. The size fact of
+// MLSD and MLST may be approximate (RFC 3659 §7.5.7), so when a transfer
+// ends at another length, SIZE decides: it agrees with the data and the
+// transfer is whole, it names another length and the transfer is cut short
+// or the file changed, and a server without SIZE is believed. A size read
+// from a LIST line is not held to, and nor is an unknown one.
 //
 // # Logging
 //

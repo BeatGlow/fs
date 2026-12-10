@@ -46,6 +46,12 @@ type Entry struct {
 	Size    int64
 	HasSize bool
 
+	// SizeExact says the size came from a SIZE reply, which is exact for
+	// the transfer (RFC 3659 §4). The size fact of MLSD and MLST may be
+	// approximate (§7.5.7), and the size of a LIST line is whatever the
+	// server printed.
+	SizeExact bool
+
 	// ModTime is the modification time when it is not the zero time. It is
 	// UTC for MLSD; for LIST it is read as UTC with an unknown real zone,
 	// and Approx is set.

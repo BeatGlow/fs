@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -105,19 +107,42 @@ func (f *File) fail(op string, err error) error {
 	return f.c.pathError(op, f.name, err)
 }
 
-// exactSize returns the size when the server stated it for a regular file:
-// the size fact of MLSD or MLST, or a SIZE reply. A size read from a LIST
-// line is not exact (for a link it is the link's own length), and a
-// transfer is not held to it.
-func (fi *fileInfo) exactSize() (int64, bool) {
-	return fi.e.Size, fi.e.HasSize && fi.e.Type == list.TypeFile && !fi.e.Approx
+// sizeClass says how far the size the server stated can be trusted.
+type sizeClass int
+
+const (
+	// sizeNone: no size, or one from a LIST line (for a link it is the
+	// link's own length), or for something that is not a regular file. A
+	// transfer is not held to it.
+	sizeNone sizeClass = iota
+	// sizeFact: the size fact of MLSD or MLST. RFC 3659 §7.5.7 allows it
+	// to be approximate, so a transfer that ends at another length is
+	// checked with SIZE before it counts as cut short or changed.
+	sizeFact
+	// sizeExact: a SIZE reply (RFC 3659 §4), exact for the transfer.
+	sizeExact
+)
+
+// sizeClass classifies the size the server stated for the file.
+func (fi *fileInfo) sizeClass() sizeClass {
+	switch {
+	case !fi.e.HasSize || fi.e.Type != list.TypeFile || fi.e.Approx:
+		return sizeNone
+	case fi.e.SizeExact:
+		return sizeExact
+	}
+	return sizeFact
 }
 
-// checkLength compares the length a transfer has reached, at its end when
-// eof is set, with the size the server stated for the file. More data than
-// that means the file changed; a transfer that ends early, which a server
-// may still confirm with 226, is cut short. Without an exact size it
-// accepts anything.
+// exactSize returns the size when a SIZE reply gave it for a regular file.
+func (fi *fileInfo) exactSize() (int64, bool) {
+	return fi.e.Size, fi.sizeClass() == sizeExact
+}
+
+// checkLength compares the length a transfer has reached with an exact
+// size. More data than that means the file changed; with eof set, a
+// transfer that ended early, which a server may still confirm with 226, is
+// cut short. Any other size is not held to here; see core.checkEnd.
 func (fi *fileInfo) checkLength(got int64, eof bool) error {
 	size, ok := fi.exactSize()
 	switch {
@@ -127,6 +152,46 @@ func (fi *fileInfo) checkLength(got int64, eof bool) error {
 		return fmt.Errorf("ftp: %w", pfs.ErrChanged)
 	case eof && got < size:
 		return fmt.Errorf("%w: %d of %d bytes", data.ErrTruncated, got, size)
+	}
+	return nil
+}
+
+// checkEnd checks a transfer that ended cleanly at got bytes against the
+// size the server stated. Against an exact size it is checkLength. A size
+// fact may be approximate, so when got differs from it the file is asked
+// for its SIZE on cn, which is idle now that the transfer's final reply is
+// in: if SIZE agrees with got the transfer is whole; if it names another
+// length the transfer was cut short (got less) or the file changed (got
+// more). A server that has no SIZE, or answers it with an error, cannot
+// contradict the data, which is then accepted.
+func (c *core) checkEnd(ctx context.Context, cn *conn, fi *fileInfo, p string, got int64) error {
+	switch fi.sizeClass() {
+	case sizeExact:
+		return fi.checkLength(got, true)
+	case sizeFact:
+		if got == fi.e.Size || c.noSIZE.Load() || cn.Broken() {
+			return nil
+		}
+		sctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+		defer cancel()
+		r, err := cn.Cmd(sctx, "SIZE", p)
+		switch {
+		case err != nil:
+			return ctx.Err() // a lost connection does not make the data wrong
+		case isUnsupportedCode(r.Code):
+			c.refused(ctx, &c.noSIZE, "SIZE")
+			return nil
+		case r.Code != 213:
+			return nil
+		}
+		n, perr := strconv.ParseInt(strings.TrimSpace(r.Msg()), 10, 64)
+		switch {
+		case perr != nil || n < 0 || n == got:
+			return nil
+		case got > n:
+			return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+		}
+		return fmt.Errorf("%w: %d of %d bytes", data.ErrTruncated, got, n)
 	}
 	return nil
 }
@@ -165,7 +230,7 @@ func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
 			return fmt.Errorf("ftp: %w", pfs.ErrChanged)
 		}
 		if err == nil {
-			err = f.info.checkLength(int64(len(b)), true)
+			err = f.c.checkEnd(ctx, cn, f.info, f.real, int64(len(b)))
 		}
 		return err
 	})
@@ -197,9 +262,10 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int,
 		}
 		return n, nil
 	}
-	if f.info.hasSize() && off >= f.info.Size() {
+	if f.info.hasSize() && off >= f.info.Size() && (f.info.sizeClass() == sizeExact || !f.parkedAt(off)) {
 		// Servers disagree on REST past the end (226, 451, 554); the size
-		// already answers.
+		// already answers. A size that may be approximate does not end a
+		// transfer that is still running at off.
 		return 0, io.EOF
 	}
 	s, err := f.streamAt(ctx, off)
@@ -211,14 +277,19 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int,
 		m, err := s.tr.Read(ctx, p[n:])
 		n += m
 		s.off += int64(m)
-		if cerr := f.info.checkLength(s.off, errors.Is(err, io.EOF)); cerr != nil {
-			if size, _ := f.info.exactSize(); s.off > size {
+		eof := errors.Is(err, io.EOF)
+		cerr := f.info.checkLength(s.off, false)
+		if cerr == nil && eof {
+			cerr = f.c.checkEnd(ctx, s.cn, f.info, f.real, s.off)
+		}
+		if cerr != nil {
+			if size, ok := f.info.exactSize(); ok && s.off > size {
 				n -= int(s.off - size) // what came beyond the size is not returned
 			}
 			f.release(s)
 			return n, cerr
 		}
-		if errors.Is(err, io.EOF) {
+		if eof {
 			f.release(s)
 			return n, io.EOF
 		}
@@ -233,6 +304,13 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int,
 	s.last = time.Now()
 	f.park(s)
 	return n, nil
+}
+
+// parkedAt reports whether the parked stream is at offset off.
+func (f *File) parkedAt(off int64) bool {
+	f.smu.Lock()
+	defer f.smu.Unlock()
+	return f.cur != nil && f.cur.off == off
 }
 
 // streamAt returns a stream positioned at off: the parked one if it is
