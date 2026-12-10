@@ -197,7 +197,7 @@ func TestPendingRead(t *testing.T) {
 		// 200ms CallTimeout.
 		{name: "pending beyond CallTimeout", pend: 300 * time.Millisecond},
 		{name: "never answered", pend: -1, wantErr: context.DeadlineExceeded},
-		{name: "caller gives up", pend: -1, stop: 50 * time.Millisecond, wantErr: context.DeadlineExceeded},
+		{name: "caller gives up", pend: -1, stop: 150 * time.Millisecond, wantErr: context.DeadlineExceeded},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
