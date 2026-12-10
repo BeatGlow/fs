@@ -63,7 +63,7 @@ func (l *login) connect(ctx context.Context, conn *session.Conn, share string) (
 func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
 	if c := l.accepted.Load(); c != nil {
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
-		s, t, err := l.try(ctx, conn, ntlm.NewClient(*c, l.o.ClientName), guest, share)
+		s, t, err := l.try(ctx, conn, ntlm.NewClient(*c, l.o.ClientName, l.spn()), guest, share)
 		if err != nil {
 			return nil, nil, l.final(err, share, false)
 		}
@@ -100,7 +100,7 @@ func (l *login) users(ctx context.Context, conn *session.Conn, share string, las
 			return nil, nil, err
 		}
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
-		s, t, err := l.try(ctx, conn, ntlm.NewClient(c, l.o.ClientName), guest, share)
+		s, t, err := l.try(ctx, conn, ntlm.NewClient(c, l.o.ClientName, l.spn()), guest, share)
 		if err == nil {
 			l.accepted.Store(&c)
 			return s, t, nil
@@ -150,6 +150,14 @@ func (l *login) credentials(ctx context.Context, attempt int) (ntlm.Credentials,
 		return c, fmt.Errorf("%w: the credentials provider gave no user name", ErrAuth)
 	}
 	return c, nil
+}
+
+// spn returns the service principal name NTLM sends as MsvAvTargetName:
+// "cifs/" and the host of the URL, as the user wrote it. It is never a
+// name the server or a resolver supplied, so a server that relays the
+// login cannot make the response name the server it relays to.
+func (l *login) spn() string {
+	return "cifs/" + l.host
 }
 
 // try runs one SESSION_SETUP and TREE_CONNECT. A session whose tree

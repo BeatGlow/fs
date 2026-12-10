@@ -122,7 +122,7 @@ func TestEncryption(t *testing.T) {
 			if tt.guest {
 				creds = ntlm.Credentials{User: "nobody", Password: "x"}
 			}
-			s, err := c.SessionSetup(ctx, ntlm.NewClient(creds, "TEST"))
+			s, err := c.SessionSetup(ctx, ntlm.NewClient(creds, "TEST", "cifs/test"))
 			if !errors.Is(err, tt.wantSetup) {
 				t.Fatalf("SessionSetup = %v, want %v", err, tt.wantSetup)
 			}

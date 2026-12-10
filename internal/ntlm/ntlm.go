@@ -81,6 +81,11 @@ var signature = [8]byte{'N', 'T', 'L', 'M', 'S', 'S', 'P', 0}
 // bytes. It matches the SPNEGO token cap.
 const maxMessageSize = 64 << 10
 
+// maxTargetName caps the length of the target name NewClient sends, in
+// UTF-16 code units. "cifs/" and a 255-character DNS name fit with room
+// to spare.
+const maxTargetName = 1024
+
 // maxAVPairs caps the number of AV_PAIR entries in a TargetInfo list,
 // MsvAvEOL included.
 const maxAVPairs = 64

@@ -101,6 +101,10 @@ func (c Credentials) GoString() string {
 type Client struct {
 	workstation string
 
+	// targetName is the UTF-16LE SPN sent as MsvAvTargetName by an NTLMv2
+	// Client, possibly empty.
+	targetName []byte
+
 	// user and domain are set for an NTLMv2 Client. responseKeyNT is
 	// NTOWFv2 of the password, which itself is never stored; it is cleared
 	// once Continue has used it. password marks an NTLMv2 Client even after
@@ -149,17 +153,27 @@ func NewAnonymous(workstation string) *Client {
 // messages and exchanges a random session key. workstation is sent in the
 // AUTHENTICATE_MESSAGE and may be empty.
 //
+// targetName is the service principal name of the server the caller means
+// to reach, such as "cifs/nas.local" for SMB, built from the name the user
+// gave rather than from anything the server sent. It is sent as
+// MsvAvTargetName inside the NTLMv2 response, which the password proof
+// covers, so a server that relays the response to another server cannot
+// make it name that other server (MS-NLMP sections 2.2.2.1 and 3.1.5.1.2).
+// An empty targetName sends an empty MsvAvTargetName. Continue fails if
+// targetName is longer than 1024 UTF-16 code units.
+//
 // An empty User and Password is the anonymous special case of MS-NLMP
 // section 3.3.2, so NewClient then returns NewAnonymous(workstation). A
 // guest login is a user name such as "guest" with an empty password.
 //
 // The password is reduced to its NTOWFv2 hash here and not kept.
-func NewClient(c Credentials, workstation string) *Client {
+func NewClient(c Credentials, workstation, targetName string) *Client {
 	if c.User == "" && c.Password == "" {
 		return NewAnonymous(workstation)
 	}
 	return &Client{
 		workstation:    workstation,
+		targetName:     encodeUTF16(targetName),
 		password:       true,
 		user:           c.User,
 		domain:         c.Domain,
@@ -282,9 +296,12 @@ func (c *Client) authenticateV2(ch *challengeMessage) ([]byte, error) {
 	if !hasComputer || !hasDomain {
 		return nil, fmt.Errorf("%w: TargetInfo lacks MsvAvNbComputerName or MsvAvNbDomainName", errUnsupported)
 	}
+	if len(c.targetName) > 2*maxTargetName {
+		return nil, fmt.Errorf("ntlm: target name is %d bytes, limit %d", len(c.targetName), 2*maxTargetName)
+	}
 	c.flags = c.negotiateFlags & ch.Flags
 
-	avPairs := clientAVPairs(ch.targetInfo)
+	avPairs := clientAVPairs(ch.targetInfo, c.targetName)
 	user := encodeUTF16(c.user)
 	domain := encodeUTF16(c.domain)
 	workstation := encodeUTF16(c.workstation)

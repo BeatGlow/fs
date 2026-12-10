@@ -156,11 +156,20 @@ func mac(handle *rc4.Cipher, signingKey []byte, seqNum uint32, message []byte) [
 }
 
 // clientAVPairs encodes the AV_PAIR list the client sends inside temp
-// (MS-NLMP section 3.1.5.1.2): the server's pairs, with MsvAvFlags gaining
-// the MIC bit (or added with it), and MsvAvChannelBindings set to Z(16)
-// because SMB has no channel bindings. A channel bindings pair the server
-// sent is replaced. The list ends with MsvAvEOL.
-func clientAVPairs(info []avPair) []byte {
+// (MS-NLMP section 3.1.5.1.2), which the NTProofStr covers. It is the
+// server's list with these changes:
+//
+//   - MsvAvFlags gains the MIC bit, or is added with it.
+//   - MsvAvChannelBindings is Z(16), because SMB has no channel bindings. A
+//     channel binding the server sent is dropped.
+//   - MsvAvTargetName is targetName, the UTF-16LE SPN of the server the
+//     user asked for, or empty when there is none. A target name the server
+//     sent is dropped: echoing it would let a server that relays the login
+//     name the server it relays to, and that server would find its own name
+//     in the response.
+//
+// The list ends with MsvAvEOL.
+func clientAVPairs(info []avPair, targetName []byte) []byte {
 	var b []byte
 	hasFlags := false
 	for _, p := range info {
@@ -169,7 +178,7 @@ func clientAVPairs(info []avPair) []byte {
 			v := binary.LittleEndian.Uint32(p.Value) | avFlagMIC
 			b = appendAVPair(b, avFlags, binary.LittleEndian.AppendUint32(nil, v))
 			hasFlags = true
-		case avChannelBindings:
+		case avChannelBindings, avTargetName:
 		default:
 			b = appendAVPair(b, p.ID, p.Value)
 		}
@@ -178,11 +187,13 @@ func clientAVPairs(info []avPair) []byte {
 		b = appendAVPair(b, avFlags, binary.LittleEndian.AppendUint32(nil, avFlagMIC))
 	}
 	b = appendAVPair(b, avChannelBindings, make([]byte, 16))
+	b = appendAVPair(b, avTargetName, targetName)
 	return appendAVPair(b, avEOL, nil)
 }
 
 // appendAVPair appends one AV_PAIR (MS-NLMP section 2.2.2.1). The value
-// must fit 16 bits; parsed values always do.
+// must fit 16 bits; parsed values and the target name, capped by NewClient,
+// always do.
 func appendAVPair(b []byte, id uint16, value []byte) []byte {
 	b = binary.LittleEndian.AppendUint16(b, id)
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(value))) //nolint:gosec // parsed and fixed-size values only

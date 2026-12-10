@@ -28,6 +28,7 @@ var (
 	specDomain           = "Domain"
 	specPassword         = "Password"
 	specWorkstation      = "COMPUTER"
+	specTarget           = "cifs/Server" // not in section 4.2.1; the client's MsvAvTargetName
 	specRandomSessionKey = bytes.Repeat([]byte{0x55}, 16)
 	specClientChallenge  = [8]byte{0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa}
 	specServerChallenge  = hexs("01 23 45 67 89 ab cd ef")
@@ -208,7 +209,7 @@ func TestEmptyPassword(t *testing.T) {
 	if got := ntowfv2("", "guest", ""); !bytes.Equal(got, want) {
 		t.Errorf("ntowfv2(\"\", guest, \"\") = % x, want % x", got, want)
 	}
-	c := NewClient(Credentials{User: "guest"}, "WS")
+	c := NewClient(Credentials{User: "guest"}, "WS", "")
 	if _, err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +249,7 @@ func TestFiletime(t *testing.T) {
 // ClientChallenge and then RandomSessionKey.
 func v2Client(t *testing.T) *Client {
 	t.Helper()
-	c := NewClient(Credentials{User: specUser, Domain: specDomain, Password: specPassword}, specWorkstation)
+	c := NewClient(Credentials{User: specUser, Domain: specDomain, Password: specPassword}, specWorkstation, specTarget)
 	c.clock = func() time.Time { return time.Date(1601, 1, 1, 0, 0, 0, 0, time.UTC) }
 	c.rand = bytes.NewReader(append(specClientChallenge[:], specRandomSessionKey...))
 	if _, err := c.Start(); err != nil {
@@ -259,7 +260,7 @@ func v2Client(t *testing.T) *Client {
 
 func TestPasswordNegotiate(t *testing.T) {
 	t.Parallel()
-	c := NewClient(Credentials{User: "u", Password: "p"}, "WS")
+	c := NewClient(Credentials{User: "u", Password: "p"}, "WS", "cifs/host")
 	msg, err := c.Start()
 	if err != nil {
 		t.Fatal(err)
@@ -307,10 +308,11 @@ func TestPasswordAuthenticate(t *testing.T) {
 	}
 
 	// temp is the section 4.2.4.1.3 value with the client's AV pairs
-	// spliced in before MsvAvEOL: MsvAvFlags with the MIC bit and
-	// MsvAvChannelBindings Z(16) (section 3.1.5.1.2).
+	// spliced in before MsvAvEOL: MsvAvFlags with the MIC bit,
+	// MsvAvChannelBindings Z(16) and MsvAvTargetName (section 3.1.5.1.2).
 	pairs := append(bytes.Clone(v2TargetInfo[:len(v2TargetInfo)-4]), encodeAVPair(avFlags, []byte{2, 0, 0, 0})...)
 	pairs = append(pairs, encodeAVPair(avChannelBindings, make([]byte, 16))...)
+	pairs = append(pairs, targetPair...)
 	pairs = append(pairs, eolPair...)
 	wantTemp := append(bytes.Clone(v2Temp[:28]), pairs...)
 	wantTemp = append(wantTemp, 0, 0, 0, 0)
@@ -353,6 +355,9 @@ func challengeWithInfo(clearFlags uint32, pairs ...[]byte) []byte {
 var (
 	nbDomain   = encodeAVPair(avNbDomainName, utf16le("Domain"))
 	nbComputer = encodeAVPair(avNbComputerName, utf16le("Server"))
+	targetPair = encodeAVPair(avTargetName, utf16le(specTarget))
+	zeroCB     = encodeAVPair(avChannelBindings, make([]byte, 16))
+	micFlags   = encodeAVPair(avFlags, []byte{2, 0, 0, 0})
 )
 
 func TestPasswordAuthenticateTargetInfo(t *testing.T) {
@@ -364,13 +369,14 @@ func TestPasswordAuthenticateTargetInfo(t *testing.T) {
 		wantPairs []byte // client AV pairs, MsvAvEOL included
 		wantTime  []byte
 		wantLMZ   bool // LmChallengeResponse is Z(24)
+		noTarget  bool // the Client has an empty target name
 	}{
 		{
 			// Section 3.1.5.1.2: Time is the server's timestamp and the
 			// LM response Z(24).
 			name:      "server timestamp",
 			challenge: challengeWithInfo(0, nbDomain, nbComputer, encodeAVPair(avTimestamp, ts)),
-			wantPairs: bytes.Join([][]byte{nbDomain, nbComputer, encodeAVPair(avTimestamp, ts), encodeAVPair(avFlags, []byte{2, 0, 0, 0}), encodeAVPair(avChannelBindings, make([]byte, 16)), eolPair}, nil),
+			wantPairs: bytes.Join([][]byte{nbDomain, nbComputer, encodeAVPair(avTimestamp, ts), micFlags, zeroCB, targetPair, eolPair}, nil),
 			wantTime:  ts,
 			wantLMZ:   true,
 		},
@@ -379,14 +385,35 @@ func TestPasswordAuthenticateTargetInfo(t *testing.T) {
 			// server channel binding is replaced by the client's.
 			name:      "flags and channel bindings from the server",
 			challenge: challengeWithInfo(0, encodeAVPair(avFlags, []byte{1, 0, 0, 0}), nbDomain, encodeAVPair(avChannelBindings, bytes.Repeat([]byte{9}, 16)), nbComputer),
-			wantPairs: bytes.Join([][]byte{encodeAVPair(avFlags, []byte{3, 0, 0, 0}), nbDomain, nbComputer, encodeAVPair(avChannelBindings, make([]byte, 16)), eolPair}, nil),
+			wantPairs: bytes.Join([][]byte{encodeAVPair(avFlags, []byte{3, 0, 0, 0}), nbDomain, nbComputer, zeroCB, targetPair, eolPair}, nil),
 			wantTime:  make([]byte, 8),
+		},
+		{
+			// A target name from the server is dropped and the client
+			// names the server it dialed instead, so a relaying server
+			// cannot have the proof name its relay target.
+			name:      "target name from the server",
+			challenge: challengeWithInfo(0, nbDomain, encodeAVPair(avTargetName, utf16le("cifs/victim")), nbComputer, encodeAVPair(avTargetName, nil)),
+			wantPairs: bytes.Join([][]byte{nbDomain, nbComputer, micFlags, zeroCB, targetPair, eolPair}, nil),
+			wantTime:  make([]byte, 8),
+		},
+		{
+			// Without a name of its own the client sends an empty
+			// MsvAvTargetName, still not the server's.
+			name:      "no target name",
+			challenge: challengeWithInfo(0, nbDomain, nbComputer, encodeAVPair(avTargetName, utf16le("cifs/victim"))),
+			wantPairs: bytes.Join([][]byte{nbDomain, nbComputer, micFlags, zeroCB, encodeAVPair(avTargetName, nil), eolPair}, nil),
+			wantTime:  make([]byte, 8),
+			noTarget:  true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			c := v2Client(t)
+			if tt.noTarget {
+				c.targetName = nil
+			}
 			msg, err := c.Continue(tt.challenge)
 			if err != nil {
 				t.Fatalf("Continue() error = %v", err)
@@ -533,6 +560,7 @@ func TestPasswordAuthenticateErrors(t *testing.T) {
 		name      string
 		challenge []byte
 		rand      io.Reader
+		target    string // replaces specTarget when set
 		want      error
 	}{
 		{name: "no extended session security", challenge: challengeWithInfo(negotiateExtendedSessionSecurity, nbDomain, nbComputer), want: errUnsupported},
@@ -543,6 +571,7 @@ func TestPasswordAuthenticateErrors(t *testing.T) {
 		{name: "AUTHENTICATE too large", challenge: challengeWithInfo(0, nbDomain, nbComputer, huge), want: errMalformed},
 		{name: "no randomness", challenge: challengeV2, rand: errReader{}},
 		{name: "randomness for the challenge only", challenge: challengeV2, rand: bytes.NewReader(make([]byte, 8))},
+		{name: "target name too long", challenge: challengeV2, target: "cifs/" + strings.Repeat("a", maxTargetName)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -550,6 +579,9 @@ func TestPasswordAuthenticateErrors(t *testing.T) {
 			c := v2Client(t)
 			if tt.rand != nil {
 				c.rand = tt.rand
+			}
+			if tt.target != "" {
+				c.targetName = encodeUTF16(tt.target)
 			}
 			out, err := c.Continue(tt.challenge)
 			if err == nil {
@@ -570,7 +602,7 @@ func TestPasswordAuthenticateErrors(t *testing.T) {
 
 func TestNewClientAnonymous(t *testing.T) {
 	t.Parallel()
-	c := NewClient(Credentials{}, "WS")
+	c := NewClient(Credentials{}, "WS", "cifs/host")
 	if c.password || c.negotiateFlags != anonymousNegotiateFlags {
 		t.Errorf("NewClient(empty credentials) = %v with flags %#08x, want an anonymous client", c, c.negotiateFlags)
 	}
@@ -580,7 +612,7 @@ func TestNoSecretsInStrings(t *testing.T) {
 	t.Parallel()
 	const password = "S3cret-Passw0rd"
 	creds := Credentials{User: "alice", Domain: "CORP", Password: password}
-	c := NewClient(creds, "WS")
+	c := NewClient(creds, "WS", "cifs/host")
 	c.rand = bytes.NewReader(append(specClientChallenge[:], specRandomSessionKey...))
 	if _, err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -589,7 +621,7 @@ func TestNoSecretsInStrings(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifyErr := c.VerifyMIC([]byte("d"), make([]byte, 16))
-	failed := NewClient(creds, "WS")
+	failed := NewClient(creds, "WS", "cifs/host")
 	if _, err := failed.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -628,20 +660,27 @@ func FuzzAVPairs(f *testing.F) {
 	f.Add(bytes.Join([][]byte{encodeAVPair(avFlags, []byte{1, 0, 0, 0}), nbDomain, nbComputer, encodeAVPair(avTimestamp, make([]byte, 8)), encodeAVPair(avChannelBindings, make([]byte, 16)), eolPair}, nil))
 	f.Add([]byte{})
 	f.Add(eolPair)
+	f.Add(bytes.Join([][]byte{nbDomain, encodeAVPair(avTargetName, utf16le("cifs/victim")), nbComputer, eolPair}, nil))
 	f.Fuzz(func(t *testing.T, info []byte) {
 		pairs, err := parseAVPairs(info)
 		if err != nil {
 			return
 		}
 		// The client's list must parse back with one MsvAvFlags carrying
-		// the MIC bit and one zero channel binding.
-		back, err := parseAVPairs(clientAVPairs(pairs))
+		// the MIC bit, one zero channel binding and one target name, ours.
+		target := utf16le("cifs/host")
+		back, err := parseAVPairs(clientAVPairs(pairs, target))
 		if err != nil {
 			t.Fatalf("clientAVPairs() does not parse: %v", err)
 		}
-		var flags, bindings int
+		var flags, bindings, targets int
 		for _, p := range back {
 			switch p.ID {
+			case avTargetName:
+				targets++
+				if !bytes.Equal(p.Value, target) {
+					t.Errorf("MsvAvTargetName = % x, want % x", p.Value, target)
+				}
 			case avFlags:
 				flags++
 				if binary.LittleEndian.Uint32(p.Value)&avFlagMIC == 0 {
@@ -654,13 +693,13 @@ func FuzzAVPairs(f *testing.F) {
 				}
 			}
 		}
-		if bindings != 1 || flags < 1 {
-			t.Errorf("client list has %d MsvAvFlags and %d MsvAvChannelBindings", flags, bindings)
+		if bindings != 1 || flags < 1 || targets != 1 {
+			t.Errorf("client list has %d MsvAvFlags, %d MsvAvChannelBindings and %d MsvAvTargetName", flags, bindings, targets)
 		}
 
 		// A CHALLENGE carrying the list drives a password Client to an
 		// AUTHENTICATE_MESSAGE within MaxMessageSize, or a clean error.
-		c := NewClient(Credentials{User: "u", Password: "p"}, "WS")
+		c := NewClient(Credentials{User: "u", Password: "p"}, "WS", "cifs/host")
 		if _, err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -696,7 +735,7 @@ var ntlmOIDDER = []byte{0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x
 // NegTokenResp.
 func spnegoChallenge(t *testing.T) (*spnego.Initiator, []byte) {
 	t.Helper()
-	c := NewClient(Credentials{User: specUser, Domain: specDomain, Password: specPassword}, specWorkstation)
+	c := NewClient(Credentials{User: specUser, Domain: specDomain, Password: specPassword}, specWorkstation, specTarget)
 	c.rand = bytes.NewReader(append(specClientChallenge[:], specRandomSessionKey...))
 	i := spnego.NewInitiator(c)
 	if _, err := i.InitToken(); err != nil {

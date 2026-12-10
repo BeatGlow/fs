@@ -229,6 +229,12 @@ type Options struct {
 	// with MapToGuest, guest) logons succeed.
 	Users map[string]string
 
+	// TargetName, if set, is the SPN a user logon must name: the client's
+	// NTLMv2 response must carry an MsvAvTargetName equal to it, or the
+	// logon fails with STATUS_LOGON_FAILURE ([MS-NLMP] 3.2.5.1.2). Default:
+	// any target name, or none, is accepted.
+	TargetName string
+
 	// MapToGuest logs an unknown user on as Guest ([MS-NLMP] 3.2.5.1.2):
 	// the SESSION_SETUP response sets SMB2_SESSION_FLAG_IS_GUEST and the
 	// session has no signing key. A known user with a wrong password still

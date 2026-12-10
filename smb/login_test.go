@@ -142,6 +142,10 @@ func TestLoginMatrix(t *testing.T) {
 		{name: "server omits its mechListMIC", server: omitMIC, user: "alice:" + alicePassword, path: "/private"},
 		{name: "server omits its mechListMIC on 3.0.2", server: omitMIC, user: "alice:" + alicePassword, path: "/private?vers=3.0.2"},
 		{name: "provider domain", path: "/private", answers: []fs.Credentials{{Username: "alice", Password: alicePassword, Domain: "OTHER"}}, attempts: []int{1}},
+		// The NTLMv2 response names the host of the URL (MS-NLMP section
+		// 3.1.5.1.2), which the server can check against its own names.
+		{name: "target name is the url host", server: wantTarget("cifs/127.0.0.1"), user: "alice:" + alicePassword, path: "/private"},
+		{name: "target name of another server", server: wantTarget("cifs/other"), user: "alice:" + alicePassword, path: "/private", want: ErrAuth},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -211,6 +215,12 @@ func deny(o *smbtest.Options)     { o.DenyAnonymous = true }
 func hide(o *smbtest.Options)     { o.HideDeniedShares = true }
 func mapGuest(o *smbtest.Options) { o.MapToGuest = true }
 func omitMIC(o *smbtest.Options)  { o.OmitMechListMIC = true }
+
+// wantTarget returns a server option that accepts user logons naming spn
+// only.
+func wantTarget(spn string) func(*smbtest.Options) {
+	return func(o *smbtest.Options) { o.TargetName = spn }
+}
 
 // TestTamperedSignature flips one bit of a signed READ response: the
 // client must drop the connection instead of using the data, and must not

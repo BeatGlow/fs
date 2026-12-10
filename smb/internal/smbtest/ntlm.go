@@ -21,7 +21,10 @@ import (
 const ntlmAvFlagMICPresent = 0x00000002 // MsvAvFlags bit: the MIC field is set (2.2.2.1)
 
 // More AV_PAIR identifiers ([MS-NLMP] 2.2.2.1).
-const avFlags = 0x0006
+const (
+	avFlags      = 0x0006
+	avTargetName = 0x0009
+)
 
 // ntlmOutcome is the result of checking an AUTHENTICATE_MESSAGE.
 type ntlmOutcome struct {
@@ -177,6 +180,12 @@ func (x *ntlmExchange) authenticate(msg []byte, o *Options) ntlmOutcome {
 		return ntlmOutcome{status: SecInvalidToken}
 	}
 	micPresent := hasFlags && le.Uint32(avFlagsValue)&ntlmAvFlagMICPresent != 0
+	if o.TargetName != "" {
+		name, found, _ := avPairs(temp[28:], avTargetName)
+		if !found || ntlmString(name, ntlmUnicode) != o.TargetName {
+			return ntlmOutcome{status: StatusLogonFailure}
+		}
+	}
 
 	// 3.3.2 and 3.4.5.1: for NTLMv2 KeyExchangeKey is SessionBaseKey.
 	kxKey := hmacMD5(key, proof)
