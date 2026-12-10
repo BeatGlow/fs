@@ -207,7 +207,8 @@ func ParseTime(v string) (time.Time, error) {
 // counted. cdir and pdir entries are dropped. At most max entries are
 // returned; more is an error.
 func ParseMLSD(data []byte, maxEntries int) (ents []Entry, skipped int, err error) {
-	for line := range Lines(data) {
+	s := string(data)
+	for line := range lines(s) {
 		e, err := ParseMLSDLine(line)
 		if err != nil {
 			skipped++
@@ -218,6 +219,9 @@ func ParseMLSD(data []byte, maxEntries int) (ents []Entry, skipped int, err erro
 		}
 		if len(ents) >= maxEntries {
 			return nil, skipped, ErrTooMany
+		}
+		if ents == nil {
+			ents = make([]Entry, 0, capHint(s, maxEntries))
 		}
 		ents = append(ents, e)
 	}

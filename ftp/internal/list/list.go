@@ -35,13 +35,26 @@ func lines(s string) iter.Seq[string] {
 	}
 }
 
+// maxPrealloc bounds the entries allocated up front, so a listing of
+// many short junk lines can't make the parsers reserve memory for entries
+// they will never return.
+const maxPrealloc = 1 << 14
+
+// capHint returns how many entries to reserve for the listing s: its
+// number of lines, at most maxEntries and maxPrealloc.
+func capHint(s string, maxEntries int) int {
+	n := strings.Count(s, "\n") + 1
+	return max(0, min(n, maxEntries, maxPrealloc))
+}
+
 // ParseList parses LIST output, one line at a time in the Unix ls -l form
 // or the DOS/IIS form. now resolves Unix dates without a year. Lines in
 // neither form (a "total" line, a banner) are skipped and counted; the
 // "." and ".." entries are dropped. At most maxEntries entries are
 // returned; more is an error.
 func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skipped int, err error) {
-	for line := range Lines(data) {
+	s := string(data)
+	for line := range lines(s) {
 		e, ok := ParseUnixLine(line, now)
 		if !ok {
 			e, ok = ParseDOSLine(line)
@@ -56,6 +69,9 @@ func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skippe
 		if len(ents) >= maxEntries {
 			return nil, skipped, ErrTooMany
 		}
+		if ents == nil {
+			ents = make([]Entry, 0, capHint(s, maxEntries))
+		}
 		ents = append(ents, e)
 	}
 	return ents, skipped, nil
@@ -64,8 +80,9 @@ func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skippe
 // ParseNames parses NLST output: one name per line. A name with a slash
 // keeps only its last element, since some servers send the path given.
 func ParseNames(data []byte, maxEntries int) ([]Entry, error) {
+	s := string(data)
 	var ents []Entry
-	for line := range Lines(data) {
+	for line := range lines(s) {
 		if i := strings.LastIndexByte(line, '/'); i >= 0 {
 			line = line[i+1:]
 		}
@@ -74,6 +91,9 @@ func ParseNames(data []byte, maxEntries int) ([]Entry, error) {
 		}
 		if len(ents) >= maxEntries {
 			return nil, ErrTooMany
+		}
+		if ents == nil {
+			ents = make([]Entry, 0, capHint(s, maxEntries))
 		}
 		ents = append(ents, Entry{Name: line})
 	}
@@ -93,9 +113,9 @@ type field struct {
 }
 
 // fields splits line at runs of spaces and tabs, keeping positions, up to
-// limit fields.
-func fields(line string, limit int) []field {
-	var out []field
+// limit fields. It appends to out, so a caller with a small array on its
+// stack allocates nothing.
+func fields(line string, out []field, limit int) []field {
 	i := 0
 	for i < len(line) && len(out) < limit {
 		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
@@ -146,7 +166,8 @@ func ParseUnixLine(line string, now time.Time) (Entry, bool) {
 		return Entry{}, false
 	}
 	e.Mode, e.HasMode = mode, true
-	fs := fields(line, 9)
+	var buf [9]field
+	fs := fields(line, buf[:0], len(buf))
 	// Find "size Mmm dd time-or-year" with the month at index m >= 3.
 	m := -1
 	for i := 3; i+2 < len(fs); i++ {
@@ -255,7 +276,8 @@ func unixTime(mon, day, tail string, now time.Time) (time.Time, bool) {
 //	01-15-21  03:04PM       <DIR>          Music
 //	01-15-2021  15:04             1234567 song name.mp3
 func ParseDOSLine(line string) (Entry, bool) {
-	fs := fields(line, 3)
+	var buf [3]field
+	fs := fields(line, buf[:0], len(buf))
 	if len(fs) < 3 || fs[2].end >= len(line) {
 		return Entry{}, false
 	}
