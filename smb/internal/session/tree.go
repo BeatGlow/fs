@@ -22,8 +22,8 @@ type Tree struct {
 	// ID is the TreeId the server assigned.
 	ID uint32
 
-	// Share is the share name as connected.
-	Share string
+	// share is the share name as connected.
+	share string
 
 	// Type is the share type, one of the wire.ShareType* values.
 	Type uint8
@@ -33,6 +33,10 @@ type Tree struct {
 
 	// MaximalAccess is the access the server would grant on the share.
 	MaximalAccess uint32
+
+	// Encrypted is set when the share requires encryption, so every
+	// request on the tree is encrypted.
+	Encrypted bool
 }
 
 // Session returns the session the tree belongs to.
@@ -63,14 +67,19 @@ func (s *Session) TreeConnect(ctx context.Context, server, share string) (*Tree,
 	t := &Tree{
 		sess:          s,
 		ID:            resp.Header.TreeID,
-		Share:         share,
+		share:         share,
 		Type:          r.ShareType,
 		Flags:         r.ShareFlags,
 		MaximalAccess: r.MaximalAccess,
 	}
 	if r.ShareFlags&wire.ShareFlagEncryptData != 0 && s.conn.Negotiated().Dialect.Is3() {
-		t.disconnectQuietly()
-		return nil, fmt.Errorf("tree connect %s: %w", share, ErrEncryptionRequired)
+		// Section 3.2.5.5: everything on this tree is encrypted from now
+		// on; without keys the share cannot be used.
+		if err := s.conn.encryptTree(s.ID, t.ID); err != nil {
+			t.disconnectQuietly()
+			return nil, fmt.Errorf("tree connect %s: %w", share, err)
+		}
+		t.Encrypted = true
 	}
 	if err := t.validateNegotiate(ctx); err != nil {
 		t.disconnectQuietly()
@@ -110,7 +119,7 @@ func (t *Tree) validateNegotiate(ctx context.Context) error {
 			MaxOutputResponse: wire.ValidateNegotiateResponseSize,
 		})
 	})
-	req.Ctl = wire.FsctlValidateNegotiateInfo
+	req.ctl = wire.FsctlValidateNegotiateInfo
 	// The response is verified like every response of a signed session,
 	// so an unsigned or forged one has already failed the connection.
 	resps, err := t.Compound(ctx, req)
@@ -139,7 +148,7 @@ func (t *Tree) validateNegotiate(ctx context.Context) error {
 	want := &wire.ValidateNegotiateInfo{
 		Capabilities: n.ServerCapabilities,
 		GUID:         n.ServerGUID,
-		SecurityMode: n.ServerSecurityMode,
+		SecurityMode: n.serverSecurityMode,
 		Dialects:     []wire.Dialect{n.Dialect},
 	}
 	if !got.Equal(want) {

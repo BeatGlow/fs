@@ -13,8 +13,8 @@ const (
 	FsctlPipeTransceive        uint32 = 0x0011C017
 )
 
-// IoctlIsFsctl is the IOCTL Flags value SMB2_0_IOCTL_IS_FSCTL.
-const IoctlIsFsctl uint32 = 0x00000001
+// ioctlIsFsctl is the IOCTL Flags value SMB2_0_IOCTL_IS_FSCTL.
+const ioctlIsFsctl uint32 = 0x00000001
 
 // IoctlRequest is the body of an SMB2 IOCTL request (MS-SMB2 section
 // 2.2.31) with an FSCTL.
@@ -28,7 +28,7 @@ type IoctlRequest struct {
 // AppendIoctlRequest appends the body of r to b; the header starts at
 // b[base].
 func AppendIoctlRequest(b []byte, base int, r *IoctlRequest) ([]byte, error) {
-	if len(r.Input) > MaxSecurityToken {
+	if len(r.Input) > maxSecurityToken {
 		return nil, fmt.Errorf("smb: %d-byte IOCTL input", len(r.Input))
 	}
 	off := uint32(0)
@@ -45,7 +45,7 @@ func AppendIoctlRequest(b []byte, base int, r *IoctlRequest) ([]byte, error) {
 	b = binary.LittleEndian.AppendUint32(b, 0)                    // OutputOffset
 	b = binary.LittleEndian.AppendUint32(b, 0)                    // OutputCount
 	b = binary.LittleEndian.AppendUint32(b, r.MaxOutputResponse)
-	b = binary.LittleEndian.AppendUint32(b, IoctlIsFsctl)
+	b = binary.LittleEndian.AppendUint32(b, ioctlIsFsctl)
 	b = binary.LittleEndian.AppendUint32(b, 0) // Reserved2
 	if len(r.Input) == 0 {
 		return append(b, 0), nil
@@ -103,7 +103,7 @@ func AppendValidateNegotiateRequest(b []byte, v *ValidateNegotiateInfo) []byte {
 // ParseValidateNegotiateResponse decodes the response structure.
 func ParseValidateNegotiateResponse(b []byte) (*ValidateNegotiateInfo, error) {
 	if len(b) < ValidateNegotiateResponseSize {
-		return nil, fmt.Errorf("%w: VALIDATE_NEGOTIATE_INFO response of %d bytes", ErrShort, len(b))
+		return nil, fmt.Errorf("%w: VALIDATE_NEGOTIATE_INFO response of %d bytes", errShort, len(b))
 	}
 	v := &ValidateNegotiateInfo{
 		Capabilities: binary.LittleEndian.Uint32(b),

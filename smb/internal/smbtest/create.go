@@ -454,8 +454,12 @@ func (c *conn) closeFile(ctx *reqCtx, sess *session) result {
 	if status != 0 {
 		return fail(status)
 	}
-	if sess.trees[ctx.treeID] == nil {
+	tr := sess.trees[ctx.treeID]
+	if tr == nil {
 		return fail(StatusNetworkNameDeleted)
+	}
+	if c.treeDenied(tr, ctx.encrypted) {
+		return fail(StatusAccessDenied) // 3.3.5.10 verifies the tree as 3.3.5.2.11 does
 	}
 	delete(sess.opens, o.volatile)
 

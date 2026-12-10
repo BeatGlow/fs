@@ -76,8 +76,8 @@ func TestDecodeHeaderErrors(t *testing.T) {
 		msg  []byte
 		want error
 	}{
-		{"empty", nil, ErrShort},
-		{"63 bytes", good[:63], ErrShort},
+		{"empty", nil, errShort},
+		{"63 bytes", good[:63], errShort},
 		{"SMB1 protocol id", mod(func(b []byte) { b[0] = 0xFF }), ErrMalformed},
 		{"transform header", mod(func(b []byte) { b[0] = 0xFD }), ErrMalformed},
 		{"StructureSize 65", mod(func(b []byte) { b[4] = 65 }), ErrMalformed},
@@ -110,7 +110,7 @@ func TestStrings(t *testing.T) {
 			t.Errorf("String() = %q, want %q", tt.got, tt.want)
 		}
 	}
-	if !StatusLogonFailure.IsError() || StatusPending.IsError() || StatusSuccess.IsError() {
+	if !StatusLogonFailure.isError() || StatusPending.isError() || StatusSuccess.isError() {
 		t.Error("IsError gives the wrong severity")
 	}
 }

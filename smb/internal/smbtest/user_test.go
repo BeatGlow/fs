@@ -175,20 +175,33 @@ type loginResult struct {
 // connection's preauthentication hash.
 func tDial(t *testing.T, s *Server, dialect uint16, algs []uint16) (*client, []byte) {
 	t.Helper()
+	k, h, _ := tDialCiphers(t, s, dialect, 0x44, algs, nil)
+	return k, h
+}
+
+// tDialCiphers is tDial with the client's Capabilities and, on 3.1.1, an
+// SMB2_ENCRYPTION_CAPABILITIES context offering ciphers (nil sends none).
+// resp is the NEGOTIATE response.
+func tDialCiphers(t *testing.T, s *Server, dialect uint16, caps uint32, algs, ciphers []uint16) (*client, []byte, negResp) {
+	t.Helper()
 	k := &client{t: t, c: mustDial(t, s), dialect: dialect}
 	ctxs := []testContext{preauthCtx(1)}
 	if algs != nil {
 		ctxs = append(ctxs, idsCtx(0x0008, algs...))
 	}
-	req := negReq{dialects: []uint16{dialect}, caps: 0x44, contexts: ctxs}.build()
+	if ciphers != nil {
+		ctxs = append(ctxs, idsCtx(0x0002, ciphers...))
+	}
+	req := negReq{dialects: []uint16{dialect}, caps: caps, contexts: ctxs}.build()
 	raw := roundTrip(t, k.c, req)
-	if r := parseResp(t, raw); r.status != 0 || r.dialect != dialect {
+	r := parseResp(t, raw)
+	if r.status != 0 || r.dialect != dialect {
 		t.Fatalf("negotiate %#x = status %#x dialect %#x", dialect, r.status, r.dialect)
 	}
 	k.mid = 1
 	h := sha512.Sum512(append(make([]byte, 64), req...))
 	h = sha512.Sum512(append(h[:], raw...))
-	return k, h[:]
+	return k, h[:], r
 }
 
 // logon runs an NTLMv2 logon through SPNEGO on k, whose connection hash is

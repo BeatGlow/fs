@@ -117,13 +117,20 @@ func (fi *fileInfo) Sys() any {
 	return &a
 }
 
+// Prefixes of the FileID and Version tokens. Changing the Version layout
+// needs a new prefix, so tokens stored by an older release never match.
+const (
+	fileIDPrefix  = kind + ":"
+	versionPrefix = kind + "1:"
+)
+
 // FileID returns "smb:<volume serial>:<file id>" in hex, or "" when the
 // server reports file id 0.
 func (fi *fileInfo) FileID() string {
 	if fi.attr.FileID == 0 {
 		return ""
 	}
-	b := []byte("smb:")
+	b := []byte(fileIDPrefix)
 	b = strconv.AppendUint(b, uint64(fi.attr.VolumeSerial), 16)
 	b = append(b, ':')
 	b = strconv.AppendUint(b, fi.attr.FileID, 16)
@@ -134,7 +141,7 @@ func (fi *fileInfo) FileID() string {
 // raw FILETIME values, so any write, metadata change or size change gives
 // a new token.
 func (fi *fileInfo) Version() string {
-	b := []byte("smb1:")
+	b := []byte(versionPrefix)
 	b = strconv.AppendUint(b, uint64(fi.attr.lastWrite), 10)
 	b = append(b, ':')
 	b = strconv.AppendUint(b, uint64(fi.attr.change), 10)
@@ -144,7 +151,7 @@ func (fi *fileInfo) Version() string {
 }
 
 // FSType returns "smb".
-func (fi *fileInfo) FSType() string { return "smb" }
+func (fi *fileInfo) FSType() string { return kind }
 
 func (fi *fileInfo) String() string { return pfs.FormatFileInfo(fi) }
 

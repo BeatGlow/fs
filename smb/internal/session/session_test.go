@@ -226,7 +226,7 @@ func TestBadFrames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			c, _ := dialFake(t, smbtest.Options{RawResponse: tt.raw}, Config{MaxFrame: 1 << 16})
+			c, _ := dialFake(t, smbtest.Options{RawResponse: tt.raw}, Config{maxFrame: 1 << 16})
 			if _, err := c.Negotiate(t.Context()); err == nil {
 				t.Fatal("Negotiate succeeded on a bad frame")
 			}
@@ -241,7 +241,7 @@ func TestAllowList(t *testing.T) {
 		denied := cmd == wire.CmdWrite || cmd == wire.CmdFlush || cmd == wire.CmdLock ||
 			cmd == wire.CmdSetInfo || cmd == wire.CmdChangeNotify || cmd == wire.CmdOplockBreak ||
 			cmd == wire.CmdServerToClient
-		if denied != errors.Is(err, ErrNotAllowed) {
+		if denied != errors.Is(err, errNotAllowed) {
 			t.Errorf("checkCommand(%v) = %v", cmd, err)
 		}
 	}
@@ -249,9 +249,9 @@ func TestAllowList(t *testing.T) {
 		code uint32
 		ok   bool
 	}{
-		{FsctlPipeTransceive, true},
-		{FsctlGetReparsePoint, true},
-		{FsctlValidateNegotiateInfo, true},
+		{wire.FsctlPipeTransceive, true},
+		{wire.FsctlGetReparsePoint, true},
+		{wire.FsctlValidateNegotiateInfo, true},
 		{0x000900A4, false}, // FSCTL_SET_REPARSE_POINT
 		{0x001440F2, false}, // FSCTL_SRV_COPYCHUNK
 		{0, false},
@@ -268,7 +268,7 @@ func TestAllowList(t *testing.T) {
 	c := NewConn(a, Config{})
 	defer func() { _ = c.Close() }()
 	_, _, err := c.roundTrip(t.Context(), &Request{Command: wire.CmdWrite, Body: func(b []byte, _ int) ([]byte, error) { return b, nil }})
-	if !errors.Is(err, ErrNotAllowed) {
+	if !errors.Is(err, errNotAllowed) {
 		t.Errorf("roundTrip(WRITE) = %v, want ErrNotAllowed", err)
 	}
 }

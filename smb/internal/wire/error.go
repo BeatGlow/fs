@@ -33,7 +33,7 @@ func DecodeErrorResponse(msg []byte) (*ErrorResponse, error) {
 		return &ErrorResponse{Data: data}, nil
 	}
 	if count > maxErrorContexts {
-		return nil, fmt.Errorf("error response: %d contexts: %w", count, ErrTooMany)
+		return nil, fmt.Errorf("error response: %d contexts: %w", count, errTooMany)
 	}
 	// Each context starts 8-byte aligned relative to the start of the
 	// ERROR response body.

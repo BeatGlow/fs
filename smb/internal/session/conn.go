@@ -20,11 +20,15 @@ import (
 type Response struct {
 	Header wire.Header
 	Msg    []byte
+
+	// Encrypted is set when the response arrived in a TRANSFORM_HEADER.
+	Encrypted bool
 }
 
 type call struct {
 	cmd       wire.Command
 	sessionID uint64
+	encrypted bool            // the request was sent encrypted
 	ch        chan callResult // buffered, receives exactly once
 	abandoned bool
 }
@@ -49,7 +53,8 @@ type Conn struct {
 
 	mu      sync.Mutex
 	pending map[uint64]*call
-	signers map[uint64]*signer // by SessionId, for signed sessions
+	signers map[uint64]*signer        // by SessionId, for signed sessions
+	crypts  map[uint64]*sessionCrypto // by SessionId, for 3.x user sessions
 	err     error
 
 	negotiated *Negotiated // set once by Negotiate
@@ -74,6 +79,7 @@ func NewConn(rwc io.ReadWriteCloser, cfg Config) *Conn {
 		wsem:    make(chan struct{}, 1),
 		pending: make(map[uint64]*call),
 		signers: make(map[uint64]*signer),
+		crypts:  make(map[uint64]*sessionCrypto),
 		done:    make(chan struct{}),
 		exited:  make(chan struct{}),
 	}
@@ -123,7 +129,7 @@ func (c *Conn) fail(cause error) (closeErr error) {
 func (c *Conn) readLoop() {
 	defer close(c.exited)
 	for {
-		frame, err := readFrame(c.rwc, c.cfg.MaxFrame)
+		frame, err := readFrame(c.rwc, c.cfg.maxFrame)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
@@ -141,10 +147,17 @@ func (c *Conn) readLoop() {
 // handleFrame splits a received frame into its compounded responses
 // (MS-SMB2 section 3.2.5.1.9) and delivers each one.
 func (c *Conn) handleFrame(frame []byte) error {
+	encrypted := false
+	if len(frame) >= 4 && bytes.Equal(frame[:4], wire.ProtocolTransform) {
+		plain, err := c.decrypt(frame)
+		if err != nil {
+			return err
+		}
+		frame, encrypted = plain, true
+	}
 	if len(frame) >= 4 && !bytes.Equal(frame[:4], wire.ProtocolSMB2) {
-		// Transform and compression headers only follow a negotiation
-		// that enabled them, which this version never does (section
-		// 3.2.5.1: otherwise the client MUST disconnect).
+		// Compression is never negotiated (section 3.2.5.1: otherwise
+		// the client MUST disconnect).
 		return fmt.Errorf("%w: protocol id % x", ErrProtocol, frame[:4])
 	}
 	for len(frame) > 0 {
@@ -161,7 +174,7 @@ func (c *Conn) handleFrame(frame []byte) error {
 			}
 			msg, frame = msg[:next], msg[next:]
 		}
-		if err := c.handleResponse(&Response{Header: h, Msg: msg}); err != nil {
+		if err := c.handleResponse(&Response{Header: h, Msg: msg, Encrypted: encrypted}); err != nil {
 			return err
 		}
 	}
@@ -201,9 +214,19 @@ func (c *Conn) handleResponse(r *Response) error {
 			slog.Uint64("mid", h.MessageID), slog.String("command", h.Command.String()))
 		return nil
 	}
-	if sg != nil {
+	if cl.encrypted && !r.Encrypted {
+		// An answer to an encrypted request must be encrypted too, or
+		// anyone on the path could have written it.
+		err := fmt.Errorf("%w: unencrypted %v response to an encrypted request", ErrProtocol, h.Command)
+		if !cl.abandoned {
+			cl.ch <- callResult{err: err}
+		}
+		return err
+	}
+	if sg != nil && !r.Encrypted {
 		// Every response in a signed session must verify (MS-SMB2
-		// section 3.2.5.1.3); a bad one ends the connection.
+		// section 3.2.5.1.3); a bad one ends the connection. Encryption
+		// authenticates the message instead (section 3.2.5.1.1.1).
 		if err := sg.verify(r.Msg); err != nil {
 			err = fmt.Errorf("%w: %v response: %w", ErrProtocol, h.Command, err)
 			if !cl.abandoned {
@@ -229,9 +252,9 @@ func (c *Conn) handleResponse(r *Response) error {
 type Request struct {
 	Command wire.Command
 
-	// Ctl is the FSCTL code of an IOCTL request, checked against the
+	// ctl is the FSCTL code of an IOCTL request, checked against the
 	// allow-list.
-	Ctl uint32
+	ctl uint32
 
 	SessionID uint64
 	TreeID    uint32
@@ -279,7 +302,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 			return nil, nil, err
 		}
 		if r.Command == wire.CmdIoctl {
-			if err := checkIoctl(r.Ctl); err != nil {
+			if err := checkIoctl(r.ctl); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -336,7 +359,16 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 		sent[i] = b[starts[i]:end]
 	}
 	c.mu.Lock()
+	cr, err := c.crypterFor(reqs)
+	if err != nil {
+		c.mu.Unlock()
+		return nil, nil, err
+	}
 	for i, r := range reqs {
+		if cr != nil {
+			// Encrypted messages are not signed (section 3.2.4.1.1).
+			break
+		}
 		if sg := c.signers[r.SessionID]; sg != nil {
 			// The signature covers the message and its padding (MS-SMB2
 			// section 3.1.4.1), so it is computed after NextCommand is set.
@@ -356,11 +388,24 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 		return nil, nil, err
 	}
 	for i, r := range reqs {
-		calls[i] = &call{cmd: r.Command, sessionID: r.SessionID, ch: make(chan callResult, 1)}
+		calls[i] = &call{cmd: r.Command, sessionID: r.SessionID, encrypted: cr != nil, ch: make(chan callResult, 1)}
 		c.pending[first+uint64(i)] = calls[i]
 	}
 	c.mu.Unlock()
 
+	if cr != nil {
+		// Section 3.1.4.3: the whole frame, compound included, becomes one
+		// encrypted message.
+		if b, err = cr.Seal(startFrame(make([]byte, 0, len(b)+wire.TransformHeaderSize+16)), b[frameHeaderSize:]); err == nil {
+			err = finishFrame(b)
+		}
+		if err != nil {
+			for i, cl := range calls {
+				c.forget(first+uint64(i), cl)
+			}
+			return nil, nil, err
+		}
+	}
 	if err := c.write(ctx, b); err != nil {
 		for i, cl := range calls {
 			c.forget(first+uint64(i), cl)

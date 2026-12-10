@@ -16,9 +16,9 @@ import (
 
 // Signing algorithm identifiers, as in MS-SMB2 section 2.2.3.1.7.
 const (
-	SigningHMACSHA256 uint16 = 0x0000
-	SigningAESCMAC    uint16 = 0x0001
-	SigningAESGMAC    uint16 = 0x0002
+	signingHMACSHA256 uint16 = 0x0000
+	signingAESCMAC    uint16 = 0x0001
+	signingAESGMAC    uint16 = 0x0002
 )
 
 // Offsets in the SMB2 header (MS-SMB2 section 2.2.1).
@@ -32,8 +32,8 @@ const (
 	flagSigned = 0x00000008
 )
 
-// ErrBadSignature reports a message whose signature does not verify.
-var ErrBadSignature = errors.New("smb: bad message signature")
+// errBadSignature reports a message whose signature does not verify.
+var errBadSignature = errors.New("smb: bad message signature")
 
 // Signer signs and verifies SMB2 messages of one session (MS-SMB2 sections
 // 3.1.4.1 and 3.1.5.1). It is not safe for concurrent use.
@@ -50,9 +50,9 @@ type Signer struct {
 func NewSigner(alg uint16, key []byte) (*Signer, error) {
 	s := &Signer{alg: alg}
 	switch alg {
-	case SigningHMACSHA256:
+	case signingHMACSHA256:
 		s.mac = hmac.New(sha256.New, key)
-	case SigningAESCMAC, SigningAESGMAC:
+	case signingAESCMAC, signingAESGMAC:
 		if len(key) != 16 {
 			return nil, fmt.Errorf("smb: %d-byte signing key, want 16", len(key))
 		}
@@ -60,7 +60,7 @@ func NewSigner(alg uint16, key []byte) (*Signer, error) {
 		if err != nil {
 			return nil, err
 		}
-		if alg == SigningAESCMAC {
+		if alg == signingAESCMAC {
 			if s.mac, err = cmac.New(b); err != nil {
 				return nil, err
 			}
@@ -73,8 +73,8 @@ func NewSigner(alg uint16, key []byte) (*Signer, error) {
 	return s, nil
 }
 
-// Algorithm returns the signing algorithm identifier.
-func (s *Signer) Algorithm() uint16 { return s.alg }
+// algorithm returns the signing algorithm identifier.
+func (s *Signer) algorithm() uint16 { return s.alg }
 
 // Sign sets SMB2_FLAGS_SIGNED in msg and writes its signature. msg is one
 // whole message, from its header to the end of its padding in a compound
@@ -93,13 +93,13 @@ func (s *Signer) Sign(msg []byte, fromServer, cancel bool) error {
 // set. msg is not modified.
 func (s *Signer) Verify(msg []byte, fromServer, cancel bool) error {
 	if len(msg) < headerSize || binary.LittleEndian.Uint32(msg[flagsOffset:])&flagSigned == 0 {
-		return ErrBadSignature
+		return errBadSignature
 	}
 	var got [signatureSize]byte
 	copy(got[:], msg[signatureOffset:])
 	want := s.compute(msg, fromServer, cancel)
 	if subtle.ConstantTimeCompare(got[:], want) != 1 {
-		return ErrBadSignature
+		return errBadSignature
 	}
 	return nil
 }

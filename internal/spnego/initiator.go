@@ -73,7 +73,7 @@ func (i *Initiator) Step(serverToken []byte) (out []byte, done bool, err error) 
 	case !i.started:
 		return nil, false, errors.New("spnego: Step called before InitToken")
 	case i.done:
-		return nil, false, fmt.Errorf("%w: token after accept-completed", ErrProtocol)
+		return nil, false, fmt.Errorf("%w: token after accept-completed", errProtocol)
 	case i.failed:
 		return nil, false, errors.New("spnego: negotiation already failed")
 	}
@@ -97,16 +97,16 @@ func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 	if first {
 		// negState is REQUIRED in the first reply (RFC 4178 section 4.2.2).
 		if !resp.hasState {
-			return nil, false, fmt.Errorf("%w: first reply has no negState", ErrProtocol)
+			return nil, false, fmt.Errorf("%w: first reply has no negState", errProtocol)
 		}
 		if resp.state == stateReject {
-			return nil, false, ErrRejected
+			return nil, false, errRejected
 		}
 		// supportedMech MUST be one of the offered mechanisms. It is
 		// syntactically optional; with a single offer its absence is
 		// unambiguous, so it is tolerated.
 		if resp.supportedMech != nil && !resp.supportedMech.Equal(i.mech.OID()) {
-			return nil, false, fmt.Errorf("%w: server selected mechanism %v, offered %v", ErrProtocol, resp.supportedMech, i.mech.OID())
+			return nil, false, fmt.Errorf("%w: server selected mechanism %v, offered %v", errProtocol, resp.supportedMech, i.mech.OID())
 		}
 		if resp.state == stateRequestMIC {
 			i.micNeeded = true
@@ -115,10 +115,10 @@ func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 		// MS-SPNG section 3.3.5: a supportedMech in a later reply is
 		// accepted and ignored.
 		if resp.hasState && resp.state == stateReject {
-			return nil, false, ErrRejected
+			return nil, false, errRejected
 		}
 		if resp.hasState && resp.state == stateRequestMIC {
-			return nil, false, fmt.Errorf("%w: request-mic after the first reply", ErrProtocol)
+			return nil, false, fmt.Errorf("%w: request-mic after the first reply", errProtocol)
 		}
 	}
 	completed := resp.hasState && resp.state == stateAcceptCompleted
@@ -126,7 +126,7 @@ func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 	var mechOut []byte
 	if resp.responseToken != nil {
 		if i.mechDone {
-			return nil, false, fmt.Errorf("%w: responseToken after the mechanism finished", ErrProtocol)
+			return nil, false, fmt.Errorf("%w: responseToken after the mechanism finished", errProtocol)
 		}
 		mechOut, err = i.mech.Continue(resp.responseToken)
 		if err != nil {
@@ -143,12 +143,12 @@ func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 	} else if !completed && !resp.hasMIC {
 		// accept-incomplete, request-mic or an absent state with nothing
 		// to act on: the server waits for a token we cannot produce.
-		return nil, false, fmt.Errorf("%w: server continues without a responseToken or mechListMIC", ErrProtocol)
+		return nil, false, fmt.Errorf("%w: server continues without a responseToken or mechListMIC", errProtocol)
 	}
 
 	if resp.hasMIC {
 		if i.gotMIC {
-			return nil, false, fmt.Errorf("%w: second mechListMIC", ErrProtocol)
+			return nil, false, fmt.Errorf("%w: second mechListMIC", errProtocol)
 		}
 		if err := i.mech.VerifyMIC(i.mechTypes, resp.mechListMIC); err != nil {
 			return nil, false, fmt.Errorf("%w: %w", ErrMechListMIC, err)
@@ -158,7 +158,7 @@ func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 
 	if completed {
 		if mechOut != nil {
-			return nil, false, fmt.Errorf("%w: server completed but the mechanism has more to send", ErrProtocol)
+			return nil, false, fmt.Errorf("%w: server completed but the mechanism has more to send", errProtocol)
 		}
 		// RFC 4178 section 5 c) I: once the initiator sent a mechListMIC
 		// the acceptor answers with its own; with request-mic the exchange
@@ -204,6 +204,6 @@ func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 		// Both MICs exchanged; the server may still send a final token.
 		return nil, false, nil
 	default:
-		return nil, false, fmt.Errorf("%w: server continues but there is nothing to send", ErrProtocol)
+		return nil, false, fmt.Errorf("%w: server continues but there is nothing to send", errProtocol)
 	}
 }

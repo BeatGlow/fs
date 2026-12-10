@@ -13,8 +13,12 @@ import (
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
+// kind is the URL scheme this package registers, the kind its options
+// apply to, and the file system type it reports.
+const kind = "smb"
+
 func init() {
-	pfs.Register("smb", open)
+	pfs.Register(kind, open)
 }
 
 // open implements the registry opener.
@@ -44,7 +48,7 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, erro
 	if err := urlopt.Decode(&o, u.Query()); err != nil {
 		return nil, fmt.Errorf("smb: URL %q: %w", u.Redacted(), err)
 	}
-	for _, v := range cfg.ProtocolOptions("smb") {
+	for _, v := range cfg.ProtocolOptions(kind) {
 		opt, ok := v.(Option)
 		if !ok {
 			return nil, fmt.Errorf("smb: unexpected option type %T", v)
@@ -55,7 +59,7 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, erro
 	// values, which cannot touch them.
 	o.creds = cfg.Credentials
 	addr := net.JoinHostPort(host, port)
-	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "smb", logx.KeyHost, addr)
+	o.log = logx.New(cfg.Logger).With(logx.KeyKind, kind, logx.KeyHost, addr)
 	if o.hasPassword && o.creds == nil {
 		o.log.Warn(ctx, "smb password taken from the URL; prefer fs.WithCredentials")
 	}
@@ -134,10 +138,10 @@ func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, erro
 		}
 		return nil, fmt.Errorf("smb: parse URL: %w", err)
 	}
-	if !strings.EqualFold(u.Scheme, "smb") {
+	if !strings.EqualFold(u.Scheme, kind) {
 		return nil, fmt.Errorf("smb: URL scheme %q, want smb", u.Scheme)
 	}
-	cfg, err := pfs.NewOpenConfig("smb", opts...)
+	cfg, err := pfs.NewOpenConfig(kind, opts...)
 	if err != nil {
 		return nil, err
 	}

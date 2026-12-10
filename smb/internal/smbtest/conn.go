@@ -31,6 +31,11 @@ type conn struct {
 	neg         negotiateResult // what NEGOTIATE settled, for signing and validation
 	preauth     [64]byte        // Connection.PreauthIntegrityHashValue (3.1.1)
 
+	// cipher is the cipher that encrypts messages on this connection, or 0
+	// if it cannot encrypt: Connection.CipherId on 3.1.1 and AES-128-CCM
+	// on 3.0 and 3.0.2 when both sides announced SMB2_GLOBAL_CAP_ENCRYPTION.
+	cipher uint16
+
 	sessions map[uint64]*session
 }
 
@@ -97,6 +102,12 @@ type session struct {
 	signingRequired bool     // Session.SigningRequired
 	preauth         [64]byte // Session.PreauthIntegrityHashValue (3.1.1)
 
+	// sealer holds Session.EncryptionKey and Session.DecryptionKey; nil
+	// for anonymous, guest and unauthenticated sessions and for
+	// connections without a cipher.
+	sealer      *sealer
+	encryptData bool // Session.EncryptData
+
 	ntlm      ntlmExchange
 	mechList  []byte // the client's DER MechTypeList
 	ntlmFirst bool   // NTLM was the client's first mechanism
@@ -112,6 +123,8 @@ type tree struct {
 	server string // host part of the path the client sent
 	share  string // share name as configured in Options.Shares
 	fsys   fs.FS
+
+	encrypt bool // Share.EncryptData, from Options.EncryptShares
 }
 
 // reqCtx is one request being processed.
@@ -120,8 +133,9 @@ type reqCtx struct {
 	h    header
 	body []byte
 
-	related bool
-	chain   *chain
+	related   bool
+	chain     *chain
+	encrypted bool // Request.IsEncrypted
 
 	// sessionID and treeID are the IDs the request uses: its own, or the
 	// previous operation's in a related chain.
@@ -186,10 +200,19 @@ func (c *conn) serve() {
 			return
 		}
 		var resp []byte
+		var enc *session
 		var keep bool
-		if c.negotiated {
-			resp, keep = c.handleFrame(msg, frame)
-		} else {
+		switch {
+		case c.negotiated && isTransform(msg):
+			// 3.3.5.2.1.1: decrypt, then process the message inside.
+			plain, tsess, ok := c.openTransform(msg)
+			if !ok {
+				return
+			}
+			resp, enc, keep = c.handleFrame(plain, frame, tsess)
+		case c.negotiated:
+			resp, enc, keep = c.handleFrame(msg, frame, nil)
+		default:
 			resp, keep = c.handleNegotiate(msg, frame)
 		}
 		if !keep {
@@ -198,7 +221,7 @@ func (c *conn) serve() {
 		if resp == nil {
 			continue // only CANCEL requests, which get no response
 		}
-		if err := c.s.send(c.nc, resp); err != nil {
+		if err := c.s.send(c.nc, resp, enc); err != nil {
 			return
 		}
 	}
@@ -214,7 +237,7 @@ func (c *conn) handleNegotiate(msg []byte, frame int) ([]byte, bool) {
 	if !valid {
 		return nil, false
 	}
-	req := c.s.record(c.index, frame, h, msg, false)
+	req := c.s.record(c.index, frame, h, msg, false, false)
 	if h.command != CommandNegotiate {
 		return nil, false // 3.3.5.2.2: disconnect without a reply
 	}
@@ -234,6 +257,12 @@ func (c *conn) handleNegotiate(msg []byte, frame int) ([]byte, bool) {
 	c.dialect = r.dialect
 	c.neg = r
 	c.multiCredit = r.dialect != Dialect202 && r.caps&CapLargeMTU != 0
+	switch {
+	case r.dialect == Dialect311:
+		c.cipher = r.contexts.cipher
+	case r.caps&CapEncryption != 0:
+		c.cipher = CipherAES128CCM // 3.0 and 3.0.2 (3.1.4.3)
+	}
 	c.win = window{lo: h.messageID + 1, hi: h.messageID + 1, used: map[uint64]bool{}}
 	resp := responseHeader(msg, h, 0, c.win.grant(o.Credits))
 	clear(resp[36:48]) // 2.2.1: TreeId and SessionId are 0
@@ -272,12 +301,17 @@ func splitChain(msg []byte) (parts [][]byte, headers []header, ok bool) {
 }
 
 // handleFrame processes every request of a frame on a negotiated
-// connection and returns the (possibly compounded) response. keep is false
-// if the connection must be closed without a reply.
-func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
+// connection and returns the (possibly compounded) response. tsess is the
+// transform session if the frame arrived encrypted, and enc is the session
+// whose keys must encrypt the response, or nil to send it in the clear.
+// keep is false if the connection must be closed without a reply.
+func (c *conn) handleFrame(msg []byte, frame int, tsess *session) (resp []byte, enc *session, keep bool) {
 	parts, headers, valid := splitChain(msg)
 	if !valid {
-		return nil, false
+		return nil, nil, false
+	}
+	if tsess != nil && !checkTransformChain(headers, tsess.id) {
+		return nil, nil, false // 3.3.5.2.1.1
 	}
 	related, mixed := false, false
 	for i, h := range headers {
@@ -306,27 +340,33 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 		if isRelated {
 			sid = ch.sessionID
 		}
-		sigOK, sigStatus, verified := c.checkSignature(p, h, sid)
-		req := c.s.record(c.index, frame, h, p, sigOK)
+		// 3.3.5.2.4: an encrypted request is not checked for a signature.
+		var sigOK bool
+		var sigStatus uint32
+		var verified *signer
+		if tsess == nil {
+			sigOK, sigStatus, verified = c.checkSignature(p, h, sid)
+		}
+		req := c.s.record(c.index, frame, h, p, sigOK, tsess != nil)
 		if h.command == CommandNegotiate || h.command > CommandOplockBreak {
-			return nil, false // 3.3.5.4 and 3.3.5.2.6
+			return nil, nil, false // 3.3.5.4 and 3.3.5.2.6
 		}
 		if h.command == CommandCancel {
 			continue // 3.3.5.16: no response, no sequence number
 		}
 		if len(p) > maxSmallRequest && (!c.multiCredit || !largeCommand(h.command)) {
-			return nil, false // 3.3.5.2
+			return nil, nil, false // 3.3.5.2
 		}
 		n := uint64(1)
 		if c.multiCredit && h.creditCharge > 0 {
 			n = uint64(h.creditCharge)
 		}
 		if !c.win.take(h.messageID, n) {
-			return nil, false // 3.3.5.2.3
+			return nil, nil, false // 3.3.5.2.3
 		}
 
 		ctx := &reqCtx{msg: p, h: h, body: p[headerSize:], chain: ch, sessionID: h.sessionID, treeID: h.treeID}
-		ctx.related = isRelated
+		ctx.related, ctx.encrypted = isRelated, tsess != nil
 		if ctx.related {
 			ctx.sessionID, ctx.treeID = ch.sessionID, ch.treeID
 		}
@@ -348,7 +388,7 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 			res = c.dispatch(ctx)
 		}
 		if res.hangup {
-			return nil, false
+			return nil, nil, false
 		}
 		// 3.3.4.1.1: a response is signed when its request was, with the
 		// key that verified it; 3.3.5.5.3 step 12 adds the final
@@ -358,6 +398,11 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 			sgn = res.sign
 		}
 		out = append(out, part{msg: c.encode(ctx, res), signer: sgn, preauth: res.preauth})
+		// 3.3.4.1.4: the whole frame is encrypted if any response in it
+		// must be, with the first such response's session.
+		if enc == nil {
+			enc = c.encryptionFor(h.command, ctx.sessionID, ctx.treeID, tsess)
+		}
 
 		ch.sessionID, ch.treeID = ctx.sessionID, ctx.treeID
 		failed := res.body == nil
@@ -371,7 +416,7 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 		ch.prevFailed, ch.prevStatus = failed, res.status
 	}
 	if len(out) == 0 {
-		return nil, true
+		return nil, nil, true
 	}
 	var b []byte
 	for i, o := range out {
@@ -384,8 +429,8 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 			le.PutUint32(r[20:], len32(len(r)))
 		}
 		// 3.1.4.1: the signature of a compounded response covers its
-		// padding.
-		if o.signer != nil {
+		// padding. An encrypted response is not signed (3.3.4.1.1).
+		if o.signer != nil && enc == nil {
 			o.signer.sign(r)
 		}
 		if o.preauth != nil {
@@ -393,7 +438,7 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 		}
 		b = append(b, r...)
 	}
-	return b, true
+	return b, enc, true
 }
 
 // checkSignature applies 3.3.5.2.4 to the request msg of session sid. ok
@@ -502,6 +547,9 @@ func (c *conn) dispatch(ctx *reqCtx) result {
 	if !sess.valid && cmd != CommandLogoff && cmd != CommandClose && cmd != CommandLock {
 		return fail(SecUnsupportedFunction) // 3.3.5.2.9 <272>
 	}
+	if sessionDenied(sess, ctx.encrypted) {
+		return fail(StatusAccessDenied) // 3.3.5.2.9
+	}
 	switch cmd {
 	case CommandLogoff:
 		return c.logoff(ctx, sess)
@@ -515,6 +563,9 @@ func (c *conn) dispatch(ctx *reqCtx) result {
 	tr := sess.trees[ctx.treeID]
 	if tr == nil {
 		return fail(StatusNetworkNameDeleted)
+	}
+	if c.treeDenied(tr, ctx.encrypted) {
+		return fail(StatusAccessDenied)
 	}
 	switch cmd {
 	case CommandTreeDisconnect:
@@ -600,9 +651,15 @@ func (c *conn) echo(ctx *reqCtx) result {
 	if !checkBody(ctx.body, 4) {
 		return fail(StatusInvalidParameter)
 	}
-	if ctx.h.flags&flagSigned != 0 || ctx.sessionID != 0 {
-		if c.sessions[ctx.sessionID] == nil {
+	// 3.3.5.17: the session is verified (3.3.5.2.9) for a signed request
+	// and for an unencrypted one with a SessionId.
+	if ctx.h.flags&flagSigned != 0 || (!ctx.encrypted && ctx.sessionID != 0) {
+		sess := c.sessions[ctx.sessionID]
+		if sess == nil {
 			return fail(StatusUserSessionDeleted)
+		}
+		if sessionDenied(sess, ctx.encrypted) {
+			return fail(StatusAccessDenied)
 		}
 	}
 	return ok([]byte{4, 0, 0, 0})

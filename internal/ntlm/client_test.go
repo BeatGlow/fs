@@ -35,21 +35,21 @@ func TestNegotiateMessage(t *testing.T) {
 		set  bool
 	}{
 		{"UNICODE", NegotiateUnicode, true},
-		{"OEM", NegotiateOEM, false},
-		{"REQUEST_TARGET", RequestTarget, true},
-		{"SIGN", NegotiateSign, false},
-		{"SEAL", NegotiateSeal, false},
-		{"LM_KEY", NegotiateLMKey, false},
+		{"OEM", negotiateOEM, false},
+		{"REQUEST_TARGET", requestTarget, true},
+		{"SIGN", negotiateSign, false},
+		{"SEAL", negotiateSeal, false},
+		{"LM_KEY", negotiateLMKey, false},
 		{"NTLM", NegotiateNTLM, true},
-		{"ANONYMOUS", NegotiateAnonymous, false},
-		{"OEM_DOMAIN_SUPPLIED", NegotiateOEMDomainSupplied, false},
-		{"OEM_WORKSTATION_SUPPLIED", NegotiateOEMWorkstationSupplied, false},
+		{"ANONYMOUS", negotiateAnonymous, false},
+		{"OEM_DOMAIN_SUPPLIED", negotiateOEMDomainSupplied, false},
+		{"OEM_WORKSTATION_SUPPLIED", negotiateOEMWorkstationSupplied, false},
 		{"ALWAYS_SIGN", NegotiateAlwaysSign, true},
-		{"EXTENDED_SESSIONSECURITY", NegotiateExtendedSessionSecurity, true},
-		{"VERSION", NegotiateVersion, false},
-		{"128", Negotiate128, false},
-		{"KEY_EXCH", NegotiateKeyExch, false},
-		{"56", Negotiate56, false},
+		{"EXTENDED_SESSIONSECURITY", negotiateExtendedSessionSecurity, true},
+		{"VERSION", negotiateVersion, false},
+		{"128", negotiate128, false},
+		{"KEY_EXCH", negotiateKeyExch, false},
+		{"56", negotiate56, false},
 	} {
 		if got := flags&f.bit != 0; got != f.set {
 			t.Errorf("NEGOTIATE flag %s set = %v, want %v", f.name, got, f.set)
@@ -91,21 +91,21 @@ func TestAnonymousAuthenticate(t *testing.T) {
 			name:        "MS-NLMP 4.2.4.3 challenge",
 			workstation: "COMPUTER",
 			challenge:   challengeV2,
-			wantFlags:   NegotiateUnicode | NegotiateNTLM | NegotiateAlwaysSign | NegotiateExtendedSessionSecurity | NegotiateAnonymous,
+			wantFlags:   NegotiateUnicode | NegotiateNTLM | NegotiateAlwaysSign | negotiateExtendedSessionSecurity | negotiateAnonymous,
 			wantWS:      utf16le("COMPUTER"),
 		},
 		{
 			name:        "minimal server, no workstation",
 			workstation: "",
-			challenge:   challengeMsg(NegotiateUnicode|RequestTarget, utf16le("NAS"), nil),
-			wantFlags:   NegotiateUnicode | RequestTarget | NegotiateAnonymous,
+			challenge:   challengeMsg(NegotiateUnicode|requestTarget, utf16le("NAS"), nil),
+			wantFlags:   NegotiateUnicode | requestTarget | negotiateAnonymous,
 			wantWS:      []byte{},
 		},
 		{
 			name:        "non-ASCII workstation",
 			workstation: "Bühne",
 			challenge:   challengeV1,
-			wantFlags:   NegotiateUnicode | NegotiateNTLM | NegotiateAlwaysSign | NegotiateAnonymous,
+			wantFlags:   NegotiateUnicode | NegotiateNTLM | NegotiateAlwaysSign | negotiateAnonymous,
 			wantWS:      []byte{'B', 0, 0xfc, 0, 'h', 0, 'n', 0, 'e', 0},
 		},
 	}
@@ -120,7 +120,7 @@ func TestAnonymousAuthenticate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Continue() error = %v", err)
 			}
-			if c.Challenge() == nil {
+			if c.challenge == nil {
 				t.Error("Challenge() = nil after Continue")
 			}
 
@@ -195,8 +195,8 @@ func TestClientErrors(t *testing.T) {
 		want      error
 	}{
 		{name: "Continue before Start", start: false, challenge: challengeV2},
-		{name: "malformed challenge", start: true, challenge: challengeV2[:20], want: ErrMalformed},
-		{name: "OEM only", start: true, challenge: challengeMsg(NegotiateOEM|RequestTarget, []byte("NAS"), nil), want: ErrMalformed},
+		{name: "malformed challenge", start: true, challenge: challengeV2[:20], want: errMalformed},
+		{name: "OEM only", start: true, challenge: challengeMsg(negotiateOEM|requestTarget, []byte("NAS"), nil), want: errMalformed},
 		{name: "workstation too long", start: true, challenge: challengeV2},
 	}
 	for _, tt := range tests {
@@ -242,7 +242,7 @@ func TestVerifyMICWithoutKey(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("VerifyMIC() error = %v, wantErr %v", err, tt.wantErr)
 			}
-			if tt.wantErr && !errors.Is(err, ErrNoKey) {
+			if tt.wantErr && !errors.Is(err, errNoKey) {
 				t.Errorf("VerifyMIC() error = %v, want ErrNoKey", err)
 			}
 		})

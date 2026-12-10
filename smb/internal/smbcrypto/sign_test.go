@@ -64,13 +64,13 @@ func message(mid uint64) []byte {
 func TestSigner(t *testing.T) {
 	t.Parallel()
 	key := bytes.Repeat([]byte{0x42}, 16)
-	for _, alg := range []uint16{SigningHMACSHA256, SigningAESCMAC, SigningAESGMAC} {
+	for _, alg := range []uint16{signingHMACSHA256, signingAESCMAC, signingAESGMAC} {
 		s, err := NewSigner(alg, key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s.Algorithm() != alg {
-			t.Errorf("Algorithm = %d", s.Algorithm())
+		if s.algorithm() != alg {
+			t.Errorf("Algorithm = %d", s.algorithm())
 		}
 		m := message(5)
 		if err := s.Sign(m, false, false); err != nil {
@@ -99,11 +99,11 @@ func TestSigner(t *testing.T) {
 		} {
 			bad := bytes.Clone(m)
 			mut.f(bad)
-			if err := s.Verify(bad, false, false); !errors.Is(err, ErrBadSignature) {
+			if err := s.Verify(bad, false, false); !errors.Is(err, errBadSignature) {
 				t.Errorf("alg %d, %s: Verify = %v", alg, mut.name, err)
 			}
 		}
-		if err := s.Verify(m[:10], false, false); !errors.Is(err, ErrBadSignature) {
+		if err := s.Verify(m[:10], false, false); !errors.Is(err, errBadSignature) {
 			t.Errorf("alg %d: short message verified", alg)
 		}
 		if err := s.Sign(make([]byte, 10), false, false); err == nil {
@@ -112,14 +112,14 @@ func TestSigner(t *testing.T) {
 		// Only GMAC binds the direction and the cancel bit, through its nonce.
 		dirMatters := s.Verify(m, true, false) != nil
 		cancelMatters := s.Verify(m, false, true) != nil
-		if gmac := alg == SigningAESGMAC; dirMatters != gmac || cancelMatters != gmac {
+		if gmac := alg == signingAESGMAC; dirMatters != gmac || cancelMatters != gmac {
 			t.Errorf("alg %d: direction matters %v, cancel matters %v", alg, dirMatters, cancelMatters)
 		}
 	}
 	for _, tt := range []struct {
 		alg uint16
 		key int
-	}{{SigningAESCMAC, 15}, {SigningAESGMAC, 32}, {7, 16}} {
+	}{{signingAESCMAC, 15}, {signingAESGMAC, 32}, {7, 16}} {
 		if _, err := NewSigner(tt.alg, make([]byte, tt.key)); err == nil {
 			t.Errorf("NewSigner(%d, %d-byte key) succeeded", tt.alg, tt.key)
 		}

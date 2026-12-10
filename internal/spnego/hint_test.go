@@ -62,11 +62,11 @@ func TestHintMechs(t *testing.T) {
 		want  []encasn1.ObjectIdentifier
 	}{
 		{name: "empty", token: nil, want: nil},
-		{name: "MS-SPNG section 4 example", token: msSPNGExample, want: []encasn1.ObjectIdentifier{oidNEGOEX, OIDNTLMSSP}},
+		{name: "MS-SPNG section 4 example", token: msSPNGExample, want: []encasn1.ObjectIdentifier{oidNEGOEX, oidNTLMSSP}},
 		{
 			name:  "NTLM only with negHints",
 			token: gssWrap(tlv(0xa0, tlv(0x30, tlv(0xa0, tlv(0x30, oidNTLMDER)), hintName))),
-			want:  []encasn1.ObjectIdentifier{OIDNTLMSSP},
+			want:  []encasn1.ObjectIdentifier{oidNTLMSSP},
 		},
 		{
 			name:  "no mechTypes",
@@ -76,13 +76,13 @@ func TestHintMechs(t *testing.T) {
 		{
 			name:  "all fields and an extension",
 			token: gssWrap(tlv(0xa0, tlv(0x30, tlv(0xa0, tlv(0x30, oidNTLMDER)), tlv(0xa1, tlv(0x03, []byte{0x00})), tlv(0xa2, tlv(0x04, []byte{1})), hintName, tlv(0xa4, tlv(0x04, []byte{2})), tlv(0xa9, nil)))),
-			want:  []encasn1.ObjectIdentifier{OIDNTLMSSP},
+			want:  []encasn1.ObjectIdentifier{oidNTLMSSP},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := HintMechs(tt.token)
+			got, err := hintMechs(tt.token)
 			if err != nil {
 				t.Fatalf("HintMechs() error = %v", err)
 			}
@@ -121,13 +121,13 @@ func TestHintMechsErrors(t *testing.T) {
 		{name: "fields out of order", token: gssWrap(tlv(0xa0, tlv(0x30, tlv(0xa3, nil), mechTypes)))},
 		{name: "universal field", token: gssWrap(tlv(0xa0, tlv(0x30, mechTypes, tlv(0x04))))},
 		{name: "indefinite length", token: []byte{0x60, 0x80, 0x06, 0x06, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x02, 0x00, 0x00}},
-		{name: "oversized", token: gssWrap(tlv(0xa0, tlv(0x30, tlv(0xa2, tlv(0x04, make([]byte, MaxTokenSize))))))},
+		{name: "oversized", token: gssWrap(tlv(0xa0, tlv(0x30, tlv(0xa2, tlv(0x04, make([]byte, maxTokenSize))))))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := HintMechs(tt.token)
-			if !errors.Is(err, ErrMalformed) {
+			got, err := hintMechs(tt.token)
+			if !errors.Is(err, errMalformed) {
 				t.Fatalf("HintMechs() = %v, %v, want ErrMalformed", got, err)
 			}
 		})
@@ -139,7 +139,7 @@ func FuzzHintMechs(f *testing.F) {
 	f.Add(gssWrap(tlv(0xa0, tlv(0x30, tlv(0xa0, tlv(0x30, oidNTLMDER))))))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, token []byte) {
-		oids, err := HintMechs(token)
+		oids, err := hintMechs(token)
 		if err != nil && oids != nil {
 			t.Fatalf("HintMechs() returned OIDs with error %v", err)
 		}

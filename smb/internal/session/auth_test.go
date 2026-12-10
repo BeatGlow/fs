@@ -101,7 +101,7 @@ func TestSessionAndTree(t *testing.T) {
 				t.Fatalf("TreeConnect = %v, want %v", err, tt.wantTree)
 			}
 			if err == nil {
-				if tr.ID == 0 || tr.Type != wire.ShareTypeDisk || tr.Session() != s || tr.Share != tt.share {
+				if tr.ID == 0 || tr.Type != wire.ShareTypeDisk || tr.Session() != s || tr.share != tt.share {
 					t.Errorf("tree %+v", tr)
 				}
 				if err := tr.Disconnect(ctx); err != nil {
@@ -181,7 +181,7 @@ func TestTreeCompound(t *testing.T) {
 	if _, err := c.Compound(ctx); err == nil {
 		t.Error("empty compound accepted")
 	}
-	if _, err := c.Compound(ctx, &Request{Command: wire.CmdWrite}); !errors.Is(err, ErrNotAllowed) {
+	if _, err := c.Compound(ctx, &Request{Command: wire.CmdWrite}); !errors.Is(err, errNotAllowed) {
 		t.Errorf("WRITE = %v", err)
 	}
 }

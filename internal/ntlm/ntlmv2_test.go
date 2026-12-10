@@ -174,20 +174,20 @@ func TestSessionKeyDerivation(t *testing.T) {
 	clientSeal := []byte("session key to client-to-server sealing key magic constant\x00")
 	serverSeal := []byte("session key to server-to-client sealing key magic constant\x00")
 	serverSign := []byte("session key to server-to-client signing key magic constant\x00")
-	ess := uint32(NegotiateExtendedSessionSecurity)
+	ess := uint32(negotiateExtendedSessionSecurity)
 	tests := []struct {
 		name string
 		got  []byte
 		want []byte
 	}{
 		// SEALKEY (section 3.4.5.3) cuts the key to 128, 56 or 40 bits.
-		{"seal 128 client", sealKey(ess|Negotiate128|Negotiate56, key, true), md5Of(key, clientSeal)},
-		{"seal 128 server", sealKey(ess|Negotiate128, key, false), md5Of(key, serverSeal)},
-		{"seal 56 server", sealKey(ess|Negotiate56, key, false), md5Of(key[:7], serverSeal)},
+		{"seal 128 client", sealKey(ess|negotiate128|negotiate56, key, true), md5Of(key, clientSeal)},
+		{"seal 128 server", sealKey(ess|negotiate128, key, false), md5Of(key, serverSeal)},
+		{"seal 56 server", sealKey(ess|negotiate56, key, false), md5Of(key[:7], serverSeal)},
 		{"seal 40 client", sealKey(ess, key, true), md5Of(key[:5], clientSeal)},
 		// SIGNKEY (section 3.4.5.2): nil without extended session security.
 		{"sign server", signKey(ess, key, false), md5Of(key, serverSign)},
-		{"sign without ESS", signKey(Negotiate128, key, true), nil},
+		{"sign without ESS", signKey(negotiate128, key, true), nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -309,9 +309,9 @@ func TestPasswordAuthenticate(t *testing.T) {
 	// temp is the section 4.2.4.1.3 value with the client's AV pairs
 	// spliced in before MsvAvEOL: MsvAvFlags with the MIC bit and
 	// MsvAvChannelBindings Z(16) (section 3.1.5.1.2).
-	pairs := append(bytes.Clone(v2TargetInfo[:len(v2TargetInfo)-4]), avPair(AvFlags, []byte{2, 0, 0, 0})...)
-	pairs = append(pairs, avPair(AvChannelBindings, make([]byte, 16))...)
-	pairs = append(pairs, avEOL...)
+	pairs := append(bytes.Clone(v2TargetInfo[:len(v2TargetInfo)-4]), encodeAVPair(avFlags, []byte{2, 0, 0, 0})...)
+	pairs = append(pairs, encodeAVPair(avChannelBindings, make([]byte, 16))...)
+	pairs = append(pairs, eolPair...)
 	wantTemp := append(bytes.Clone(v2Temp[:28]), pairs...)
 	wantTemp = append(wantTemp, 0, 0, 0, 0)
 	if len(nt) < 16 || !bytes.Equal(nt[16:], wantTemp) {
@@ -346,13 +346,13 @@ func TestPasswordAuthenticate(t *testing.T) {
 // challengeWithInfo builds a CHALLENGE_MESSAGE with the section 4.2.4 flags
 // (minus clear) and the given AV pairs, MsvAvEOL appended.
 func challengeWithInfo(clearFlags uint32, pairs ...[]byte) []byte {
-	info := append(bytes.Join(pairs, nil), avEOL...)
+	info := append(bytes.Join(pairs, nil), eolPair...)
 	return challengeMsg(v2ChallengeFlags&^clearFlags, utf16le("Server"), info)
 }
 
 var (
-	nbDomain   = avPair(AvNbDomainName, utf16le("Domain"))
-	nbComputer = avPair(AvNbComputerName, utf16le("Server"))
+	nbDomain   = encodeAVPair(avNbDomainName, utf16le("Domain"))
+	nbComputer = encodeAVPair(avNbComputerName, utf16le("Server"))
 )
 
 func TestPasswordAuthenticateTargetInfo(t *testing.T) {
@@ -369,8 +369,8 @@ func TestPasswordAuthenticateTargetInfo(t *testing.T) {
 			// Section 3.1.5.1.2: Time is the server's timestamp and the
 			// LM response Z(24).
 			name:      "server timestamp",
-			challenge: challengeWithInfo(0, nbDomain, nbComputer, avPair(AvTimestamp, ts)),
-			wantPairs: bytes.Join([][]byte{nbDomain, nbComputer, avPair(AvTimestamp, ts), avPair(AvFlags, []byte{2, 0, 0, 0}), avPair(AvChannelBindings, make([]byte, 16)), avEOL}, nil),
+			challenge: challengeWithInfo(0, nbDomain, nbComputer, encodeAVPair(avTimestamp, ts)),
+			wantPairs: bytes.Join([][]byte{nbDomain, nbComputer, encodeAVPair(avTimestamp, ts), encodeAVPair(avFlags, []byte{2, 0, 0, 0}), encodeAVPair(avChannelBindings, make([]byte, 16)), eolPair}, nil),
 			wantTime:  ts,
 			wantLMZ:   true,
 		},
@@ -378,8 +378,8 @@ func TestPasswordAuthenticateTargetInfo(t *testing.T) {
 			// An existing MsvAvFlags gains the MIC bit in place; a
 			// server channel binding is replaced by the client's.
 			name:      "flags and channel bindings from the server",
-			challenge: challengeWithInfo(0, avPair(AvFlags, []byte{1, 0, 0, 0}), nbDomain, avPair(AvChannelBindings, bytes.Repeat([]byte{9}, 16)), nbComputer),
-			wantPairs: bytes.Join([][]byte{avPair(AvFlags, []byte{3, 0, 0, 0}), nbDomain, nbComputer, avPair(AvChannelBindings, make([]byte, 16)), avEOL}, nil),
+			challenge: challengeWithInfo(0, encodeAVPair(avFlags, []byte{1, 0, 0, 0}), nbDomain, encodeAVPair(avChannelBindings, bytes.Repeat([]byte{9}, 16)), nbComputer),
+			wantPairs: bytes.Join([][]byte{encodeAVPair(avFlags, []byte{3, 0, 0, 0}), nbDomain, nbComputer, encodeAVPair(avChannelBindings, make([]byte, 16)), eolPair}, nil),
 			wantTime:  make([]byte, 8),
 		},
 	}
@@ -415,7 +415,7 @@ func TestPasswordNoKeyExchange(t *testing.T) {
 	// key is sent, and MAC does not encrypt the checksum (sections 3.1.5.1.2
 	// and 3.4.4.2).
 	c := v2Client(t)
-	msg, err := c.Continue(challengeWithInfo(NegotiateKeyExch, nbDomain, nbComputer))
+	msg, err := c.Continue(challengeWithInfo(negotiateKeyExch, nbDomain, nbComputer))
 	if err != nil {
 		t.Fatalf("Continue() error = %v", err)
 	}
@@ -500,15 +500,15 @@ func TestMechListMIC(t *testing.T) {
 		mic  []byte
 		want error
 	}{
-		{"flipped bit", flipped, ErrBadMIC},
-		{"short", good[:15], ErrBadMIC},
-		{"empty", nil, ErrBadMIC},
-		{"wrong sequence number", serverMIC(t, specRandomSessionKey, 1, data), ErrBadMIC},
-		{"other data", serverMIC(t, specRandomSessionKey, 0, []byte("other")), ErrBadMIC},
+		{"flipped bit", flipped, errBadMIC},
+		{"short", good[:15], errBadMIC},
+		{"empty", nil, errBadMIC},
+		{"wrong sequence number", serverMIC(t, specRandomSessionKey, 1, data), errBadMIC},
+		{"other data", serverMIC(t, specRandomSessionKey, 0, []byte("other")), errBadMIC},
 		// Failures do not advance the sequence number, so the good MIC
 		// still verifies, and then only once.
 		{"good", good, nil},
-		{"replayed", good, ErrBadMIC},
+		{"replayed", good, errBadMIC},
 		{"next", serverMIC(t, specRandomSessionKey, 1, data), nil},
 	}
 	// Sequential: each case depends on the sequence number the previous
@@ -528,19 +528,19 @@ func (errReader) Read([]byte) (int, error) { return 0, errors.New("no entropy") 
 
 func TestPasswordAuthenticateErrors(t *testing.T) {
 	t.Parallel()
-	huge := avPair(0x7f00, make([]byte, MaxMessageSize-200))
+	huge := encodeAVPair(0x7f00, make([]byte, maxMessageSize-200))
 	tests := []struct {
 		name      string
 		challenge []byte
 		rand      io.Reader
 		want      error
 	}{
-		{name: "no extended session security", challenge: challengeWithInfo(NegotiateExtendedSessionSecurity, nbDomain, nbComputer), want: ErrUnsupported},
-		{name: "no signing", challenge: challengeWithInfo(NegotiateSign, nbDomain, nbComputer), want: ErrUnsupported},
-		{name: "no NetBIOS computer name", challenge: challengeWithInfo(0, nbDomain), want: ErrUnsupported},
-		{name: "no NetBIOS domain name", challenge: challengeWithInfo(0, nbComputer), want: ErrUnsupported},
-		{name: "no TargetInfo", challenge: challengeMsg(v2ChallengeFlags, utf16le("Server"), nil), want: ErrUnsupported},
-		{name: "AUTHENTICATE too large", challenge: challengeWithInfo(0, nbDomain, nbComputer, huge), want: ErrMalformed},
+		{name: "no extended session security", challenge: challengeWithInfo(negotiateExtendedSessionSecurity, nbDomain, nbComputer), want: errUnsupported},
+		{name: "no signing", challenge: challengeWithInfo(negotiateSign, nbDomain, nbComputer), want: errUnsupported},
+		{name: "no NetBIOS computer name", challenge: challengeWithInfo(0, nbDomain), want: errUnsupported},
+		{name: "no NetBIOS domain name", challenge: challengeWithInfo(0, nbComputer), want: errUnsupported},
+		{name: "no TargetInfo", challenge: challengeMsg(v2ChallengeFlags, utf16le("Server"), nil), want: errUnsupported},
+		{name: "AUTHENTICATE too large", challenge: challengeWithInfo(0, nbDomain, nbComputer, huge), want: errMalformed},
 		{name: "no randomness", challenge: challengeV2, rand: errReader{}},
 		{name: "randomness for the challenge only", challenge: challengeV2, rand: bytes.NewReader(make([]byte, 8))},
 	}
@@ -593,7 +593,7 @@ func TestNoSecretsInStrings(t *testing.T) {
 	if _, err := failed.Start(); err != nil {
 		t.Fatal(err)
 	}
-	_, continueErr := failed.Continue(challengeWithInfo(NegotiateSign, nbDomain, nbComputer))
+	_, continueErr := failed.Continue(challengeWithInfo(negotiateSign, nbDomain, nbComputer))
 
 	tests := []struct {
 		name string
@@ -607,7 +607,7 @@ func TestNoSecretsInStrings(t *testing.T) {
 		{"Client %v", fmt.Sprintf("%v", c), `ntlm.Client(CORP\alice)`},
 		{"Client %#v", fmt.Sprintf("%#v", c), `ntlm.Client(CORP\alice)`},
 		{"anonymous Client", NewAnonymous("WS").String(), "ntlm.Client(anonymous)"},
-		{"VerifyMIC error", fmt.Sprint(verifyErr), ErrBadMIC.Error()},
+		{"VerifyMIC error", fmt.Sprint(verifyErr), errBadMIC.Error()},
 		{"Continue error", fmt.Sprint(continueErr), "ntlm: server's security choices not accepted: server did not select signing"},
 	}
 	for _, tt := range tests {
@@ -625,9 +625,9 @@ func TestNoSecretsInStrings(t *testing.T) {
 
 func FuzzAVPairs(f *testing.F) {
 	f.Add(v2TargetInfo)
-	f.Add(bytes.Join([][]byte{avPair(AvFlags, []byte{1, 0, 0, 0}), nbDomain, nbComputer, avPair(AvTimestamp, make([]byte, 8)), avPair(AvChannelBindings, make([]byte, 16)), avEOL}, nil))
+	f.Add(bytes.Join([][]byte{encodeAVPair(avFlags, []byte{1, 0, 0, 0}), nbDomain, nbComputer, encodeAVPair(avTimestamp, make([]byte, 8)), encodeAVPair(avChannelBindings, make([]byte, 16)), eolPair}, nil))
 	f.Add([]byte{})
-	f.Add(avEOL)
+	f.Add(eolPair)
 	f.Fuzz(func(t *testing.T, info []byte) {
 		pairs, err := parseAVPairs(info)
 		if err != nil {
@@ -642,12 +642,12 @@ func FuzzAVPairs(f *testing.F) {
 		var flags, bindings int
 		for _, p := range back {
 			switch p.ID {
-			case AvFlags:
+			case avFlags:
 				flags++
 				if binary.LittleEndian.Uint32(p.Value)&avFlagMIC == 0 {
 					t.Error("MsvAvFlags without the MIC bit")
 				}
-			case AvChannelBindings:
+			case avChannelBindings:
 				bindings++
 				if !bytes.Equal(p.Value, make([]byte, 16)) {
 					t.Errorf("MsvAvChannelBindings = % x", p.Value)
@@ -671,7 +671,7 @@ func FuzzAVPairs(f *testing.F) {
 			}
 			return
 		}
-		if len(msg) < authenticateSize || len(msg) > MaxMessageSize {
+		if len(msg) < authenticateSize || len(msg) > maxMessageSize {
 			t.Fatalf("AUTHENTICATE_MESSAGE of %d bytes", len(msg))
 		}
 		if len(c.SessionKey()) != 16 {

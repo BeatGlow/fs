@@ -15,19 +15,25 @@ import (
 // hide the same mistake on the other.
 
 // kdf derives a 128-bit key with the SP 800-108 counter-mode KDF of
-// [MS-SMB2] 3.1.4.2: PRF HMAC-SHA256, r = 32 and L = 128, so one PRF block
-// is enough. label and context are passed with their terminating NUL
-// already appended where 3.3.5.5.3 counts it. The fixed input of SP 800-108
-// 5.1 is [i]_32 || Label || 0x00 || Context || [L]_32, both integers
-// big-endian.
+// [MS-SMB2] 3.1.4.2: PRF HMAC-SHA256, r = 32 and L = 128. See kdfBits.
 func kdf(key, label, context []byte) []byte {
+	return kdfBits(key, label, context, 128)
+}
+
+// kdfBits derives a key of bits bits (128 or 256) with the SP 800-108
+// counter-mode KDF of [MS-SMB2] 3.1.4.2: PRF HMAC-SHA256 and r = 32. One
+// PRF block of 256 bits covers both lengths, so the counter i is always 1.
+// label and context are passed with their terminating NUL already appended
+// where 3.3.5.5.3 counts it. The fixed input of SP 800-108 5.1 is
+// [i]_32 || Label || 0x00 || Context || [L]_32, both integers big-endian.
+func kdfBits(key, label, context []byte, bits int) []byte {
 	m := hmac.New(sha256.New, key)
 	m.Write([]byte{0, 0, 0, 1})
 	m.Write(label)
 	m.Write([]byte{0})
 	m.Write(context)
-	m.Write([]byte{0, 0, 0, 128})
-	return m.Sum(nil)[:16]
+	m.Write([]byte{0, 0, byte(bits >> 8), byte(bits)}) //nolint:gosec // bits is 128 or 256
+	return m.Sum(nil)[:bits/8]
 }
 
 // cmacAES returns the AES-CMAC of msg under key (RFC 4493 2.4). key must be

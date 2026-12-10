@@ -15,9 +15,9 @@ const (
 	// maxFrameLength is the largest length the 24-bit field can express.
 	maxFrameLength = 1<<24 - 1
 
-	// DefaultMaxFrame is the largest frame accepted by default: an 8 MiB
+	// defaultMaxFrame is the largest frame accepted by default: an 8 MiB
 	// READ plus room for headers.
-	DefaultMaxFrame = 8<<20 + 64<<10
+	defaultMaxFrame = 8<<20 + 64<<10
 )
 
 // readFrame reads one frame from r and returns its payload. It rejects a

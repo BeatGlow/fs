@@ -43,6 +43,13 @@ protocol folders link to them instead of keeping copies.
 All Go code follows [`docs/go-style.md`](docs/go-style.md), an extract of the Google Go Style
 Guide. Read it before writing or reviewing Go code.
 
+## Formatting
+
+Format Go code with `goimports -local github.com/BeatGlow/fs` (or `make fmt`), not `gofmt`.
+It formats as gofmt does and also sorts imports into three groups: standard library, other
+modules, then this module. The `goimports-check` pre-commit hook and golangci-lint reject
+files formatted any other way.
+
 ## Go rules
 
 - **No `unsafe`.** Ever, in library or test code.

@@ -48,14 +48,14 @@ func utf16le(s string) []byte {
 	return b
 }
 
-// avPair encodes one AV_PAIR.
-func avPair(id uint16, value []byte) []byte {
+// encodeAVPair encodes one AV_PAIR.
+func encodeAVPair(id uint16, value []byte) []byte {
 	b := binary.LittleEndian.AppendUint16(nil, id)
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(value))) //nolint:gosec // test data is small
 	return append(b, value...)
 }
 
-var avEOL = []byte{0, 0, 0, 0}
+var eolPair = []byte{0, 0, 0, 0}
 
 // challengeMsg hand-builds a CHALLENGE_MESSAGE with a 56-byte header
 // (Version included) and the TargetName followed by the TargetInfo in the
@@ -80,22 +80,22 @@ func challengeMsg(flags uint32, target, info []byte) []byte {
 
 func TestParseChallenge(t *testing.T) {
 	t.Parallel()
-	const uniTarget = NegotiateUnicode | RequestTarget | NegotiateTargetInfo
+	const uniTarget = NegotiateUnicode | requestTarget | negotiateTargetInfo
 	tests := []struct {
 		name string
 		msg  []byte
-		want *Challenge
+		want *challengeMessage
 	}{
 		{
 			name: "MS-NLMP 4.2.4.3",
 			msg:  challengeV2,
-			want: &Challenge{
+			want: &challengeMessage{
 				Flags:           0xe28a8233,
-				ServerChallenge: [8]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef},
-				TargetName:      "Server",
-				TargetInfo: []AVPair{
-					{ID: AvNbDomainName, Value: utf16le("Domain")},
-					{ID: AvNbComputerName, Value: utf16le("Server")},
+				serverChallenge: [8]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef},
+				targetName:      "Server",
+				targetInfo: []avPair{
+					{ID: avNbDomainName, Value: utf16le("Domain")},
+					{ID: avNbComputerName, Value: utf16le("Server")},
 				},
 				Version: [8]byte{0x06, 0x00, 0x70, 0x17, 0x00, 0x00, 0x00, 0x0f},
 			},
@@ -103,76 +103,76 @@ func TestParseChallenge(t *testing.T) {
 		{
 			name: "MS-NLMP 4.2.2.3",
 			msg:  challengeV1,
-			want: &Challenge{
+			want: &challengeMessage{
 				Flags:           0xe2028233,
-				ServerChallenge: [8]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef},
-				TargetName:      "Server",
+				serverChallenge: [8]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef},
+				targetName:      "Server",
 				Version:         [8]byte{0x06, 0x00, 0x70, 0x17, 0x00, 0x00, 0x00, 0x0f},
 			},
 		},
 		{
 			name: "OEM target name",
-			msg:  challengeMsg(NegotiateOEM|RequestTarget, []byte("SRV\xe9"), nil),
-			want: &Challenge{Flags: NegotiateOEM | RequestTarget, ServerChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}, TargetName: "SRV�"},
+			msg:  challengeMsg(negotiateOEM|requestTarget, []byte("SRV\xe9"), nil),
+			want: &challengeMessage{Flags: negotiateOEM | requestTarget, serverChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}, targetName: "SRV�"},
 		},
 		{
 			name: "Unicode wins over OEM",
-			msg:  challengeMsg(NegotiateUnicode|NegotiateOEM|RequestTarget, utf16le("NAS"), nil),
-			want: &Challenge{Flags: NegotiateUnicode | NegotiateOEM | RequestTarget, ServerChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}, TargetName: "NAS"},
+			msg:  challengeMsg(NegotiateUnicode|negotiateOEM|requestTarget, utf16le("NAS"), nil),
+			want: &challengeMessage{Flags: NegotiateUnicode | negotiateOEM | requestTarget, serverChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}, targetName: "NAS"},
 		},
 		{
 			name: "fields decoded without their flags",
-			msg:  challengeMsg(NegotiateUnicode, utf16le("NAS"), append(avPair(AvNbComputerName, utf16le("NAS")), avEOL...)),
-			want: &Challenge{
+			msg:  challengeMsg(NegotiateUnicode, utf16le("NAS"), append(encodeAVPair(avNbComputerName, utf16le("NAS")), eolPair...)),
+			want: &challengeMessage{
 				Flags:           NegotiateUnicode,
-				ServerChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8},
-				TargetName:      "NAS",
-				TargetInfo:      []AVPair{{ID: AvNbComputerName, Value: utf16le("NAS")}},
+				serverChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8},
+				targetName:      "NAS",
+				targetInfo:      []avPair{{ID: avNbComputerName, Value: utf16le("NAS")}},
 			},
 		},
 		{
 			name: "empty TargetInfo",
 			msg:  challengeMsg(uniTarget, nil, nil),
-			want: &Challenge{Flags: uniTarget, ServerChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}},
+			want: &challengeMessage{Flags: uniTarget, serverChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}},
 		},
 		{
 			name: "only MsvAvEOL",
-			msg:  challengeMsg(uniTarget, nil, avEOL),
-			want: &Challenge{Flags: uniTarget, ServerChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}},
+			msg:  challengeMsg(uniTarget, nil, eolPair),
+			want: &challengeMessage{Flags: uniTarget, serverChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}},
 		},
 		{
 			name: "timestamp, flags and unknown pairs",
 			msg: challengeMsg(uniTarget, utf16le("WORKGROUP"), bytes.Join([][]byte{
-				avPair(AvNbComputerName, utf16le("NAS")),
-				avPair(AvTimestamp, []byte{1, 2, 3, 4, 5, 6, 7, 8}),
-				avPair(AvFlags, []byte{2, 0, 0, 0}),
-				avPair(0x7777, []byte{9}),
-				avPair(AvSingleHost, nil),
-				avEOL,
+				encodeAVPair(avNbComputerName, utf16le("NAS")),
+				encodeAVPair(avTimestamp, []byte{1, 2, 3, 4, 5, 6, 7, 8}),
+				encodeAVPair(avFlags, []byte{2, 0, 0, 0}),
+				encodeAVPair(0x7777, []byte{9}),
+				encodeAVPair(avSingleHost, nil),
+				eolPair,
 			}, nil)),
-			want: &Challenge{
+			want: &challengeMessage{
 				Flags:           uniTarget,
-				ServerChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8},
-				TargetName:      "WORKGROUP",
-				TargetInfo: []AVPair{
-					{ID: AvNbComputerName, Value: utf16le("NAS")},
-					{ID: AvTimestamp, Value: []byte{1, 2, 3, 4, 5, 6, 7, 8}},
-					{ID: AvFlags, Value: []byte{2, 0, 0, 0}},
+				serverChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8},
+				targetName:      "WORKGROUP",
+				targetInfo: []avPair{
+					{ID: avNbComputerName, Value: utf16le("NAS")},
+					{ID: avTimestamp, Value: []byte{1, 2, 3, 4, 5, 6, 7, 8}},
+					{ID: avFlags, Value: []byte{2, 0, 0, 0}},
 					{ID: 0x7777, Value: []byte{9}},
-					{ID: AvSingleHost, Value: []byte{}},
+					{ID: avSingleHost, Value: []byte{}},
 				},
 			},
 		},
 		{
 			name: "non-BMP target name",
-			msg:  challengeMsg(NegotiateUnicode|RequestTarget, []byte{0x3d, 0xd8, 0xb5, 0xdc}, nil),
-			want: &Challenge{Flags: NegotiateUnicode | RequestTarget, ServerChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}, TargetName: "\U0001F4B5"},
+			msg:  challengeMsg(NegotiateUnicode|requestTarget, []byte{0x3d, 0xd8, 0xb5, 0xdc}, nil),
+			want: &challengeMessage{Flags: NegotiateUnicode | requestTarget, serverChallenge: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}, targetName: "\U0001F4B5"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := ParseChallenge(tt.msg)
+			got, err := parseChallenge(tt.msg)
 			if err != nil {
 				t.Fatalf("ParseChallenge() error = %v", err)
 			}
@@ -186,19 +186,19 @@ func TestParseChallenge(t *testing.T) {
 func TestParseChallengeCopies(t *testing.T) {
 	t.Parallel()
 	msg := bytes.Clone(challengeV2)
-	c, err := ParseChallenge(msg)
+	c, err := parseChallenge(msg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clear(msg)
-	if got, _ := c.LookupString(AvNbComputerName); got != "Server" {
+	if got, _ := c.lookupString(avNbComputerName); got != "Server" {
 		t.Errorf("AV pair aliases the input: %q", got)
 	}
 }
 
 func TestChallengeLookup(t *testing.T) {
 	t.Parallel()
-	c, err := ParseChallenge(challengeV2)
+	c, err := parseChallenge(challengeV2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,12 +207,12 @@ func TestChallengeLookup(t *testing.T) {
 		want   string
 		wantOK bool
 	}{
-		{id: AvNbComputerName, want: "Server", wantOK: true},
-		{id: AvNbDomainName, want: "Domain", wantOK: true},
-		{id: AvDNSComputerName, want: "", wantOK: false},
+		{id: avNbComputerName, want: "Server", wantOK: true},
+		{id: avNbDomainName, want: "Domain", wantOK: true},
+		{id: avDNSComputerName, want: "", wantOK: false},
 	}
 	for _, tt := range tests {
-		got, ok := c.LookupString(tt.id)
+		got, ok := c.lookupString(tt.id)
 		if got != tt.want || ok != tt.wantOK {
 			t.Errorf("LookupString(%#x) = %q, %v, want %q, %v", tt.id, got, ok, tt.want, tt.wantOK)
 		}
@@ -221,7 +221,7 @@ func TestChallengeLookup(t *testing.T) {
 
 func TestParseChallengeErrors(t *testing.T) {
 	t.Parallel()
-	const uniTarget = NegotiateUnicode | RequestTarget | NegotiateTargetInfo
+	const uniTarget = NegotiateUnicode | requestTarget | negotiateTargetInfo
 	withByte := func(msg []byte, off int, v byte) []byte {
 		msg = bytes.Clone(msg)
 		msg[off] = v
@@ -229,9 +229,9 @@ func TestParseChallengeErrors(t *testing.T) {
 	}
 	var tooMany [][]byte
 	for range maxAVPairs {
-		tooMany = append(tooMany, avPair(AvNbComputerName, nil))
+		tooMany = append(tooMany, encodeAVPair(avNbComputerName, nil))
 	}
-	tooMany = append(tooMany, avEOL)
+	tooMany = append(tooMany, eolPair)
 	// Without NegotiateVersion and with empty fields, the fixed header alone
 	// is a whole message.
 	shortNoVersion := challengeMsg(NegotiateUnicode, nil, nil)[:challengeHeaderSize]
@@ -256,28 +256,28 @@ func TestParseChallengeErrors(t *testing.T) {
 		{name: "TargetName odd length", msg: withByte(challengeV2, 12, 0x0b)},
 		{name: "TargetInfo past end", msg: withByte(challengeV2, 44, 0x50)},
 		{name: "TargetInfo too long", msg: withByte(challengeV2, 40, 0x30)},
-		{name: "AV list without EOL", msg: challengeMsg(uniTarget, nil, avPair(AvNbComputerName, utf16le("NAS")))},
+		{name: "AV list without EOL", msg: challengeMsg(uniTarget, nil, encodeAVPair(avNbComputerName, utf16le("NAS")))},
 		{name: "AV list empty pair header", msg: challengeMsg(uniTarget, nil, []byte{0, 0})},
-		{name: "AV pair overruns", msg: challengeMsg(uniTarget, nil, append(avPair(AvNbComputerName, utf16le("NAS"))[:4], 'N', 0))},
-		{name: "EOL with length", msg: challengeMsg(uniTarget, nil, avPair(AvEOL, []byte{0}))},
-		{name: "data after EOL", msg: challengeMsg(uniTarget, nil, append(bytes.Clone(avEOL), 0))},
+		{name: "AV pair overruns", msg: challengeMsg(uniTarget, nil, append(encodeAVPair(avNbComputerName, utf16le("NAS"))[:4], 'N', 0))},
+		{name: "EOL with length", msg: challengeMsg(uniTarget, nil, encodeAVPair(avEOL, []byte{0}))},
+		{name: "data after EOL", msg: challengeMsg(uniTarget, nil, append(bytes.Clone(eolPair), 0))},
 		{name: "too many AV pairs", msg: challengeMsg(uniTarget, nil, bytes.Join(tooMany, nil))},
-		{name: "short MsvAvFlags", msg: challengeMsg(uniTarget, nil, append(avPair(AvFlags, []byte{2, 0}), avEOL...))},
-		{name: "long MsvAvTimestamp", msg: challengeMsg(uniTarget, nil, append(avPair(AvTimestamp, make([]byte, 9)), avEOL...))},
-		{name: "odd NetBIOS name", msg: challengeMsg(uniTarget, nil, append(avPair(AvNbDomainName, []byte("abc")), avEOL...))},
-		{name: "oversized", msg: append(bytes.Clone(challengeV2), make([]byte, MaxMessageSize)...)},
+		{name: "short MsvAvFlags", msg: challengeMsg(uniTarget, nil, append(encodeAVPair(avFlags, []byte{2, 0}), eolPair...))},
+		{name: "long MsvAvTimestamp", msg: challengeMsg(uniTarget, nil, append(encodeAVPair(avTimestamp, make([]byte, 9)), eolPair...))},
+		{name: "odd NetBIOS name", msg: challengeMsg(uniTarget, nil, append(encodeAVPair(avNbDomainName, []byte("abc")), eolPair...))},
+		{name: "oversized", msg: append(bytes.Clone(challengeV2), make([]byte, maxMessageSize)...)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := ParseChallenge(tt.msg)
-			if !errors.Is(err, ErrMalformed) {
+			got, err := parseChallenge(tt.msg)
+			if !errors.Is(err, errMalformed) {
 				t.Fatalf("ParseChallenge() = %+v, %v, want ErrMalformed", got, err)
 			}
 		})
 	}
 
-	if _, err := ParseChallenge(shortNoVersion); err != nil {
+	if _, err := parseChallenge(shortNoVersion); err != nil {
 		t.Errorf("ParseChallenge(48-byte header) error = %v", err)
 	}
 }
@@ -295,20 +295,20 @@ func TestDecodeOEM(t *testing.T) {
 func FuzzChallenge(f *testing.F) {
 	f.Add(challengeV2)
 	f.Add(challengeV1)
-	f.Add(challengeMsg(NegotiateUnicode|RequestTarget|NegotiateTargetInfo, utf16le("NAS"), append(avPair(AvTimestamp, make([]byte, 8)), avEOL...)))
+	f.Add(challengeMsg(NegotiateUnicode|requestTarget|negotiateTargetInfo, utf16le("NAS"), append(encodeAVPair(avTimestamp, make([]byte, 8)), eolPair...)))
 	f.Fuzz(func(t *testing.T, msg []byte) {
-		c, err := ParseChallenge(msg)
+		c, err := parseChallenge(msg)
 		if err != nil {
 			if c != nil {
 				t.Fatalf("ParseChallenge() returned a Challenge with error %v", err)
 			}
 			return
 		}
-		if len(c.TargetInfo) >= maxAVPairs {
-			t.Fatalf("ParseChallenge() returned %d AV pairs", len(c.TargetInfo))
+		if len(c.targetInfo) >= maxAVPairs {
+			t.Fatalf("ParseChallenge() returned %d AV pairs", len(c.targetInfo))
 		}
-		for _, p := range c.TargetInfo {
-			if p.ID == AvEOL {
+		for _, p := range c.targetInfo {
+			if p.ID == avEOL {
 				t.Fatal("ParseChallenge() kept MsvAvEOL in TargetInfo")
 			}
 		}

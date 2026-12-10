@@ -15,10 +15,10 @@ var (
 	// not allow. The connection is closed when it is detected by the reader.
 	ErrProtocol = errors.New("smb session: protocol violation")
 
-	// ErrNotAllowed means the client was about to send a request outside
+	// errNotAllowed means the client was about to send a request outside
 	// its read-only allow-list. It is a bug in this module, never a server
 	// fault.
-	ErrNotAllowed = errors.New("smb session: request not allowed")
+	errNotAllowed = errors.New("smb session: request not allowed")
 )
 
 // StatusError is an error response from the server.

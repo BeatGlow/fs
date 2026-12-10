@@ -22,6 +22,14 @@
 //     unsigned request on a session that requires signing, fails with
 //     STATUS_ACCESS_DENIED and the connection stays open. Anonymous and
 //     guest sessions are never signed.
+//   - Encryption for user sessions on 3.x ([MS-SMB2] 2.2.41, 3.1.4.3,
+//     3.3.4.1.4, 3.3.5.2.1.1): AES-128-CCM on 3.0 and 3.0.2 and the
+//     negotiated cipher (AES-128/256 CCM or GCM) on 3.1.1. Encrypted
+//     requests are answered encrypted. [Options.EncryptData] and
+//     [Options.EncryptShares] make the server require encryption per
+//     session or per share; an unencrypted request there fails with
+//     STATUS_ACCESS_DENIED and a bad TRANSFORM_HEADER closes the
+//     connection. Anonymous and guest sessions are never encrypted.
 //   - LOGOFF, TREE_CONNECT, TREE_DISCONNECT and ECHO.
 //   - CREATE with FILE_OPEN of existing files and directories for read
 //     access. Symbolic links in the share (fs.ReadLink) stop a CREATE with

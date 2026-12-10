@@ -26,8 +26,8 @@ func TestDecodeURLParameters(t *testing.T) {
 		{name: "empty"},
 		{
 			name:  "everything",
-			query: "user=bob&domain=HOME&vers=3.0,3.1.1&sign=true&client=PLAYER&dialtimeout=3s&timeout=4s&dirbuf=8192&maxreadfile=2048",
-			want: Options{User: "bob", Domain: "HOME", Dialects: []string{"3.0", "3.1.1"}, RequireSigning: true, ClientName: "PLAYER",
+			query: "user=bob&domain=HOME&vers=3.0,3.1.1&sign=true&encrypt=true&client=PLAYER&dialtimeout=3s&timeout=4s&dirbuf=8192&maxreadfile=2048",
+			want: Options{User: "bob", Domain: "HOME", Dialects: []string{"3.0", "3.1.1"}, RequireSigning: true, RequireEncryption: true, ClientName: "PLAYER",
 				DialTimeout: 3 * time.Second, CallTimeout: 4 * time.Second, DirBuffer: 8192, MaxReadFile: 2048},
 		},
 		{name: "repeated vers", query: "vers=2.1&vers=3.0", want: Options{Dialects: []string{"2.1", "3.0"}}},
@@ -73,10 +73,10 @@ func TestWithOptions(t *testing.T) {
 	t.Parallel()
 	dl := func(context.Context, string, string) (net.Conn, error) { return nil, nil }
 	o := apply(
-		WithUser("u", "D"), WithDialects("2.1"), WithRequireSigning(), WithClientName("C"),
+		WithUser("u", "D"), WithDialects("2.1"), WithRequireSigning(), WithRequireEncryption(), WithClientName("C"),
 		WithTimeouts(time.Second, 2*time.Second), WithDirBuffer(4096), WithMaxReadFile(7), WithDialer(dl),
 	)
-	if o.User != "u" || o.Domain != "D" || !reflect.DeepEqual(o.Dialects, []string{"2.1"}) || !o.RequireSigning ||
+	if o.User != "u" || o.Domain != "D" || !reflect.DeepEqual(o.Dialects, []string{"2.1"}) || !o.RequireSigning || !o.RequireEncryption ||
 		o.ClientName != "C" || o.DialTimeout != time.Second || o.CallTimeout != 2*time.Second ||
 		o.DirBuffer != 4096 || o.MaxReadFile != 7 || o.Dialer == nil {
 		t.Errorf("options = %+v", o)

@@ -61,7 +61,7 @@ type stubMech struct {
 	inputs  []string
 }
 
-func (m *stubMech) OID() encasn1.ObjectIdentifier { return OIDNTLMSSP }
+func (m *stubMech) OID() encasn1.ObjectIdentifier { return oidNTLMSSP }
 
 func (m *stubMech) Start() ([]byte, error) { return m.start, nil }
 
@@ -284,7 +284,7 @@ func TestStep(t *testing.T) {
 					in:   negResp(negState(1), supported(oidNTLMDER), respToken("reply"), mechMIC(serverMIC())),
 					want: negResp(negState(0), mechMIC(clientMIC())),
 				},
-				{in: negResp(negState(1), mechMIC(serverMIC())), wantErr: ErrProtocol},
+				{in: negResp(negState(1), mechMIC(serverMIC())), wantErr: errProtocol},
 			},
 		},
 		{
@@ -339,37 +339,37 @@ func TestStep(t *testing.T) {
 		{
 			name:  "reject in the first reply",
 			mech:  &stubMech{},
-			steps: []exchange{{in: negResp(negState(2)), wantErr: ErrRejected}},
+			steps: []exchange{{in: negResp(negState(2)), wantErr: errRejected}},
 		},
 		{
 			name: "reject later",
 			mech: &stubMech{steps: ntlmSteps},
 			steps: []exchange{
 				{in: negResp(negState(1), supported(oidNTLMDER), respToken("challenge")), want: negResp(respToken("authenticate"))},
-				{in: negResp(negState(2)), wantErr: ErrRejected},
+				{in: negResp(negState(2)), wantErr: errRejected},
 			},
 		},
 		{
 			name:  "wrong supportedMech",
 			mech:  &stubMech{steps: ntlmSteps},
-			steps: []exchange{{in: negResp(negState(1), supported(oidKerberosDER), respToken("challenge")), wantErr: ErrProtocol}},
+			steps: []exchange{{in: negResp(negState(1), supported(oidKerberosDER), respToken("challenge")), wantErr: errProtocol}},
 		},
 		{
 			name:  "first reply without negState",
 			mech:  &stubMech{steps: ntlmSteps},
-			steps: []exchange{{in: negResp(supported(oidNTLMDER), respToken("challenge")), wantErr: ErrProtocol}},
+			steps: []exchange{{in: negResp(supported(oidNTLMDER), respToken("challenge")), wantErr: errProtocol}},
 		},
 		{
 			name:  "incomplete without responseToken",
 			mech:  &stubMech{},
-			steps: []exchange{{in: negResp(negState(1), supported(oidNTLMDER)), wantErr: ErrProtocol}},
+			steps: []exchange{{in: negResp(negState(1), supported(oidNTLMDER)), wantErr: errProtocol}},
 		},
 		{
 			name: "later reply without state or token",
 			mech: &stubMech{steps: ntlmSteps},
 			steps: []exchange{
 				{in: negResp(negState(1), supported(oidNTLMDER), respToken("challenge")), want: negResp(respToken("authenticate"))},
-				{in: negResp(), wantErr: ErrProtocol},
+				{in: negResp(), wantErr: errProtocol},
 			},
 		},
 		{
@@ -377,14 +377,14 @@ func TestStep(t *testing.T) {
 			mech: &stubMech{steps: ntlmSteps},
 			steps: []exchange{
 				{in: negResp(negState(1), supported(oidNTLMDER), respToken("challenge")), want: negResp(respToken("authenticate"))},
-				{in: negResp(negState(3), respToken("x")), wantErr: ErrProtocol},
+				{in: negResp(negState(3), respToken("x")), wantErr: errProtocol},
 			},
 		},
 		{
 			name: "incomplete but nothing to send",
 			mech: &stubMech{steps: map[string]string{"a": ""}},
 			steps: []exchange{
-				{in: negResp(negState(1), supported(oidNTLMDER), respToken("a")), wantErr: ErrProtocol},
+				{in: negResp(negState(1), supported(oidNTLMDER), respToken("a")), wantErr: errProtocol},
 			},
 		},
 		{
@@ -395,13 +395,13 @@ func TestStep(t *testing.T) {
 					in:   negResp(negState(1), supported(oidNTLMDER), respToken("reply"), mechMIC(serverMIC())),
 					want: negResp(negState(0), mechMIC(clientMIC())),
 				},
-				{in: negResp(negState(1), respToken("x")), wantErr: ErrProtocol},
+				{in: negResp(negState(1), respToken("x")), wantErr: errProtocol},
 			},
 		},
 		{
 			name:  "completed while the mechanism has more to send",
 			mech:  &stubMech{steps: ntlmSteps},
-			steps: []exchange{{in: negResp(negState(0), supported(oidNTLMDER), respToken("challenge")), wantErr: ErrProtocol}},
+			steps: []exchange{{in: negResp(negState(0), supported(oidNTLMDER), respToken("challenge")), wantErr: errProtocol}},
 		},
 		{
 			name:  "mechanism error",
@@ -424,13 +424,13 @@ func TestStep(t *testing.T) {
 					want: negResp(respToken("authenticate"), mechMIC(clientMIC())),
 				},
 				{in: negResp(negState(1), mechMIC(serverMIC()))},
-				{in: negResp(negState(0), mechMIC(serverMIC())), wantErr: ErrProtocol},
+				{in: negResp(negState(0), mechMIC(serverMIC())), wantErr: errProtocol},
 			},
 		},
 		{
 			name:  "malformed token",
 			mech:  &stubMech{},
-			steps: []exchange{{in: []byte{0xa1, 0x05, 0x30}, wantErr: ErrMalformed}},
+			steps: []exchange{{in: []byte{0xa1, 0x05, 0x30}, wantErr: errMalformed}},
 		},
 	}
 	for _, tt := range tests {
@@ -528,12 +528,12 @@ func TestParseNegTokenRespErrors(t *testing.T) {
 		{name: "unordered extensions", token: negResp(negState(0), tlv(0xa6), tlv(0xa5))},
 		{name: "high tag number", token: negResp(negState(0), []byte{0xbf, 0x1f, 0x00})},
 		{name: "truncated extension", token: negResp(negState(0), []byte{0xa5, 0x05})},
-		{name: "oversized", token: negResp(respToken(string(make([]byte, MaxTokenSize))))},
+		{name: "oversized", token: negResp(respToken(string(make([]byte, maxTokenSize))))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := parseNegTokenResp(tt.token); !errors.Is(err, ErrMalformed) {
+			if _, err := parseNegTokenResp(tt.token); !errors.Is(err, errMalformed) {
 				t.Errorf("parseNegTokenResp() error = %v, want ErrMalformed", err)
 			}
 		})

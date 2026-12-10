@@ -95,7 +95,7 @@ func TestRFC4493(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			msg := rfcMessage[:tt.len]
-			got, err := Sum(rfcCipher(t), msg)
+			got, err := sum(rfcCipher(t), msg)
 			if err != nil {
 				t.Fatalf("Sum() error = %v", err)
 			}
@@ -178,10 +178,10 @@ func TestSumKeepsState(t *testing.T) {
 func TestBlockSize(t *testing.T) {
 	t.Parallel()
 	var b cipher.Block = block8{}
-	if h, err := New(b); !errors.Is(err, ErrBlockSize) || h != nil {
+	if h, err := New(b); !errors.Is(err, errBlockSize) || h != nil {
 		t.Errorf("New(8-byte block) = %v, %v, want nil, ErrBlockSize", h, err)
 	}
-	if _, err := Sum(b, []byte("x")); !errors.Is(err, ErrBlockSize) {
+	if _, err := sum(b, []byte("x")); !errors.Is(err, errBlockSize) {
 		t.Errorf("Sum(8-byte block) error = %v, want ErrBlockSize", err)
 	}
 }

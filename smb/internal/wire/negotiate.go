@@ -49,14 +49,8 @@ const (
 
 // Global capability bits (MS-SMB2 sections 2.2.3 and 2.2.4).
 const (
-	CapDFS               uint32 = 0x00000001
-	CapLeasing           uint32 = 0x00000002
-	CapLargeMTU          uint32 = 0x00000004
-	CapMultiChannel      uint32 = 0x00000008
-	CapPersistentHandles uint32 = 0x00000010
-	CapDirectoryLeasing  uint32 = 0x00000020
-	CapEncryption        uint32 = 0x00000040
-	CapNotifications     uint32 = 0x00000080
+	CapLargeMTU   uint32 = 0x00000004
+	CapEncryption uint32 = 0x00000040
 )
 
 // Negotiate context types (MS-SMB2 section 2.2.3.1).
@@ -97,12 +91,12 @@ const CompressionNone uint16 = 0x0000
 
 // Decoder limits for negotiation.
 const (
-	// MaxNegotiateContexts bounds NegotiateContextCount in a response.
-	MaxNegotiateContexts = 32
+	// maxNegotiateContexts bounds NegotiateContextCount in a response.
+	maxNegotiateContexts = 32
 
-	// MaxContextIDs bounds the algorithm, cipher or transform count inside
+	// maxContextIDs bounds the algorithm, cipher or transform count inside
 	// one negotiate context.
-	MaxContextIDs = 64
+	maxContextIDs = 64
 )
 
 // NegotiateContext is one entry of a NegotiateContextList. Data is the raw
@@ -144,7 +138,7 @@ func AppendNegotiateRequest(b []byte, base int, r *NegotiateRequest) ([]byte, er
 		return b, fmt.Errorf("negotiate: contexts without dialect 3.1.1: %w", ErrMalformed)
 	}
 	if len(r.Contexts) > 0xFFFF {
-		return b, fmt.Errorf("negotiate: %d contexts: %w", len(r.Contexts), ErrTooMany)
+		return b, fmt.Errorf("negotiate: %d contexts: %w", len(r.Contexts), errTooMany)
 	}
 	b = le.AppendUint16(b, negotiateRequestSize)
 	b = le.AppendUint16(b, uint16(len(r.Dialects))) //nolint:gosec // checked above
@@ -282,8 +276,8 @@ func DecodeNegotiateResponse(msg []byte) (*NegotiateResponse, error) {
 	if r.Dialect != Dialect311 || ctxCount == 0 {
 		return r, nil
 	}
-	if ctxCount > MaxNegotiateContexts {
-		return nil, fmt.Errorf("negotiate response: %d contexts: %w", ctxCount, ErrTooMany)
+	if ctxCount > maxNegotiateContexts {
+		return nil, fmt.Errorf("negotiate response: %d contexts: %w", ctxCount, errTooMany)
 	}
 	if ctxOff < HeaderSize+negotiateResponseFixed || ctxOff%8 != 0 {
 		return nil, fmt.Errorf("negotiate response: context offset %d: %w", ctxOff, ErrMalformed)
@@ -325,8 +319,8 @@ func ParsePreauth(data []byte) (algs []uint16, salt []byte, err error) {
 	if count == 0 {
 		return nil, nil, fmt.Errorf("preauth context: no hash algorithms: %w", ErrMalformed)
 	}
-	if count > MaxContextIDs {
-		return nil, nil, fmt.Errorf("preauth context: %d hash algorithms: %w", count, ErrTooMany)
+	if count > maxContextIDs {
+		return nil, nil, fmt.Errorf("preauth context: %d hash algorithms: %w", count, errTooMany)
 	}
 	algs, err = idList(data, 4, int(count))
 	if err != nil {
@@ -348,8 +342,8 @@ func ParseIDList(data []byte) ([]uint16, error) {
 	if count == 0 {
 		return nil, fmt.Errorf("empty id list: %w", ErrMalformed)
 	}
-	if count > MaxContextIDs {
-		return nil, fmt.Errorf("%d ids: %w", count, ErrTooMany)
+	if count > maxContextIDs {
+		return nil, fmt.Errorf("%d ids: %w", count, errTooMany)
 	}
 	return idList(data, 2, int(count))
 }
@@ -366,8 +360,8 @@ func ParseCompression(data []byte) (algs []uint16, flags uint32, err error) {
 	if count == 0 {
 		return nil, 0, fmt.Errorf("no compression algorithms: %w", ErrMalformed)
 	}
-	if count > MaxContextIDs {
-		return nil, 0, fmt.Errorf("%d compression algorithms: %w", count, ErrTooMany)
+	if count > maxContextIDs {
+		return nil, 0, fmt.Errorf("%d compression algorithms: %w", count, errTooMany)
 	}
 	algs, err = idList(data, 8, int(count))
 	return algs, flags, err
@@ -385,8 +379,8 @@ func ParseRDMATransforms(data []byte) ([]uint16, error) {
 	if count == 0 {
 		return nil, fmt.Errorf("no RDMA transforms: %w", ErrMalformed)
 	}
-	if count > MaxContextIDs {
-		return nil, fmt.Errorf("%d RDMA transforms: %w", count, ErrTooMany)
+	if count > maxContextIDs {
+		return nil, fmt.Errorf("%d RDMA transforms: %w", count, errTooMany)
 	}
 	return idList(data, 8, int(count))
 }

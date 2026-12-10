@@ -1,6 +1,7 @@
 package smbtest
 
 import (
+	"bytes"
 	"io/fs"
 	"slices"
 	"testing"
@@ -73,7 +74,79 @@ func FuzzFrame(f *testing.F) {
 				le16.PutUint64(first[24:], 3)
 				msg = slices.Concat(prev, first)
 			}
-			_, _ = c.handleFrame(msg, i)
+			_, _, _ = c.handleFrame(msg, i, nil)
 		}
+	})
+}
+
+// FuzzTransform runs arbitrary frames through the TRANSFORM_HEADER decoder
+// of a 3.1.1 connection with an encrypting user session, and arbitrary
+// plaintext, correctly encrypted, through the checks and request handling
+// behind it.
+func FuzzTransform(f *testing.F) {
+	exported := []byte("0123456789abcdef")
+	preauth := make([]byte, 64)
+	echo := hdr(CommandEcho, 0, 1)
+	le16.PutUint64(echo[40:], 7)
+	echo = append(echo, 4, 0, 0, 0)
+	for _, cipherID := range []uint16{CipherAES128CCM, CipherAES128GCM, CipherAES256CCM, CipherAES256GCM} {
+		client := clientSealer(newSealer(Dialect311, cipherID, exported, preauth))
+		f.Add(client.seal(7, echo), cipherID)
+		f.Add(echo, cipherID)
+	}
+	f.Fuzz(func(t *testing.T, b []byte, cipherID uint16) {
+		cipherID = cipherID%4 + 1
+		o, err := Options{Shares: map[string]fs.FS{"data": testShare()}, EncryptShares: []string{"data"}}.resolved()
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := newSealer(Dialect311, cipherID, exported, preauth)
+		client := clientSealer(srv)
+		s := &Server{opts: o}
+		c := &conn{s: s, negotiated: true, dialect: Dialect311, cipher: cipherID, sessions: map[uint64]*session{}}
+		c.win = window{lo: 1, hi: 100, used: map[uint64]bool{}}
+		sess := &session{id: 7, valid: true, trees: map[uint32]*tree{}, opens: map[uint64]*open{}, sealer: srv, encryptData: true}
+		sess.trees[1] = &tree{id: 1, server: "h", share: "data", fsys: o.Shares["data"], encrypt: true}
+		c.sessions[7] = sess
+
+		// Arbitrary bytes as the transform frame.
+		if plain, tsess, ok := c.openTransform(b); ok {
+			_, _, _ = c.handleFrame(plain, 0, tsess)
+		}
+		// Arbitrary bytes as the encrypted message.
+		if plain, tsess, ok := c.openTransform(client.seal(7, b)); ok {
+			if !bytes.Equal(plain, b) {
+				t.Fatalf("decrypted %x, sealed %x", plain, b)
+			}
+			_, _, _ = c.handleFrame(plain, 1, tsess)
+		}
+	})
+}
+
+// clientSealer returns a sealer with s's keys swapped, which seals what s
+// opens.
+func clientSealer(s *sealer) *sealer {
+	return &sealer{cipher: s.cipher, enc: s.dec, dec: s.enc}
+}
+
+// FuzzCCM checks that CCM opens what it seals and never accepts a changed
+// message.
+func FuzzCCM(f *testing.F) {
+	f.Add([]byte("message"), []byte("additional data"), uint8(0))
+	f.Add([]byte{}, []byte{}, uint8(3))
+	a := newAEAD(CipherAES128CCM, []byte("0123456789abcdef"))
+	nonce := []byte("eleven-byte")
+	f.Fuzz(func(t *testing.T, msg, ad []byte, flip uint8) {
+		sealed := a.Seal(nil, nonce, msg, ad)
+		plain, err := a.Open(nil, nonce, sealed, ad)
+		if err != nil || !bytes.Equal(plain, msg) {
+			t.Fatalf("Open(Seal(%x)) = %x, %v", msg, plain, err)
+		}
+		bad := bytes.Clone(sealed)
+		bad[int(flip)%len(bad)] ^= 1 << (flip % 8)
+		if _, err := a.Open(nil, nonce, bad, ad); err == nil {
+			t.Fatal("Open accepted a flipped bit")
+		}
+		_, _ = a.Open(nil, nonce, msg, ad) // arbitrary input
 	})
 }

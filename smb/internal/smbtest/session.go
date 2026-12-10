@@ -35,6 +35,11 @@ func (c *conn) sessionSetup(ctx *reqCtx) result {
 	if !valid {
 		return fail(StatusInvalidParameter)
 	}
+	// 3.3.5.5 steps 1 and 2: with EncryptData and RejectUnencryptedAccess,
+	// a client that cannot encrypt may not log on at all.
+	if o := &c.s.opts; o.EncryptData && !o.AllowUnencrypted && o.implements3x() && c.cipher == 0 {
+		return fail(StatusAccessDenied)
+	}
 
 	var sess *session
 	if ctx.sessionID == 0 {
@@ -158,8 +163,9 @@ func (c *conn) finishSession(ctx *reqCtx, sess *session, out ntlmOutcome, mic []
 	res := sessionResponse(0, flags, negTokenResp(negAcceptCompleted, nil, nil, mic))
 	if out.sessionKey == nil {
 		// Anonymous and guest sessions have no session security
-		// ([MS-NLMP] 3.4) and are never signed.
+		// ([MS-NLMP] 3.4) and are never signed or encrypted.
 		sess.signer, sess.signingRequired = nil, false
+		sess.sealer, sess.encryptData = nil, false
 		return res
 	}
 	if !reauth || sess.signer == nil {
@@ -169,6 +175,12 @@ func (c *conn) finishSession(ctx *reqCtx, sess *session, out ntlmOutcome, mic []
 		copy(key, out.sessionKey)
 		cc := c.neg.contexts
 		sess.signer = newSigner(c.dialect, cc.signing, cc.sawSigning, key, sess.preauth[:])
+		// Step 11: the encryption and decryption keys. NTLM has no key
+		// longer than the ExportedSessionKey, so Session.FullSessionKey is
+		// all of it.
+		if c.cipher != 0 {
+			sess.sealer = newSealer(c.dialect, c.cipher, out.sessionKey, sess.preauth[:])
+		}
 	}
 	// Step 5: the client's SecurityMode, or the server's own policy for a
 	// session that is neither anonymous nor guest. Step 10's "otherwise"
@@ -177,6 +189,13 @@ func (c *conn) finishSession(ctx *reqCtx, sess *session, out ntlmOutcome, mic []
 	// configuration requires it (3.2.5.3.1), so it would lock out
 	// conforming clients.
 	sess.signingRequired = ctx.body[3]&signingRequired != 0 || c.s.opts.SigningRequired
+	// Step 10: global EncryptData marks the session for encryption, which
+	// replaces signing.
+	sess.encryptData = false
+	if o := &c.s.opts; o.EncryptData && !o.AllowUnencrypted && c.cipher != 0 {
+		le.PutUint16(res.body[2:], flags|sessionFlagEncryptData)
+		sess.encryptData, sess.signingRequired = true, false
+	}
 	// Step 12: the final response of a user session is signed.
 	res.sign = sess.signer
 	return res
@@ -232,25 +251,37 @@ func (c *conn) treeConnect(ctx *reqCtx, sess *session) result {
 	if !found || !sep || host == "" || share == "" || strings.Contains(share, `\`) {
 		return fail(StatusInvalidParameter)
 	}
-	for name, fsys := range c.s.opts.Shares {
+	o := &c.s.opts
+	for name, fsys := range o.Shares {
 		if !strings.EqualFold(name, share) {
 			continue
 		}
-		if !c.s.opts.shareAllows(name, sess) {
-			if c.s.opts.HideDeniedShares {
+		// 3.3.5.7: with RejectUnencryptedAccess, a share that requires
+		// encryption (or any share under global EncryptData) refuses a
+		// connection that cannot encrypt.
+		encrypt := o.shareEncrypted(name)
+		if (o.EncryptData || encrypt) && !o.AllowUnencrypted && o.implements3x() && c.cipher == 0 {
+			return fail(StatusAccessDenied)
+		}
+		if !o.shareAllows(name, sess) {
+			if o.HideDeniedShares {
 				return fail(StatusBadNetworkName)
 			}
 			return fail(StatusAccessDenied)
 		}
 		sess.nextTree++
-		tr := &tree{id: sess.nextTree, server: host, share: name, fsys: fsys}
+		tr := &tree{id: sess.nextTree, server: host, share: name, fsys: fsys, encrypt: encrypt}
 		sess.trees[tr.id] = tr
 		ctx.treeID = tr.id
 
 		b := make([]byte, 16)
 		le.PutUint16(b[0:], 16)
 		b[2] = shareTypeDisk
-		// ShareFlags 0 (manual caching), Capabilities 0.
+		// ShareFlags: manual caching, plus ENCRYPT_DATA on 3.x for a share
+		// with Share.EncryptData. Capabilities 0.
+		if encrypt && c.dialect >= Dialect300 {
+			le.PutUint32(b[4:], shareFlagEncryptData)
+		}
 		le.PutUint32(b[12:], maximalAccess)
 		return ok(b)
 	}

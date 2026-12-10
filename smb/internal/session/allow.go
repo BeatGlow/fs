@@ -25,24 +25,18 @@ var allowedCommands = map[wire.Command]bool{
 	wire.CmdQueryInfo:      true,
 }
 
-// FSCTL codes the client may send in an IOCTL request (MS-FSCC section
-// 2.3, MS-SMB2 section 2.2.31).
-const (
-	FsctlPipeTransceive        uint32 = 0x0011C017
-	FsctlGetReparsePoint       uint32 = 0x000900A8
-	FsctlValidateNegotiateInfo uint32 = 0x00140204
-)
-
+// allowedIoctls holds the FSCTL codes the client may send in an IOCTL
+// request (MS-FSCC section 2.3, MS-SMB2 section 2.2.31).
 var allowedIoctls = map[uint32]bool{
-	FsctlPipeTransceive:        true,
-	FsctlGetReparsePoint:       true,
-	FsctlValidateNegotiateInfo: true,
+	wire.FsctlPipeTransceive:        true,
+	wire.FsctlGetReparsePoint:       true,
+	wire.FsctlValidateNegotiateInfo: true,
 }
 
 // checkCommand reports whether cmd may be sent.
 func checkCommand(cmd wire.Command) error {
 	if !allowedCommands[cmd] {
-		return fmt.Errorf("%w: command %v", ErrNotAllowed, cmd)
+		return fmt.Errorf("%w: command %v", errNotAllowed, cmd)
 	}
 	return nil
 }
@@ -50,7 +44,7 @@ func checkCommand(cmd wire.Command) error {
 // checkIoctl reports whether an IOCTL with this control code may be sent.
 func checkIoctl(code uint32) error {
 	if !allowedIoctls[code] {
-		return fmt.Errorf("%w: FSCTL %#08x", ErrNotAllowed, code)
+		return fmt.Errorf("%w: FSCTL %#08x", errNotAllowed, code)
 	}
 	return nil
 }

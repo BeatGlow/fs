@@ -57,6 +57,9 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzChallenge -fuzztime 30s -parallel 2 ./internal/ntlm
 	go test -run '^$$' -fuzz FuzzAVPairs -fuzztime 30s -parallel 2 ./internal/ntlm
 	go test -run '^$$' -fuzz FuzzIoctlResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzTransform -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzDecrypt -fuzztime 30s -parallel 2 ./smb/internal/smbcrypto
+	go test -run '^$$' -fuzz FuzzOpen -fuzztime 30s -parallel 2 ./internal/ccm
 	go test -run '^$$' -fuzz FuzzOpenURL -fuzztime 30s -parallel 2 ./smb
 
 .PHONY: check
@@ -169,17 +172,20 @@ sftp-down:
 	rm -rf test/integration/sftp/known_hosts_dir
 
 # Samba for the smb package on 127.0.0.1:14450: public (guest), private
-# (alice/alice) and music (only alice can enter) shares, and a second user
-# bob/bob. SMB_MAX_PROTOCOL lowers server max protocol; SMB_SIGNING=mandatory
-# makes the server require signing.
+# (alice/alice), music (only alice can enter) and secure (alice, encrypted
+# only) shares, and a second user bob/bob. SMB_MAX_PROTOCOL lowers server max
+# protocol; SMB_SIGNING=mandatory makes the server require signing;
+# SMB_ENCRYPT=required makes it require encryption with SMB_CIPHERS.
 SMB_MAX_PROTOCOL ?=
 SMB_SIGNING ?=
+SMB_ENCRYPT ?=
+SMB_CIPHERS ?=
 
 .PHONY: smb-up
 smb-up:
 	docker build -t beatglow/fs-samba:latest test/integration/samba
 	docker rm -f fs-samba >/dev/null 2>&1 || true
-	docker run -d --name fs-samba -e SMB_MAX_PROTOCOL=$(SMB_MAX_PROTOCOL) -e SMB_SIGNING=$(SMB_SIGNING) -p 127.0.0.1:14450:445/tcp beatglow/fs-samba:latest
+	docker run -d --name fs-samba -e SMB_MAX_PROTOCOL=$(SMB_MAX_PROTOCOL) -e SMB_SIGNING=$(SMB_SIGNING) -e SMB_ENCRYPT=$(SMB_ENCRYPT) -e SMB_CIPHERS=$(SMB_CIPHERS) -p 127.0.0.1:14450:445/tcp beatglow/fs-samba:latest
 	@echo "Waiting for Samba to be ready..."
 	@for i in {1..60}; do \
 		if docker exec fs-samba bash -c ': </dev/tcp/127.0.0.1/445' >/dev/null 2>&1; then \
@@ -197,16 +203,27 @@ smb-down:
 	docker stop fs-samba 2>/dev/null || true
 	docker rm fs-samba 2>/dev/null || true
 
-# Runs the smb integration tests once per Samba server max protocol, and
-# once more with server signing = mandatory.
+# Runs the smb integration tests once per Samba server max protocol, once
+# with server signing = mandatory, and with encryption required: AES-128-CCM
+# on 3.0 and each cipher on 3.1.1. Each variant is
+# protocol=dialect=signing=encrypt=cipher, with - for the default ciphers.
+SMB_VARIANTS = SMB2_02=2.0.2=auto=default=- SMB2_10=2.1=auto=default=- \
+	SMB3_00=3.0=auto=default=- SMB3_02=3.0.2=auto=default=- SMB3_11=3.1.1=auto=default=- \
+	SMB3_11=3.1.1=mandatory=default=- SMB3_00=3.0=auto=required=AES-128-CCM \
+	SMB3_11=3.1.1=auto=required=AES-128-CCM SMB3_11=3.1.1=auto=required=AES-128-GCM \
+	SMB3_11=3.1.1=auto=required=AES-256-CCM SMB3_11=3.1.1=auto=required=AES-256-GCM
+
 .PHONY: integration-smb
 integration-smb:
 	@exit_code=0; \
-	for p in SMB2_02=2.0.2=auto SMB2_10=2.1=auto SMB3_00=3.0=auto SMB3_02=3.0.2=auto SMB3_11=3.1.1=auto SMB3_11=3.1.1=mandatory; do \
+	for p in $(SMB_VARIANTS); do \
 		proto=$$(echo $$p | cut -d= -f1); dialect=$$(echo $$p | cut -d= -f2); signing=$$(echo $$p | cut -d= -f3); \
-		echo "== server max protocol = $$proto, server signing = $$signing"; \
-		$(MAKE) smb-up SMB_MAX_PROTOCOL=$$proto SMB_SIGNING=$$signing >/dev/null || { exit_code=1; break; }; \
+		encrypt=$$(echo $$p | cut -d= -f4); cipher=$$(echo $$p | cut -d= -f5); \
+		[ "$$cipher" = "-" ] && cipher=; \
+		echo "== server max protocol = $$proto, signing = $$signing, encrypt = $$encrypt $$cipher"; \
+		$(MAKE) smb-up SMB_MAX_PROTOCOL=$$proto SMB_SIGNING=$$signing SMB_ENCRYPT=$$encrypt SMB_CIPHERS=$$cipher >/dev/null || { exit_code=1; break; }; \
 		SMB_TEST_ADDR=127.0.0.1:14450 SMB_TEST_MAX_DIALECT=$$dialect SMB_TEST_SIGNING=$$signing \
+		SMB_TEST_ENCRYPT=$$encrypt SMB_TEST_CIPHER=$$cipher \
 			go test -tags integration -count=1 -run '^TestIntegration' ./smb/... || exit_code=1; \
 	done; \
 	$(MAKE) smb-down; \

@@ -28,25 +28,8 @@ func decodeFileID(b []byte) FileID {
 const (
 	AccessReadData       uint32 = 0x00000001
 	AccessListDirectory  uint32 = 0x00000001
-	AccessWriteData      uint32 = 0x00000002
-	AccessAppendData     uint32 = 0x00000004
-	AccessReadEA         uint32 = 0x00000008
-	AccessWriteEA        uint32 = 0x00000010
-	AccessExecute        uint32 = 0x00000020
-	AccessDeleteChild    uint32 = 0x00000040
 	AccessReadAttributes uint32 = 0x00000080
-	AccessWriteAttribute uint32 = 0x00000100
-	AccessDelete         uint32 = 0x00010000
-	AccessReadControl    uint32 = 0x00020000
-	AccessWriteDAC       uint32 = 0x00040000
-	AccessWriteOwner     uint32 = 0x00080000
 	AccessSynchronize    uint32 = 0x00100000
-	AccessSystemSecurity uint32 = 0x01000000
-	AccessMaximumAllowed uint32 = 0x02000000
-	AccessGenericAll     uint32 = 0x10000000
-	AccessGenericExecute uint32 = 0x20000000
-	AccessGenericWrite   uint32 = 0x40000000
-	AccessGenericRead    uint32 = 0x80000000
 )
 
 // ShareAccess bits.
@@ -58,35 +41,28 @@ const (
 
 // CreateDisposition values; the client only ever sends FileOpen.
 const (
-	FileSupersede   uint32 = 0
-	FileOpen        uint32 = 1
-	FileCreate      uint32 = 2
-	FileOpenIf      uint32 = 3
-	FileOverwrite   uint32 = 4
-	FileOverwriteIf uint32 = 5
+	FileOpen uint32 = 1
 )
 
 // CreateOptions bits the client uses.
 const (
-	OptDirectoryFile    uint32 = 0x00000001
-	OptNonDirectoryFile uint32 = 0x00000040
-	OptOpenReparsePoint uint32 = 0x00200000
+	OptDirectoryFile uint32 = 0x00000001
 )
 
-// ImpersonationImpersonation is the impersonation level clients send.
-const ImpersonationImpersonation uint32 = 2
+// impersonationImpersonation is the impersonation level clients send.
+const impersonationImpersonation uint32 = 2
 
-// OplockLevelNone asks for no oplock.
-const OplockLevelNone uint8 = 0
+// oplockLevelNone asks for no oplock.
+const oplockLevelNone uint8 = 0
 
-// MaxPathBytes bounds a path name in UTF-16 bytes (32 Ki code units).
-const MaxPathBytes = 64 << 10
+// maxPathBytes bounds a path name in UTF-16 bytes (32 Ki code units).
+const maxPathBytes = 64 << 10
 
 // CreateRequest is the body of an SMB2 CREATE request without create
 // contexts (MS-SMB2 section 2.2.13).
 type CreateRequest struct {
 	DesiredAccess     uint32
-	FileAttributes    uint32
+	fileAttributes    uint32
 	ShareAccess       uint32
 	CreateDisposition uint32
 	CreateOptions     uint32
@@ -102,17 +78,17 @@ func AppendCreateRequest(b []byte, base int, r *CreateRequest) ([]byte, error) {
 		return b, err
 	}
 	name := AppendUTF16(nil, r.Name)
-	if len(name) > 0xFFFF || len(name) > MaxPathBytes {
+	if len(name) > 0xFFFF || len(name) > maxPathBytes {
 		return b, fmt.Errorf("create: name of %d bytes: %w", len(name), ErrMalformed)
 	}
 	const fixed = 56
 	b = le.AppendUint16(b, 57)
-	b = append(b, 0, OplockLevelNone) // SecurityFlags, RequestedOplockLevel
-	b = le.AppendUint32(b, ImpersonationImpersonation)
+	b = append(b, 0, oplockLevelNone) // SecurityFlags, RequestedOplockLevel
+	b = le.AppendUint32(b, impersonationImpersonation)
 	b = le.AppendUint64(b, 0) // SmbCreateFlags
 	b = le.AppendUint64(b, 0) // Reserved
 	b = le.AppendUint32(b, r.DesiredAccess)
-	b = le.AppendUint32(b, r.FileAttributes)
+	b = le.AppendUint32(b, r.fileAttributes)
 	b = le.AppendUint32(b, r.ShareAccess)
 	b = le.AppendUint32(b, r.CreateDisposition)
 	b = le.AppendUint32(b, r.CreateOptions)
@@ -156,7 +132,7 @@ func decodeFileTimes(b []byte) FileTimes {
 // Create contexts are not decoded; the client asks for none.
 type CreateResponse struct {
 	OplockLevel  uint8
-	CreateAction uint32
+	createAction uint32
 	FileTimes
 	FileID FileID
 }
@@ -169,7 +145,7 @@ func DecodeCreateResponse(msg []byte) (*CreateResponse, error) {
 	}
 	r := &CreateResponse{
 		OplockLevel:  body[2],
-		CreateAction: le.Uint32(body[4:]),
+		createAction: le.Uint32(body[4:]),
 		FileTimes:    decodeFileTimes(body[8:]),
 		FileID:       decodeFileID(body[64:]),
 	}
@@ -179,8 +155,8 @@ func DecodeCreateResponse(msg []byte) (*CreateResponse, error) {
 	return r, nil
 }
 
-// CloseFlagPostQueryAttrib asks CLOSE to return the file's attributes.
-const CloseFlagPostQueryAttrib uint16 = 0x0001
+// closeFlagPostQueryAttrib asks CLOSE to return the file's attributes.
+const closeFlagPostQueryAttrib uint16 = 0x0001
 
 // AppendCloseRequest appends a CLOSE request for id.
 func AppendCloseRequest(b []byte, base int, id FileID, flags uint16) ([]byte, error) {
@@ -193,20 +169,20 @@ func AppendCloseRequest(b []byte, base int, id FileID, flags uint16) ([]byte, er
 	return appendFileID(b, id), nil
 }
 
-// CloseResponse is a decoded CLOSE response. The times and sizes are valid
+// closeResponse is a decoded CLOSE response. The times and sizes are valid
 // only when Flags has CloseFlagPostQueryAttrib.
-type CloseResponse struct {
+type closeResponse struct {
 	Flags uint16
 	FileTimes
 }
 
-// DecodeCloseResponse decodes the CLOSE response in msg.
-func DecodeCloseResponse(msg []byte) (*CloseResponse, error) {
+// decodeCloseResponse decodes the CLOSE response in msg.
+func decodeCloseResponse(msg []byte) (*closeResponse, error) {
 	body, err := fixedBody(msg, 60, 60, "close response")
 	if err != nil {
 		return nil, err
 	}
-	return &CloseResponse{Flags: le.Uint16(body[2:]), FileTimes: decodeFileTimes(body[8:])}, nil
+	return &closeResponse{Flags: le.Uint16(body[2:]), FileTimes: decodeFileTimes(body[8:])}, nil
 }
 
 // ReadRequest is the body of an SMB2 READ request (MS-SMB2 section
@@ -215,7 +191,7 @@ type ReadRequest struct {
 	FileID       FileID
 	Offset       uint64
 	Length       uint32
-	MinimumCount uint32
+	minimumCount uint32
 }
 
 // AppendReadRequest appends r to b.
@@ -228,7 +204,7 @@ func AppendReadRequest(b []byte, base int, r *ReadRequest) ([]byte, error) {
 	b = le.AppendUint32(b, r.Length)
 	b = le.AppendUint64(b, r.Offset)
 	b = appendFileID(b, r.FileID)
-	b = le.AppendUint32(b, r.MinimumCount)
+	b = le.AppendUint32(b, r.minimumCount)
 	b = le.AppendUint32(b, 0) // Channel
 	b = le.AppendUint32(b, 0) // RemainingBytes
 	b = le.AppendUint16(b, 0) // ReadChannelInfoOffset
@@ -248,10 +224,7 @@ func DecodeReadResponse(msg []byte) ([]byte, error) {
 
 // QUERY_DIRECTORY flags (MS-SMB2 section 2.2.33).
 const (
-	QueryRestartScans      uint8 = 0x01
-	QueryReturnSingleEntry uint8 = 0x02
-	QueryIndexSpecified    uint8 = 0x04
-	QueryReopen            uint8 = 0x10
+	QueryRestartScans uint8 = 0x01
 )
 
 // QueryDirectoryRequest is the body of an SMB2 QUERY_DIRECTORY request.

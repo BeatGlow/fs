@@ -39,7 +39,7 @@ const (
 //     server that does not select Unicode is refused.
 //   - NegotiateAnonymous is not set here; it marks the AUTHENTICATE_MESSAGE
 //     (section 2.2.2.5, bit J).
-const anonymousNegotiateFlags = RequestTarget | NegotiateNTLM | NegotiateAlwaysSign | NegotiateUnicode | NegotiateExtendedSessionSecurity
+const anonymousNegotiateFlags = requestTarget | NegotiateNTLM | NegotiateAlwaysSign | NegotiateUnicode | negotiateExtendedSessionSecurity
 
 // passwordNegotiateFlags are the NegotiateFlags of an NTLMv2
 // NEGOTIATE_MESSAGE: the anonymous set plus session security.
@@ -62,7 +62,7 @@ const anonymousNegotiateFlags = RequestTarget | NegotiateNTLM | NegotiateAlwaysS
 //     TargetInfo in its CHALLENGE_MESSAGE. NegotiateVersion stays off for
 //     the reason given for anonymousNegotiateFlags; the MIC field sits at a
 //     fixed offset either way (section 2.2.1.3).
-const passwordNegotiateFlags = anonymousNegotiateFlags | NegotiateSign | NegotiateSeal | Negotiate128 | Negotiate56 | NegotiateKeyExch
+const passwordNegotiateFlags = anonymousNegotiateFlags | negotiateSign | negotiateSeal | negotiate128 | negotiate56 | negotiateKeyExch
 
 // Credentials for an NTLMv2 login.
 type Credentials struct {
@@ -120,7 +120,7 @@ type Client struct {
 	state          clientState
 	negotiateMsg   []byte
 	challengeMsg   []byte
-	challenge      *Challenge
+	challenge      *challengeMessage
 	sessionKey     []byte // ExportedSessionKey; nil when anonymous
 
 	// Session security state (MS-NLMP section 3.4.1). The sealing keys
@@ -183,7 +183,7 @@ func (c *Client) GoString() string {
 
 // OID returns the NTLM mechanism OID.
 func (c *Client) OID() encasn1.ObjectIdentifier {
-	return OID
+	return oidNTLM
 }
 
 // Start returns the NEGOTIATE_MESSAGE (MS-NLMP section 3.1.5.1.1). It may be
@@ -214,14 +214,14 @@ func (c *Client) Continue(in []byte) ([]byte, error) {
 	case stateDone:
 		return nil, errors.New("ntlm: unexpected message after AUTHENTICATE_MESSAGE")
 	}
-	ch, err := ParseChallenge(in)
+	ch, err := parseChallenge(in)
 	if err != nil {
 		return nil, err
 	}
 	// Only Unicode was offered. A server that picks OEM anyway answers an
 	// offer that was never made, so the client refuses it.
 	if ch.Flags&NegotiateUnicode == 0 {
-		return nil, fmt.Errorf("%w: server did not select Unicode", ErrMalformed)
+		return nil, fmt.Errorf("%w: server did not select Unicode", errMalformed)
 	}
 	c.challenge = ch
 	c.challengeMsg = bytes.Clone(in)
@@ -233,7 +233,7 @@ func (c *Client) Continue(in []byte) ([]byte, error) {
 	// In connection-oriented mode the AUTHENTICATE_MESSAGE carries the
 	// flags negotiated by the first two messages (section 2.2.1.3): what
 	// the client offered and the server returned.
-	c.flags = c.negotiateFlags&ch.Flags | NegotiateAnonymous
+	c.flags = c.negotiateFlags&ch.Flags | negotiateAnonymous
 
 	msg := authenticate{
 		flags: c.flags,
@@ -257,7 +257,7 @@ func (c *Client) Continue(in []byte) ([]byte, error) {
 // 3.1.5.1.2 and derives the session keys. Whatever the outcome, the
 // response key is cleared and the Client is done: a failed exchange is not
 // retried with the same Client.
-func (c *Client) authenticateV2(ch *Challenge) ([]byte, error) {
+func (c *Client) authenticateV2(ch *challengeMessage) ([]byte, error) {
 	defer func() {
 		clear(c.responseKeyNT)
 		c.responseKeyNT = nil
@@ -271,20 +271,20 @@ func (c *Client) authenticateV2(ch *Challenge) ([]byte, error) {
 	// are strong enough. Signing keys exist only with extended session
 	// security (section 3.4.5.2), and a server MUST return SIGN when the
 	// client sent it (section 2.2.2.5, bit D).
-	if ch.Flags&NegotiateExtendedSessionSecurity == 0 {
-		return nil, fmt.Errorf("%w: server did not select extended session security", ErrUnsupported)
+	if ch.Flags&negotiateExtendedSessionSecurity == 0 {
+		return nil, fmt.Errorf("%w: server did not select extended session security", errUnsupported)
 	}
-	if ch.Flags&NegotiateSign == 0 {
-		return nil, fmt.Errorf("%w: server did not select signing", ErrUnsupported)
+	if ch.Flags&negotiateSign == 0 {
+		return nil, fmt.Errorf("%w: server did not select signing", errUnsupported)
 	}
-	_, hasComputer := ch.Lookup(AvNbComputerName)
-	_, hasDomain := ch.Lookup(AvNbDomainName)
+	_, hasComputer := ch.Lookup(avNbComputerName)
+	_, hasDomain := ch.Lookup(avNbDomainName)
 	if !hasComputer || !hasDomain {
-		return nil, fmt.Errorf("%w: TargetInfo lacks MsvAvNbComputerName or MsvAvNbDomainName", ErrUnsupported)
+		return nil, fmt.Errorf("%w: TargetInfo lacks MsvAvNbComputerName or MsvAvNbDomainName", errUnsupported)
 	}
 	c.flags = c.negotiateFlags & ch.Flags
 
-	avPairs := clientAVPairs(ch.TargetInfo)
+	avPairs := clientAVPairs(ch.targetInfo)
 	user := encodeUTF16(c.user)
 	domain := encodeUTF16(c.domain)
 	workstation := encodeUTF16(c.workstation)
@@ -294,8 +294,8 @@ func (c *Client) authenticateV2(ch *Challenge) ([]byte, error) {
 		keySize  = 16
 	)
 	size := authenticateSize + len(domain) + len(user) + len(workstation) + lmSize + keySize + tempSize + len(avPairs) + keySize
-	if size > MaxMessageSize {
-		return nil, fmt.Errorf("%w: AUTHENTICATE_MESSAGE would be %d bytes, limit %d", ErrMalformed, size, MaxMessageSize)
+	if size > maxMessageSize {
+		return nil, fmt.Errorf("%w: AUTHENTICATE_MESSAGE would be %d bytes, limit %d", errMalformed, size, maxMessageSize)
 	}
 
 	r := c.rand
@@ -310,7 +310,7 @@ func (c *Client) authenticateV2(ch *Challenge) ([]byte, error) {
 	// Time is the server's MsvAvTimestamp when present, otherwise the
 	// current time (section 3.1.5.1.2).
 	var timestamp [8]byte
-	serverTime, hasTime := ch.Lookup(AvTimestamp)
+	serverTime, hasTime := ch.Lookup(avTimestamp)
 	if hasTime {
 		copy(timestamp[:], serverTime)
 	} else {
@@ -323,7 +323,7 @@ func (c *Client) authenticateV2(ch *Challenge) ([]byte, error) {
 
 	// ComputeResponse, section 3.3.2.
 	temp := ntlmv2Temp(timestamp, clientChallenge, avPairs)
-	ntProofStr := hmacMD5(c.responseKeyNT, ch.ServerChallenge[:], temp)
+	ntProofStr := hmacMD5(c.responseKeyNT, ch.serverChallenge[:], temp)
 	ntResponse := append(bytes.Clone(ntProofStr), temp...)
 	var lmResponse []byte
 	if hasTime {
@@ -331,7 +331,7 @@ func (c *Client) authenticateV2(ch *Challenge) ([]byte, error) {
 		// of the LMv2 response (section 3.1.5.1.2).
 		lmResponse = make([]byte, lmSize)
 	} else {
-		lmResponse = append(hmacMD5(c.responseKeyNT, ch.ServerChallenge[:], clientChallenge[:]), clientChallenge[:]...)
+		lmResponse = append(hmacMD5(c.responseKeyNT, ch.serverChallenge[:], clientChallenge[:]), clientChallenge[:]...)
 	}
 	sessionBaseKey := hmacMD5(c.responseKeyNT, ntProofStr)
 	// With NTLMv2, KXKEY is the SessionBaseKey (section 3.4.5.1).
@@ -339,7 +339,7 @@ func (c *Client) authenticateV2(ch *Challenge) ([]byte, error) {
 	defer clear(sessionBaseKey)
 
 	var exportedSessionKey, encryptedKey []byte
-	if c.flags&NegotiateKeyExch != 0 && c.flags&(NegotiateSign|NegotiateSeal) != 0 {
+	if c.flags&negotiateKeyExch != 0 && c.flags&(negotiateSign|negotiateSeal) != 0 {
 		exportedSessionKey = make([]byte, keySize)
 		if _, err := io.ReadFull(r, exportedSessionKey); err != nil {
 			return nil, fmt.Errorf("ntlm: reading random session key: %w", err)
@@ -368,7 +368,7 @@ func (c *Client) authenticateV2(ch *Challenge) ([]byte, error) {
 	copy(out[micOffset:micOffset+16], mic)
 
 	c.sessionKey = exportedSessionKey
-	c.keyExch = c.flags&NegotiateKeyExch != 0
+	c.keyExch = c.flags&negotiateKeyExch != 0
 	c.clientSigningKey = signKey(c.flags, exportedSessionKey, true)
 	c.serverSigningKey = signKey(c.flags, exportedSessionKey, false)
 	c.clientSealingKey = sealKey(c.flags, exportedSessionKey, true)
@@ -408,14 +408,14 @@ func (c *Client) VerifyMIC(data, mic []byte) error {
 		if len(mic) == 0 {
 			return nil
 		}
-		return fmt.Errorf("%w: cannot verify a %d-byte mechListMIC", ErrNoKey, len(mic))
+		return fmt.Errorf("%w: cannot verify a %d-byte mechListMIC", errNoKey, len(mic))
 	}
 	if len(mic) != 16 {
-		return fmt.Errorf("%w: %d bytes, want 16", ErrBadMIC, len(mic))
+		return fmt.Errorf("%w: %d bytes, want 16", errBadMIC, len(mic))
 	}
 	want := c.signature(c.serverSigningKey, c.serverSealingKey, c.serverSeqNum, data)
 	if !hmac.Equal(want[:], mic) {
-		return ErrBadMIC
+		return errBadMIC
 	}
 	c.serverSeqNum++
 	return nil
@@ -436,10 +436,4 @@ func (c *Client) signature(signingKey, sealingKey []byte, seqNum uint32, data []
 		}
 	}
 	return mac(handle, signingKey, seqNum, data)
-}
-
-// Challenge returns the server's decoded CHALLENGE_MESSAGE once Continue has
-// parsed it, or nil before that.
-func (c *Client) Challenge() *Challenge {
-	return c.challenge
 }

@@ -9,9 +9,9 @@ import (
 	"golang.org/x/crypto/cryptobyte/asn1"
 )
 
-// MaxTokenSize is the largest SPNEGO token the package decodes, in bytes.
+// maxTokenSize is the largest SPNEGO token the package decodes, in bytes.
 // Longer server tokens are rejected before any parsing.
-const MaxTokenSize = 64 << 10
+const maxTokenSize = 64 << 10
 
 // maxMechTypes caps the number of OIDs decoded from a MechTypeList.
 const maxMechTypes = 64
@@ -67,7 +67,7 @@ func marshalMechTypes(oids []encasn1.ObjectIdentifier) ([]byte, error) {
 func marshalInitToken(mechTypes, mechToken []byte) ([]byte, error) {
 	var b cryptobyte.Builder
 	b.AddASN1(tagApplication0, func(b *cryptobyte.Builder) {
-		b.AddASN1ObjectIdentifier(OIDSPNEGO)
+		b.AddASN1ObjectIdentifier(oidSPNEGO)
 		b.AddASN1(tagCtx0, func(b *cryptobyte.Builder) { // negTokenInit
 			b.AddASN1(asn1.SEQUENCE, func(b *cryptobyte.Builder) {
 				b.AddASN1(tagCtx0, func(b *cryptobyte.Builder) {
@@ -115,16 +115,16 @@ func marshalNegTokenResp(state int, responseToken, mechListMIC []byte) ([]byte, 
 // context-tagged fields after mechListMIC (the ASN.1 type is extensible) and
 // rejects everything else that is not DER as RFC 4178 section 4 specifies.
 func parseNegTokenResp(token []byte) (*negTokenResp, error) {
-	if len(token) > MaxTokenSize {
-		return nil, fmt.Errorf("%w: token of %d bytes exceeds %d", ErrMalformed, len(token), MaxTokenSize)
+	if len(token) > maxTokenSize {
+		return nil, fmt.Errorf("%w: token of %d bytes exceeds %d", errMalformed, len(token), maxTokenSize)
 	}
 	in := cryptobyte.String(token)
 	var choice, seq cryptobyte.String
 	if !in.ReadASN1(&choice, tagCtx1) || !in.Empty() {
-		return nil, fmt.Errorf("%w: not a negTokenResp", ErrMalformed)
+		return nil, fmt.Errorf("%w: not a negTokenResp", errMalformed)
 	}
 	if !choice.ReadASN1(&seq, asn1.SEQUENCE) || !choice.Empty() {
-		return nil, fmt.Errorf("%w: negTokenResp is not a SEQUENCE", ErrMalformed)
+		return nil, fmt.Errorf("%w: negTokenResp is not a SEQUENCE", errMalformed)
 	}
 
 	var r negTokenResp
@@ -132,34 +132,34 @@ func parseNegTokenResp(token []byte) (*negTokenResp, error) {
 	var present bool
 
 	if !seq.ReadOptionalASN1(&field, &present, tagCtx0) {
-		return nil, fmt.Errorf("%w: bad negState", ErrMalformed)
+		return nil, fmt.Errorf("%w: bad negState", errMalformed)
 	}
 	if present {
 		if !field.ReadASN1Enum(&r.state) || !field.Empty() {
-			return nil, fmt.Errorf("%w: bad negState", ErrMalformed)
+			return nil, fmt.Errorf("%w: bad negState", errMalformed)
 		}
 		if r.state < stateAcceptCompleted || r.state > stateRequestMIC {
-			return nil, fmt.Errorf("%w: unknown negState %d", ErrMalformed, r.state)
+			return nil, fmt.Errorf("%w: unknown negState %d", errMalformed, r.state)
 		}
 		r.hasState = true
 	}
 
 	if !seq.ReadOptionalASN1(&field, &present, tagCtx1) {
-		return nil, fmt.Errorf("%w: bad supportedMech", ErrMalformed)
+		return nil, fmt.Errorf("%w: bad supportedMech", errMalformed)
 	}
 	if present {
 		if !field.ReadASN1ObjectIdentifier(&r.supportedMech) || !field.Empty() {
-			return nil, fmt.Errorf("%w: bad supportedMech", ErrMalformed)
+			return nil, fmt.Errorf("%w: bad supportedMech", errMalformed)
 		}
 	}
 
 	if !seq.ReadOptionalASN1(&field, &present, tagCtx2) {
-		return nil, fmt.Errorf("%w: bad responseToken", ErrMalformed)
+		return nil, fmt.Errorf("%w: bad responseToken", errMalformed)
 	}
 	if present {
 		var v []byte
 		if !field.ReadASN1Bytes(&v, asn1.OCTET_STRING) || !field.Empty() {
-			return nil, fmt.Errorf("%w: bad responseToken", ErrMalformed)
+			return nil, fmt.Errorf("%w: bad responseToken", errMalformed)
 		}
 		r.responseToken = bytes.Clone(v)
 		if r.responseToken == nil {
@@ -168,12 +168,12 @@ func parseNegTokenResp(token []byte) (*negTokenResp, error) {
 	}
 
 	if !seq.ReadOptionalASN1(&field, &r.hasMIC, tagCtx3) {
-		return nil, fmt.Errorf("%w: bad mechListMIC", ErrMalformed)
+		return nil, fmt.Errorf("%w: bad mechListMIC", errMalformed)
 	}
 	if r.hasMIC {
 		var v []byte
 		if !field.ReadASN1Bytes(&v, asn1.OCTET_STRING) || !field.Empty() {
-			return nil, fmt.Errorf("%w: bad mechListMIC", ErrMalformed)
+			return nil, fmt.Errorf("%w: bad mechListMIC", errMalformed)
 		}
 		r.mechListMIC = bytes.Clone(v)
 	}
@@ -192,13 +192,13 @@ func skipExtensions(rest cryptobyte.String, last uint8) error {
 		var elem cryptobyte.String
 		var tag asn1.Tag
 		if !rest.ReadAnyASN1(&elem, &tag) {
-			return fmt.Errorf("%w: bad trailing field", ErrMalformed)
+			return fmt.Errorf("%w: bad trailing field", errMalformed)
 		}
 		const classMask = 0xc0
 		const numMask = 0x1f
 		n := uint8(tag) & numMask
 		if uint8(tag)&classMask != 0x80 || n <= last {
-			return fmt.Errorf("%w: unexpected field with tag 0x%02x", ErrMalformed, uint8(tag))
+			return fmt.Errorf("%w: unexpected field with tag 0x%02x", errMalformed, uint8(tag))
 		}
 		last = n
 	}
@@ -211,59 +211,59 @@ func parseMechTypes(list cryptobyte.String) ([]encasn1.ObjectIdentifier, error) 
 	var oids []encasn1.ObjectIdentifier
 	for !list.Empty() {
 		if len(oids) == maxMechTypes {
-			return nil, fmt.Errorf("%w: more than %d mechTypes", ErrMalformed, maxMechTypes)
+			return nil, fmt.Errorf("%w: more than %d mechTypes", errMalformed, maxMechTypes)
 		}
 		var oid encasn1.ObjectIdentifier
 		if !list.ReadASN1ObjectIdentifier(&oid) {
-			return nil, fmt.Errorf("%w: bad mechType", ErrMalformed)
+			return nil, fmt.Errorf("%w: bad mechType", errMalformed)
 		}
 		oids = append(oids, oid)
 	}
 	return oids, nil
 }
 
-// HintMechs parses the NegTokenInit2 hint a server puts in its SMB2 NEGOTIATE
+// hintMechs parses the NegTokenInit2 hint a server puts in its SMB2 NEGOTIATE
 // response (MS-SPNG section 2.2.1 and 3.2.5.2) and returns the mechTypes it
 // lists, in the server's order. An empty token returns nil and no error, as
 // does a hint without mechTypes. The hint is unauthenticated and only useful
 // for choosing what to offer; reqFlags, mechToken, negHints and mechListMIC
 // are checked for framing and otherwise ignored.
-func HintMechs(token []byte) ([]encasn1.ObjectIdentifier, error) {
+func hintMechs(token []byte) ([]encasn1.ObjectIdentifier, error) {
 	if len(token) == 0 {
 		return nil, nil
 	}
-	if len(token) > MaxTokenSize {
-		return nil, fmt.Errorf("%w: token of %d bytes exceeds %d", ErrMalformed, len(token), MaxTokenSize)
+	if len(token) > maxTokenSize {
+		return nil, fmt.Errorf("%w: token of %d bytes exceeds %d", errMalformed, len(token), maxTokenSize)
 	}
 	in := cryptobyte.String(token)
 	var app, choice, seq cryptobyte.String
 	if !in.ReadASN1(&app, tagApplication0) || !in.Empty() {
-		return nil, fmt.Errorf("%w: not a GSS InitialContextToken", ErrMalformed)
+		return nil, fmt.Errorf("%w: not a GSS InitialContextToken", errMalformed)
 	}
 	var mech encasn1.ObjectIdentifier
 	if !app.ReadASN1ObjectIdentifier(&mech) {
-		return nil, fmt.Errorf("%w: bad thisMech", ErrMalformed)
+		return nil, fmt.Errorf("%w: bad thisMech", errMalformed)
 	}
-	if !mech.Equal(OIDSPNEGO) {
-		return nil, fmt.Errorf("%w: thisMech %v is not SPNEGO", ErrMalformed, mech)
+	if !mech.Equal(oidSPNEGO) {
+		return nil, fmt.Errorf("%w: thisMech %v is not SPNEGO", errMalformed, mech)
 	}
 	if !app.ReadASN1(&choice, tagCtx0) || !app.Empty() {
-		return nil, fmt.Errorf("%w: not a negTokenInit", ErrMalformed)
+		return nil, fmt.Errorf("%w: not a negTokenInit", errMalformed)
 	}
 	if !choice.ReadASN1(&seq, asn1.SEQUENCE) || !choice.Empty() {
-		return nil, fmt.Errorf("%w: negTokenInit is not a SEQUENCE", ErrMalformed)
+		return nil, fmt.Errorf("%w: negTokenInit is not a SEQUENCE", errMalformed)
 	}
 
 	var field cryptobyte.String
 	var present bool
 	if !seq.ReadOptionalASN1(&field, &present, tagCtx0) {
-		return nil, fmt.Errorf("%w: bad mechTypes", ErrMalformed)
+		return nil, fmt.Errorf("%w: bad mechTypes", errMalformed)
 	}
 	var oids []encasn1.ObjectIdentifier
 	if present {
 		var list cryptobyte.String
 		if !field.ReadASN1(&list, asn1.SEQUENCE) || !field.Empty() {
-			return nil, fmt.Errorf("%w: bad mechTypes", ErrMalformed)
+			return nil, fmt.Errorf("%w: bad mechTypes", errMalformed)
 		}
 		var err error
 		if oids, err = parseMechTypes(list); err != nil {
@@ -273,7 +273,7 @@ func HintMechs(token []byte) ([]encasn1.ObjectIdentifier, error) {
 	// reqFlags [1], mechToken [2], negHints [3], mechListMIC [4].
 	for _, tag := range []asn1.Tag{tagCtx1, tagCtx2, tagCtx3, tagCtx4} {
 		if !seq.SkipOptionalASN1(tag) {
-			return nil, fmt.Errorf("%w: bad negTokenInit2 field", ErrMalformed)
+			return nil, fmt.Errorf("%w: bad negTokenInit2 field", errMalformed)
 		}
 	}
 	if err := skipExtensions(seq, 4); err != nil {

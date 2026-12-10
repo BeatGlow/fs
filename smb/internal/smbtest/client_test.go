@@ -182,6 +182,12 @@ type client struct {
 	// algorithm signAlg (see tSign).
 	signKey []byte
 	signAlg uint16
+
+	// crypt, when set, decrypts encrypted responses and, if crypt.on,
+	// encrypts every request sent by do and compound (see tCrypt).
+	// lastEncrypted reports whether the last response arrived encrypted.
+	crypt         *tCrypt
+	lastEncrypted bool
 }
 
 func dialClient(t *testing.T, s *Server, dialect uint16) *client {
@@ -214,7 +220,29 @@ func (k *client) msg(cmd uint16, body []byte) []byte {
 
 func (k *client) do(cmd uint16, body []byte) resp {
 	k.t.Helper()
-	return decodeResp(k.t, roundTrip(k.t, k.c, k.msg(cmd, body)))
+	return decodeResp(k.t, k.exchange(k.msg(cmd, body)))
+}
+
+// exchange sends one frame, encrypted if k.crypt.on, and returns the
+// response, decrypted if it came in a TRANSFORM_HEADER.
+func (k *client) exchange(m []byte) []byte {
+	k.t.Helper()
+	if k.crypt != nil && k.crypt.on {
+		m = k.crypt.seal(m)
+	}
+	raw := roundTrip(k.t, k.c, m)
+	k.lastEncrypted = len(raw) > 0 && raw[0] == 0xFD
+	if !k.lastEncrypted {
+		return raw
+	}
+	if k.crypt == nil {
+		k.t.Fatalf("encrypted response %x without session keys", raw[:52])
+	}
+	plain, err := k.crypt.open(raw)
+	if err != nil {
+		k.t.Fatalf("decrypting response: %v", err)
+	}
+	return plain
 }
 
 // frame sends several messages as one compound frame and returns the
@@ -231,7 +259,7 @@ func (k *client) compound(msgs ...[]byte) []resp {
 		}
 		f = append(f, m...)
 	}
-	raw := roundTrip(k.t, k.c, f)
+	raw := k.exchange(f)
 	var out []resp
 	for {
 		r := decodeResp(k.t, raw)

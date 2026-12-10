@@ -101,7 +101,7 @@ func rc4K(key, data []byte) []byte {
 // signKey returns SIGNKEY(NegFlg, ExportedSessionKey, Mode) of MS-NLMP
 // section 3.4.5.2, or nil without extended session security.
 func signKey(flags uint32, exportedSessionKey []byte, client bool) []byte {
-	if flags&NegotiateExtendedSessionSecurity == 0 {
+	if flags&negotiateExtendedSessionSecurity == 0 {
 		return nil
 	}
 	magic := serverSignMagic
@@ -121,8 +121,8 @@ func signKey(flags uint32, exportedSessionKey []byte, client bool) []byte {
 func sealKey(flags uint32, exportedSessionKey []byte, client bool) []byte {
 	key := exportedSessionKey
 	switch {
-	case flags&Negotiate128 != 0:
-	case flags&Negotiate56 != 0:
+	case flags&negotiate128 != 0:
+	case flags&negotiate56 != 0:
 		key = key[:7]
 	default:
 		key = key[:5]
@@ -160,25 +160,25 @@ func mac(handle *rc4.Cipher, signingKey []byte, seqNum uint32, message []byte) [
 // the MIC bit (or added with it), and MsvAvChannelBindings set to Z(16)
 // because SMB has no channel bindings. A channel bindings pair the server
 // sent is replaced. The list ends with MsvAvEOL.
-func clientAVPairs(info []AVPair) []byte {
+func clientAVPairs(info []avPair) []byte {
 	var b []byte
 	hasFlags := false
 	for _, p := range info {
 		switch p.ID {
-		case AvFlags:
+		case avFlags:
 			v := binary.LittleEndian.Uint32(p.Value) | avFlagMIC
-			b = appendAVPair(b, AvFlags, binary.LittleEndian.AppendUint32(nil, v))
+			b = appendAVPair(b, avFlags, binary.LittleEndian.AppendUint32(nil, v))
 			hasFlags = true
-		case AvChannelBindings:
+		case avChannelBindings:
 		default:
 			b = appendAVPair(b, p.ID, p.Value)
 		}
 	}
 	if !hasFlags {
-		b = appendAVPair(b, AvFlags, binary.LittleEndian.AppendUint32(nil, avFlagMIC))
+		b = appendAVPair(b, avFlags, binary.LittleEndian.AppendUint32(nil, avFlagMIC))
 	}
-	b = appendAVPair(b, AvChannelBindings, make([]byte, 16))
-	return appendAVPair(b, AvEOL, nil)
+	b = appendAVPair(b, avChannelBindings, make([]byte, 16))
+	return appendAVPair(b, avEOL, nil)
 }
 
 // appendAVPair appends one AV_PAIR (MS-NLMP section 2.2.2.1). The value

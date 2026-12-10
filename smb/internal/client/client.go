@@ -17,11 +17,11 @@ import (
 
 // Limits of this version.
 const (
-	// MaxSymlinkHops bounds how many links one path may cross.
-	MaxSymlinkHops = 40
+	// maxSymlinkHops bounds how many links one path may cross.
+	maxSymlinkHops = 40
 
-	// DefaultDirBuffer is the QUERY_DIRECTORY output buffer size.
-	DefaultDirBuffer = 64 << 10
+	// defaultDirBuffer is the QUERY_DIRECTORY output buffer size.
+	defaultDirBuffer = 64 << 10
 
 	// maxReadChunk is the largest READ sent while every request costs
 	// one credit (MS-SMB2 section 3.2.4.1.5): 64 KiB.
@@ -80,7 +80,7 @@ type Client struct {
 // file ids are qualified with, in one compound round trip.
 func New(ctx context.Context, tree *session.Tree, log logx.Logger, dirBuf uint32) (*Client, error) {
 	if dirBuf == 0 {
-		dirBuf = DefaultDirBuffer
+		dirBuf = defaultDirBuffer
 	}
 	c := &Client{tree: tree, log: log, dirBuf: dirBuf, chunk: maxReadChunk}
 	if n := tree.Session().Conn().Negotiated(); n != nil {
@@ -178,8 +178,8 @@ func queryInfoData(r *session.Response) ([]byte, error) {
 // STATUS_STOPPED_ON_SYMLINK. op returns the first response of its chain,
 // which is the CREATE's. It returns the path op finally succeeded on.
 func (c *Client) withLinks(name string, op func(wireName string) (*session.Response, error)) (string, error) {
-	for range MaxSymlinkHops + 1 {
-		wn := WireName(name)
+	for range maxSymlinkHops + 1 {
+		wn := wireName(name)
 		resp, err := op(wn)
 		if err != nil {
 			return "", err
@@ -254,9 +254,9 @@ func cleanInShare(p string) (string, error) {
 	return path.Join(out...), nil
 }
 
-// WireName converts a valid io/fs path to the form CREATE takes:
+// wireName converts a valid io/fs path to the form CREATE takes:
 // backslash separators, "" for the root.
-func WireName(name string) string {
+func wireName(name string) string {
 	if name == "." {
 		return ""
 	}
@@ -338,7 +338,7 @@ func (c *Client) Open(ctx context.Context, name string) (*Handle, error) {
 			if resps[0].Header.Status == wire.StatusSuccess {
 				// The file is open but unusable; close it.
 				if cr, derr := wire.DecodeCreateResponse(resps[0].Msg); derr == nil {
-					c.CloseDetached(cr.FileID)
+					c.closeDetached(cr.FileID)
 				}
 			}
 			return nil, err
@@ -363,10 +363,10 @@ func (c *Client) Close(ctx context.Context, h *Handle) error {
 	return statusOf(wire.CmdClose, resps[0])
 }
 
-// CloseDetached closes id without making the caller wait: the CLOSE
+// closeDetached closes id without making the caller wait: the CLOSE
 // runs in the background with its own timeout, and a failure is only
 // logged at Debug.
-func (c *Client) CloseDetached(id wire.FileID) {
+func (c *Client) closeDetached(id wire.FileID) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		defer cancel()
@@ -524,7 +524,7 @@ func (c *Client) List(ctx context.Context, name string) ([]wire.DirEntry, error)
 		}
 	})
 	if opened {
-		c.CloseDetached(id)
+		c.closeDetached(id)
 	}
 	if err != nil {
 		return nil, err

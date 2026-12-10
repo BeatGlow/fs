@@ -215,7 +215,8 @@ func (o *Options) capabilities(dialect uint16, client uint32) uint32 {
 	if dialect >= Dialect300 {
 		out |= caps & client & (CapMultiChannel | CapPersistentHandles | CapDirectoryLeasing)
 	}
-	if dialect == Dialect300 || dialect == Dialect302 {
+	if (dialect == Dialect300 || dialect == Dialect302) && slices.Contains(o.Ciphers, CipherAES128CCM) {
+		// Only if the server supports AES-128-CCM.
 		out |= caps & client & CapEncryption
 	}
 	if dialect == Dialect311 {

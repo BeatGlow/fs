@@ -25,8 +25,8 @@ func (t FileTime) Time() time.Time {
 	return time.Unix(ticks/10_000_000, ticks%10_000_000*100).UTC()
 }
 
-// FileTimeOf converts t to a FILETIME. The zero time gives 0.
-func FileTimeOf(t time.Time) FileTime {
+// fileTimeOf converts t to a FILETIME. The zero time gives 0.
+func fileTimeOf(t time.Time) FileTime {
 	if t.IsZero() {
 		return 0
 	}
@@ -40,7 +40,6 @@ const (
 	AttrSystem       uint32 = 0x00000004
 	AttrDirectory    uint32 = 0x00000010
 	AttrArchive      uint32 = 0x00000020
-	AttrNormal       uint32 = 0x00000080
 	AttrReparsePoint uint32 = 0x00000400
 )
 
@@ -49,18 +48,16 @@ const (
 const (
 	ClassFileIDBothDirectoryInformation uint8 = 0x25
 	ClassFileInternalInformation        uint8 = 0x06
-	ClassFileNetworkOpenInformation     uint8 = 0x22
-	ClassFileAttributeTagInformation    uint8 = 0x23
 	ClassFileFsVolumeInformation        uint8 = 0x01
 )
 
 // Decoder limits for FSCC structures.
 const (
-	// MaxNameBytes bounds one file name: 255 UTF-16 code units.
-	MaxNameBytes = 255 * 2
+	// maxNameBytes bounds one file name: 255 UTF-16 code units.
+	maxNameBytes = 255 * 2
 
-	// MaxDirectoryBuffer bounds a QUERY_DIRECTORY output buffer.
-	MaxDirectoryBuffer = 1 << 20
+	// maxDirectoryBuffer bounds a QUERY_DIRECTORY output buffer.
+	maxDirectoryBuffer = 1 << 20
 )
 
 // DirEntry is one FileIdBothDirectoryInformation entry (MS-FSCC section
@@ -84,8 +81,8 @@ const dirEntryFixed = 104
 // passed to bad (which may be nil) and skipped; structural damage is an
 // error.
 func ParseDirectory(buf []byte, fn func(*DirEntry), bad func(err error)) error {
-	if len(buf) > MaxDirectoryBuffer {
-		return fmt.Errorf("directory buffer of %d bytes: %w", len(buf), ErrTooMany)
+	if len(buf) > maxDirectoryBuffer {
+		return fmt.Errorf("directory buffer of %d bytes: %w", len(buf), errTooMany)
 	}
 	pos := 0
 	for {
@@ -95,8 +92,8 @@ func ParseDirectory(buf []byte, fn func(*DirEntry), bad func(err error)) error {
 		}
 		next := int(le.Uint32(fixed))
 		nameLen := int(le.Uint32(fixed[60:]))
-		if nameLen > MaxNameBytes {
-			return fmt.Errorf("directory entry name of %d bytes: %w", nameLen, ErrTooMany)
+		if nameLen > maxNameBytes {
+			return fmt.Errorf("directory entry name of %d bytes: %w", nameLen, errTooMany)
 		}
 		raw, err := field(buf, pos+dirEntryFixed, nameLen)
 		if err != nil {
@@ -148,8 +145,8 @@ func ParseInternalInformation(b []byte) (uint64, error) {
 	return le.Uint64(f), nil
 }
 
-// ParseAttributeTagInformation decodes FileAttributeTagInformation.
-func ParseAttributeTagInformation(b []byte) (attrs, tag uint32, err error) {
+// parseAttributeTagInformation decodes FileAttributeTagInformation.
+func parseAttributeTagInformation(b []byte) (attrs, tag uint32, err error) {
 	f, err := field(b, 0, 8)
 	if err != nil {
 		return 0, 0, fmt.Errorf("FileAttributeTagInformation: %w", err)

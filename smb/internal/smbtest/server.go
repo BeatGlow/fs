@@ -35,8 +35,12 @@ type Options struct {
 
 	// Ciphers is the server's cipher preference for 3.1.1. The first one
 	// the client also offered is selected; with none in common the
-	// response names cipher 0. Default: AES-128-GCM, AES-128-CCM,
-	// AES-256-GCM, AES-256-CCM.
+	// response names cipher 0 and the connection cannot encrypt. On 3.0
+	// and 3.0.2 encryption is announced only if the list holds
+	// AES-128-CCM. Default: AES-128-GCM, AES-128-CCM, AES-256-GCM,
+	// AES-256-CCM. An empty non-nil list disables encryption. Values other
+	// than CipherAES128CCM, CipherAES128GCM, CipherAES256CCM and
+	// CipherAES256GCM are rejected.
 	Ciphers []uint16
 
 	// SigningAlgorithms is the server's signing algorithm preference for
@@ -70,11 +74,53 @@ type Options struct {
 	// Mutate, if set, is called with every complete encoded response
 	// message (header and body, without the 4-byte transport header)
 	// before it is framed. A compounded response is passed as one slice
-	// holding the whole chain. Its result is sent instead; it may modify,
-	// extend or truncate the slice. It is called from connection
+	// holding the whole chain. A signed response is passed after signing;
+	// a response that is to be encrypted is passed in the clear, before
+	// encryption. Its result is sent (or encrypted) instead; it may
+	// modify, extend or truncate the slice. It is called from connection
 	// goroutines and must be safe for concurrent use if several
 	// connections are open.
 	Mutate func(resp []byte) []byte
+
+	// MutateWire, if set, is called with every encrypted response: the
+	// whole TRANSFORM_HEADER followed by the ciphertext, without the
+	// 4-byte transport header, after Mutate and encryption. Its result is
+	// framed and sent instead, so tests can damage the tag, nonce,
+	// SessionId or ciphertext. Unencrypted responses do not pass through
+	// it. The concurrency rules of Mutate apply.
+	MutateWire func(frame []byte) []byte
+
+	// EncryptData is the server's global EncryptData ([MS-SMB2] 3.3.3).
+	// On a 3.x connection that can encrypt, a user session gets
+	// SMB2_SESSION_FLAG_ENCRYPT_DATA in its final SESSION_SETUP response,
+	// Session.EncryptData and no Session.SigningRequired (3.3.5.5.3 step
+	// 10); from then on every request of the session must arrive encrypted
+	// or fails with STATUS_ACCESS_DENIED (3.3.5.2.9), and every response
+	// but SESSION_SETUP is encrypted (3.3.4.1.4). Anonymous and guest
+	// sessions have no keys and are never encrypted. Unless
+	// AllowUnencrypted is set, SESSION_SETUP fails with
+	// STATUS_ACCESS_DENIED on a 2.x connection or a 3.x connection without
+	// a cipher (3.3.5.5 steps 1 and 2).
+	EncryptData bool
+
+	// EncryptShares lists the shares, matched ignoring case, that have
+	// Share.EncryptData: on 3.x their TREE_CONNECT response sets
+	// SMB2_SHAREFLAG_ENCRYPT_DATA (3.3.5.7), requests on their tree
+	// connects that arrive unencrypted fail with STATUS_ACCESS_DENIED
+	// (3.3.5.2.11) and the responses to them are encrypted if the session
+	// has keys (3.3.4.1.4). Unless AllowUnencrypted is set, a TREE_CONNECT
+	// to one of them on a connection without a cipher, 2.x included, fails
+	// with STATUS_ACCESS_DENIED.
+	EncryptShares []string
+
+	// AllowUnencrypted clears RejectUnencryptedAccess ([MS-SMB2] 3.3.3),
+	// which is set by default as on Windows (<227>). With it, EncryptData
+	// no longer marks sessions for encryption or locks out clients that
+	// cannot encrypt, and on a server without 3.1.1 among Dialects,
+	// EncryptShares only sets the share flag. A server that implements
+	// 3.1.1 still requires encryption on EncryptShares from connections
+	// that can encrypt, as 3.3.5.2.11 says.
+	AllowUnencrypted bool
 
 	// RawResponse, if set, is sent verbatim in place of every response the
 	// server would send. It must already include the 4-byte transport
@@ -180,6 +226,11 @@ func (o Options) resolved() (Options, error) {
 	if o.Ciphers == nil {
 		o.Ciphers = []uint16{CipherAES128GCM, CipherAES128CCM, CipherAES256GCM, CipherAES256CCM}
 	}
+	for _, c := range o.Ciphers {
+		if c < CipherAES128CCM || c > CipherAES256GCM {
+			return Options{}, fmt.Errorf("smbtest: unknown cipher %#04x", c)
+		}
+	}
 	if o.SigningAlgorithms == nil {
 		o.SigningAlgorithms = []uint16{SigningAESGMAC, SigningAESCMAC, SigningHMACSHA256}
 	}
@@ -243,8 +294,15 @@ type Request struct {
 	Signed bool
 
 	// SignatureOK reports that the request was signed and its signature
-	// verified with the session's key ([MS-SMB2] 3.3.5.2.4).
+	// verified with the session's key ([MS-SMB2] 3.3.5.2.4). It is false
+	// for encrypted requests, whose signatures are not checked.
 	SignatureOK bool
+
+	// Encrypted reports that the request arrived in a TRANSFORM_HEADER
+	// that decrypted and verified with its session's key
+	// (Request.IsEncrypted of [MS-SMB2] 3.3.5.2). Raw is then the
+	// decrypted request.
+	Encrypted bool
 
 	// MechListMIC reports, for a SESSION_SETUP request, that its SPNEGO
 	// NegTokenResp carried a mechListMIC (RFC 4178 4.2.2).
@@ -412,9 +470,9 @@ func (s *Server) serveConn(c *conn) {
 }
 
 // record appends a request to the op log and returns the logged entry.
-func (s *Server) record(connIndex, frame int, h header, msg []byte, sigOK bool) Request {
+func (s *Server) record(connIndex, frame int, h header, msg []byte, sigOK, encrypted bool) Request {
 	r := decodeRequest(h, msg)
-	r.Conn, r.Frame, r.SignatureOK = connIndex, frame, sigOK
+	r.Conn, r.Frame, r.SignatureOK, r.Encrypted = connIndex, frame, sigOK, encrypted
 	s.mu.Lock()
 	s.log = append(s.log, r)
 	s.mu.Unlock()
@@ -439,13 +497,20 @@ func (s *Server) newID() uint64 {
 }
 
 // send frames resp per 2.1 and writes it, after applying the fault options.
-func (s *Server) send(c net.Conn, resp []byte) error {
+// If enc is not nil, resp is encrypted with its keys first (3.1.4.3).
+func (s *Server) send(c net.Conn, resp []byte, enc *session) error {
 	if s.opts.RawResponse != nil {
 		_, err := c.Write(s.opts.RawResponse)
 		return err
 	}
 	if s.opts.Mutate != nil {
 		resp = s.opts.Mutate(slices.Clone(resp))
+	}
+	if enc != nil {
+		resp = enc.sealer.seal(enc.id, resp)
+		if s.opts.MutateWire != nil {
+			resp = s.opts.MutateWire(resp)
+		}
 	}
 	if len(resp) > 0xFFFFFF {
 		return errors.New("smbtest: response longer than the transport allows")

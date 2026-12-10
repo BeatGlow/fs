@@ -12,9 +12,9 @@ const (
 	SessionFlagEncryptData uint16 = 0x0004
 )
 
-// MaxSecurityToken bounds a GSS token in a SESSION_SETUP request or
+// maxSecurityToken bounds a GSS token in a SESSION_SETUP request or
 // response.
-const MaxSecurityToken = 64 << 10
+const maxSecurityToken = 64 << 10
 
 // SessionSetupRequest is the body of an SMB2 SESSION_SETUP request
 // (MS-SMB2 section 2.2.5).
@@ -30,7 +30,7 @@ func AppendSessionSetupRequest(b []byte, base int, r *SessionSetupRequest) ([]by
 	if err := afterHeader(b, base); err != nil {
 		return b, err
 	}
-	if len(r.Token) == 0 || len(r.Token) > MaxSecurityToken {
+	if len(r.Token) == 0 || len(r.Token) > maxSecurityToken {
 		return b, fmt.Errorf("session setup: %d byte token: %w", len(r.Token), ErrMalformed)
 	}
 	const fixed = 24
@@ -75,15 +75,12 @@ func DecodeEmpty4(msg []byte) error {
 
 // Share types (MS-SMB2 section 2.2.10).
 const (
-	ShareTypeDisk  uint8 = 0x01
-	ShareTypePipe  uint8 = 0x02
-	ShareTypePrint uint8 = 0x03
+	ShareTypeDisk uint8 = 0x01
 )
 
 // ShareFlags bits the client acts on (MS-SMB2 section 2.2.10).
 const (
-	ShareFlagDFS         uint32 = 0x00000001
-	ShareFlagDFSRoot     uint32 = 0x00000002
+	shareFlagDFS         uint32 = 0x00000001
 	ShareFlagEncryptData uint32 = 0x00008000
 )
 

@@ -29,7 +29,20 @@
 // refuses them. A user login that the server turns into a guest session
 // fails, since that session would belong to someone else and be unsigned.
 //
-// Encryption, share listing (smb://host/) and reconnects come later.
+// # Encryption
+//
+// On SMB 3.0 and later, user sessions get encryption keys. The client
+// encrypts every request of a session the server marks as encrypted, and
+// every request on a share that asks for it, with the cipher the
+// connection negotiated: AES-128-CCM on 3.0 and 3.0.2, and on 3.1.1
+// AES-128-GCM, AES-128-CCM, AES-256-GCM or AES-256-CCM, in that order of
+// preference. Responses to encrypted requests must come back encrypted,
+// and any that fail to decrypt close the connection. Encrypted messages
+// are not signed as well; encryption authenticates them. With
+// [Options].RequireEncryption (?encrypt=true) the client encrypts
+// everything and refuses connections where it cannot.
+//
+// Share listing (smb://host/) and reconnects come later.
 //
 // The client is a clean-room implementation: see the SMB paragraph in
 // AGENTS.md for the references it may be written from.

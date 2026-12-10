@@ -36,6 +36,15 @@ type Session struct {
 	// SigningAlgorithm is the algorithm the session is signed with, or -1
 	// for an unsigned (guest or anonymous) session.
 	SigningAlgorithm int
+
+	// Cipher is the cipher of the session's encryption keys, or 0 when it
+	// has none (2.x, no shared cipher, guest or anonymous).
+	Cipher uint16
+
+	// Encrypted is set when every request of the session is encrypted:
+	// the server set SMB2_SESSION_FLAG_ENCRYPT_DATA or the configuration
+	// requires encryption. Trees can also be encrypted on their own.
+	Encrypted bool
 }
 
 // IsGuest reports whether the server mapped the session to its guest
@@ -143,14 +152,19 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 // signature of the final response.
 func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcrypto.PreauthHash, final *Response) error {
 	n := c.Negotiated()
-	if s.Flags&wire.SessionFlagEncryptData != 0 && n.Dialect.Is3() {
-		return fmt.Errorf("session setup: %w", ErrEncryptionRequired)
-	}
+	encryptData := s.Flags&wire.SessionFlagEncryptData != 0 && n.Dialect.Is3()
 	// A mechanism without a key logged in anonymously, whatever flags the
 	// server sets: Samba does not always flag an anonymous login as null.
 	// The caller checks that user logins come out signed.
 	key := mech.SessionKey()
 	if s.IsAnonymous() || s.IsGuest() || len(key) == 0 {
+		switch {
+		case encryptData:
+			// No key, so nothing to encrypt with.
+			return fmt.Errorf("session setup: %w", ErrEncryptionRequired)
+		case c.cfg.RequireEncryption:
+			return ErrEncryptionUnavailable
+		}
 		if c.cfg.RequireSigning {
 			return ErrSigningUnavailable
 		}
@@ -181,8 +195,36 @@ func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcryp
 			return fmt.Errorf("%w: final SESSION_SETUP response: %w", ErrProtocol, err)
 		}
 	}
+	if err := c.startEncryption(s, encryptData, sessionKey[:], key, preauth); err != nil {
+		return err
+	}
 	c.setSigner(s.ID, sg)
 	s.SigningAlgorithm = int(n.SigningAlgorithm)
+	return nil
+}
+
+// startEncryption derives the session's encryption keys when the
+// connection can encrypt (section 3.2.5.3.1), and encrypts everything when
+// the server or the configuration asks for it.
+func (c *Conn) startEncryption(s *Session, encryptData bool, sessionKey, fullKey []byte, preauth *smbcrypto.PreauthHash) error {
+	n := c.Negotiated()
+	if !n.Dialect.Is3() || !n.SupportsEncryption() {
+		switch {
+		case encryptData:
+			return fmt.Errorf("session setup: %w", ErrEncryptionRequired)
+		case c.cfg.RequireEncryption:
+			return ErrEncryptionUnavailable
+		}
+		return nil
+	}
+	enc, dec := smbcrypto.EncryptionKeys(n.Dialect, n.Cipher, sessionKey, fullKey, preauth)
+	cr, err := smbcrypto.NewCrypter(n.Cipher, s.ID, enc, dec)
+	if err != nil {
+		return err
+	}
+	s.Encrypted = encryptData || c.cfg.RequireEncryption
+	s.Cipher = n.Cipher
+	c.setCrypto(s.ID, cr, s.Encrypted)
 	return nil
 }
 
@@ -190,6 +232,7 @@ func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcryp
 func (s *Session) Logoff(ctx context.Context) error {
 	resp, _, err := s.conn.roundTrip(ctx, &Request{Command: wire.CmdLogoff, SessionID: s.ID, Body: wire.AppendEmpty4})
 	s.conn.dropSigner(s.ID)
+	s.conn.dropCrypto(s.ID)
 	if err != nil {
 		return err
 	}

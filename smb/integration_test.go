@@ -19,6 +19,7 @@ import (
 	pfs "github.com/BeatGlow/fs"
 
 	"github.com/BeatGlow/fs/smb/internal/session"
+	"github.com/BeatGlow/fs/smb/internal/smbcrypto"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
@@ -73,7 +74,10 @@ func TestIntegrationNegotiate(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			n, err := probe(ctx, addr, "localhost", offer)
-			if want > top {
+			if want > top || noCipherFor(want) {
+				// Samba refuses 3.0 and 3.0.2, which only have
+				// AES-128-CCM, when encryption is required with other
+				// ciphers.
 				if err == nil {
 					t.Fatalf("server limited to %v accepted %v", top, n.Dialect)
 				}
@@ -96,9 +100,11 @@ func TestIntegrationNegotiate(t *testing.T) {
 	}
 }
 
-// dialPublic opens the guest share of the Samba container.
+// dialPublic opens the guest share of the Samba container. It skips the
+// test when the container requires encryption, which rules out guests.
 func dialPublic(t *testing.T) *FS {
 	t.Helper()
+	skipGuestWhenEncrypted(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	f, err := Dial(ctx, "smb://"+testAddr(t)+"/public")
@@ -236,6 +242,9 @@ func TestIntegrationLogin(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			if tt.guest {
+				skipGuestWhenEncrypted(t)
+			}
 			raw := "smb:" + tt.url
 			if !strings.HasPrefix(tt.url, "//") {
 				raw = "smb://" + addr + tt.url
@@ -308,5 +317,81 @@ func TestIntegrationSignedTestFS(t *testing.T) {
 	want, _ := f.ReadFile("big.bin.sha256")
 	if err != nil || hex.EncodeToString(sum[:]) != strings.TrimSpace(string(want)) {
 		t.Errorf("big.bin over a signed session: %d bytes, %v", len(b), err)
+	}
+}
+
+// encryptionRequired reports whether the container requires encryption
+// (SMB_TEST_ENCRYPT=required), so guest and anonymous access fails.
+func encryptionRequired() bool { return os.Getenv("SMB_TEST_ENCRYPT") == "required" }
+
+// noCipherFor reports whether the container requires encryption with a
+// cipher that dialect d cannot use: 3.0 and 3.0.2 know only AES-128-CCM.
+func noCipherFor(d wire.Dialect) bool {
+	c := os.Getenv("SMB_TEST_CIPHER")
+	return encryptionRequired() && d.Is3() && d != wire.Dialect311 && c != "" && c != "AES-128-CCM"
+}
+
+func skipGuestWhenEncrypted(t *testing.T) {
+	t.Helper()
+	if encryptionRequired() {
+		t.Skip("guest access is refused when the server requires encryption")
+	}
+}
+
+func TestIntegrationEncryption(t *testing.T) {
+	t.Parallel()
+	addr, top := testAddr(t), maxDialect(t)
+	alice := pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Username: "alice", Password: "alice"}))
+	tests := []struct {
+		name string
+		url  string
+		// tree: the share asks for encryption; session: every request is
+		// encrypted.
+		tree, session bool
+	}{
+		{name: "share requires encryption", url: "/secure", tree: true, session: encryptionRequired()},
+		{name: "client requires encryption", url: "/private?encrypt=true", session: true},
+		{name: "server encrypts the session", url: "/private", session: encryptionRequired()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			f, err := Dial(ctx, "smb://"+addr+tt.url, alice)
+			if !top.Is3() {
+				if (tt.tree || tt.session) && err == nil {
+					_ = f.Close()
+					t.Fatalf("encryption on %v succeeded", top)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Dial: %v", err)
+			}
+			defer func() { _ = f.Close() }()
+			s, tr := f.c.sess, f.c.tree
+			t.Logf("dialect %v, cipher %#x, session encrypted %v, tree encrypted %v", f.c.conn.Negotiated().Dialect, s.Cipher, s.Encrypted, tr.Encrypted)
+			// A server that requires encryption marks every share too.
+			if s.Encrypted != tt.session || tr.Encrypted != (tt.tree || encryptionRequired()) {
+				t.Errorf("session encrypted %v, tree encrypted %v; want %v, %v", s.Encrypted, tr.Encrypted, tt.session, tt.tree)
+			}
+			if want := os.Getenv("SMB_TEST_CIPHER"); want != "" && smbcrypto.CipherName(s.Cipher) != want {
+				t.Errorf("cipher %s, want %s", smbcrypto.CipherName(s.Cipher), want)
+			}
+			b, err := f.ReadFile("big.bin")
+			sum := sha256.Sum256(b)
+			want, _ := f.ReadFile("big.bin.sha256")
+			if err != nil || hex.EncodeToString(sum[:]) != strings.TrimSpace(string(want)) {
+				t.Errorf("big.bin: %d bytes, %v", len(b), err)
+			}
+			sub, err := f.Sub("dir")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := fstest.TestFS(sub, "sub/deep.txt"); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }

@@ -86,10 +86,11 @@ func dial(ctx context.Context, o *Options, l *login, addr, root string) (_ *FS, 
 		return nil, err
 	}
 	conn := session.NewConn(nc, session.Config{
-		ServerName:     l.host,
-		Logger:         o.log,
-		Dialects:       dialects,
-		RequireSigning: o.RequireSigning,
+		ServerName:        l.host,
+		Logger:            o.log,
+		Dialects:          dialects,
+		RequireSigning:    o.RequireSigning,
+		RequireEncryption: o.RequireEncryption,
 	})
 	defer func() {
 		if err != nil {
@@ -139,7 +140,7 @@ func convertLogin(err error) error {
 }
 
 // Type returns "smb".
-func (f *FS) Type() string { return "smb" }
+func (f *FS) Type() string { return kind }
 
 // Close disconnects from the share and the server. Files opened from the
 // FS stop working. It is safe to call more than once; Sub views share the

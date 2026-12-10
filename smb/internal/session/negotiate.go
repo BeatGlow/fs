@@ -24,8 +24,8 @@ type Negotiated struct {
 	// Dialect is the dialect the server selected.
 	Dialect wire.Dialect
 
-	// ServerSecurityMode is the server's SecurityMode field.
-	ServerSecurityMode uint16
+	// serverSecurityMode is the server's SecurityMode field.
+	serverSecurityMode uint16
 
 	// ServerCapabilities is the server's Capabilities field.
 	ServerCapabilities uint32
@@ -66,7 +66,7 @@ type Negotiated struct {
 
 // SigningRequired reports whether the server requires signed messages.
 func (n *Negotiated) SigningRequired() bool {
-	return n.ServerSecurityMode&wire.SigningRequired != 0
+	return n.serverSecurityMode&wire.SigningRequired != 0
 }
 
 // SupportsEncryption reports whether encryption can be used on this
@@ -191,7 +191,7 @@ func (c *Conn) checkNegotiateResponse(req *wire.NegotiateRequest, r *wire.Negoti
 	}
 	n := &Negotiated{
 		Dialect:            r.Dialect,
-		ServerSecurityMode: r.SecurityMode,
+		serverSecurityMode: r.SecurityMode,
 		ServerCapabilities: r.Capabilities,
 		ServerGUID:         r.ServerGUID,
 		MaxTransactSize:    r.MaxTransactSize,

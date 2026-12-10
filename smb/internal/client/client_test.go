@@ -77,7 +77,7 @@ func TestCleanInShare(t *testing.T) {
 func TestWireName(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{".": "", "a": "a", "a/b/c": `a\b\c`} {
-		if got := WireName(in); got != want {
+		if got := wireName(in); got != want {
 			t.Errorf("WireName(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -229,7 +229,7 @@ func TestOps(t *testing.T) {
 	if n, err := c.ReadAt(ctx, h, q, 0); n != len(big) || err != nil || string(q) != string(big) {
 		t.Errorf("ReadAt(big) = %d, %v", n, err)
 	}
-	c.CloseDetached(h.ID)
+	c.closeDetached(h.ID)
 
 	h, err = c.Open(ctx, "dlink")
 	if err != nil || h.Path != "d" {
@@ -254,5 +254,5 @@ func TestOps(t *testing.T) {
 	if _, err := c.ReadAt(ctx, h, p, 0); err == nil {
 		t.Error("ReadAt on a directory succeeded")
 	}
-	c.CloseDetached(h.ID)
+	c.closeDetached(h.ID)
 }

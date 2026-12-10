@@ -27,7 +27,7 @@ func TestIoctlRequest(t *testing.T) {
 		{"InputOffset", 24, HeaderSize + 56},
 		{"InputCount", 28, 28}, // 24 + 2 dialects
 		{"MaxOutputResponse", 44, ValidateNegotiateResponseSize},
-		{"Flags", 48, IoctlIsFsctl},
+		{"Flags", 48, ioctlIsFsctl},
 	} {
 		if got := le.Uint32(body[c.off:]); got != c.want {
 			t.Errorf("%s = %#x, want %#x", c.name, got, c.want)
@@ -40,7 +40,7 @@ func TestIoctlRequest(t *testing.T) {
 	if err != nil || len(empty) != 57 || le.Uint32(empty[24:]) != 0 {
 		t.Errorf("request without input: % x, %v", empty, err)
 	}
-	if _, err := AppendIoctlRequest(nil, 0, &IoctlRequest{Input: make([]byte, MaxSecurityToken+1)}); err == nil {
+	if _, err := AppendIoctlRequest(nil, 0, &IoctlRequest{Input: make([]byte, maxSecurityToken+1)}); err == nil {
 		t.Error("oversized input accepted")
 	}
 }
@@ -77,7 +77,7 @@ func TestIoctlResponse(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	if _, err := ParseValidateNegotiateResponse(out[:23]); !errors.Is(err, ErrShort) {
+	if _, err := ParseValidateNegotiateResponse(out[:23]); !errors.Is(err, errShort) {
 		t.Errorf("short validate response: %v", err)
 	}
 	a := ValidateNegotiateInfo{Capabilities: 1, Dialects: []Dialect{Dialect300}}

@@ -51,10 +51,10 @@ func TestRequestLayouts(t *testing.T) {
 		}, bytes.Join([][]byte{u16b(57), {0, 0}, u32b(2), u64b(0), u64b(0), u32b(0x80), u32b(0), u32b(7), u32b(1), u32b(0),
 			u16b(120), u16b(0), u32b(0), u32b(0), {0}}, nil)},
 		{"close", func(b []byte, base int) ([]byte, error) {
-			return AppendCloseRequest(b, base, id, CloseFlagPostQueryAttrib)
+			return AppendCloseRequest(b, base, id, closeFlagPostQueryAttrib)
 		}, bytes.Join([][]byte{u16b(24), u16b(1), u32b(0), u64b(0x1111), u64b(0x2222)}, nil)},
 		{"read", func(b []byte, base int) ([]byte, error) {
-			return AppendReadRequest(b, base, &ReadRequest{FileID: id, Offset: 5, Length: 7, MinimumCount: 1})
+			return AppendReadRequest(b, base, &ReadRequest{FileID: id, Offset: 5, Length: 7, minimumCount: 1})
 		}, bytes.Join([][]byte{u16b(49), {0, 0}, u32b(7), u64b(5), u64b(0x1111), u64b(0x2222), u32b(1), u32b(0), u32b(0), u16b(0), u16b(0), {0}}, nil)},
 		{"query directory", func(b []byte, base int) ([]byte, error) {
 			return AppendQueryDirectoryRequest(b, base, &QueryDirectoryRequest{InfoClass: 0x25, Flags: QueryRestartScans, FileID: id, Pattern: "*", OutputBufferLength: 4096})
@@ -106,15 +106,15 @@ func TestResponses(t *testing.T) {
 	if err != nil || ss.SessionFlags != SessionFlagIsNull || !bytes.Equal(ss.Token, []byte{1, 2, 3}) {
 		t.Errorf("session setup = %+v, %v", ss, err)
 	}
-	tc, err := DecodeTreeConnectResponse(msgWith(u16b(16), []byte{1, 0}, u32b(ShareFlagDFS), u32b(0), u32b(0x1F01FF)))
-	if err != nil || tc.ShareType != ShareTypeDisk || tc.ShareFlags != ShareFlagDFS || tc.MaximalAccess != 0x1F01FF {
+	tc, err := DecodeTreeConnectResponse(msgWith(u16b(16), []byte{1, 0}, u32b(shareFlagDFS), u32b(0), u32b(0x1F01FF)))
+	if err != nil || tc.ShareType != ShareTypeDisk || tc.ShareFlags != shareFlagDFS || tc.MaximalAccess != 0x1F01FF {
 		t.Errorf("tree connect = %+v, %v", tc, err)
 	}
 	cr, err := DecodeCreateResponse(msgWith(u16b(89), []byte{0, 0}, u32b(1), times, u32b(0), u64b(7), u64b(8), u32b(0), u32b(0)))
 	if err != nil || cr.FileID != (FileID{7, 8}) || cr.EndOfFile != 10 || cr.ChangeTime != 4 || cr.Attributes != AttrArchive {
 		t.Errorf("create = %+v, %v", cr, err)
 	}
-	cl, err := DecodeCloseResponse(msgWith(u16b(60), u16b(1), u32b(0), times))
+	cl, err := decodeCloseResponse(msgWith(u16b(60), u16b(1), u32b(0), times))
 	if err != nil || cl.EndOfFile != 10 || cl.Flags != 1 {
 		t.Errorf("close = %+v, %v", cl, err)
 	}
@@ -141,13 +141,13 @@ func TestResponseErrors(t *testing.T) {
 		{"session token past end", func() error {
 			_, err := DecodeSessionSetupResponse(msgWith(u16b(9), u16b(0), u16b(72), u16b(30)))
 			return err
-		}, ErrShort},
+		}, errShort},
 		{"session token in fixed part", func() error {
 			_, err := DecodeSessionSetupResponse(msgWith(u16b(9), u16b(0), u16b(64), u16b(2), []byte{0, 0}))
 			return err
 		}, ErrMalformed},
 		{"tree connect size", func() error { _, err := DecodeTreeConnectResponse(msgWith(u16b(9), make([]byte, 14))); return err }, ErrMalformed},
-		{"create short", func() error { _, err := DecodeCreateResponse(msgWith(u16b(89), make([]byte, 40))); return err }, ErrShort},
+		{"create short", func() error { _, err := DecodeCreateResponse(msgWith(u16b(89), make([]byte, 40))); return err }, errShort},
 		{"create negative size", func() error {
 			_, err := DecodeCreateResponse(msgWith(u16b(89), make([]byte, 46), u64b(1<<63), make([]byte, 32)))
 			return err
@@ -155,14 +155,14 @@ func TestResponseErrors(t *testing.T) {
 		{"read data past end", func() error {
 			_, err := DecodeReadResponse(msgWith(u16b(17), []byte{80, 0}, u32b(1000), make([]byte, 8)))
 			return err
-		}, ErrShort},
+		}, errShort},
 		{"query offset huge", func() error {
 			_, err := DecodeQueryInfoResponse(msgWith(u16b(9), u16b(0xFFFF), u32b(0xFFFFFFFF)))
 			return err
-		}, ErrShort},
-		{"internal info short", func() error { _, err := ParseInternalInformation([]byte{1}); return err }, ErrShort},
-		{"volume info short", func() error { _, err := ParseFsVolumeInformation(make([]byte, 10)); return err }, ErrShort},
-		{"attribute tag short", func() error { _, _, err := ParseAttributeTagInformation(nil); return err }, ErrShort},
+		}, errShort},
+		{"internal info short", func() error { _, err := ParseInternalInformation([]byte{1}); return err }, errShort},
+		{"volume info short", func() error { _, err := ParseFsVolumeInformation(make([]byte, 10)); return err }, errShort},
+		{"attribute tag short", func() error { _, _, err := parseAttributeTagInformation(nil); return err }, errShort},
 		{"echo size", func() error { return DecodeEmpty4(msgWith([]byte{9, 0, 0, 0})) }, ErrMalformed},
 	}
 	for _, tt := range tests {
@@ -173,7 +173,7 @@ func TestResponseErrors(t *testing.T) {
 	if s, err := ParseFsVolumeInformation(bytes.Join([][]byte{u64b(0), u32b(0xCAFE), make([]byte, 6)}, nil)); err != nil || s != 0xCAFE {
 		t.Errorf("volume serial = %#x, %v", s, err)
 	}
-	if a, tag, err := ParseAttributeTagInformation(bytes.Join([][]byte{u32b(AttrReparsePoint), u32b(ReparseTagSymlink)}, nil)); err != nil ||
+	if a, tag, err := parseAttributeTagInformation(bytes.Join([][]byte{u32b(AttrReparsePoint), u32b(ReparseTagSymlink)}, nil)); err != nil ||
 		a != AttrReparsePoint || tag != ReparseTagSymlink {
 		t.Errorf("attribute tag = %#x %#x %v", a, tag, err)
 	}
@@ -250,14 +250,14 @@ func TestParseDirectoryErrors(t *testing.T) {
 		buf  []byte
 		want error
 	}{
-		{"empty", nil, ErrShort},
-		{"truncated name", one[:len(one)-1], ErrShort},
-		{"long name", mod(func(b []byte) { le.PutUint32(b[60:], 600) }), ErrTooMany},
+		{"empty", nil, errShort},
+		{"truncated name", one[:len(one)-1], errShort},
+		{"long name", mod(func(b []byte) { le.PutUint32(b[60:], 600) }), errTooMany},
 		{"next inside entry", mod(func(b []byte) { le.PutUint32(b, 8) }), ErrMalformed},
 		{"next unaligned", mod(func(b []byte) { le.PutUint32(b, 113) }), ErrMalformed},
-		{"next past end", mod(func(b []byte) { le.PutUint32(b, 112) }), ErrShort},
+		{"next past end", mod(func(b []byte) { le.PutUint32(b, 112) }), errShort},
 		{"negative size", mod(func(b []byte) { le.PutUint64(b[40:], 1<<63) }), ErrMalformed},
-		{"huge buffer", make([]byte, MaxDirectoryBuffer+1), ErrTooMany},
+		{"huge buffer", make([]byte, maxDirectoryBuffer+1), errTooMany},
 	}
 	for _, tt := range tests {
 		if err := ParseDirectory(tt.buf, func(*DirEntry) {}, nil); !errors.Is(err, tt.want) {
@@ -301,15 +301,15 @@ func TestErrorResponse(t *testing.T) {
 		fn   func() error
 		want error
 	}{
-		{"data past end", func() error { _, err := DecodeErrorResponse(msgWith(u16b(9), []byte{0, 0}, u32b(100))); return err }, ErrShort},
+		{"data past end", func() error { _, err := DecodeErrorResponse(msgWith(u16b(9), []byte{0, 0}, u32b(100))); return err }, errShort},
 		{"too many contexts", func() error {
 			_, err := DecodeErrorResponse(msgWith(u16b(9), []byte{200, 0}, u32b(0)))
 			return err
-		}, ErrTooMany},
+		}, errTooMany},
 		{"context past end", func() error {
 			_, err := DecodeErrorResponse(msgWith(u16b(9), []byte{1, 0}, u32b(8), u32b(50), u32b(0)))
 			return err
-		}, ErrShort},
+		}, errShort},
 		{"symlink bad tag", func() error {
 			b := bytes.Clone(link)
 			b[4] = 0
@@ -322,14 +322,14 @@ func TestErrorResponse(t *testing.T) {
 			le.PutUint16(b[18:], 400)
 			_, err := ParseSymlinkError(b)
 			return err
-		}, ErrShort},
+		}, errShort},
 		{"symlink odd name", func() error {
 			b := bytes.Clone(link)
 			le.PutUint16(b[18:], 3)
 			_, err := ParseSymlinkError(b)
 			return err
 		}, ErrMalformed},
-		{"symlink truncated", func() error { _, err := ParseSymlinkError(link[:20]); return err }, ErrShort},
+		{"symlink truncated", func() error { _, err := ParseSymlinkError(link[:20]); return err }, errShort},
 	}
 	for _, tt := range errTests {
 		if err := tt.fn(); !errors.Is(err, tt.want) {
@@ -359,11 +359,11 @@ func TestFileTime(t *testing.T) {
 		if got := tt.ft.Time(); !got.Equal(tt.want) {
 			t.Errorf("FileTime(%d).Time() = %v, want %v", tt.ft, got, tt.want)
 		}
-		if tt.ft != 0 && FileTimeOf(tt.want) != tt.ft {
-			t.Errorf("FileTimeOf(%v) = %d, want %d", tt.want, FileTimeOf(tt.want), tt.ft)
+		if tt.ft != 0 && fileTimeOf(tt.want) != tt.ft {
+			t.Errorf("FileTimeOf(%v) = %d, want %d", tt.want, fileTimeOf(tt.want), tt.ft)
 		}
 	}
-	if FileTimeOf(time.Time{}) != 0 {
+	if fileTimeOf(time.Time{}) != 0 {
 		t.Error("FileTimeOf(zero) != 0")
 	}
 	if got := FileTime(^uint64(0)).Time(); got.Year() < 30000 {
@@ -399,7 +399,7 @@ func FuzzDirectoryInfo(f *testing.F) {
 		n := 0
 		_ = ParseDirectory(buf, func(e *DirEntry) {
 			n++
-			if len(e.Name) > 3*MaxNameBytes || e.EndOfFile < 0 {
+			if len(e.Name) > 3*maxNameBytes || e.EndOfFile < 0 {
 				t.Fatalf("entry %+v escaped the limits", e)
 			}
 		}, nil)
@@ -416,7 +416,7 @@ func FuzzResponse(f *testing.F) {
 		_, _ = DecodeSessionSetupResponse(msg)
 		_, _ = DecodeTreeConnectResponse(msg)
 		_, _ = DecodeCreateResponse(msg)
-		_, _ = DecodeCloseResponse(msg)
+		_, _ = decodeCloseResponse(msg)
 		_, _ = DecodeReadResponse(msg)
 		_, _ = DecodeQueryDirectoryResponse(msg)
 		if er, err := DecodeErrorResponse(msg); err == nil {

@@ -219,21 +219,21 @@ func TestDecodeNegotiateResponseErrors(t *testing.T) {
 		msg  []byte
 		want error
 	}{
-		{"header only", good[:HeaderSize], ErrShort},
-		{"fixed part cut", good[:HeaderSize+63], ErrShort},
+		{"header only", good[:HeaderSize], errShort},
+		{"fixed part cut", good[:HeaderSize+63], errShort},
 		{"StructureSize 64", mod(func(b []byte) []byte { b[body] = 64; return b }), ErrMalformed},
-		{"security buffer past end", mod(func(b []byte) []byte { le.PutUint16(b[body+58:], 4000); return b }), ErrShort},
+		{"security buffer past end", mod(func(b []byte) []byte { le.PutUint16(b[body+58:], 4000); return b }), errShort},
 		{"security buffer inside fixed part", mod(func(b []byte) []byte { le.PutUint16(b[body+56:], 70); return b }), ErrMalformed},
 		{"context offset unaligned", mod(func(b []byte) []byte { le.PutUint32(b[body+60:], le.Uint32(b[body+60:])+1); return b }), ErrMalformed},
 		{"context offset in fixed part", mod(func(b []byte) []byte { le.PutUint32(b[body+60:], 64); return b }), ErrMalformed},
-		{"context offset huge", mod(func(b []byte) []byte { le.PutUint32(b[body+60:], 0xFFFFFFF8); return b }), ErrShort},
+		{"context offset huge", mod(func(b []byte) []byte { le.PutUint32(b[body+60:], 0xFFFFFFF8); return b }), errShort},
 		{"contexts overlap security buffer", mod(func(b []byte) []byte {
 			le.PutUint16(b[body+58:], 16) // buffer now runs into the context list
 			return b
 		}), ErrMalformed},
-		{"too many contexts", mod(func(b []byte) []byte { le.PutUint16(b[body+6:], MaxNegotiateContexts+1); return b }), ErrTooMany},
-		{"count beyond list", mod(func(b []byte) []byte { le.PutUint16(b[body+6:], 3); return b }), ErrShort},
-		{"last context truncated", good[:len(good)-1], ErrShort},
+		{"too many contexts", mod(func(b []byte) []byte { le.PutUint16(b[body+6:], maxNegotiateContexts+1); return b }), errTooMany},
+		{"count beyond list", mod(func(b []byte) []byte { le.PutUint16(b[body+6:], 3); return b }), errShort},
+		{"last context truncated", good[:len(good)-1], errShort},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -253,17 +253,17 @@ func TestParseContextErrors(t *testing.T) {
 		data  []byte
 		want  error
 	}{
-		{"preauth empty", preauthErr, nil, ErrShort},
+		{"preauth empty", preauthErr, nil, errShort},
 		{"preauth zero algorithms", preauthErr, []byte{0, 0, 0, 0}, ErrMalformed},
-		{"preauth salt past end", preauthErr, []byte{1, 0, 9, 0, 1, 0, 1}, ErrShort},
-		{"preauth many algorithms", preauthErr, []byte{0xFF, 0xFF, 0, 0}, ErrTooMany},
+		{"preauth salt past end", preauthErr, []byte{1, 0, 9, 0, 1, 0, 1}, errShort},
+		{"preauth many algorithms", preauthErr, []byte{0xFF, 0xFF, 0, 0}, errTooMany},
 		{"ids empty list", idsErr, []byte{0, 0}, ErrMalformed},
-		{"ids short", idsErr, []byte{2, 0, 1, 0}, ErrShort},
-		{"ids too many", idsErr, []byte{0xFF, 0}, ErrTooMany},
-		{"compression short", compErr, []byte{1, 0, 0, 0}, ErrShort},
+		{"ids short", idsErr, []byte{2, 0, 1, 0}, errShort},
+		{"ids too many", idsErr, []byte{0xFF, 0}, errTooMany},
+		{"compression short", compErr, []byte{1, 0, 0, 0}, errShort},
 		{"compression zero", compErr, []byte{0, 0, 0, 0, 0, 0, 0, 0}, ErrMalformed},
-		{"compression ids short", compErr, []byte{2, 0, 0, 0, 0, 0, 0, 0, 1, 0}, ErrShort},
-		{"rdma short", rdmaErr, []byte{1, 0, 0, 0}, ErrShort},
+		{"compression ids short", compErr, []byte{2, 0, 0, 0, 0, 0, 0, 0, 1, 0}, errShort},
+		{"rdma short", rdmaErr, []byte{1, 0, 0, 0}, errShort},
 		{"rdma zero", rdmaErr, make([]byte, 8), ErrMalformed},
 	}
 	for _, tt := range tests {
@@ -296,7 +296,7 @@ func FuzzNegotiateResponse(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if len(r.Contexts) > MaxNegotiateContexts {
+		if len(r.Contexts) > maxNegotiateContexts {
 			t.Fatalf("context limit not enforced: %d contexts", len(r.Contexts))
 		}
 		for _, c := range r.Contexts {

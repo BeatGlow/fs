@@ -13,15 +13,15 @@ const (
 	StatusBufferOverflow         Status = 0x80000005
 	StatusNoMoreFiles            Status = 0x80000006
 	StatusStoppedOnSymlink       Status = 0x8000002D
-	StatusInvalidInfoClass       Status = 0xC0000003
-	StatusInfoLengthMismatch     Status = 0xC0000004
-	StatusInvalidParameter       Status = 0xC000000D
+	statusInvalidInfoClass       Status = 0xC0000003
+	statusInfoLengthMismatch     Status = 0xC0000004
+	statusInvalidParameter       Status = 0xC000000D
 	StatusNoSuchFile             Status = 0xC000000F
-	StatusInvalidDeviceRequest   Status = 0xC0000010
+	statusInvalidDeviceRequest   Status = 0xC0000010
 	StatusEndOfFile              Status = 0xC0000011
 	StatusMoreProcessingRequired Status = 0xC0000016
 	StatusAccessDenied           Status = 0xC0000022
-	StatusBufferTooSmall         Status = 0xC0000023
+	statusBufferTooSmall         Status = 0xC0000023
 	StatusObjectNameInvalid      Status = 0xC0000033
 	StatusObjectNameNotFound     Status = 0xC0000034
 	StatusObjectPathNotFound     Status = 0xC000003A
@@ -39,23 +39,23 @@ const (
 	StatusFileIsADirectory       Status = 0xC00000BA
 	StatusNotSupported           Status = 0xC00000BB
 	StatusBadNetworkPath         Status = 0xC00000BE
-	StatusNetworkNameDeleted     Status = 0xC00000C9
+	statusNetworkNameDeleted     Status = 0xC00000C9
 	StatusNetworkAccessDenied    Status = 0xC00000CA
 	StatusBadNetworkName         Status = 0xC00000CC
-	StatusRequestNotAccepted     Status = 0xC00000D0
+	statusRequestNotAccepted     Status = 0xC00000D0
 	StatusNotADirectory          Status = 0xC0000103
-	StatusCancelled              Status = 0xC0000120
+	statusCancelled              Status = 0xC0000120
 	StatusCannotDelete           Status = 0xC0000121
 	StatusFileDeleted            Status = 0xC0000123
-	StatusFileClosed             Status = 0xC0000128
+	statusFileClosed             Status = 0xC0000128
 	StatusAccountExpired         Status = 0xC0000193
-	StatusUserSessionDeleted     Status = 0xC0000203
-	StatusInsuffServerResources  Status = 0xC0000205
+	statusUserSessionDeleted     Status = 0xC0000203
+	statusInsuffServerResources  Status = 0xC0000205
 	StatusPasswordMustChange     Status = 0xC0000224
 	StatusNotFound               Status = 0xC0000225
 	StatusAccountLockedOut       Status = 0xC0000234
 	StatusPathNotCovered         Status = 0xC0000257
-	StatusNetworkSessionExpired  Status = 0xC000035C
+	statusNetworkSessionExpired  Status = 0xC000035C
 )
 
 var statusNames = map[Status]string{
@@ -64,15 +64,15 @@ var statusNames = map[Status]string{
 	StatusBufferOverflow:         "STATUS_BUFFER_OVERFLOW",
 	StatusNoMoreFiles:            "STATUS_NO_MORE_FILES",
 	StatusStoppedOnSymlink:       "STATUS_STOPPED_ON_SYMLINK",
-	StatusInvalidInfoClass:       "STATUS_INVALID_INFO_CLASS",
-	StatusInfoLengthMismatch:     "STATUS_INFO_LENGTH_MISMATCH",
-	StatusInvalidParameter:       "STATUS_INVALID_PARAMETER",
+	statusInvalidInfoClass:       "STATUS_INVALID_INFO_CLASS",
+	statusInfoLengthMismatch:     "STATUS_INFO_LENGTH_MISMATCH",
+	statusInvalidParameter:       "STATUS_INVALID_PARAMETER",
 	StatusNoSuchFile:             "STATUS_NO_SUCH_FILE",
-	StatusInvalidDeviceRequest:   "STATUS_INVALID_DEVICE_REQUEST",
+	statusInvalidDeviceRequest:   "STATUS_INVALID_DEVICE_REQUEST",
 	StatusEndOfFile:              "STATUS_END_OF_FILE",
 	StatusMoreProcessingRequired: "STATUS_MORE_PROCESSING_REQUIRED",
 	StatusAccessDenied:           "STATUS_ACCESS_DENIED",
-	StatusBufferTooSmall:         "STATUS_BUFFER_TOO_SMALL",
+	statusBufferTooSmall:         "STATUS_BUFFER_TOO_SMALL",
 	StatusObjectNameInvalid:      "STATUS_OBJECT_NAME_INVALID",
 	StatusObjectNameNotFound:     "STATUS_OBJECT_NAME_NOT_FOUND",
 	StatusObjectPathNotFound:     "STATUS_OBJECT_PATH_NOT_FOUND",
@@ -90,23 +90,23 @@ var statusNames = map[Status]string{
 	StatusFileIsADirectory:       "STATUS_FILE_IS_A_DIRECTORY",
 	StatusNotSupported:           "STATUS_NOT_SUPPORTED",
 	StatusBadNetworkPath:         "STATUS_BAD_NETWORK_PATH",
-	StatusNetworkNameDeleted:     "STATUS_NETWORK_NAME_DELETED",
+	statusNetworkNameDeleted:     "STATUS_NETWORK_NAME_DELETED",
 	StatusNetworkAccessDenied:    "STATUS_NETWORK_ACCESS_DENIED",
 	StatusBadNetworkName:         "STATUS_BAD_NETWORK_NAME",
-	StatusRequestNotAccepted:     "STATUS_REQUEST_NOT_ACCEPTED",
+	statusRequestNotAccepted:     "STATUS_REQUEST_NOT_ACCEPTED",
 	StatusNotADirectory:          "STATUS_NOT_A_DIRECTORY",
-	StatusCancelled:              "STATUS_CANCELLED",
+	statusCancelled:              "STATUS_CANCELLED",
 	StatusCannotDelete:           "STATUS_CANNOT_DELETE",
 	StatusFileDeleted:            "STATUS_FILE_DELETED",
-	StatusFileClosed:             "STATUS_FILE_CLOSED",
+	statusFileClosed:             "STATUS_FILE_CLOSED",
 	StatusAccountExpired:         "STATUS_ACCOUNT_EXPIRED",
-	StatusUserSessionDeleted:     "STATUS_USER_SESSION_DELETED",
-	StatusInsuffServerResources:  "STATUS_INSUFF_SERVER_RESOURCES",
+	statusUserSessionDeleted:     "STATUS_USER_SESSION_DELETED",
+	statusInsuffServerResources:  "STATUS_INSUFF_SERVER_RESOURCES",
 	StatusPasswordMustChange:     "STATUS_PASSWORD_MUST_CHANGE",
 	StatusNotFound:               "STATUS_NOT_FOUND",
 	StatusAccountLockedOut:       "STATUS_ACCOUNT_LOCKED_OUT",
 	StatusPathNotCovered:         "STATUS_PATH_NOT_COVERED",
-	StatusNetworkSessionExpired:  "STATUS_NETWORK_SESSION_EXPIRED",
+	statusNetworkSessionExpired:  "STATUS_NETWORK_SESSION_EXPIRED",
 }
 
 // String returns the NTSTATUS name, or the value in hex for codes not in
@@ -118,5 +118,5 @@ func (s Status) String() string {
 	return fmt.Sprintf("NTSTATUS(0x%08X)", uint32(s))
 }
 
-// IsError reports whether s has the error severity (the top two bits set).
-func (s Status) IsError() bool { return s>>30 == 3 }
+// isError reports whether s has the error severity (the top two bits set).
+func (s Status) isError() bool { return s>>30 == 3 }

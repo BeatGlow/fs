@@ -8,15 +8,15 @@ import (
 // Errors returned by the decoders. They are wrapped with context; test with
 // errors.Is.
 var (
-	// ErrShort means the message ended before a field was complete.
-	ErrShort = errors.New("smb wire: short message")
+	// errShort means the message ended before a field was complete.
+	errShort = errors.New("smb wire: short message")
 
 	// ErrMalformed means a field holds a value the specification does not
 	// allow, such as a wrong StructureSize or an offset outside the message.
 	ErrMalformed = errors.New("smb wire: malformed message")
 
-	// ErrTooMany means a count exceeds the decoder's limit.
-	ErrTooMany = errors.New("smb wire: count exceeds limit")
+	// errTooMany means a count exceeds the decoder's limit.
+	errTooMany = errors.New("smb wire: count exceeds limit")
 )
 
 var le = binary.LittleEndian
@@ -25,7 +25,7 @@ var le = binary.LittleEndian
 // n are.
 func field(b []byte, off, n int) ([]byte, error) {
 	if off < 0 || n < 0 || off > len(b) || n > len(b)-off {
-		return nil, ErrShort
+		return nil, errShort
 	}
 	return b[off : off+n], nil
 }

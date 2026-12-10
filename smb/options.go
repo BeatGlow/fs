@@ -60,6 +60,14 @@ type Options struct {
 	// Default false. Query parameter: sign.
 	RequireSigning bool `url:"sign"`
 
+	// RequireEncryption encrypts every request and fails the dial unless
+	// that is possible: it needs SMB 3.0 or later, a cipher both sides
+	// support, and a user login (guest and anonymous sessions have no
+	// key). Without it the client still encrypts whatever the server asks
+	// to be encrypted, per session or per share. Default false. Query
+	// parameter: encrypt.
+	RequireEncryption bool `url:"encrypt"`
+
 	// ClientName is the workstation name sent in the NTLM login, at most
 	// 15 characters. Default: the host name up to its first dot, upper
 	// case. Query parameter: client.
@@ -110,7 +118,7 @@ func (o Option) ApplyOpen(c *pfs.OpenConfig) {
 	if o == nil {
 		return
 	}
-	c.AddProtocolOption(o, "smb")
+	c.AddProtocolOption(o, kind)
 }
 
 // WithUser sets Options.User and Options.Domain (URL parameters user and
@@ -132,6 +140,12 @@ func WithDialects(dialects ...string) Option {
 // WithRequireSigning sets Options.RequireSigning (URL parameter sign).
 func WithRequireSigning() Option {
 	return func(o *Options) { o.RequireSigning = true }
+}
+
+// WithRequireEncryption sets Options.RequireEncryption (URL parameter
+// encrypt).
+func WithRequireEncryption() Option {
+	return func(o *Options) { o.RequireEncryption = true }
 }
 
 // WithClientName sets Options.ClientName (URL parameter client).

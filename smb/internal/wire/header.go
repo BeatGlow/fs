@@ -12,9 +12,8 @@ const HeaderSize = 64
 // Protocol identifiers in the first four bytes of a message. On the wire
 // they are 0xFE, 0xFD or 0xFC followed by 'S', 'M', 'B'.
 var (
-	ProtocolSMB2        = []byte{0xFE, 'S', 'M', 'B'}
-	ProtocolTransform   = []byte{0xFD, 'S', 'M', 'B'}
-	ProtocolCompression = []byte{0xFC, 'S', 'M', 'B'}
+	ProtocolSMB2      = []byte{0xFE, 'S', 'M', 'B'}
+	ProtocolTransform = []byte{0xFD, 'S', 'M', 'B'}
 )
 
 // Command is an SMB2 command code (MS-SMB2 section 2.2.1.2).
@@ -65,9 +64,6 @@ const (
 	FlagAsyncCommand      uint32 = 0x00000002
 	FlagRelatedOperations uint32 = 0x00000004
 	FlagSigned            uint32 = 0x00000008
-	FlagPriorityMask      uint32 = 0x00000070
-	FlagDFSOperations     uint32 = 0x10000000
-	FlagReplayOperation   uint32 = 0x20000000
 )
 
 // UnsolicitedMessageID is the MessageId of a message that answers no
@@ -147,7 +143,7 @@ func AppendHeader(b []byte, h *Header) []byte {
 func DecodeHeader(msg []byte) (Header, error) {
 	var h Header
 	if len(msg) < HeaderSize {
-		return h, fmt.Errorf("header: %d bytes: %w", len(msg), ErrShort)
+		return h, fmt.Errorf("header: %d bytes: %w", len(msg), errShort)
 	}
 	if !bytes.Equal(msg[:4], ProtocolSMB2) {
 		return h, fmt.Errorf("header: protocol id % x: %w", msg[:4], ErrMalformed)

@@ -23,6 +23,15 @@ if [ -n "$SMB_MAX_PROTOCOL" ]; then
     sed -i "s/^\( *server max protocol = \).*/\1$SMB_MAX_PROTOCOL/" /etc/samba/smb.conf
 fi
 
+# SMB_ENCRYPT (default, desired or required) sets server smb encrypt, and
+# SMB_CIPHERS (for example AES-256-CCM) the encryption algorithms.
+if [ -n "$SMB_ENCRYPT" ]; then
+    sed -i "s/^\( *server smb encrypt = \)default$/\1$SMB_ENCRYPT/" /etc/samba/smb.conf
+fi
+if [ -n "$SMB_CIPHERS" ]; then
+    sed -i "s/^\( *server smb3 encryption algorithms = \).*/\1$SMB_CIPHERS/" /etc/samba/smb.conf
+fi
+
 # SMB_SIGNING (auto or mandatory) sets server signing.
 if [ -n "$SMB_SIGNING" ]; then
     sed -i "s/^\( *server signing = \).*/\1$SMB_SIGNING/" /etc/samba/smb.conf

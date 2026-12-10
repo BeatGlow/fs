@@ -15,6 +15,11 @@ type Config struct {
 	// SIGNING_ENABLED.
 	RequireSigning bool
 
+	// RequireEncryption encrypts every request of a user session and
+	// refuses sessions that cannot be encrypted (2.x dialects, no shared
+	// cipher, guest or anonymous) with ErrEncryptionUnavailable.
+	RequireEncryption bool
+
 	// ClientGUID identifies the client. Zero means a random one per
 	// connection.
 	ClientGUID [16]byte
@@ -31,9 +36,9 @@ type Config struct {
 	// preferred first. Default: AES-GMAC, AES-CMAC, HMAC-SHA256.
 	SigningAlgorithms []uint16
 
-	// MaxFrame is the largest transport frame accepted, in bytes.
+	// maxFrame is the largest transport frame accepted, in bytes.
 	// Default [DefaultMaxFrame]; at most 2^24-1.
-	MaxFrame int
+	maxFrame int
 
 	// Logger receives Debug records.
 	Logger logx.Logger
@@ -52,9 +57,9 @@ func (c Config) resolved() Config {
 	if len(c.SigningAlgorithms) == 0 {
 		c.SigningAlgorithms = []uint16{wire.SigningAESGMAC, wire.SigningAESCMAC, wire.SigningHMACSHA256}
 	}
-	if c.MaxFrame <= 0 {
-		c.MaxFrame = DefaultMaxFrame
+	if c.maxFrame <= 0 {
+		c.maxFrame = defaultMaxFrame
 	}
-	c.MaxFrame = min(c.MaxFrame, maxFrameLength)
+	c.maxFrame = min(c.maxFrame, maxFrameLength)
 	return c
 }
