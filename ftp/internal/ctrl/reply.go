@@ -75,27 +75,51 @@ func ReadReply(br *bufio.Reader, maxLines int) (Reply, error) {
 	if !ok {
 		return Reply{}, fmt.Errorf("%w: line %q does not start with a code", ErrMalformed, clip(line))
 	}
-	r := Reply{Code: code, Lines: []string{text(line)}}
 	if sep == ' ' {
-		return r, nil
+		return Reply{Code: code, Lines: []string{text(line)}}, nil
 	}
+	return readMulti(br, maxLines, code, line)
+}
+
+// readMulti reads the rest of a multi-line reply whose first line is first.
+// The text of all lines goes into one string, which the lines slice, so a
+// reply costs two allocations whatever its length.
+func readMulti(br *bufio.Reader, maxLines, code int, first []byte) (Reply, error) {
+	var (
+		textScratch [2048]byte
+		endScratch  [64]int
+	)
+	buf := append(textScratch[:0], textBytes(first)...)
+	ends := append(endScratch[:0], len(buf))
 	for {
-		if len(r.Lines) >= maxLines {
+		if len(ends) >= maxLines {
 			return Reply{}, fmt.Errorf("%w: more than %d lines", ErrMalformed, maxLines)
 		}
-		line, err = readLine(br)
+		line, err := readLine(br)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
 			}
 			return Reply{}, err
 		}
+		last := false
 		if c, s, ok := parseCode(line); ok && c == code && s == ' ' {
-			r.Lines = append(r.Lines, text(line))
-			return r, nil
+			line, last = textBytes(line), true
 		}
-		r.Lines = append(r.Lines, string(line))
+		buf = append(buf, line...)
+		ends = append(ends, len(buf))
+		if last {
+			break
+		}
 	}
+	all := string(buf)
+	lines := make([]string, len(ends))
+	start := 0
+	for i, end := range ends {
+		lines[i] = all[start:end]
+		start = end
+	}
+	return Reply{Code: code, Lines: lines}, nil
 }
 
 // ParseReply reads one reply from b, as ReadReply does. It is for tests
@@ -148,11 +172,14 @@ func parseCode(line []byte) (code int, sep byte, ok bool) {
 }
 
 // text returns the part of a coded line after "ddd ".
-func text(line []byte) string {
+func text(line []byte) string { return string(textBytes(line)) }
+
+// textBytes returns the part of a coded line after "ddd ".
+func textBytes(line []byte) []byte {
 	if len(line) <= 4 {
-		return ""
+		return nil
 	}
-	return string(line[4:])
+	return line[4:]
 }
 
 // clip shortens server text for error messages.
