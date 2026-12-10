@@ -183,11 +183,14 @@ func (c *Client) CloseHandle(ctx context.Context, h Handle) error {
 	return c.expectOK(ctx, "close", &wire.Close{Handle: string(h)})
 }
 
-// closeDetached releases a handle after the operation's ctx may have ended.
+// closeDetached sends a CLOSE for h and returns once it is written, without
+// waiting for the server's answer: a listing then costs one round trip less.
+// It works after the operation's ctx has ended. Waiting for a free in-flight
+// slot and for the write is bounded by closeTimeout.
 func (c *Client) closeDetached(ctx context.Context, h Handle) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancel()
-	if err := c.CloseHandle(ctx, h); err != nil {
+	if err := c.sendDetached(ctx, &wire.Close{Handle: string(h)}); err != nil {
 		c.log.Debug(ctx, "sftp close failed", slog.Any(logx.KeyErr, err))
 	}
 }
