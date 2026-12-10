@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/discover"
-	_ "github.com/beatglow/fs/nfs"
-	"github.com/beatglow/fs/sftp"
-	_ "github.com/beatglow/fs/webdav"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/discover"
+	_ "github.com/BeatGlow/fs/nfs"
+	"github.com/BeatGlow/fs/sftp"
+	_ "github.com/BeatGlow/fs/webdav"
 )
 
 // TestDiscoverCompose runs inside the Docker network of
