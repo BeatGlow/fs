@@ -300,22 +300,36 @@ func (s *Server) fs(ctx context.Context, op, name string) (fs.FS, error) {
 	}
 }
 
-// provider wraps p so that every request names this server: Name is the
-// advertised name and Source the mechanism that announced it. The wrapper
-// keeps p's KeyProvider and TrustProvider methods, if it has them, so key
-// logins and host-key decisions still reach the application.
-func (s *Server) provider(p fs.CredentialsProvider) fs.CredentialsProvider {
+// provider returns the credentials provider for opening this server. It
+// names the server in every request: Name is the advertised name and Source
+// the mechanism that announced it.
+//
+// With share set, p also answers logins and keeps its KeyProvider method, if
+// it has one. Without it the provider answers every login with
+// fs.ErrNoCredentials. Either way it is a fs.TrustProvider: a file system
+// that finds none decides about unknown host keys by itself (SFTP appends
+// them to known_hosts), and a discovered server is not one the user chose.
+// Trust goes to p if p is a TrustProvider and declines otherwise.
+func (s *Server) provider(p fs.CredentialsProvider, share bool) fs.CredentialsProvider {
 	name := s.Info().Name
 	source := string(s.origin)
-	h := fs.Helper{Credentials: func(ctx context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
-		req.Name, req.Source = name, source
-		return p.Credentials(ctx, req)
-	}}
-	if kp, ok := p.(fs.KeyProvider); ok {
-		h.Keys = kp.Keys
+	var h fs.Helper
+	if share && p != nil {
+		h.Credentials = func(ctx context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
+			req.Name, req.Source = name, source
+			return p.Credentials(ctx, req)
+		}
+		if kp, ok := p.(fs.KeyProvider); ok {
+			h.Keys = kp.Keys
+		}
 	}
-	if tp, ok := p.(fs.TrustProvider); ok {
-		h.Trust = tp.Trust
+	tp, _ := p.(fs.TrustProvider)
+	h.Trust = func(ctx context.Context, req fs.TrustRequest) (bool, error) {
+		if tp == nil {
+			return false, nil
+		}
+		req.Name = name
+		return tp.Trust(ctx, req)
 	}
 	return fs.NewHelper(h)
 }

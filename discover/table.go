@@ -128,13 +128,19 @@ func (t *table) notify() {
 	t.changed = make(chan struct{})
 }
 
-// openOptions returns the options for opening s: the logger discover was
-// given, the credentials provider when Options.DiscoveredCredentials is set
-// (wrapped so each request names s), then OpenOptions that apply to its kind.
+// openOptions returns the options for opening s: the credentials provider
+// (see Server.provider; it always carries the trust decisions), the
+// fingerprint pins and root CAs discover was given, the logger, then
+// OpenOptions that apply to its kind.
 func (t *table) openOptions(s *Server) []fs.OpenOption {
-	var out []fs.OpenOption
-	if t.cfg.Credentials != nil && t.opts.DiscoveredCredentials {
-		out = append(out, fs.WithCredentials(s.provider(t.cfg.Credentials)))
+	out := []fs.OpenOption{
+		fs.WithCredentials(s.provider(t.cfg.Credentials, t.opts.DiscoveredCredentials)),
+	}
+	if pins := t.cfg.TrustedFingerprints(); len(pins) > 0 {
+		out = append(out, fs.TrustFingerprints(pins...))
+	}
+	if pool := t.cfg.RootCAs(); pool != nil {
+		out = append(out, fs.WithRootCAs(pool))
 	}
 	if t.cfg.Logger != nil {
 		out = append(out, fs.WithLogger(t.cfg.Logger))
