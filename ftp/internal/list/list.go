@@ -1,7 +1,6 @@
 package list
 
 import (
-	"bytes"
 	"iter"
 	"strconv"
 	"strings"
@@ -9,22 +8,27 @@ import (
 )
 
 // Lines yields the lines of data without their line ends, accepting CRLF
-// and bare LF. Empty lines are skipped.
+// and bare LF. Empty lines are skipped. The lines are substrings of one
+// copy of data, so keeping a line keeps the whole copy alive.
 func Lines(data []byte) iter.Seq[string] {
+	return lines(string(data))
+}
+
+// lines is Lines for data that is already a string.
+func lines(s string) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for len(data) > 0 {
-			i := bytes.IndexByte(data, '\n')
-			var line []byte
-			if i < 0 {
-				line, data = data, nil
+		for len(s) > 0 {
+			var line string
+			if i := strings.IndexByte(s, '\n'); i < 0 {
+				line, s = s, ""
 			} else {
-				line, data = data[:i], data[i+1:]
+				line, s = s[:i], s[i+1:]
 			}
-			line = bytes.TrimSuffix(line, []byte{'\r'})
+			line = strings.TrimSuffix(line, "\r")
 			if len(line) == 0 {
 				continue
 			}
-			if !yield(string(line)) {
+			if !yield(line) {
 				return
 			}
 		}
