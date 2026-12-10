@@ -265,3 +265,26 @@ Env vars for `go test -tags integration`: `SFTP_TEST_ADDR=127.0.0.1:20022`, `SFT
 `SFTP_TEST_PASSWORD=test`, `SFTP_TEST_KEY=<abs path to the key>`,
 `SFTP_TEST_KNOWN_HOSTS=<abs path to known_hosts>`, `SFTP_TEST_ROOT=/home/test/export`.
 `make integration-all` sets them.
+
+## SMB (Samba)
+
+`make smb-up` builds `test/integration/samba` (Debian bookworm, Samba 4.17) and publishes it on
+`127.0.0.1:14450`. Samba is a black-box server here: the SMB client is clean-room (see `AGENTS.md`).
+`make smb-down` stops it. The smb package has no integration tests yet; they arrive with the
+client's deliveries, and the server gains share and protocol variants with them.
+
+| Share | Access | Root |
+|---|---|---|
+| `public` | guest, read-only | `/srv/smb/public`, the shared test tree |
+| `private` | user `alice`, password `alice`, read-only | `/srv/smb/private`, a copy of the tree |
+
+The server offers SMB 2.0.2 to 3.1.1, the ciphers AES-128/256 in GCM and CCM, and HMAC-SHA256,
+AES-CMAC and AES-GMAC signing. `alice` is a throwaway test account that exists only in this container.
+
+`make live-smb` runs the live checks in `smb/live_test.go` against the servers in `SMB_LIVE_URLS`
+(comma-separated `smb://` URLs). Those are real servers on your network, so it runs only by hand,
+never in automation. To try the harness on this container:
+
+```bash
+SMB_LIVE_URLS=smb://127.0.0.1:14450/public make live-smb
+```

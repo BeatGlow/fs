@@ -156,6 +156,42 @@ sftp-down:
 	docker rm fs-sftp 2>/dev/null || true
 	rm -rf test/integration/sftp/known_hosts_dir
 
+# Samba for the smb package: public (guest) and private (alice/alice) shares
+# on 127.0.0.1:14450.
+.PHONY: smb-up
+smb-up:
+	docker build -t beatglow/fs-samba:latest test/integration/samba
+	docker rm -f fs-samba >/dev/null 2>&1 || true
+	docker run -d --name fs-samba -p 127.0.0.1:14450:445/tcp beatglow/fs-samba:latest
+	@echo "Waiting for Samba to be ready..."
+	@for i in {1..60}; do \
+		if nc -z 127.0.0.1 14450 >/dev/null 2>&1; then \
+			echo "Samba is ready!"; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for Samba"; \
+	docker logs fs-samba; \
+	exit 1
+
+.PHONY: smb-down
+smb-down:
+	docker stop fs-samba 2>/dev/null || true
+	docker rm fs-samba 2>/dev/null || true
+
+# Downloads the Microsoft Open Specifications PDFs into docs/smb/ms (not
+# committed; see docs/smb/README.md).
+.PHONY: smb-specs
+smb-specs:
+	scripts/fetch-smb-specs.sh
+
+# Checks against real SMB servers. Run by hand, never by automation:
+#   SMB_LIVE_URLS=smb://nas/music,smb://volumio/ make live-smb
+.PHONY: live-smb
+live-smb:
+	go test -tags live -count=1 -v -run '^TestLive' ./smb/
+
 .PHONY: integration-all
 integration-all: integration-up webdav-up http-up sftp-up
 	@exit_code=0; \

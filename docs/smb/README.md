@@ -53,6 +53,7 @@ script fetches the undated URL for those two (the content is the 2024-09-16 rele
 | NIST SP 800-108, *Recommendation for Key Derivation Using Pseudorandom Functions*, <https://csrc.nist.gov/publications/detail/sp/800-108/final> | KDF in counter mode with HMAC-SHA256, used by MS-SMB2 §3.1.4.2 for signing, encryption and application keys. The MS-SMB2 text states the exact inputs (label, context, `L`), so the NIST document is a cross-check only. | NIST publications are US-government works, so they are copyable, but the SMB2 text is self-contained and we keep the repo small. |
 | NIST SP 800-38D, GCM and GMAC, <https://csrc.nist.gov/publications/detail/sp/800-38d/final> | AES-GCM encryption and AES-GMAC signing (3.1.1). Go's `crypto/cipher.NewGCM` implements it. | Same. |
 | NIST SP 800-38C, CCM, <https://csrc.nist.gov/publications/detail/sp/800-38c/final> | Background for RFC 3610. | Same. |
+| NIST SP 800-38B, CMAC, <https://csrc.nist.gov/publications/detail/sp/800-38b/final> | Background for RFC 4493 (AES-CMAC, SMB 3.x signing). | Same. |
 | FIPS 180-4 (SHA-256/512), FIPS 197 (AES) | Provided by the standard library. | Background. |
 | [MS-SMB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb/) (SMB 1 / CIFS) | Not implemented. | Out of scope; SMB1 is deprecated and insecure. |
 | [MS-AUTHSOD](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-authsod/), [MS-KILE](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kile/) | Authentication overview and Microsoft Kerberos. | Only for a later Kerberos phase. |
@@ -60,17 +61,40 @@ script fetches the undated URL for those two (the content is the 2024-09-16 rele
 
 ## Decisions on optional specs
 
-- **Share enumeration (MS-SRVS / MS-RPCE): not in the first release.** `NetrShareEnum`
-  needs a tree connect to `IPC$`, an open of `\PIPE\srvsvc` and DCE/RPC BIND plus
-  REQUEST with NDR marshalling, a second protocol stack of about the size of the
-  SMB2 client's read path. A music player knows the share name (the URL carries
-  it). A later phase can add `smb.ListShares`; the specs are stored for that.
+- **Share enumeration (MS-SRVS / MS-RPCE): in the first release** (decided
+  2026-12-10). Discovery hands out server URLs
+  without a share (`smb://nas/`), and those must list their shares.
+  `NetrShareEnum` needs a tree connect to `IPC$`, an open of `\PIPE\srvsvc` and
+  DCE/RPC BIND plus REQUEST with NDR marshalling. It also needs C706 (see
+  [Known gaps](#known-gaps)).
 - **DFS (MS-DFSC): not in the first release.** The client reports
   `STATUS_PATH_NOT_COVERED` and `SMB2_SHARE_CAP_DFS` as a clear `Error`. A later
   phase can add referrals via `IOCTL FSCTL_DFS_GET_REFERRALS`.
 - **Kerberos (RFC 4121, 4120, MS-KILE): out of scope at first.** It needs a KDC
   client, ticket caches and time sync, and `x/crypto` has no Kerberos. NTLMv2
   covers workgroup/NAS shares, the target. Revisit after the first release.
+
+## Known gaps
+
+Found on 2026-12-10 while checking the fetched PDFs. Nothing
+below has been fetched; each needs the maintainer's approval first.
+
+- **C706, *DCE 1.1: Remote Procedure Call*** (The Open Group). MS-RPCE extends it
+  and does not repeat it: connection-oriented PDU layouts (chapter 12) and NDR
+  (chapter 14) are only there. Needed for share listing. Readable free from The
+  Open Group; redistribution is unclear, so it would be handled like the Microsoft
+  PDFs (URL and hash, not committed).
+- **SMB 3.x crypto test vectors.** MS-SMB2 gives the inputs for key derivation,
+  signing and encryption (§3.1.4.1 to §3.1.4.3) but no worked values; §4 has
+  protocol walkthroughs only. Without an independent source, the KDF, CMAC
+  signing and CCM nonce layout are checked only against RFC vectors for the
+  primitives and against Samba.
+
+## Reading the PDFs
+
+Extract text into a scratch directory outside the repository, never into the
+repository. `pdftotext` (poppler) works; on macOS without it, a few lines of
+Swift over PDFKit (`PDFDocument(url:)`, `page(at:).string`) do the same.
 
 ## Not included (and why)
 
