@@ -91,3 +91,13 @@ name directly. Revisit if users ask for Windows host browsing.
 3. Fetched the OASIS WS-Discovery 1.1 PDF (the HTML twin was dropped to avoid
    storing two copies).
 4. Snapshot date: 2026-12-08. Hashes are in `SHA256SUMS`.
+
+## WS-Discovery 2005/04 and Windows publication metadata
+
+Windows and Samba `wsdd` answer the April 2005 WS-Discovery dialect more often than OASIS 1.1, so
+the `wsd` backend sends both.
+
+| Document | Where | Notes |
+|---|---|---|
+| WS-Discovery, April 2005 (BEA, Canon, Intel, Microsoft, webMethods) | [`ws-discovery/ws-discovery-2005-04.pdf`](ws-discovery/ws-discovery-2005-04.pdf), from <http://specs.xmlsoap.org/ws/2005/04/discovery/ws-discovery.pdf> | Namespace `http://schemas.xmlsoap.org/ws/2005/04/discovery`. The copyright notice permits copying and distribution, so it is committed. |
+| [MS-PBSD] Publication Services Data Structure | Link only: <https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-pbsd/>, PDF sha256 `c6a072352a0c84b71c767960c3730cf0e9697c5171afa427ba510ec6f0420b44` | Defines the `pub:Computer` metadata (`NAME/Workgroup:WG`, `NAME/Domain:DOM`) and the namespace `http://schemas.microsoft.com/windows/pub/2005/07`. Microsoft Open Specifications notice, same as `docs/smb`: not redistributed here. |
