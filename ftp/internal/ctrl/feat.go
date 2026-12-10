@@ -7,6 +7,11 @@ import (
 // maxFeatures bounds the features kept from one FEAT reply.
 const maxFeatures = 128
 
+// maxFeatureParams bounds the parameters kept for one feature, merged
+// over all its lines. A server that repeats a name many times would
+// otherwise make the merge quadratic.
+const maxFeatureParams = 1024
+
 // Features is the parsed FEAT reply: upper-case feature names mapped to
 // their parameters as sent. A nil Features means the server did not
 // answer FEAT.
@@ -35,11 +40,20 @@ func ParseFeatures(r Reply) Features {
 		}
 		name, params, _ := strings.Cut(line, " ")
 		name = strings.ToUpper(name)
+		params = strings.TrimSpace(params)
 		if old, ok := f[name]; ok && old != "" {
-			// AUTH may be listed once per mechanism.
+			// AUTH may be listed once per mechanism. Lines past the
+			// bound are still counted by the reply's line limit but
+			// add nothing.
+			if len(old) >= maxFeatureParams {
+				continue
+			}
 			params = old + ";" + params
 		}
-		f[name] = strings.TrimSpace(params)
+		if len(params) > maxFeatureParams {
+			params = params[:maxFeatureParams]
+		}
+		f[name] = params
 	}
 	return f
 }
