@@ -356,8 +356,10 @@ func goneStatus(err error) bool {
 
 // keepAlive sends an ECHO on k when nothing has arrived from the server
 // for a KeepAlive interval, and drops the connection when the ECHO fails
-// or goes unanswered for an interval, so a dead link is noticed before
-// the next caller waits on it. Traffic counts as proof of life, so a long
+// or goes unanswered for the longer of an interval and CallTimeout, so a
+// dead link is noticed before the next caller waits on it. The longer
+// bound keeps a slow device (an ECHO not yet written when a short
+// interval ends) from dropping a healthy link. Traffic counts as proof of life, so a long
 // pipelined read does not queue an ECHO behind its READs. The caller
 // holds c.mu.
 func (c *core) keepAlive(k *link) {
@@ -380,7 +382,7 @@ func (c *core) keepAlive(k *link) {
 			if time.Since(k.conn.LastReceive()) < iv {
 				continue // the server answered recently: the link works
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), iv)
+			ctx, cancel := context.WithTimeout(context.Background(), max(iv, c.sessCfg.CallTimeout))
 			err := sess.Echo(ctx)
 			cancel()
 			if err != nil {

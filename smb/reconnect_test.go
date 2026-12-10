@@ -390,6 +390,30 @@ func TestKeepAlive(t *testing.T) {
 	}
 }
 
+// TestKeepAliveSlowEcho checks that an ECHO answered after more than a
+// keepalive interval, but within CallTimeout, keeps the connection: a slow
+// server or device is not a dead link.
+func TestKeepAliveSlowEcho(t *testing.T) {
+	t.Parallel()
+	f, srv := dialOpts(t, smbtest.Options{Pend: func(r smbtest.Request) time.Duration {
+		if r.Command == uint16(wire.CmdEcho) {
+			return 150 * time.Millisecond
+		}
+		return 0
+	}}, testTree(), "?keepalive=20ms&timeout=5s")
+	first := f.c.cur
+	deadline := time.Now().Add(10 * time.Second)
+	for countCommand(srv, uint16(wire.CmdEcho)) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("fewer than two ECHOs")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if first.dead() {
+		t.Error("a slow ECHO dropped the connection")
+	}
+}
+
 // TestKeepAliveOff checks that keepalive=-1s sends no ECHO.
 func TestKeepAliveOff(t *testing.T) {
 	t.Parallel()
