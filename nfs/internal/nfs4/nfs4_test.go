@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 
 func marshal(t *testing.T, m xdr.Marshaler) []byte {

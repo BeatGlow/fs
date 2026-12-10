@@ -7,9 +7,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/beatglow/fs"
-	"github.com/beatglow/fs/http"
-	"github.com/beatglow/fs/http/internal/idxtest"
+	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/http"
+	"github.com/BeatGlow/fs/http/internal/idxtest"
 )
 
 // Example_open opens a web server's directory listing through the registry,

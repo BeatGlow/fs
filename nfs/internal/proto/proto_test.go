@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/beatglow/fs/nfs/internal/proto"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 func TestStatusErrorIs(t *testing.T) {

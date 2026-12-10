@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/beatglow/fs/discover/internal/registry"
-	"github.com/beatglow/fs/internal/httpx"
+	"github.com/BeatGlow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/internal/httpx"
 )
 
 type inPkt struct {

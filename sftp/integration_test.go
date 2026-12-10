@@ -27,8 +27,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/sftp"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/sftp"
 )
 
 // The tests run against the OpenSSH container of test/integration/sftp

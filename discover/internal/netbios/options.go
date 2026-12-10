@@ -15,7 +15,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // Options configures a Backend. The zero value selects the defaults.

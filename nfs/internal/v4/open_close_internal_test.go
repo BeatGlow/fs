@@ -10,9 +10,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/nfstest"
-	"github.com/beatglow/fs/nfs/internal/proto"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/nfstest"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // TestOpenAfterCloseSnapshotClosesTheFile covers L4: an Open that finishes

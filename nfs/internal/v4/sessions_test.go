@@ -14,13 +14,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/internal/sunrpc"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/nfstest"
-	"github.com/beatglow/fs/nfs/internal/proto"
-	v4 "github.com/beatglow/fs/nfs/internal/v4"
-	"github.com/beatglow/fs/nfs/internal/v4/fakeserver"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/sunrpc"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/nfstest"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
+	v4 "github.com/BeatGlow/fs/nfs/internal/v4"
+	"github.com/BeatGlow/fs/nfs/internal/v4/fakeserver"
 )
 
 // sparse is a file with a long run of zeros, which nfstest reports as a hole.

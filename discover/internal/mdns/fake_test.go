@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"github.com/beatglow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/discover/internal/registry"
 )
 
 // fakeLink is an in-process Link. Tests push datagrams with deliver and read

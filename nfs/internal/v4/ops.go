@@ -8,8 +8,8 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/proto"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // anonymous is the all-zero stateid that permits stateless reads.

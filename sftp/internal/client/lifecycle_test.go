@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/beatglow/fs/sftp/internal/sftptest"
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/sftp/internal/sftptest"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // bubble runs f in a synctest bubble with a client on a net.Pipe to a fake

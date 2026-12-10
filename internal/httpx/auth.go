@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/beatglow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // Limits on what a server can make the client ask the user for.

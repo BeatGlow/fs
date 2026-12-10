@@ -3,7 +3,7 @@ package http
 import (
 	"testing"
 
-	pfs "github.com/beatglow/fs"
+	pfs "github.com/BeatGlow/fs"
 )
 
 // TestApplyOpenL1NilOption checks that a nil Option does not panic when

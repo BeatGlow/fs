@@ -14,9 +14,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/nfs/internal/proto"
-	v4 "github.com/beatglow/fs/nfs/internal/v4"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
+	v4 "github.com/BeatGlow/fs/nfs/internal/v4"
 )
 
 // Limits on resolving one path. The server controls symlink targets, so
@@ -75,7 +75,7 @@ type dirLimits struct{ entries, pages int }
 
 // FS is a read-only NFS file system. It implements [io/fs.FS],
 // [io/fs.ReadFileFS], [io/fs.ReadDirFS], [io/fs.StatFS] and [io/fs.SubFS],
-// and the github.com/beatglow/fs interfaces on top of them. All methods are safe for
+// and the github.com/BeatGlow/fs interfaces on top of them. All methods are safe for
 // concurrent use.
 type FS struct {
 	c    *core

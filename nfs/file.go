@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/nfs/internal/proto"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // dirPageBytes is the READDIR reply size asked for per page.
@@ -128,7 +128,7 @@ type File struct {
 }
 
 // PreferredReadSize is the read size that suits the server; package
-// github.com/beatglow/fs uses it as the io.Copy buffer size.
+// github.com/BeatGlow/fs uses it as the io.Copy buffer size.
 func (f *File) PreferredReadSize() int { return int(f.c.b.MaxRead()) }
 
 var (

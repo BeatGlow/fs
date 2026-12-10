@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/http/internal/index"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/http/internal/index"
 )
 
 // Attr is what the server told us about a file or directory. It is the Sys

@@ -7,8 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/internal/httpx"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/httpx"
 )
 
 // file is an open regular file. ReadAt is safe for concurrent use. Read and

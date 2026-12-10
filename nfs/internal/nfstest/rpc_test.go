@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beatglow/fs/internal/sunrpc"
-	"github.com/beatglow/fs/internal/xdr"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/internal/sunrpc"
+	"github.com/BeatGlow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 // callHeader encodes an RPC CALL header up to the procedure arguments.

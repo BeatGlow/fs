@@ -8,10 +8,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/beatglow/fs/internal/sunrpc"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/nfstest"
-	"github.com/beatglow/fs/nfs/internal/v4/session"
+	"github.com/BeatGlow/fs/internal/sunrpc"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/nfstest"
+	"github.com/BeatGlow/fs/nfs/internal/v4/session"
 )
 
 // dialServer connects a session to an in-memory nfstest server.

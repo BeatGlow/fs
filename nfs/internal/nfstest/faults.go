@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 // Faults injects failures into a [Server]. All methods are safe for

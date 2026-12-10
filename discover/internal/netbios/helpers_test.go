@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/beatglow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/discover/internal/registry"
 )
 
 type inPkt struct {

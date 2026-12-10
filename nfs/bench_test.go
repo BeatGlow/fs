@@ -9,8 +9,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/beatglow/fs/nfs"
-	"github.com/beatglow/fs/nfs/internal/nfstest"
+	"github.com/BeatGlow/fs/nfs"
+	"github.com/BeatGlow/fs/nfs/internal/nfstest"
 )
 
 // benchFS mounts an in-memory nfstest server exporting a 5 MiB file "big",

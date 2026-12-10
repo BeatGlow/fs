@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beatglow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // staticCreds answers the same credentials on every call.

@@ -203,6 +203,6 @@ func searchRequest(dest netip.AddrPort, target string, mx int) []byte {
 	var b strings.Builder
 	b.WriteString("M-SEARCH * HTTP/1.1\r\nHOST: " + host + "\r\n")
 	b.WriteString("MAN: \"ssdp:discover\"\r\nMX: " + strconv.Itoa(mx) + "\r\n")
-	b.WriteString("ST: " + target + "\r\nUSER-AGENT: github.com/beatglow/fs discover\r\n\r\n")
+	b.WriteString("ST: " + target + "\r\nUSER-AGENT: github.com/BeatGlow/fs discover\r\n\r\n")
 	return []byte(b.String())
 }

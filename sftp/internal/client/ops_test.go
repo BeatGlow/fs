@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/beatglow/fs/sftp/internal/sftptest"
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/sftp/internal/sftptest"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 func TestInit(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/beatglow/fs/discover/internal/registry"
-	"github.com/beatglow/fs/internal/logx"
+	"github.com/BeatGlow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // backendConfig is what discover tells a backend when it creates one.

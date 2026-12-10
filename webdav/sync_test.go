@@ -14,8 +14,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/webdav/internal/davtest"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
 
 // syncFS serves a mutable tree through davtest.

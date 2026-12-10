@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 	defaultHeaderWait   = 30 * time.Second
 	defaultStall        = 30 * time.Second
 	defaultRetryTimeout = time.Minute
-	defaultUserAgent    = "github.com/beatglow/fs"
+	defaultUserAgent    = "github.com/BeatGlow/fs"
 
 	maxAttempts  = 8 // sends per request, retries included
 	maxAuthRound = 4 // 401 round trips per request
@@ -85,7 +85,7 @@ type Config struct {
 	// are sent to it. Default false.
 	AllowCrossOrigin bool
 
-	// UserAgent is sent on requests that have none. Default "github.com/beatglow/fs".
+	// UserAgent is sent on requests that have none. Default "github.com/BeatGlow/fs".
 	UserAgent string
 
 	// Auth handles 401 challenges. Nil: no authentication; a 401 is

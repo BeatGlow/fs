@@ -17,8 +17,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/webdav"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/webdav"
 )
 
 const bigSize = 5 << 20

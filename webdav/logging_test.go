@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/webdav/internal/davtest"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
 
 type syncBuf struct {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beatglow/fs/http/internal/index"
+	"github.com/BeatGlow/fs/http/internal/index"
 )
 
 func fixture(t testing.TB, name string) string {

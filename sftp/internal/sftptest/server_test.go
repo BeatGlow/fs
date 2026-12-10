@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/beatglow/fs/sftp/internal/client"
-	"github.com/beatglow/fs/sftp/internal/sftptest"
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/sftp/internal/client"
+	"github.com/BeatGlow/fs/sftp/internal/sftptest"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 func tree() fstest.MapFS {

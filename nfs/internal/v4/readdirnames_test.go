@@ -6,9 +6,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/beatglow/fs/nfs/internal/nfstest"
-	"github.com/beatglow/fs/nfs/internal/proto"
-	v4 "github.com/beatglow/fs/nfs/internal/v4"
+	"github.com/BeatGlow/fs/nfs/internal/nfstest"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
+	v4 "github.com/BeatGlow/fs/nfs/internal/v4"
 )
 
 // listAll pages through dir with ReadDir and returns the names in order.

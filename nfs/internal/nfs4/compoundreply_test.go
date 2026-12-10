@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 
 // forgedReply is a COMPOUND reply that claims n results and carries n zero

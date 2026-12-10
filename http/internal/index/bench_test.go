@@ -9,8 +9,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/beatglow/fs/http/internal/idxtest"
-	"github.com/beatglow/fs/http/internal/index"
+	"github.com/BeatGlow/fs/http/internal/idxtest"
+	"github.com/BeatGlow/fs/http/internal/index"
 )
 
 // genListing returns the listing body that an idxtest server of the given

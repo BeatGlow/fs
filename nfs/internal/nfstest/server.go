@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 const (

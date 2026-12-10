@@ -1,8 +1,8 @@
 package http
 
 import (
-	"github.com/beatglow/fs/http/internal/index"
-	"github.com/beatglow/fs/internal/httpx"
+	"github.com/BeatGlow/fs/http/internal/index"
+	"github.com/BeatGlow/fs/internal/httpx"
 )
 
 // Errors returned by the package, besides the io/fs errors.

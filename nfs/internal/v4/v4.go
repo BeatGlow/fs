@@ -47,12 +47,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/internal/sunrpc"
-	"github.com/beatglow/fs/internal/xdr"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/proto"
-	"github.com/beatglow/fs/nfs/internal/v4/session"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/sunrpc"
+	"github.com/BeatGlow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
+	"github.com/BeatGlow/fs/nfs/internal/v4/session"
 )
 
 const (

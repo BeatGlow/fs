@@ -1,4 +1,4 @@
-# Go style for `github.com/beatglow/fs`
+# Go style for `github.com/BeatGlow/fs`
 
 > Condensed extract of the Google Go Style Guide, for AI coding agents working
 > on this repo. Source: <https://google.github.io/styleguide/go/> (overview,
@@ -13,7 +13,7 @@
 
 Project constraints (see `AGENTS.md`):
 
-- Go 1.27 library module `github.com/beatglow/fs`. The standard library is preferred;
+- Go 1.27 library module `github.com/BeatGlow/fs`. The standard library is preferred;
   `golang.org/x/...` packages are allowed when they earn their place.
 - Pure Go, no cgo, no `plugin`/`purego`. The module builds with `CGO_ENABLED=0`.
 - Read-only: `FS` is `io/fs.FS` plus `Type() string`. No write APIs.
@@ -81,7 +81,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 ```
 

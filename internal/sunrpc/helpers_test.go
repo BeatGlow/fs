@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 
 // blob is an opaque<> value used as both arguments and results.

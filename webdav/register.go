@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"net/url"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/internal/httpx"
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/internal/urlopt"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/httpx"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
 func init() {

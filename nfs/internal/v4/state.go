@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/proto"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // changeAttr asks for the change attribute, which tells whether a file
@@ -38,7 +38,7 @@ func newOwnerBase() (string, error) {
 	if len(host) > 64 {
 		host = host[:64]
 	}
-	return "github.com/beatglow/fs nfs client " + host + " " + hex.EncodeToString(r[:]), nil
+	return "github.com/BeatGlow/fs nfs client " + host + " " + hex.EncodeToString(r[:]), nil
 }
 
 // nameKey says where a file handle was found: needed to open on 4.0, which

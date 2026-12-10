@@ -2,7 +2,7 @@ GOIMPORTS ?= $(shell command -v goimports 2>/dev/null || echo $(shell go env GOP
 
 .PHONY: fmt
 fmt:
-	$(GOIMPORTS) -w -local github.com/beatglow/fs .
+	$(GOIMPORTS) -w -local github.com/BeatGlow/fs .
 
 .PHONY: fmt-check
 fmt-check:

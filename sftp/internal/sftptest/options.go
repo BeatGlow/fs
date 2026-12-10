@@ -3,7 +3,7 @@ package sftptest
 import (
 	"golang.org/x/crypto/ssh"
 
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // Default credentials, used when [Options] names no user and no key.

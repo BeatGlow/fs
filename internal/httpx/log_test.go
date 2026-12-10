@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/beatglow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // TestDisabledLoggerAllocatesNothing: with no logger configured the warning

@@ -9,8 +9,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/beatglow/fs/http/internal/idxtest"
-	"github.com/beatglow/fs/http/internal/index"
+	"github.com/BeatGlow/fs/http/internal/idxtest"
+	"github.com/BeatGlow/fs/http/internal/index"
 )
 
 var mod = time.Date(2024, 1, 3, 10, 1, 0, 0, time.UTC)

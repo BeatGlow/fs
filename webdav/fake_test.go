@@ -12,8 +12,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/webdav/internal/davtest"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
 
 var fakeMod = time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC)

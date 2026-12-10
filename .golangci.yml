@@ -43,7 +43,7 @@ linters:
           list-mode: strict
           allow:
             - $gostd
-            - github.com/beatglow/fs
+            - github.com/BeatGlow/fs
             - golang.org/x
 
   exclusions:
@@ -65,4 +65,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/beatglow/fs
+        - github.com/BeatGlow/fs

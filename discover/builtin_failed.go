@@ -3,7 +3,7 @@ package discover
 import (
 	"context"
 
-	"github.com/beatglow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/discover/internal/registry"
 )
 
 // failedBackend reports a backend that could not be created, so the error
