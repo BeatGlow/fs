@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/BeatGlow/fs"
@@ -34,7 +35,7 @@ type Trust struct {
 	Provider fs.TrustProvider
 
 	mu       sync.Mutex
-	accepted map[string]bool // fingerprints accepted by Provider, for this client
+	accepted map[string]bool // host and fingerprint accepted by Provider, for this client
 }
 
 // NewTrust returns the Trust for a file system opened with cfg at u, and the
@@ -90,8 +91,9 @@ func (t *Trust) verify(cs tls.ConnectionState, roots *x509.CertPool) error {
 	if slices.Contains(t.Pins, fp) {
 		return nil
 	}
+	key := t.acceptKey(cs, fp)
 	t.mu.Lock()
-	ok := t.accepted[fp]
+	ok := t.accepted[key]
 	t.mu.Unlock()
 	if ok {
 		return nil
@@ -121,9 +123,20 @@ func (t *Trust) verify(cs tls.ConnectionState, roots *x509.CertPool) error {
 		return verr
 	}
 	t.mu.Lock()
-	t.accepted[fp] = true
+	t.accepted[key] = true
 	t.mu.Unlock()
 	return nil
+}
+
+// acceptKey keys the accepted cache by the host name being verified and the
+// fingerprint, so accepting a certificate for one host does not accept it
+// for another.
+func (t *Trust) acceptKey(cs tls.ConnectionState, fp string) string {
+	host := cs.ServerName
+	if host == "" && t.URL != nil {
+		host = t.URL.Hostname()
+	}
+	return strings.ToLower(host) + "\x00" + fp
 }
 
 // verifyHost returns the name the certificate must be valid for. For a DNS

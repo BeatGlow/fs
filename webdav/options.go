@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"time"
@@ -55,7 +56,10 @@ type Options struct {
 	reqURL *url.URL
 	name   string
 	roots  *x509.CertPool
-	trust  *httpx.Trust
+
+	// addr is the address from fs.WithAddress, or invalid.
+	addr  netip.Addr
+	trust *httpx.Trust
 
 	// BearerToken returns the token for "Authorization: Bearer". It is
 	// called again after a 401 on a request that used a cached token, so
@@ -420,6 +424,7 @@ func (o *Options) httpConfig() httpx.Config {
 	return httpx.Config{
 		TLSConfig:             o.tlsConfig(),
 		Trust:                 o.trust,
+		Address:               o.addr,
 		Proxy:                 o.Proxy,
 		Transport:             o.Transport,
 		DialTimeout:           o.DialTimeout,

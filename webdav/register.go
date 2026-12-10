@@ -46,6 +46,7 @@ func openKind(ctx context.Context, u *url.URL, cfg *fs.OpenConfig, kind string) 
 	o.reqURL = fs.RequestURL(u)
 	o.reqURL.RawQuery = ""
 	o.trust, o.roots = httpx.NewTrust(cfg, o.reqURL, "")
+	o.addr = cfg.Address()
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "webdav", logx.KeyHost, u.Host)
 	return dialOptions(ctx, u.String(), o)
 }

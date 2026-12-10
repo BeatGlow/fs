@@ -566,7 +566,7 @@ func newClient(s settings, u *url.URL) (*httpx.Client, error) {
 		auth = &httpx.Auth{URL: s.reqURL, Name: s.name, Credentials: creds, Bearer: s.BearerToken, AllowInsecureAuth: s.AllowInsecureAuth}
 	}
 	return httpx.New(httpx.Config{
-		TLSConfig: s.tlsConfig(), Trust: s.trust, Proxy: s.Proxy, Transport: s.Transport,
+		TLSConfig: s.tlsConfig(), Trust: s.trust, Address: s.addr, Origin: u, Proxy: s.Proxy, Transport: s.Transport,
 		DialTimeout: s.DialTimeout, TLSHandshakeTimeout: s.TLSHandshakeTimeout,
 		ResponseHeaderTimeout: s.ResponseHeaderTimeout, StallTimeout: s.StallTimeout,
 		RetryTimeout: s.RetryTimeout, MaxConnsPerHost: s.MaxConnsPerHost, MaxInFlight: s.MaxInFlight,

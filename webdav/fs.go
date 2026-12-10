@@ -91,7 +91,9 @@ func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error)
 			o.creds = fs.StaticCredentials(fs.Credentials{Username: u.User.Username(), Password: pw})
 		}
 	}
-	client, err := httpx.New(o.httpConfig())
+	cfg := o.httpConfig()
+	cfg.Origin = base // wire URL: webdav and webdavs are http and https here
+	client, err := httpx.New(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("webdav: %w", err)
 	}

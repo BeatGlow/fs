@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"time"
 
@@ -75,7 +76,10 @@ type Options struct {
 	reqURL *url.URL
 	name   string
 	roots  *x509.CertPool
-	trust  *httpx.Trust
+
+	// addr is the address from fs.WithAddress, or invalid.
+	addr  netip.Addr
+	trust *httpx.Trust
 
 	// BearerToken returns a token for servers that ask for Bearer
 	// authentication. Default nil: Bearer is not offered. Not settable
