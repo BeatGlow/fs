@@ -126,8 +126,33 @@ http-down:
 	docker stop fs-nginx 2>/dev/null || true
 	docker rm fs-nginx 2>/dev/null || true
 
+.PHONY: sftp-up
+sftp-up:
+	docker build -t personal/fs-sftp:latest test/integration/sftp
+	docker rm -f fs-sftp >/dev/null 2>&1 || true
+	docker run -d --name fs-sftp -p 127.0.0.1:20022:22/tcp personal/fs-sftp:latest
+	@echo "Waiting for SFTP server to be ready..."
+	@for i in {1..60}; do \
+		if ssh-keyscan -p 20022 127.0.0.1 > /dev/null 2>&1; then \
+			echo "SFTP server is ready!"; \
+			mkdir -p test/integration/sftp/known_hosts_dir; \
+			ssh-keyscan -p 20022 127.0.0.1 > test/integration/sftp/known_hosts_dir/known_hosts 2>/dev/null; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for SFTP server"; \
+	docker logs fs-sftp; \
+	exit 1
+
+.PHONY: sftp-down
+sftp-down:
+	docker stop fs-sftp 2>/dev/null || true
+	docker rm fs-sftp 2>/dev/null || true
+	rm -rf test/integration/sftp/known_hosts_dir
+
 .PHONY: integration-all
-integration-all: integration-up webdav-up http-up
+integration-all: integration-up webdav-up http-up sftp-up
 	@exit_code=0; \
 	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export \
 	WEBDAV_TEST_URL=http://127.0.0.1:20080/dav/ \
@@ -137,6 +162,12 @@ integration-all: integration-up webdav-up http-up
 	HTTP_TEST_NGINX_JSON_URL=http://127.0.0.1:20081/json/ \
 	HTTP_TEST_NGINX_XML_URL=http://127.0.0.1:20081/xml/ \
 	HTTP_TEST_NGINX_HTML_URL=http://127.0.0.1:20081/html/ \
+	SFTP_TEST_ADDR=127.0.0.1:20022 \
+	SFTP_TEST_USER=test \
+	SFTP_TEST_PASSWORD=test \
+	SFTP_TEST_KEY=$(CURDIR)/test/integration/sftp/keys/test_ed25519 \
+	SFTP_TEST_KNOWN_HOSTS=$(CURDIR)/test/integration/sftp/known_hosts_dir/known_hosts \
+	SFTP_TEST_ROOT=/home/test/export \
 	go test -tags integration -count=1 ./... || exit_code=$$?; \
-	$(MAKE) integration-down webdav-down http-down; \
+	$(MAKE) integration-down webdav-down http-down sftp-down; \
 	exit $$exit_code

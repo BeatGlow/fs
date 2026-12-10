@@ -1,6 +1,6 @@
 # Integration Tests
 
-This directory contains test servers for the Go WebDAV, HTTP directory-index, and NFSv4 clients. Each server exports the same deterministic file tree and listens on a fixed local port.
+This directory contains test servers for the Go WebDAV, HTTP directory-index, NFSv4, and SFTP clients. Each server exports the same deterministic file tree and listens on a fixed local port.
 
 ## Quick start
 
@@ -10,7 +10,7 @@ To start all servers:
 make integration-all
 ```
 
-This builds Docker images, starts NFS-Ganesha, Apache, and nginx, runs tests against all three with the appropriate environment variables, and stops all servers, preserving the exit code.
+This builds Docker images, starts NFS-Ganesha, Apache, nginx, and OpenSSH, runs tests against all four with the appropriate environment variables, and stops all servers, preserving the exit code.
 
 To manage servers individually:
 
@@ -29,6 +29,11 @@ make webdav-down
 make http-up
 HTTP_TEST_APACHE_URL=http://127.0.0.1:20080/index/ HTTP_TEST_NGINX_JSON_URL=http://127.0.0.1:20081/json/ HTTP_TEST_NGINX_XML_URL=http://127.0.0.1:20081/xml/ HTTP_TEST_NGINX_HTML_URL=http://127.0.0.1:20081/html/ go test -tags integration -count=1 ./http/...
 make http-down
+
+# SFTP (OpenSSH)
+make sftp-up
+SFTP_TEST_ADDR=127.0.0.1:20022 SFTP_TEST_USER=test SFTP_TEST_PASSWORD=test SFTP_TEST_KEY=test/integration/sftp/keys/test_ed25519 SFTP_TEST_KNOWN_HOSTS=test/integration/sftp/known_hosts_dir/known_hosts SFTP_TEST_ROOT=/home/test/export go test -tags integration -count=1 ./sftp/...
+make sftp-down
 ```
 
 ## Shared test tree
@@ -83,6 +88,21 @@ Three formats of directory listing on `127.0.0.1:20081`:
 Each directory listing can be parsed independently to test format detection and fallback.
 
 Image: `nginx:1.27.0-bookworm` with autoindex enabled.
+
+## OpenSSH SFTP server (port 20022)
+
+The SFTP server on `127.0.0.1:20022` runs OpenSSH's built-in `internal-sftp` subsystem and is read-only. Configuration:
+
+- User: `test`
+- Password: `test`
+- SSH key: `test/integration/sftp/keys/test_ed25519` (ed25519, no passphrase)
+- Allowed authentication: password and public key
+- Write operations: refused via `ForceCommand internal-sftp -R`
+- Max sessions: 10
+
+The test export is at `/home/test/export` on the server (or `/` if chrooted). No ChrootDirectory is configured to keep the setup simple.
+
+Image: `debian:bookworm-slim` with `openssh-server`, host keys and test user generated at build time.
 
 ## Manual verification
 
@@ -147,3 +167,76 @@ curl http://127.0.0.1:20081/json/many/ | python3 -c 'import json,sys; d=json.loa
 
 make http-down
 ```
+
+### OpenSSH SFTP
+
+```bash
+make sftp-up
+
+# Generate or use the test private key (ed25519)
+export SFTP_KEY="test/integration/sftp/keys/test_ed25519"
+export SFTP_HOST="127.0.0.1:20022"
+
+# List root directory with key-based auth
+sftp -i "$SFTP_KEY" -P 20022 test@127.0.0.1 <<EOF
+ls
+bye
+EOF
+
+# List root with password auth
+sftp -P 20022 test@127.0.0.1 <<EOF
+test
+ls
+bye
+EOF
+
+# Get hello.txt (should contain "hello, world\n")
+sftp -i "$SFTP_KEY" -P 20022 test@127.0.0.1 <<EOF
+get hello.txt /tmp/hello.txt
+bye
+EOF
+cat /tmp/hello.txt
+
+# Get big.bin and verify SHA256
+sftp -i "$SFTP_KEY" -P 20022 test@127.0.0.1 <<EOF
+get big.bin /tmp/big.bin
+get big.bin.sha256 /tmp/big.bin.sha256
+bye
+EOF
+sha256sum -c /tmp/big.bin.sha256
+
+# Count many directory
+sftp -i "$SFTP_KEY" -P 20022 test@127.0.0.1 <<EOF
+ls many | wc -l
+bye
+EOF
+
+# Put should be refused (read-only)
+sftp -i "$SFTP_KEY" -P 20022 test@127.0.0.1 <<EOF
+put /etc/hostname testfile.txt
+bye
+EOF
+# Should show "Permission denied" or "Cannot write"
+
+make sftp-down
+```
+
+## SFTP (OpenSSH)
+
+`make sftp-up` builds `test/integration/sftp` (Debian bookworm, OpenSSH, read-only
+`internal-sftp -R`) and publishes it on `127.0.0.1:20022`. It writes the server's host keys to
+`test/integration/sftp/known_hosts_dir/known_hosts` (git-ignored). `make sftp-down` stops it.
+
+| Setting | Value |
+|---|---|
+| User / password | `test` / `test` |
+| Key | `test/integration/sftp/keys/test_ed25519` |
+| Root | `/home/test/export` (same tree as the other servers; no chroot) |
+
+Test-only key: the key pair in `test/integration/sftp/keys/` exists only for this container.
+Never authorize it anywhere else.
+
+Env vars for `go test -tags integration`: `SFTP_TEST_ADDR=127.0.0.1:20022`, `SFTP_TEST_USER=test`,
+`SFTP_TEST_PASSWORD=test`, `SFTP_TEST_KEY=<abs path to the key>`,
+`SFTP_TEST_KNOWN_HOSTS=<abs path to known_hosts>`, `SFTP_TEST_ROOT=/home/test/export`.
+`make integration-all` sets them.
