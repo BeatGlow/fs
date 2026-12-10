@@ -231,15 +231,40 @@ func ParseTime(v string) (time.Time, error) {
 	if len(main) != 14 || len(frac) > 9 || !digits(main) || !digits(frac) {
 		return time.Time{}, fmt.Errorf("%w: time %q", ErrSyntax, clip(v))
 	}
-	t, err := time.Parse("20060102150405", main)
-	if err != nil {
+	// main is 14 digits; time.Parse would do the same checks, slower.
+	num := func(i, n int) int {
+		x := 0
+		for j := i; j < i+n; j++ {
+			x = x*10 + int(main[j]-'0')
+		}
+		return x
+	}
+	year, mon, day := num(0, 4), time.Month(num(4, 2)), num(6, 2)
+	hour, minute, sec := num(8, 2), num(10, 2), num(12, 2)
+	if mon < time.January || mon > time.December || day < 1 || day > daysIn(mon, year) ||
+		hour > 23 || minute > 59 || sec > 59 {
 		return time.Time{}, fmt.Errorf("%w: time %q", ErrSyntax, clip(v))
 	}
+	t := time.Date(year, mon, day, hour, minute, sec, 0, time.UTC)
 	if frac != "" {
 		ns, _ := strconv.Atoi(frac + strings.Repeat("0", 9-len(frac)))
 		t = t.Add(time.Duration(ns))
 	}
 	return t, nil
+}
+
+// daysIn returns the number of days in month m of the given year.
+func daysIn(m time.Month, year int) int {
+	switch m {
+	case time.February:
+		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+			return 29
+		}
+		return 28
+	case time.April, time.June, time.September, time.November:
+		return 30
+	}
+	return 31
 }
 
 // ParseMLSD parses MLSD data. Lines that can't be parsed are skipped and

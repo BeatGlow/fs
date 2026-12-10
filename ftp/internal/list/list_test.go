@@ -380,13 +380,32 @@ func TestFactName(t *testing.T) {
 		{"UNIX.mode", "unix.mode"},
 		{"Size", "size"},
 		{"x-Custom", "x-custom"},
-		{"ſize", "ſize"}, // long s: lower case already, not "size"
-		{"Kelvin", "kelvin"},  // Kelvin sign lowers to k
+		{"ſize", "ſize"},     // long s: lower case already, not "size"
+		{"Kelvin", "kelvin"}, // Kelvin sign lowers to k
 		{"", ""},
 	}
 	for _, tt := range tests {
 		if got := factName(tt.in); got != tt.want {
 			t.Errorf("factName(%q) = %q; want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// TestParseTimeMatchesStdlib checks the hand-written validation against
+// time.Parse on edge dates.
+func TestParseTimeMatchesStdlib(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{
+		"00000101000000", "99991231235959", "20240229120000", "20230229120000",
+		"19000229000000", "20000229000000", "21000229000000", "20240431000000",
+		"20240631000000", "20240931000000", "20241131000000", "20241231000000",
+		"20240001000000", "20241301000000", "20240100000000", "20240132000000",
+		"20240101240000", "20240101006000", "20240101000060", "20240101235959",
+	} {
+		want, werr := time.Parse("20060102150405", v)
+		got, err := ParseTime(v)
+		if (err == nil) != (werr == nil) || (err == nil && !got.Equal(want)) {
+			t.Errorf("ParseTime(%q) = %v, %v; time.Parse = %v, %v", v, got, err, want, werr)
 		}
 	}
 }
