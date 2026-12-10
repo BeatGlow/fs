@@ -295,7 +295,7 @@ func TestEnrichment(t *testing.T) {
 		)
 		l.deliver(response(t,
 			[]spec{ptr("_smb._tcp.local.", smb, 120)},
-			[]spec{srv(smb, "capsule.local.", 445, 120), txt(smb, 120, "u=alice", "p=secret"), a4("capsule.local.", "192.168.1.30", 120)}), "192.168.1.30:5353")
+			[]spec{srv(smb, "capsule.local.", 445, 120), txt(smb, 120, "u=alice", "p=secret", "path=/private"), a4("capsule.local.", "192.168.1.30", 120)}), "192.168.1.30:5353")
 		synctest.Wait()
 		first, _ := col.last()
 		if first.Model != "" || first.Attrs["adisk.dk0"] != "" {
@@ -311,6 +311,9 @@ func TestEnrichment(t *testing.T) {
 		got, _ := col.last()
 		if got.Kind != "smb" || got.Model != "TimeCapsule8,119" || got.Path != "" || got.User != "alice" || got.Attrs["adisk.dk0"] != "Data" {
 			t.Errorf("enriched = %+v", got)
+		}
+		if got.Attrs["path"] != "/private" {
+			t.Errorf("TXT path attribute = %q, want it kept", got.Attrs["path"])
 		}
 		if _, leaked := got.Attrs["p"]; leaked {
 			t.Error("the TXT password key was kept")
