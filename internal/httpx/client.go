@@ -61,11 +61,12 @@ type Config struct {
 	Trust *Trust
 
 	// Address, if valid, is the address the transport connects to for
-	// requests to the host and port of Origin, in place of resolving
-	// Origin's host. The request URL, the Host header, the TLS server name
-	// and the certificate name check keep using Origin's host. Requests to
-	// any other host or port, such as a cross-host redirect, resolve
-	// normally. A request sent through a proxy connects to the proxy, which
+	// requests to Origin's host, on whatever port the request names, in
+	// place of resolving the host. So a redirect from http://nas.local/ to
+	// https://nas.local/ still connects to Address, on port 443. The request
+	// URL, the Host header, the TLS server name and the certificate name
+	// check keep using Origin's host. Requests to any other host, such as a
+	// cross-host redirect, resolve normally. A request sent through a proxy connects to the proxy, which
 	// is not Origin, so Address does not apply to it and the proxy resolves
 	// the host itself. Ignored when Transport is set. Default invalid.
 	Address netip.Addr
@@ -188,6 +189,13 @@ func orDefaultInt(n, def int) int {
 }
 
 func newTransport(cfg Config) *http.Transport {
+	dialer := &net.Dialer{Timeout: orDefault(cfg.DialTimeout, defaults.DialTimeout), KeepAlive: 30 * time.Second}
+	return transportWith(cfg, dialer.DialContext)
+}
+
+// transportWith builds the transport of newTransport on dial, which sees
+// the address after Config.Address has been applied.
+func transportWith(cfg Config, dial func(ctx context.Context, network, address string) (net.Conn, error)) *http.Transport {
 	tlsCfg := cfg.TLSConfig.Clone()
 	if tlsCfg == nil {
 		tlsCfg = &tls.Config{}
@@ -201,10 +209,9 @@ func newTransport(cfg Config) *http.Transport {
 		proxy = http.ProxyFromEnvironment
 	}
 	conns := orDefaultInt(cfg.MaxConnsPerHost, DefaultMaxConnsPerHost)
-	dialer := &net.Dialer{Timeout: orDefault(cfg.DialTimeout, defaults.DialTimeout), KeepAlive: 30 * time.Second}
 	return &http.Transport{
 		Proxy:                 proxy,
-		DialContext:           pinnedDial(dialer.DialContext, cfg.Address, cfg.Origin),
+		DialContext:           pinnedDial(dial, cfg.Address, cfg.Origin),
 		TLSClientConfig:       tlsCfg,
 		TLSHandshakeTimeout:   orDefault(cfg.TLSHandshakeTimeout, defaults.TLSHandshakeTimeout),
 		ResponseHeaderTimeout: orDefault(cfg.ResponseHeaderTimeout, defaults.CallTimeout),
@@ -219,19 +226,18 @@ func newTransport(cfg Config) *http.Transport {
 	}
 }
 
-// pinnedDial returns dial, except that a connection to the host and port of
-// origin goes to addr. Everything else is dialed as asked.
+// pinnedDial returns dial, except that a connection to the host of origin,
+// on any port, goes to addr on the port that was asked for. Everything else
+// is dialed as asked.
 func pinnedDial(dial func(ctx context.Context, network, address string) (net.Conn, error), addr netip.Addr, origin *url.URL) func(ctx context.Context, network, address string) (net.Conn, error) {
 	if !addr.IsValid() || origin == nil {
 		return dial
 	}
-	host, port := hostPort(origin)
-	want := net.JoinHostPort(host, port)
-	target := net.JoinHostPort(addr.String(), port)
+	host, _ := hostPort(origin)
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		h, p, err := net.SplitHostPort(address)
-		if err == nil && strings.EqualFold(net.JoinHostPort(h, p), want) {
-			address = target
+		if err == nil && strings.EqualFold(h, host) {
+			address = net.JoinHostPort(addr.String(), p)
 		}
 		return dial(ctx, network, address)
 	}

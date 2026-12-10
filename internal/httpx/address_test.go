@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -123,7 +124,7 @@ func TestAddressOnlyForOrigin(t *testing.T) {
 	}{
 		{name: "origin, default port", address: "nas.invalid:443", want: "[fe80::1%en0]:443"},
 		{name: "origin, any case", address: "NAS.invalid:443", want: "[fe80::1%en0]:443"},
-		{name: "origin, other port", address: "nas.invalid:8443", want: "nas.invalid:8443"},
+		{name: "origin, other port", address: "nas.invalid:8443", want: "[fe80::1%en0]:8443"},
 		{name: "other host", address: "cdn.invalid:443", want: "cdn.invalid:443"},
 		{name: "proxy", address: "proxy.invalid:3128", want: "proxy.invalid:3128"},
 	}
@@ -140,6 +141,62 @@ func TestAddressOnlyForOrigin(t *testing.T) {
 				t.Errorf("dialed %q, want %q", dialed, tt.want)
 			}
 		})
+	}
+}
+
+func TestAddressPinsSameHostUpgrade(t *testing.T) {
+	t.Parallel()
+	ca := newTestCA(t)
+	secure := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("secure"))
+	}))
+	secure.TLS = &tls.Config{Certificates: []tls.Certificate{ca.leaf(t, []string{"nas.invalid"}, nil)}}
+	secure.StartTLS()
+	t.Cleanup(secure.Close)
+	_, tlsPort, err := net.SplitHostPort(secure.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "https://"+net.JoinHostPort("nas.invalid", tlsPort)+"/")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(plain.Close)
+	_, plainPort, err := net.SplitHostPort(plain.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var dialed []string
+	dialer := &net.Dialer{}
+	origin := &url.URL{Scheme: "http", Host: net.JoinHostPort("nas.invalid", plainPort), Path: "/"}
+	cfg := Config{
+		TLSConfig: &tls.Config{RootCAs: ca.pool},
+		Address:   netip.MustParseAddr("127.0.0.1"),
+		Origin:    origin,
+		Proxy:     func(*http.Request) (*url.URL, error) { return nil, nil },
+		// The test ports differ, so this is not the 80 to 443 pair that
+		// sameHostUpgrade allows by itself.
+		AllowCrossOrigin: true,
+		RetryTimeout:     -1,
+	}
+	cfg.Transport = transportWith(cfg, func(ctx context.Context, network, address string) (net.Conn, error) {
+		mu.Lock()
+		dialed = append(dialed, address)
+		mu.Unlock()
+		return dialer.DialContext(ctx, network, address)
+	})
+	c := newTestClient(t, cfg)
+	status, body, err := do(t, c, newReq(t, "GET", origin.String(), ""))
+	if err != nil || status != 200 || body != "secure" {
+		t.Fatalf("Do = %d, %q, %v", status, body, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{net.JoinHostPort("127.0.0.1", plainPort), net.JoinHostPort("127.0.0.1", tlsPort)}
+	if !slices.Equal(dialed, want) {
+		t.Errorf("dialed %q, want %q", dialed, want)
 	}
 }
 
