@@ -134,6 +134,23 @@ func fields(line string, out []field, limit int) []field {
 	return out
 }
 
+// joinFields returns the fields fs of line joined by single spaces. When
+// the line already has them that way it is a substring of line, which
+// saves an allocation; otherwise it is built. It takes two or three fields.
+func joinFields(line string, fs []field) string {
+	for i := 1; i < len(fs); i++ {
+		start := fs[i].end - len(fs[i].s)
+		if start != fs[i-1].end+1 || line[fs[i-1].end] != ' ' {
+			if len(fs) == 2 {
+				return fs[0].s + " " + fs[1].s
+			}
+			return fs[0].s + " " + fs[1].s + " " + fs[2].s
+		}
+	}
+	last := fs[len(fs)-1]
+	return line[fs[0].end-len(fs[0].s) : last.end]
+}
+
 // ParseUnixLine parses one line of ls -l output:
 //
 //	drwxr-xr-x   2 owner group      4096 Jan  2 15:04 name
@@ -184,7 +201,7 @@ func ParseUnixLine(line string, now time.Time) (Entry, bool) {
 		return Entry{}, false
 	}
 	e.ModTime, e.Approx = t, true
-	e.ModRaw = fs[m].s + " " + fs[m+1].s + " " + fs[m+2].s
+	e.ModRaw = joinFields(line, fs[m:m+3])
 	if e.Type != TypeOther {
 		n, err := strconv.ParseInt(fs[m-1].s, 10, 64)
 		if err != nil || n < 0 {
@@ -285,7 +302,7 @@ func ParseDOSLine(line string) (Entry, bool) {
 	if !ok {
 		return Entry{}, false
 	}
-	e := Entry{ModTime: t, Approx: true, ModRaw: fs[0].s + " " + fs[1].s}
+	e := Entry{ModTime: t, Approx: true, ModRaw: joinFields(line, fs[:2])}
 	if strings.EqualFold(fs[2].s, "<DIR>") {
 		e.Type = TypeDir
 	} else {
@@ -304,17 +321,19 @@ func ParseDOSLine(line string) (Entry, bool) {
 }
 
 func dosTime(date, clock string) (time.Time, bool) {
-	p := strings.Split(date, "-")
-	if len(p) != 3 {
+	// Exactly three parts, month-day-year.
+	ms, rest, ok1 := strings.Cut(date, "-")
+	ds, ys, ok2 := strings.Cut(rest, "-")
+	if !ok1 || !ok2 || strings.Contains(ys, "-") {
 		return time.Time{}, false
 	}
-	mo, err1 := strconv.Atoi(p[0])
-	d, err2 := strconv.Atoi(p[1])
-	y, err3 := strconv.Atoi(p[2])
+	mo, err1 := strconv.Atoi(ms)
+	d, err2 := strconv.Atoi(ds)
+	y, err3 := strconv.Atoi(ys)
 	if err1 != nil || err2 != nil || err3 != nil || mo < 1 || mo > 12 || d < 1 || d > 31 || y < 0 {
 		return time.Time{}, false
 	}
-	switch len(p[2]) {
+	switch len(ys) {
 	case 2:
 		if y < 70 {
 			y += 2000
@@ -325,13 +344,16 @@ func dosTime(date, clock string) (time.Time, bool) {
 	default:
 		return time.Time{}, false
 	}
-	upper := strings.ToUpper(clock)
-	pm := strings.HasSuffix(upper, "PM")
-	am := strings.HasSuffix(upper, "AM")
-	if pm || am {
-		upper = upper[:len(upper)-2]
+	var pm, am bool
+	if n := len(clock); n >= 2 {
+		suffix := clock[n-2:]
+		pm = strings.EqualFold(suffix, "PM")
+		am = strings.EqualFold(suffix, "AM")
+		if pm || am {
+			clock = clock[:n-2]
+		}
 	}
-	h, mi, ok := strings.Cut(upper, ":")
+	h, mi, ok := strings.Cut(clock, ":")
 	if !ok {
 		return time.Time{}, false
 	}
