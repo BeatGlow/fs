@@ -1,0 +1,199 @@
+package session
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"strings"
+	"sync"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+
+	pfs "personal/fs"
+	"personal/fs/internal/logx"
+)
+
+const (
+	// maxAttempts is how many answers one method may ask for.
+	maxAttempts = 3
+	// maxKeyFile is the largest private key file read.
+	maxKeyFile = 1 << 20
+)
+
+// auth holds what the authentication callbacks share during one connect.
+type auth struct {
+	cfg *Config
+	ctx context.Context //nolint:containedctx // lives for one connect; the ssh callbacks take no context
+
+	mu       sync.Mutex
+	attempts int      // password answers asked for
+	keyErrs  []string // key files that could not be used
+	agent    net.Conn // closed by close
+}
+
+// methods returns the authentication methods in order of preference. The
+// agent connection, if any, stays open until [auth.close].
+func (a *auth) methods(withInteractive bool) ([]ssh.AuthMethod, error) {
+	var ms []ssh.AuthMethod
+	m, err := a.agentMethod()
+	if err != nil {
+		return nil, err
+	}
+	if m != nil {
+		ms = append(ms, m)
+	}
+	if len(a.cfg.KeyFiles) > 0 {
+		ms = append(ms, ssh.PublicKeysCallback(a.fileSigners))
+	}
+	if a.cfg.Creds != nil || a.cfg.Password != "" {
+		ms = append(ms, ssh.RetryableAuthMethod(ssh.PasswordCallback(a.password), maxAttempts))
+		if withInteractive {
+			ms = append(ms, ssh.RetryableAuthMethod(ssh.KeyboardInteractive(a.interactive), 1))
+		}
+	}
+	return ms, nil
+}
+
+func (a *auth) close() {
+	if a.agent != nil {
+		_ = a.agent.Close()
+	}
+}
+
+func (a *auth) agentMethod() (ssh.AuthMethod, error) {
+	c := a.cfg
+	if c.Agent == AgentOff {
+		return nil, nil
+	}
+	if c.AgentSock == "" {
+		if c.Agent == AgentOn {
+			return nil, errors.New("sftp: agent mode is on but SSH_AUTH_SOCK is not set")
+		}
+		return nil, nil
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(a.ctx, "unix", c.AgentSock)
+	if err != nil {
+		if c.Agent == AgentOn {
+			return nil, fmt.Errorf("sftp: ssh-agent: %w", err)
+		}
+		c.Logger.Debug(a.ctx, "sftp ssh-agent not reachable", slog.Any(logx.KeyErr, err))
+		return nil, nil
+	}
+	a.agent = conn
+	return ssh.PublicKeysCallback(agent.NewClient(conn).Signers), nil
+}
+
+// request builds the credentials request for an attempt.
+func (a *auth) request(realm string, attempt int) pfs.CredentialRequest {
+	return pfs.CredentialRequest{Kind: a.cfg.Kind, Host: a.cfg.host(), Realm: realm, Username: a.cfg.User, Attempt: attempt}
+}
+
+// password returns the password for the next attempt.
+func (a *auth) password() (string, error) {
+	a.mu.Lock()
+	a.attempts++
+	attempt := a.attempts
+	a.mu.Unlock()
+	if attempt > maxAttempts {
+		return "", fmt.Errorf("%w: too many password attempts", ErrAuth)
+	}
+	if a.cfg.Creds != nil {
+		cr, err := a.cfg.Creds.Credentials(a.ctx, a.request("", attempt))
+		if err != nil {
+			return "", credErr(err)
+		}
+		return cr.Password, nil
+	}
+	if attempt > 1 {
+		return "", fmt.Errorf("%w: the password was rejected", ErrAuth)
+	}
+	return a.cfg.Password, nil
+}
+
+func credErr(err error) error {
+	if errors.Is(err, pfs.ErrNoCredentials) {
+		return fmt.Errorf("%w: no credentials: %w", ErrAuth, err)
+	}
+	return fmt.Errorf("sftp: credentials: %w", err)
+}
+
+// interactive answers every prompt that is not echoed with the password.
+func (a *auth) interactive(_, _ string, questions []string, echos []bool) ([]string, error) {
+	if len(questions) == 0 {
+		return nil, nil
+	}
+	pw, err := a.password()
+	if err != nil {
+		return nil, err
+	}
+	answers := make([]string, len(questions))
+	for i := range questions {
+		if i < len(echos) && !echos[i] {
+			answers[i] = pw
+		}
+	}
+	return answers, nil
+}
+
+// fileSigners loads the key files. A file that cannot be used is skipped and
+// noted for the final error message, so the other methods still get a turn.
+func (a *auth) fileSigners() ([]ssh.Signer, error) {
+	var out []ssh.Signer
+	for _, name := range a.cfg.KeyFiles {
+		s, err := a.loadKey(name)
+		if err != nil {
+			a.cfg.Logger.Debug(a.ctx, "sftp key file skipped", slog.String(logx.KeyPath, name), slog.Any(logx.KeyErr, err))
+			a.mu.Lock()
+			a.keyErrs = append(a.keyErrs, fmt.Sprintf("key %s: %v", name, err))
+			a.mu.Unlock()
+			continue
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (a *auth) loadKey(name string) (ssh.Signer, error) {
+	f, err := os.Open(name) //nolint:gosec // the path is the caller's configuration
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	pem, err := io.ReadAll(io.LimitReader(f, maxKeyFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(pem) > maxKeyFile {
+		return nil, errors.New("file too large")
+	}
+	s, err := ssh.ParsePrivateKey(pem)
+	var missing *ssh.PassphraseMissingError
+	if !errors.As(err, &missing) {
+		return s, err
+	}
+	if a.cfg.Creds == nil {
+		return nil, errors.New("key is encrypted and there is no credentials provider")
+	}
+	realm := "key:" + name
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		cr, err := a.cfg.Creds.Credentials(a.ctx, a.request(realm, attempt))
+		if err != nil {
+			return nil, credErr(err)
+		}
+		s, err := ssh.ParsePrivateKeyWithPassphrase(pem, []byte(cr.Password))
+		if err == nil {
+			return s, nil
+		}
+		if !errors.Is(err, x509.IncorrectPasswordError) && !strings.Contains(err.Error(), "decryption password incorrect") {
+			return nil, err
+		}
+	}
+	return nil, errors.New("wrong passphrase")
+}
