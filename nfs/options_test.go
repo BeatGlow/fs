@@ -212,12 +212,13 @@ func TestOptionsURLRoundTrip(t *testing.T) {
 		MaxRecordSize: 1 << 20,
 		MaxReadFile:   1 << 24,
 		ReadAhead:     -1,
+		ReservedPort:  true,
 	}
 	q, err := urlopt.Encode(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"vers", "uid", "gid", "gids", "anonymous", "dialtimeout", "timeout", "retrytimeout", "maxopen", "maxinflight", "rsize", "maxrecord", "maxreadfile", "readahead"} {
+	for _, key := range []string{"vers", "uid", "gid", "gids", "anonymous", "dialtimeout", "timeout", "retrytimeout", "maxopen", "maxinflight", "rsize", "maxrecord", "maxreadfile", "readahead", "resvport"} {
 		if !q.Has(key) {
 			t.Errorf("parameter %q missing from the encoded query %v", key, q)
 		}
@@ -230,8 +231,8 @@ func TestOptionsURLRoundTrip(t *testing.T) {
 		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
 	}
 	keys, err := urlopt.Keys(&Options{})
-	if err != nil || len(keys) != 14 {
-		t.Errorf("Options has %d URL parameters (%v), want 14", len(keys), err)
+	if err != nil || len(keys) != 15 {
+		t.Errorf("Options has %d URL parameters (%v), want 15", len(keys), err)
 	}
 }
 
