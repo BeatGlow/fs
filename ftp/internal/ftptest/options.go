@@ -130,6 +130,17 @@ type Options struct {
 	// ChunkDelay is slept between chunks of data, to make transfers slow.
 	ChunkDelay time.Duration
 
+	// ChunkSize is the size of those chunks, for file data and for
+	// listings. Zero means 16 KiB for file data, and no chunking, so no
+	// delay, for listings. A one-byte chunk with a ChunkDelay below the
+	// client's data timeout is a server that drips.
+	ChunkSize int
+
+	// ShortAfter makes RETR end the data connection after this many
+	// bytes, as if the file were that long, and reply 226 as usual. Zero
+	// means no cut.
+	ShortAfter int64
+
 	// Fault is called for every command, login included; a non-nil result is
 	// sent instead of the normal reply.
 	Fault func(cmd, arg string) *Fault

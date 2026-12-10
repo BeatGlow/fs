@@ -19,7 +19,7 @@ func TestOptionsFromURL(t *testing.T) {
 	q := "user=bob&anonpass=me@x&tls=explicit&requiretls&tlsmax=1.2&noepsv&pasvaddr=server&foreignpasv" +
 		"&active&ports=1234,5000-6000&activeaddr=192.0.2.1&nomlsd&noutf8&dialtimeout=1s&timeout=2s&datatimeout=3s" +
 		"&retrytimeout=4s&keepalive=5s&maxidle=6s&streamidle=7s&maxconns=8&maxlistbytes=9&maxentries=10" +
-		"&maxreplylines=11&skip=12&smallfile=13&maxreadfile=14"
+		"&maxreplylines=11&skip=12&smallfile=13&maxreadfile=14&listtimeout=15s"
 	vals, err := url.ParseQuery(q)
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +41,7 @@ func TestOptionsFromURL(t *testing.T) {
 		DialTimeout: time.Second, CallTimeout: 2 * time.Second, DataTimeout: 3 * time.Second, RetryTimeout: 4 * time.Second,
 		KeepAlive: 5 * time.Second, MaxIdle: 6 * time.Second, StreamIdle: 7 * time.Second, MaxConns: 8,
 		MaxListBytes: 9, MaxDirEntries: 10, MaxReplyLines: 11, SkipThreshold: 12, SmallFile: 13, MaxReadFile: 14,
+		ListTimeout: 15 * time.Second,
 	}
 	r.activeAddr = want.activeAddr
 	if !reflect.DeepEqual(r, want) {
@@ -55,7 +56,7 @@ func TestOptionDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r.TLS != TLSPrefer || r.DialTimeout != DefaultDialTimeout || r.MaxConns != DefaultMaxConns ||
-		r.SmallFile != DefaultSmallFile || r.AnonymousPassword != DefaultAnonymousPassword || r.KeepAlive != DefaultKeepAlive {
+		r.SmallFile != DefaultSmallFile || r.ListTimeout != DefaultListTimeout || r.AnonymousPassword != DefaultAnonymousPassword || r.KeepAlive != DefaultKeepAlive {
 		t.Errorf("resolved() defaults = %+v", r)
 	}
 	r, err = (&Options{implicit: true}).resolved()
@@ -80,6 +81,7 @@ func TestOptionErrors(t *testing.T) {
 		{name: "TLS 1.1 cap", o: Options{TLSMaxVersion: tls.VersionTLS11}},
 		{name: "bad pasv policy", o: Options{PassiveAddress: 7}},
 		{name: "negative timeout", o: Options{CallTimeout: -1}},
+		{name: "negative list timeout", o: Options{ListTimeout: -1}},
 		{name: "too many conns", o: Options{MaxConns: 33}},
 		{name: "negative entries", o: Options{MaxDirEntries: -1}},
 		{name: "negative bytes", o: Options{MaxListBytes: -1}},
@@ -133,14 +135,14 @@ func TestWithOptions(t *testing.T) {
 		WithTLSMaxVersion(tls.VersionTLS12), WithPassive(true, PassiveServer, true), WithActive(true, "192.0.2.1"),
 		WithPortRange(6000, 5000), WithPort(0), WithListing(true, true), WithDialer(nil),
 		WithTimeouts(time.Second, 0, 3*time.Second, 0), WithIdle(0, 2*time.Second, 0), WithMaxConns(2),
-		WithLimits(1, 2, 3, 4), WithReads(5, 6),
+		WithLimits(1, 2, 3, 4), WithReads(5, 6), WithListTimeout(7 * time.Second), WithListTimeout(0),
 	} {
 		opt(&o)
 	}
 	if o.User != "u" || o.TLSConfig != cfg || !o.DisableEPSV || !o.Active || len(o.Ports) != 2 ||
 		o.Ports[0] != (PortRange{Start: 5000, End: 6000}) || o.Ports[1].Start != 0 ||
 		o.DialTimeout != time.Second || o.CallTimeout != 0 || o.MaxIdle != 2*time.Second ||
-		o.MaxReadFile != 4 || o.SmallFile != 6 || !o.DisableUTF8 {
+		o.MaxReadFile != 4 || o.SmallFile != 6 || o.ListTimeout != 7*time.Second || !o.DisableUTF8 {
 		t.Errorf("With* options = %+v", o)
 	}
 	if _, err := o.resolved(); !errors.Is(err, fs.ErrInvalid) {

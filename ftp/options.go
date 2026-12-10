@@ -37,6 +37,12 @@ const (
 	DefaultMaxIdle      = time.Minute
 	DefaultStreamIdle   = 10 * time.Second
 
+	// DefaultListTimeout is not in internal/defaults: no other protocol
+	// reads whole listings through a data connection. It is generous
+	// because a listing of MaxDirEntries entries is megabytes on a slow
+	// link, and still ends a server that sends a byte at a time.
+	DefaultListTimeout = 5 * time.Minute
+
 	DefaultMaxConns = 4
 
 	// Shared limits: MaxDirEntries and MaxReadFile equal internal/defaults
@@ -273,6 +279,15 @@ type Options struct {
 	// datatimeout.
 	DataTimeout time.Duration `url:"datatimeout"`
 
+	// ListTimeout bounds one whole directory read: the listing, its
+	// retries on fresh connections and the probes of entries without a
+	// type. DataTimeout only bounds each read, so without it a server that
+	// sends a byte every few seconds could hold a listing for days. When
+	// the listing is complete and only the probes run out of time, the
+	// entries still unresolved are returned as plain files. Default 5m.
+	// Query parameter: listtimeout.
+	ListTimeout time.Duration `url:"listtimeout"`
+
 	// RetryTimeout bounds the time one idempotent operation (a listing, a
 	// stat, the start of a read) keeps retrying on fresh connections after
 	// a lost connection or a transient reply (421, 425, 426, 450, 451).
@@ -446,6 +461,12 @@ func WithTimeouts(dial, call, data, retry time.Duration) Option {
 	}
 }
 
+// WithListTimeout sets Options.ListTimeout (URL parameter listtimeout). A
+// zero argument leaves the value unchanged.
+func WithListTimeout(d time.Duration) Option {
+	return func(o *Options) { setDurations(durationArg{&o.ListTimeout, d}) }
+}
+
 // WithIdle sets KeepAlive, MaxIdle and StreamIdle (URL parameters
 // keepalive, maxidle and streamidle). A zero argument leaves that field
 // unchanged; a negative keepAlive disables the NOOP test.
@@ -546,6 +567,7 @@ func (o *Options) resolved() (Options, error) {
 		{"DialTimeout", &r.DialTimeout, DefaultDialTimeout},
 		{"CallTimeout", &r.CallTimeout, DefaultCallTimeout},
 		{"DataTimeout", &r.DataTimeout, DefaultDataTimeout},
+		{"ListTimeout", &r.ListTimeout, DefaultListTimeout},
 		{"MaxIdle", &r.MaxIdle, DefaultMaxIdle},
 		{"StreamIdle", &r.StreamIdle, DefaultStreamIdle},
 	} {

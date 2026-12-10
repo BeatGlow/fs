@@ -778,6 +778,9 @@ func (ss *session) retr(w io.Writer, p string, rest int64) error {
 		}
 	}
 	buf := make([]byte, 16<<10)
+	if o.ChunkSize > 0 {
+		buf = make([]byte, o.ChunkSize)
+	}
 	sent := rest
 	for {
 		n, err := f.Read(buf)
@@ -787,6 +790,10 @@ func (ss *session) retr(w io.Writer, p string, rest int64) error {
 				chunk = chunk[:max(o.TruncateAfter-sent, 0)]
 				_, _ = w.Write(chunk)
 				return errTruncate
+			}
+			if o.ShortAfter > 0 && sent+int64(n) > o.ShortAfter {
+				_, _ = w.Write(chunk[:max(o.ShortAfter-sent, 0)])
+				return nil
 			}
 			if _, werr := w.Write(chunk); werr != nil {
 				return werr
@@ -805,8 +812,33 @@ func (ss *session) retr(w io.Writer, p string, rest int64) error {
 	}
 }
 
+// dripWriter writes in chunks of size bytes and sleeps delay after each.
+type dripWriter struct {
+	w     io.Writer
+	size  int
+	delay time.Duration
+}
+
+func (d *dripWriter) Write(p []byte) (int, error) {
+	n := 0
+	for len(p) > 0 {
+		m := min(len(p), d.size)
+		k, err := d.w.Write(p[:m])
+		n += k
+		if err != nil {
+			return n, err
+		}
+		p = p[m:]
+		time.Sleep(d.delay)
+	}
+	return n, nil
+}
+
 func (ss *session) list(w io.Writer, cmd, p string, fi fs.FileInfo) error {
 	o := &ss.s.opts
+	if o.ChunkSize > 0 && o.ChunkDelay > 0 {
+		w = &dripWriter{w: w, size: o.ChunkSize, delay: o.ChunkDelay}
+	}
 	var ents []fs.FileInfo
 	if fi.IsDir() {
 		des, err := fs.ReadDir(ss.s.root, fsPath(p))

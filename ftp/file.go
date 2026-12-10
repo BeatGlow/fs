@@ -113,6 +113,8 @@ func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
 	}
 	var b []byte
 	err := f.c.call(ctx, func(ctx context.Context, cn *conn) error {
+		ctx, cancel := context.WithTimeout(ctx, f.c.wholeFileTimeout(f.info.Size(), true))
+		defer cancel()
 		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.real})
 		if err != nil {
 			return err

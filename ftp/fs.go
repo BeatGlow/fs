@@ -1038,7 +1038,9 @@ func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, e
 
 // readDir lists the server directory dir as sorted entries. A failed
 // listing is told apart from a file with a stat.
-func (c *core) readDir(ctx context.Context, dir string) ([]pfs.DirEntry, error) {
+func (c *core) readDir(parent context.Context, dir string) ([]pfs.DirEntry, error) {
+	ctx, stop := context.WithTimeout(parent, c.opts.ListTimeout)
+	defer stop()
 	var ents []list.Entry
 	err := c.call(ctx, func(ctx context.Context, cn *conn) error {
 		var err error
@@ -1053,6 +1055,12 @@ func (c *core) readDir(ctx context.Context, dir string) ([]pfs.DirEntry, error) 
 		}
 		if err == nil {
 			ents, err = c.resolveUnknown(ctx, cn, dir, ents)
+			if err != nil && parent.Err() == nil && expired(ctx) {
+				// The listing is complete; only the probes ran out of
+				// time. The entries left are shown as plain files.
+				c.log.Debug(ctx, "ftp ListTimeout ended the probes", slog.String(logx.KeyPath, dir))
+				err = nil
+			}
 		}
 		return err
 	})
@@ -1073,6 +1081,17 @@ func (c *core) readDir(ctx context.Context, dir string) ([]pfs.DirEntry, error) 
 	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	out = slices.CompactFunc(out, func(a, b pfs.DirEntry) bool { return a.Name() == b.Name() })
 	return out, nil
+}
+
+// expired reports whether the deadline of ctx has passed or ctx is done.
+// The timer behind ctx may fire a moment after the socket deadline set
+// from it, so an error caused by the deadline can come first.
+func expired(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	d, ok := ctx.Deadline()
+	return ok && !time.Now().Before(d)
 }
 
 // maxProbes bounds the entries of one listing that resolveUnknown asks the
@@ -1102,8 +1121,8 @@ func (c *core) resolveUnknown(ctx context.Context, cn *conn, dir string, ents []
 		se, err := c.probe(sctx, cn, strings.TrimSuffix(dir, "/")+"/"+e.Name, true)
 		cancel()
 		if err != nil {
-			if cn.Broken() {
-				return nil, err
+			if cn.Broken() || expired(ctx) {
+				return ents, err
 			}
 			continue
 		}
@@ -1111,6 +1130,28 @@ func (c *core) resolveUnknown(ctx context.Context, cn *conn, dir string, ents []
 		ents[i] = se
 	}
 	return ents, nil
+}
+
+// minThroughput is the slowest rate, in bytes per second, at which a read
+// of a whole file is still wanted: wholeFileTimeout allows that long for it.
+// A server sending more slowly than this ends the read, however often it
+// resets the per-read DataTimeout.
+const minThroughput = 4 << 10
+
+// maxWholeFileTimeout caps wholeFileTimeout, so that a huge limit does not
+// overflow the duration.
+const maxWholeFileTimeout = 7 * 24 * time.Hour
+
+// wholeFileTimeout returns how long a read of the whole file may take: a
+// command's time, plus the time n bytes need at minThroughput. n is the
+// size the server reported; when it did not (known is false), n is
+// MaxReadFile.
+func (c *core) wholeFileTimeout(n int64, known bool) time.Duration {
+	if !known {
+		n = c.opts.MaxReadFile
+	}
+	secs := min(n/minThroughput, int64(maxWholeFileTimeout/time.Second))
+	return c.opts.CallTimeout + time.Duration(secs)*time.Second
 }
 
 // ReadFile returns the contents of the file name, read in one transfer. A
@@ -1140,6 +1181,8 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	defer done()
 	var out []byte
 	err = f.c.call(ctx, func(ctx context.Context, cn *conn) error {
+		ctx, cancel := context.WithTimeout(ctx, f.c.wholeFileTimeout(min(max(fi.Size(), 0), limit), fi.hasSize()))
+		defer cancel()
 		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.join(name)})
 		if err != nil {
 			return err

@@ -96,7 +96,13 @@
 // lost connection or a transient reply (421, 425, 426, 450, 451), within
 // [Options.RetryTimeout]. Every command is bounded by [Options.CallTimeout]
 // and every data read by [Options.DataTimeout], and a cancelled context
-// stops a transfer at once. A transfer cut short fails with [ErrTruncated].
+// stops a transfer at once. A server that sends a byte per read would
+// still hold a call for days, so a whole directory read is bounded by
+// [Options.ListTimeout], and a read of a whole file (ReadFile, or a small
+// file loaded into memory) by CallTimeout plus the file's size at 4 KiB/s.
+// Reads of an open file that stream, one Read at a time, return as data
+// arrives and are bounded by DataTimeout only. A transfer cut short fails
+// with [ErrTruncated].
 //
 // # Logging
 //
