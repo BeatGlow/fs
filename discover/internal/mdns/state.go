@@ -516,13 +516,13 @@ func (c *cache) announcement(in *instance, h *host) registry.Announcement {
 		Kind:    in.typ.kind,
 		ID:      in.key,
 		Name:    cleanText(in.label, maxAttrValue),
-		Host:    strings.TrimSuffix(in.srv.target, "."),
+		Host:    linkHost(in.srv.target),
 		Iface:   in.iface,
 		Expires: in.expiry(),
 		Attrs:   map[string]string{},
 	}
 	if a.Name == "" {
-		a.Name = a.Host
+		a.Name = strings.TrimSuffix(in.srv.target, ".")
 	}
 	if in.txt != nil {
 		maps.Copy(a.Attrs, attrsFrom(in.txt.kv))
@@ -573,6 +573,19 @@ func (c *cache) announcement(in *instance, h *host) registry.Announcement {
 		a.Attrs = nil
 	}
 	return a
+}
+
+// linkHost returns an SRV target without its trailing dot if it is a
+// multicast DNS name (under ".local"), else "". A target under any other
+// domain goes to the system resolver, so a LAN host could use it to point
+// the URL at a name it does not own; the server then opens by its on-link
+// address instead.
+func linkHost(target string) string {
+	h := strings.TrimSuffix(target, ".")
+	if !strings.HasSuffix(h, ".local") {
+		return ""
+	}
+	return h
 }
 
 // addrPorts orders addresses: routable IPv4, global IPv6, link-local IPv4,

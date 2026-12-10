@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -318,6 +319,59 @@ func TestReadFileLimit(t *testing.T) {
 	g := dialTo(t, srv, "/", WithMaxReadFile(50))
 	if _, err := g.ReadFile("x"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+}
+
+// hugeFS reports every regular file as math.MaxInt64 bytes long, like a
+// hostile server, while serving its real content.
+type hugeFS struct{ fs.FS }
+
+func (h hugeFS) Open(name string) (fs.File, error) {
+	f, err := h.FS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || fi.IsDir() {
+		return f, err
+	}
+	return hugeFile{f}, nil
+}
+
+type hugeFile struct{ fs.File }
+
+func (f hugeFile) Stat() (fs.FileInfo, error) {
+	fi, err := f.File.Stat()
+	return hugeInfo{fi}, err
+}
+
+// ReadAt reports io.EOF past the real end, as a file server would;
+// fstest.MapFS answers ErrInvalid there.
+func (f hugeFile) ReadAt(p []byte, off int64) (int, error) {
+	fi, err := f.File.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if off >= fi.Size() {
+		return 0, io.EOF
+	}
+	return f.File.(io.ReaderAt).ReadAt(p, off)
+}
+
+type hugeInfo struct{ fs.FileInfo }
+
+func (hugeInfo) Size() int64 { return math.MaxInt64 }
+
+func TestReadFileClaimedSize(t *testing.T) {
+	t.Parallel()
+	// With no limit, a claimed size of MaxInt64 must neither overflow the
+	// buffer size nor be allocated up front.
+	f := dialTo(t, start(t, hugeFS{testTree()}, nil), "/", WithMaxReadFile(math.MaxInt64))
+	b, err := f.ReadFile("music/a.flac")
+	if err != nil || string(b) != "aaaa" {
+		t.Fatalf("ReadFile = %q, %v; want the real content", b, err)
+	}
+	if cap(b) > readFilePrealloc {
+		t.Errorf("cap = %d, want at most %d", cap(b), readFilePrealloc)
 	}
 }
 

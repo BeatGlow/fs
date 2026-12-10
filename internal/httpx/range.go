@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // maxRangeDiscard is how many leading bytes of a 200 response a RangeReader
@@ -141,7 +143,7 @@ func (r *RangeReader) fetch(ctx context.Context, p []byte, off int64) (int, erro
 	case http.StatusRequestedRangeNotSatisfiable:
 		return 0, r.read416(resp, off)
 	case http.StatusPreconditionFailed:
-		return 0, fmt.Errorf("%w: %s", ErrChanged, r.u.Redacted())
+		return 0, fmt.Errorf("%w: %s", ErrChanged, logx.URL(r.u))
 	}
 	return 0, StatusError(resp)
 }

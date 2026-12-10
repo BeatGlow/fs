@@ -243,7 +243,5 @@ func WarnInsecureTLS(ctx context.Context, log logx.Logger, u *url.URL) {
 	if !log.Enabled(ctx, slog.LevelWarn) {
 		return
 	}
-	c := *u
-	c.User, c.RawQuery, c.Fragment = nil, "", ""
-	log.Warn(ctx, InsecureTLSMessage, slog.String(logx.KeyURL, c.Redacted()))
+	log.Warn(ctx, InsecureTLSMessage, slog.String(logx.KeyURL, logx.URL(u)))
 }

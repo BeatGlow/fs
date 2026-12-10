@@ -13,6 +13,7 @@ import (
 	"net/http"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 var (
@@ -20,8 +21,8 @@ var (
 	// source holds more than the allowed number of bytes.
 	ErrTooLarge = errors.New("httpx: response body too large")
 
-	// ErrStalled is returned by a response body read that received no
-	// bytes for Config.StallTimeout.
+	// ErrStalled is returned by a response body read when the body
+	// delivered fewer than 64 KiB in Config.StallTimeout of read time.
 	ErrStalled = errors.New("httpx: response body stalled")
 
 	// ErrRedirect is returned when a redirect is refused: too many hops, an
@@ -46,7 +47,7 @@ type Error struct {
 	// Method is the request method.
 	Method string
 
-	// URL is the request URL with any password redacted.
+	// URL is the request URL without userinfo, query and fragment.
 	URL string
 
 	// Status is the HTTP status code.
@@ -76,7 +77,7 @@ func StatusError(resp *http.Response) error {
 	if resp.Request != nil {
 		e.Method = resp.Request.Method
 		if resp.Request.URL != nil {
-			e.URL = resp.Request.URL.Redacted()
+			e.URL = logx.URL(resp.Request.URL)
 		}
 	}
 	return e

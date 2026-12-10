@@ -122,3 +122,6 @@ Agents writing Go code in this repo must load and follow these skills:
 
 - The library is read-only: `FS` = `io/fs.FS` + `Type() string`. Do not add write operations.
 - Run `make check` (or `pre-commit run --all-files`) before committing: goimports, go vet, golangci-lint, go test, go test -race.
+- Commit messages and PR descriptions carry no AI attribution: no `Co-Authored-By` trailer for an AI
+  tool, no "Generated with ..." line. The `no-ai-attribution` commit-msg hook (`scripts/check-commit-msg.sh`)
+  rejects them; `make hooks` installs it. Check a branch with `scripts/check-commit-msg.sh --range origin/main..HEAD`.

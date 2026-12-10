@@ -648,3 +648,46 @@ func TestIPv6Link(t *testing.T) {
 		_ = stop()
 	})
 }
+
+func TestSRVTargetOutsideLocal(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		target   string
+		wantHost string
+	}{
+		{name: "local name kept", target: "nas.local.", wantHost: "nas.local"},
+		{name: "localhost dropped", target: "localhost.", wantHost: ""},
+		{name: "address-like name dropped", target: "169.254.169.254.", wantHost: ""},
+		{name: "unicast DNS name dropped", target: "corp.example.com.", wantHost: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				n := newFakeNet(en0)
+				col, stop := run(t, Config{Network: n, Continuous: true, Kinds: []string{"nfs"}})
+				synctest.Wait()
+				l := n.link("en0", false, true)
+				const inst = "Music._nfs._tcp.local."
+				l.deliver(response(t, []spec{ptr("_nfs._tcp.local.", inst, 120)}, []spec{
+					srv(inst, tt.target, 2049, 120),
+					txt(inst, 120),
+					a4(tt.target, "192.168.1.20", 120),
+				}), "192.168.1.20:5353")
+				synctest.Wait()
+				a, ok := col.last()
+				if !ok {
+					t.Fatal("no announcement")
+				}
+				if a.Host != tt.wantHost {
+					t.Errorf("Host = %q, want %q", a.Host, tt.wantHost)
+				}
+				if len(a.Addrs) != 1 || a.Addrs[0] != netip.MustParseAddrPort("192.168.1.20:2049") {
+					t.Errorf("Addrs = %v, want the on-link address", a.Addrs)
+				}
+				_ = stop()
+			})
+		})
+	}
+}

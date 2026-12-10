@@ -250,12 +250,19 @@ func cleanString(s string, limit int) string {
 // validHost returns h if it is a plausible DNS or NetBIOS host name (letters,
 // digits, '-', '_' and dots between non-empty labels), without a trailing
 // dot, else "".
+//
+// Any LAN host can announce any name, so names that point back at this
+// machine or that a resolver reads as an address are refused: "localhost",
+// names under ".localhost", and names whose last label is all digits or
+// starts with "0x" ("127.0.0.1", "169.254.169.254", "2130706433",
+// "0x7f.1"). The server then opens by its checked address instead.
 func validHost(h string) string {
 	h = strings.TrimSuffix(h, ".")
 	if h == "" || len(h) > maxHostBytes {
 		return ""
 	}
-	for _, label := range strings.Split(h, ".") {
+	labels := strings.Split(h, ".")
+	for _, label := range labels {
 		if label == "" || len(label) > 63 {
 			return ""
 		}
@@ -263,8 +270,14 @@ func validHost(h string) string {
 			return ""
 		}
 	}
+	last := strings.ToLower(labels[len(labels)-1])
+	if last == "localhost" || allBytes(last, isDigit) || strings.HasPrefix(last, "0x") {
+		return ""
+	}
 	return h
 }
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 func isAlnum(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'

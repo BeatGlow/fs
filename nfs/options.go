@@ -24,7 +24,7 @@ const (
 	DefaultMaxOpenFiles = 64
 	DefaultMaxInFlight  = 16
 	DefaultMaxReadSize  = 1 << 20
-	DefaultMaxReadFile  = 1 << 30
+	DefaultMaxReadFile  = 256 << 20
 )
 
 // defaultVersions is the order in which [Dial] tries protocol versions.
@@ -93,8 +93,8 @@ type Options struct {
 	// that yields more fails with an error wrapping [io/fs.ErrInvalid]
 	// instead of growing the buffer without limit; read such a file with
 	// Open. ReadFile also stops 1 MiB past the size the server reported
-	// for the file. Default: 1073741824 (1 GiB). Query parameter:
-	// maxreadfile.
+	// for the file. Default: 268435456 (256 MiB), as for the other
+	// protocols. Query parameter: maxreadfile.
 	MaxReadFile int `url:"maxreadfile"`
 
 	// ReadAhead is the number of MaxReadSize-sized chunks prefetched after

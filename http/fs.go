@@ -133,7 +133,7 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	}
 	r.base = l.final
 	if r.log.Enabled(ctx, slog.LevelDebug) {
-		r.log.Debug(ctx, "http: dialed", slog.String(logx.KeyURL, r.base.Redacted()), slog.String("format", l.kind.String()), slog.String("flavor", l.flavor.String()))
+		r.log.Debug(ctx, "http: dialed", slog.String(logx.KeyURL, logx.URL(r.base)), slog.String("format", l.kind.String()), slog.String("flavor", l.flavor.String()))
 	}
 	return &FS{root: r, owner: true}, nil
 }
@@ -528,7 +528,7 @@ func (r *root) getListing(ctx context.Context, u *url.URL, f Format) (*listing, 
 		return nil, fmt.Errorf("http: %s: %w", u.Redacted(), err)
 	}
 	if r.log.Enabled(ctx, slog.LevelDebug) {
-		r.log.Debug(ctx, "http: listing", slog.String(logx.KeyURL, u.Redacted()), slog.String("kind", kind.String()), slog.String("flavor", l.flavor.String()), slog.Int("entries", len(l.entries)))
+		r.log.Debug(ctx, "http: listing", slog.String(logx.KeyURL, logx.URL(u)), slog.String("kind", kind.String()), slog.String("flavor", l.flavor.String()), slog.Int("entries", len(l.entries)))
 	}
 	return l, nil
 }
