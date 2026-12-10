@@ -204,3 +204,45 @@ func TestEmptyPasswordEncryptAsksAgain(t *testing.T) {
 		t.Errorf("Dial error %v, want ErrEncryptionUnavailable naming the empty password", err)
 	}
 }
+
+// TestEmptyPasswordGuestWarns checks that user "guest" with an empty
+// password logs one Warn whether the server answers with a real guest
+// session (warned by the session layer) or with a signed user session
+// (warned by the login, since its keys prove nothing).
+func TestEmptyPasswordGuestWarns(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		users map[string]string
+		want  string
+	}{
+		{name: "guest account is a real user", users: map[string]string{"guest": ""}, want: "empty password"},
+		{name: "server maps to its guest session", users: map[string]string{"alice": "pw"}, want: "unsigned"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv, err := smbtest.NewServer(smbtest.Options{
+				Shares:     map[string]gofs.FS{"share": testTree()},
+				Users:      tt.users,
+				MapToGuest: true,
+				Credits:    64,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = srv.Close() })
+			_, port, _ := net.SplitHostPort(srv.Addr())
+			var buf syncBuffer
+			log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			f, err := Dial(t.Context(), "smb://guest:@localhost:"+port+"/share?unsigned=true", fs.WithLogger(log))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = f.Close()
+			if !strings.Contains(buf.String(), tt.want) {
+				t.Errorf("no Warn containing %q; log:\n%s", tt.want, buf.String())
+			}
+		})
+	}
+}

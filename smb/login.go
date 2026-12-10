@@ -332,7 +332,9 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 			_ = s.Logoff(ctx)
 			return nil, nil, &loginError{stage: "login", err: errEmptyPasswordNoEncrypt}
 		}
-		if l.o.AllowUnsigned && !weak {
+		// The session layer has already warned about a session without
+		// keys; one with keys gets its warning here.
+		if l.o.AllowUnsigned && (!weak || s.Signed()) {
 			l.log.Warn(ctx, "smb login with an empty password; the session counts as unsigned")
 		}
 	}

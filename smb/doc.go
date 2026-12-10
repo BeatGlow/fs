@@ -86,9 +86,9 @@
 // client moves on to the credentials provider, and a connection that
 // cannot be encrypted at all fails. A login with an empty password is
 // encrypted when it can be, but anyone on the network can compute its
-// keys, so ?encrypt=on refuses it too and asks the provider again.
-// ?encrypt=off ([EncryptOff]) encrypts
-// only what the server demands, a session or share it marks as encrypted.
+// keys, so ?encrypt=on refuses it too, and asks the credentials provider
+// again when there is one. ?encrypt=off ([EncryptOff]) encrypts only what
+// the server demands, a session or share it marks as encrypted.
 //
 // # Reading
 //
