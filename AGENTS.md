@@ -82,6 +82,10 @@ follows the same conventions:
   limits or sizes, a zero argument leaves that field as it was (the URL's value, an earlier option's,
   or the default), so one call can set some fields and keep the rest. `WithIdentity` is exempt: 0 is
   root.
+- A list option (a comma-separated URL value) gets one `With*` per element form instead, and each
+  call appends to the list rather than replacing it. `ports=1234,5000-6000` is the same as
+  `ftp.WithPort(1234), ftp.WithPortRange(5000, 6000)`; the URL's elements come first, then the
+  options' in the order given.
 - Precedence: defaults, then URL query parameters, then `With*` options in the order given to
   `fs.Open`. Openers apply `cfg.ProtocolOptions(kind)` after `urlopt.Decode` and before `resolved()`.
   `fs.Open` rejects an option meant for another kind (`fs.ErrOptionKind`).
