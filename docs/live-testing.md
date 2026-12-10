@@ -174,6 +174,10 @@ The two files summed are Alan Parsons Project tracks under `download/lidarr`:
 These are other files than the ones read over NFS and SFTP, so the sums have nothing
 to be compared with yet.
 
+Reconnects were not tested live: the servers are in production and can't be
+restarted for a test. `TestIntegrationRestartMidRead` restarts the Samba container
+halfway through a read instead, and the read finishes with the right checksum.
+
 ## Music over UPnP (Jellyfin DLNA on `tv`)
 
 SSDP found Jellyfin's DLNA server at `10.42.23.14:8096`, and the URL `discover`
@@ -215,8 +219,7 @@ file's own content, not something the client changes.
   none.
 - A SHA-256 comparison against a copy held outside the NAS.
 - UPnP against MiniDLNA with a real music library, and a server without range support.
-- SMB against Volumio (guest) and the macOS host, share listing from `discover`
-  (`SMB_LIVE_DISCOVER=1`), and the reconnect check (`SMB_LIVE_LONGREAD`) with SMB
-  restarted or Wi-Fi dropped during the read.
+- SMB against Volumio (guest) and the macOS host, and share listing from `discover`
+  (`SMB_LIVE_DISCOVER=1`).
 - SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
 - Whether the 33 directories SMB can't list are the group 3001 ones.
