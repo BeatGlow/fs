@@ -107,6 +107,9 @@ var (
 // parameters first, then options in order, and an option for another kind of
 // file system fails with [fs.ErrOptionKind].
 //
+// With [fs.WithAddress] the connection goes to that address (with the URL's
+// port) instead of the resolved URL host, through a custom Dialer too.
+//
 // ctx bounds connecting only. Call [FS.Close] to release the connection.
 func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {
 	u, err := url.Parse(rawURL)

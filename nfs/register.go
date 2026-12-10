@@ -44,6 +44,11 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig, dial backen
 	addr := net.JoinHostPort(host, port)
 	if cfg != nil {
 		o.log = logx.New(cfg.Logger).With(logx.KeyKind, "nfs", logx.KeyHost, addr)
+		// fs.WithAddress changes only where to connect; the URL host stays
+		// the name in logs.
+		if a := cfg.Address(); a.IsValid() {
+			addr = net.JoinHostPort(a.String(), port)
+		}
 	}
 	q := u.Query()
 	if len(q["export"]) > 1 {
