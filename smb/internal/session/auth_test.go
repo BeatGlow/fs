@@ -272,7 +272,7 @@ func rewriteSetup(t *testing.T, dialect wire.Dialect, keys <-chan []byte, reques
 // session, and a request-mic is enforced when no final token comes.
 func TestFinalSessionSetup(t *testing.T) {
 	t.Parallel()
-	guest, null := uint16(wire.SessionFlagIsGuest), uint16(wire.SessionFlagIsNull)
+	guest, null := wire.SessionFlagIsGuest, wire.SessionFlagIsNull
 	tests := []struct {
 		name       string
 		dialect    wire.Dialect
