@@ -85,6 +85,7 @@ const (
 	kindProbeMatches msgKind = iota + 1
 	kindHello
 	kindBye
+	kindResolveMatches
 )
 
 // Limits on one parsed message.
@@ -124,7 +125,17 @@ type message struct {
 
 var errMessage = errors.New("wsd: unusable message")
 
-// parseMessage reads a SOAP envelope holding ProbeMatches, Hello or Bye
+// resolveMessage builds a Resolve for the endpoint address epr. A
+// ProbeMatch may omit XAddrs (Samba wsdd does); the host then has to be
+// resolved to learn where its metadata is.
+func resolveMessage(d dialect, epr, id string) []byte {
+	var t strings.Builder
+	_ = xml.EscapeText(&t, []byte(epr))
+	return envelope(d, d.discovery+"/Resolve", d.to, id, "",
+		"<d:Resolve><a:EndpointReference><a:Address>"+t.String()+"</a:Address></a:EndpointReference></d:Resolve>")
+}
+
+// parseMessage reads a SOAP envelope holding ProbeMatches, ResolveMatches, Hello or Bye
 // with a token loop. Other messages, including our own multicast Probes
 // seen on a shared socket, give errMessage.
 func parseMessage(p []byte) (message, error) {
@@ -164,16 +175,19 @@ func parseMessage(p []byte) (message, error) {
 					msg.kind = kindHello
 				case "Bye":
 					msg.kind = kindBye
+				case "ResolveMatches":
+					msg.kind = kindResolveMatches
 				default:
 					return msg, errMessage
 				}
 				msg.dialect = dialectOf(t.Name.Space)
-				if msg.kind != kindProbeMatches {
+				if msg.kind == kindHello || msg.kind == kindBye {
 					msg.matches = append(msg.matches, match{})
 					cur = &msg.matches[0]
 				}
 			}
-			if len(path) == 4 && path[3] == "ProbeMatch" && msg.kind == kindProbeMatches {
+			if len(path) == 4 && (path[3] == "ProbeMatch" && msg.kind == kindProbeMatches ||
+				path[3] == "ResolveMatch" && msg.kind == kindResolveMatches) {
 				if len(msg.matches) >= maxMatches {
 					return msg, errMessage
 				}
