@@ -43,8 +43,11 @@ func (l *login) connect(ctx context.Context, conn *session.Conn) (*session.Sessi
 	var lastErr error
 	if l.o.User == "" {
 		s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true)
-		if err == nil || !retryable(err, true) {
-			return s, t, err
+		if err == nil {
+			return s, t, nil
+		}
+		if !retryable(err, true) {
+			return nil, nil, l.final(err, false)
 		}
 		lastErr = err
 		if l.o.creds == nil {
@@ -66,7 +69,7 @@ func (l *login) connect(ctx context.Context, conn *session.Conn) (*session.Sessi
 			return s, t, nil
 		}
 		if !retryable(err, guest) {
-			return nil, nil, err
+			return nil, nil, l.final(err, false)
 		}
 		lastErr = err
 		l.log.Debug(ctx, "smb login refused", slog.Int("attempt", attempt), slog.Any(logx.KeyErr, err))
@@ -177,7 +180,8 @@ func retryable(err error, weak bool) bool {
 }
 
 // final turns the last refusal into the error Dial returns: one that
-// matches ErrAuth, or io/fs.ErrNotExist for a share that does not exist.
+// names the share and matches io/fs.ErrNotExist for a share that does not
+// exist, one that matches ErrAuth for a refusal, and err itself otherwise.
 func (l *login) final(err error, anonymous bool) error {
 	var se *session.StatusError
 	if errors.As(err, &se) && se.Status == wire.StatusBadNetworkName {
@@ -186,6 +190,9 @@ func (l *login) final(err error, anonymous bool) error {
 			hint = " (or it refuses anonymous access; pass fs.WithCredentials)"
 		}
 		return fmt.Errorf("smb: share %q not found%s: %w", l.share, hint, convert(err))
+	}
+	if !retryable(err, true) {
+		return err
 	}
 	return fmt.Errorf("%w: share %q: %w", ErrAuth, l.share, convert(err))
 }

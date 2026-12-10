@@ -117,6 +117,7 @@ func TestLoginMatrix(t *testing.T) {
 		{name: "hidden share, no provider", server: hide, path: "/private", want: fs.ErrNotExist},
 		{name: "hidden share asks the provider", server: hide, path: "/private", answers: []pfs.Credentials{alice}, attempts: []int{1}},
 		{name: "missing share with a user", path: "/nope", user: "alice:" + alicePassword, want: fs.ErrNotExist},
+		{name: "missing share names it", path: "/nope", user: "alice:" + alicePassword, want: errors.New(`share "nope" not found`)},
 		{name: "missing share anonymous", path: "/nope", want: fs.ErrNotExist},
 		{name: "url user asks the provider first", user: "alice", path: "/share", answers: []pfs.Credentials{{Password: alicePassword}}, attempts: []int{1}},
 		{name: "url password", user: "alice:" + alicePassword, path: "/private"},
