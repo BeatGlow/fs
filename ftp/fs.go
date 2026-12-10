@@ -701,7 +701,18 @@ func (c *core) statPath(ctx context.Context, cn *conn, p string) (list.Entry, er
 		switch {
 		case r.Code == 250:
 			e, err := list.ParseMLST(r.Lines)
-			if err == nil && e.Type != list.TypeLink && e.Type != list.TypeUnknown {
+			if err == nil && e.Type == list.TypeLink {
+				// Stat follows links, as io/fs expects: ask what the target
+				// is. MLST already told that the path exists, so the parent
+				// is not listed.
+				pe, perr := c.probe(ctx, cn, p, true)
+				if perr != nil {
+					return list.Entry{}, perr
+				}
+				pe.Name = e.Name
+				return pe, nil
+			}
+			if err == nil && e.Type != list.TypeUnknown {
 				return e, nil
 			}
 		case isUnsupportedCode(r.Code):
@@ -716,7 +727,7 @@ func (c *core) statPath(ctx context.Context, cn *conn, p string) (list.Entry, er
 	e, err := c.statFromParent(ctx, cn, p, false)
 	if err == nil && e.Type == list.TypeLink {
 		// Stat follows links, as io/fs expects: ask what the target is.
-		pe, perr := c.probe(ctx, cn, p)
+		pe, perr := c.probe(ctx, cn, p, true)
 		if perr != nil {
 			return list.Entry{}, perr
 		}
@@ -728,13 +739,16 @@ func (c *core) statPath(ctx context.Context, cn *conn, p string) (list.Entry, er
 	}
 	// Not in the listing (hidden names, an unreadable parent): ask
 	// directly.
-	return c.probe(ctx, cn, p)
+	return c.probe(ctx, cn, p, false)
 }
 
 func isUnsupportedCode(code int) bool { return code == 500 || code == 502 || code == 504 }
 
-// probe finds out what p is without MLST.
-func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error) {
+// probe finds out what p is without MLST. When the server can't give the
+// size of a file, probe looks p up in its parent's listing, unless
+// known is set: the caller has seen p in a listing or in an MLST reply, so
+// p is a file of unknown size and no listing is made.
+func (c *core) probe(ctx context.Context, cn *conn, p string, known bool) (list.Entry, error) {
 	r, err := cn.Cmd(ctx, "CWD", p)
 	if err != nil {
 		return list.Entry{}, err
@@ -745,7 +759,7 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 	cwd := r
 	e := list.Entry{Name: path.Base(p), Type: list.TypeFile}
 	if c.noSIZE.Load() {
-		return c.noSize(ctx, cn, p)
+		return c.noSize(ctx, cn, p, known)
 	}
 	r, err = cn.Cmd(ctx, "SIZE", p)
 	if err != nil {
@@ -760,7 +774,7 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 		e.Size, e.HasSize = n, true
 	case isUnsupportedCode(r.Code):
 		c.refused(ctx, &c.noSIZE, "SIZE")
-		return c.noSize(ctx, cn, p)
+		return c.noSize(ctx, cn, p, known)
 	case r.Class() == 5 && cwd.Class() == 5:
 		// Neither a directory nor a file. CWD's reply says more for a
 		// path that should be a directory (a link the server won't
@@ -788,9 +802,13 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 	return e, nil
 }
 
-// noSize finds p in its parent's listing when the server has no SIZE: a
-// name there, even a bare NLST name, is a file of unknown size.
-func (c *core) noSize(ctx context.Context, cn *conn, p string) (list.Entry, error) {
+// noSize describes p when the server has no SIZE: a name in its parent's
+// listing, even a bare NLST name, is a file of unknown size. With known set
+// p is already known to exist and the listing is skipped.
+func (c *core) noSize(ctx context.Context, cn *conn, p string, known bool) (list.Entry, error) {
+	if known {
+		return list.Entry{Name: path.Base(p), Type: list.TypeFile}, nil
+	}
 	pe, err := c.statFromParent(ctx, cn, p, true)
 	if err == nil && pe.Type == list.TypeUnknown {
 		pe.Type = list.TypeFile
@@ -1057,9 +1075,18 @@ func (c *core) readDir(ctx context.Context, dir string) ([]pfs.DirEntry, error) 
 	return out, nil
 }
 
+// maxProbes bounds the entries of one listing that resolveUnknown asks the
+// server about, three commands each at most. A hostile or sloppy server
+// can leave every entry without a type; the rest stay unknown, are shown
+// as plain files and are resolved by Stat or Open.
+const maxProbes = 1024
+
 // resolveUnknown stats the entries whose type the listing did not say
-// (NLST names, and links, which the server follows on RETR).
+// (NLST names, and links, which the server follows on RETR), at most
+// maxProbes of them. It does not list again: an entry that is not a
+// directory and has no SIZE is a file of unknown size.
 func (c *core) resolveUnknown(ctx context.Context, cn *conn, dir string, ents []list.Entry) ([]list.Entry, error) {
+	probes := 0
 	for i, e := range ents {
 		if e.Type != list.TypeUnknown {
 			continue
@@ -1067,8 +1094,12 @@ func (c *core) resolveUnknown(ctx context.Context, cn *conn, dir string, ents []
 		if ctrl.ValidArg(e.Name) != nil {
 			continue
 		}
+		if probes++; probes > maxProbes {
+			c.log.Debug(ctx, "ftp entries left unresolved", slog.String(logx.KeyPath, dir), slog.Int("max", maxProbes))
+			break
+		}
 		sctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
-		se, err := c.probe(sctx, cn, strings.TrimSuffix(dir, "/")+"/"+e.Name)
+		se, err := c.probe(sctx, cn, strings.TrimSuffix(dir, "/")+"/"+e.Name, true)
 		cancel()
 		if err != nil {
 			if cn.Broken() {
