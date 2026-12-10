@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -197,6 +198,13 @@ type Server struct {
 	closed  bool
 	failed  []time.Time // times of recent failed opens, oldest first
 	lastErr error       // the error of the latest failed open
+
+	// handedOut is set when the credentials provider returned credentials
+	// during the current connect attempt. connect clears it; attempts are
+	// serialised by opening, so it belongs to one attempt (a goroutine
+	// left over from an earlier attempt can at worst set it early, which
+	// makes a failure count that might not have).
+	handedOut atomic.Bool
 }
 
 const (
@@ -219,10 +227,16 @@ func (s *Server) backoff(now time.Time) error {
 }
 
 // noteOpenFailure remembers a failed open. A caller's own cancellation and a
-// closed Server say nothing about the remote machine and do not count.
+// closed Server say nothing about the remote machine and do not count,
+// unless the attempt already handed credentials to the server: a machine
+// that takes them and then stalls until the caller's deadline would
+// otherwise collect one response per operation.
 // s.omu must be held.
 func (s *Server) noteOpenFailure(ctx context.Context, err error) {
-	if errors.Is(err, fs.ErrClosed) || (ctx.Err() != nil && errors.Is(err, ctx.Err())) {
+	if errors.Is(err, fs.ErrClosed) {
+		return
+	}
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) && !s.handedOut.Load() {
 		return
 	}
 	s.failed = append(s.failed, time.Now())
@@ -428,7 +442,11 @@ func (s *Server) provider(p fs.CredentialsProvider, share bool) fs.CredentialsPr
 	if share && p != nil {
 		h.Credentials = func(ctx context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 			req.Name, req.Source = name, source
-			return p.Credentials(ctx, req)
+			c, err := p.Credentials(ctx, req)
+			if err == nil && c != (fs.Credentials{}) {
+				s.handedOut.Store(true)
+			}
+			return c, err
 		}
 		if kp, ok := p.(fs.KeyProvider); ok {
 			h.Keys = kp.Keys
@@ -447,6 +465,7 @@ func (s *Server) provider(p fs.CredentialsProvider, share bool) fs.CredentialsPr
 
 // connect opens the file system for the server's URL.
 func (s *Server) connect(ctx context.Context) (fs.FS, error) {
+	s.handedOut.Store(false)
 	return fs.Open(ctx, s.URL().String(), s.tbl.openOptions(s)...)
 }
 

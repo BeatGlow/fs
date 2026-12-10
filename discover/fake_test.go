@@ -102,6 +102,14 @@ func init() {
 				return nil, err
 			}
 		}
+		if host == stallAddr {
+			// Takes the credentials, then says nothing until the caller gives up.
+			if _, err := cfg.Credentials.Credentials(ctx, fs.CredentialRequest{URL: u, Attempt: 1}); err != nil {
+				return nil, err
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
 		if host == dyingAddr || host == flakyAddr {
 			files := map[string][]byte{"hello.txt": []byte("hello\n")}
 			f := fakeFS{Memory: fs.NewMemory(files), key: key}

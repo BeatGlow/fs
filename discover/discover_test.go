@@ -338,6 +338,7 @@ const loginHost = "192.168.1.66"
 const (
 	dyingAddr = "192.168.1.77"
 	flakyAddr = "192.168.1.78"
+	stallAddr = "192.168.1.79" // takes credentials, then stalls
 )
 
 func TestNoCredentialsWithoutOptIn(t *testing.T) {
@@ -1015,6 +1016,42 @@ func TestCancelledOpenIsNotAFailure(t *testing.T) {
 		}
 		if _, err := s.Stat("hello.txt"); err != nil {
 			t.Errorf("Stat after cancelled attempts = %v", err)
+		}
+	})
+}
+
+func TestCancelledOpenAfterCredentialsCounts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		var calls atomic.Int32
+		prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			calls.Add(1)
+			return fs.Credentials{Username: "u", Password: "p"}, nil
+		})
+		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov), WithDiscoveredCredentials())
+		m.send(ann(registry.MDNS, "x", "Stall", "stall.local", stallAddr+":1"))
+		synctest.Wait()
+		s := nb.b.tbl.lookup("Stall (disctest)")
+		const u = "disctest://stall.local:1/"
+		for range maxFailedOpens {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_, err := s.StatContext(ctx, "x")
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Stat = %v, want the deadline", err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, err := s.StatContext(ctx, "x")
+		if err == nil || !strings.Contains(err.Error(), "retry later") {
+			t.Errorf("Stat = %v, want a retry-later error", err)
+		}
+		if n := opens(u); n != maxFailedOpens {
+			t.Errorf("%d opens, want %d", n, maxFailedOpens)
+		}
+		if n := calls.Load(); n != maxFailedOpens {
+			t.Errorf("provider called %d times, want %d", n, maxFailedOpens)
 		}
 	})
 }
