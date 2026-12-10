@@ -63,7 +63,11 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 	if o.agentSock == "" {
 		o.agentSock = os.Getenv("SSH_AUTH_SOCK")
 	}
-	return dialOptions(ctx, o, addr, rootArg(u.Path))
+	var dialAddr string
+	if a := cfg.Address(); a.IsValid() {
+		dialAddr = net.JoinHostPort(a.String(), port)
+	}
+	return dialOptions(ctx, o, addr, dialAddr, rootArg(u.Path))
 }
 
 // rootArg turns the URL path into the argument of REALPATH. An empty path
@@ -97,6 +101,10 @@ func rootArg(p string) string {
 // tags of [Options] first, then opts in the order given. opts mix this
 // package's [Option] values with [pfs.WithCredentials] and [pfs.WithLogger];
 // an option for another kind of file system fails with [pfs.ErrOptionKind].
+//
+// With [pfs.WithAddress] Dial connects to that address instead of resolving
+// the URL's host, on the URL's port; the host key check, known_hosts and
+// trust requests still use the URL's host. A custom Dialer gets the address.
 //
 // ctx bounds connecting only. Call [FS.Close] to release the connection.
 func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {

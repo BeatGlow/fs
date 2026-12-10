@@ -276,9 +276,13 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
 	}
-	nc, err := dial(ctx, "tcp", cfg.Addr)
+	target := cfg.Addr
+	if cfg.DialAddr != "" {
+		target = cfg.DialAddr
+	}
+	nc, err := dial(ctx, "tcp", target)
 	if err != nil {
-		return nil, fmt.Errorf("sftp: dial %s: %w", cfg.Addr, err)
+		return nil, fmt.Errorf("sftp: dial %s: %w", target, err)
 	}
 	// ctx ends the handshake by closing the socket.
 	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })

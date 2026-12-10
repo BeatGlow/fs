@@ -125,8 +125,13 @@ func (m *AgentMode) UnmarshalText(b []byte) error {
 
 // Config describes how to reach and log in to one server.
 type Config struct {
-	// Addr is the server address, host:port.
+	// Addr is the server address, host:port. It is the server's identity:
+	// host key lookups and trust requests use it.
 	Addr string
+
+	// DialAddr, when not empty, is the host:port to connect to instead of
+	// Addr. Addr stays the identity.
+	DialAddr string
 
 	// User is the login name. Required.
 	User string

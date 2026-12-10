@@ -83,7 +83,7 @@ var (
 )
 
 // dialOptions is Dial with the options collected and the address known.
-func dialOptions(ctx context.Context, opts Options, addr, rootPath string) (*FS, error) {
+func dialOptions(ctx context.Context, opts Options, addr, dialAddr, rootPath string) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
 		return nil, err
@@ -97,6 +97,7 @@ func dialOptions(ctx context.Context, opts Options, addr, rootPath string) (*FS,
 		o.User = cr.Username
 	}
 	scfg := o.sessionConfig(addr, addr)
+	scfg.DialAddr = dialAddr
 	sess, err := session.Dial(ctx, scfg)
 	if err != nil {
 		return nil, err
