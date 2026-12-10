@@ -182,15 +182,20 @@ func (c *Client) MaxRead() int { return int(c.maxRead.Load()) }
 
 // fail records cause, closes the connection and wakes every waiter. Only the
 // first call has an effect; it returns the connection's close error.
+//
+// done is closed together with setting err, under mu: send returns err as
+// soon as it is set, and a caller that gets it must already see the client
+// dead in Done, or it takes a lost connection for an ordinary error and does
+// not retry. Closing the connection can take a while, so it comes after.
 func (c *Client) fail(cause error) (closeErr error) {
 	c.once.Do(func() {
 		c.mu.Lock()
 		c.err = cause
+		close(c.done)
 		pend := c.pending
 		c.pending = make(map[uint32]*call)
 		c.mu.Unlock()
 		closeErr = c.rwc.Close()
-		close(c.done)
 		for _, cl := range pend {
 			if !cl.abandoned {
 				cl.ch <- reply{err: cause}
