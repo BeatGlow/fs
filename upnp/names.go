@@ -169,5 +169,14 @@ func nameParts(o *didl.Object, resURL *url.URL, mime string) (string, string) {
 	if o.Container {
 		return base, ""
 	}
-	return splitName(base, extension(resURL, mime))
+	ext := extension(resURL, mime)
+	if strings.HasPrefix(o.Class, "object.item.audioItem") && videoMP4Ext[ext] {
+		// Some servers (Jellyfin) label MP4 audio as video/quicktime with
+		// a .mov URL. A music track is an audio file whatever its label.
+		ext = ".m4a"
+	}
+	return splitName(base, ext)
 }
+
+// videoMP4Ext holds the ISO media extensions renamed to .m4a for audio items.
+var videoMP4Ext = map[string]bool{".mov": true, ".qt": true, ".mp4": true, ".m4v": true}

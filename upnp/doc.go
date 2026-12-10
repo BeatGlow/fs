@@ -21,7 +21,8 @@
 // Entry names come from dc:title. "/" becomes U+2215 (∕), control characters
 // are dropped, invalid UTF-8 becomes U+FFFD, and names are cut to 255 bytes.
 // An empty title uses the object ID. Items get an extension from the
-// resource URL or MIME type unless the title already ends with it. Titles
+// resource URL or MIME type unless the title already ends with it; audio
+// items labelled as MP4 or QuickTime video get ".m4a". Titles
 // repeat within a container (two tracks named "Intro"), so names are made
 // unique: the entry with the lowest object ID keeps the name, the others get
 // " (2)", " (3)" before the extension. A suffix can move when the server
