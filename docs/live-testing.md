@@ -213,7 +213,7 @@ middle and end (with `io.EOF` at the end), and a sequential `Read` that matches
 | Pure-FTPd | ftp.tw.debian.org, ftp.funet.fi, ftp.lysator.liu.se | MLSD | pass |
 | NetBSD-ftpd 20230930 | ftp.netbsd.org | MLSD (FEAT lists MLST only) | pass |
 | unknown | ftp.uk.debian.org | | fails: passive data ports time out, for curl too |
-| unknown | ftp.nluug.nl | | fails: `debian` links outside the FTP root |
+| vsftpd | ftp.nluug.nl | LIST | fails: the server refuses `CWD` into `debian` |
 
 Logins took 0.2 to 3.4 s; the slow ones were across the world (Japan, Taiwan) or sent
 long multi-line greetings. Reading the first 4 KiB of a file took 50 to 800 ms, one
@@ -254,3 +254,8 @@ control connection, which it can't do once that connection is encrypted. With
 - No server sent a listing line the parsers rejected, and no name was dropped for
   invalid UTF-8.
 - Active mode was not tried: the client is behind NAT.
+- On ftp.nluug.nl, `/pub/debian` links to `os/Linux/distr/debian`, which links to
+  `/var/www/debian.nluug.nl/debian/`. The server answers `CWD` on either path with
+  `550 Failed to change directory.`, for lftp and curl as well. The FTP root holds no
+  `/var`, so the link probably points outside what the server serves. Before this run
+  the client reported the SIZE reply it tried next; it now reports the CWD reply.

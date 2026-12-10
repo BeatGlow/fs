@@ -603,6 +603,7 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 	if r.Class() == 2 {
 		return list.Entry{Name: path.Base(p), Type: list.TypeDir}, nil
 	}
+	cwd := r
 	e := list.Entry{Name: path.Base(p), Type: list.TypeFile}
 	r, err = cn.Cmd(ctx, "SIZE", p)
 	if err != nil {
@@ -623,6 +624,11 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 			pe.Type = list.TypeFile
 		}
 		return pe, err
+	case r.Class() == 5 && cwd.Class() == 5:
+		// Neither a directory nor a file. CWD's reply says more for a
+		// path that should be a directory (a link the server won't
+		// follow), and is as good for a missing file.
+		return list.Entry{}, &ctrl.ReplyError{Cmd: "CWD", Code: cwd.Code, Msg: cwd.Msg()}
 	default:
 		return list.Entry{}, &ctrl.ReplyError{Cmd: "SIZE", Code: r.Code, Msg: r.Msg()}
 	}

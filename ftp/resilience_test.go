@@ -482,3 +482,18 @@ func TestSymlinks(t *testing.T) {
 		})
 	}
 }
+
+// TestRootNotFollowable: a link the server won't enter is reported with
+// the CWD reply, and matches ErrNotExist.
+func TestRootNotFollowable(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), &ftptest.Options{NoMLSD: true, Links: map[string]string{"/debian": "/var/www/debian"}})
+	_, err := Dial(context.Background(), urlFor(srv, "ftp", "/debian", ""))
+	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "CWD") {
+		t.Errorf("Dial(root through a dangling link) = %v, want ErrNotExist from CWD", err)
+	}
+	f := dialTo(t, srv, "/")
+	if _, err := f.Stat("nope.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Stat(missing) = %v, want ErrNotExist", err)
+	}
+}
