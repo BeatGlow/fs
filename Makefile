@@ -46,6 +46,10 @@ fuzz:
 	go test -run '^$$' -fuzz '^FuzzProtocolInfo$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
 	go test -run '^$$' -fuzz '^FuzzDescription$$' -fuzztime 30s -parallel 2 ./upnp/internal/desc
 	go test -run '^$$' -fuzz '^FuzzSOAPResponse$$' -fuzztime 30s -parallel 2 ./upnp/internal/soap
+	go test -run '^$$' -fuzz '^FuzzParseReply$$' -fuzztime 30s -parallel 2 ./ftp/internal/ctrl
+	go test -run '^$$' -fuzz '^FuzzParsePASV$$' -fuzztime 30s -parallel 2 ./ftp/internal/data
+	go test -run '^$$' -fuzz '^FuzzParseMLSD$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
+	go test -run '^$$' -fuzz '^FuzzParseList$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
 
 .PHONY: check
 check: fmt-check pure-go vet lint race
