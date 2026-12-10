@@ -308,6 +308,11 @@ func (c *Client) send(ctx context.Context, req wire.Message, detached bool) (uin
 	if err := c.deadErr(); err != nil {
 		return 0, nil, err
 	}
+	// A select with a free slot and a done ctx picks either at random, so
+	// a request could go out under a context that had already ended.
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
 	select {
 	case c.slot <- struct{}{}:
 	case <-ctx.Done():
