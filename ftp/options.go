@@ -238,8 +238,8 @@ type Options struct {
 	// the control connection. Query parameter: activeaddr.
 	ActiveAddress string `url:"activeaddr"`
 
-	// DisableMLSD lists directories with LIST even when the server offers
-	// MLSD (RFC 3659). Default false. Query parameter: nomlsd.
+	// DisableMLSD lists directories with LIST and never sends MLSD or MLST
+	// (RFC 3659). Default false. Query parameter: nomlsd.
 	DisableMLSD bool `url:"nomlsd"`
 
 	// DisableUTF8 skips OPTS UTF8 ON (RFC 2640). Default false. Query

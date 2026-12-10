@@ -77,10 +77,10 @@ func TestOpenAndRead(t *testing.T) {
 		wantCmd string
 	}{
 		{name: "epsv", wantCmd: "EPSV"},
-		{name: "pasv fallback", srv: ftptest.Options{NoEPSV: true}, wantSt: State{NoEPSV: true}, wantCmd: "PASV"},
+		{name: "pasv fallback", srv: ftptest.Options{NoEPSV: true}, wantSt: State{NoEPSV: true, EPSVRefused: true}, wantCmd: "PASV"},
 		{name: "epsv disabled", cfg: Config{DisableEPSV: true}, wantCmd: "PASV"},
 		{name: "nat rewrite", srv: ftptest.Options{NoEPSV: true, PASVAddr: netip.MustParseAddr("10.9.8.7")},
-			wantSt: State{NoEPSV: true}, wantCmd: "PASV"},
+			wantSt: State{NoEPSV: true, EPSVRefused: true}, wantCmd: "PASV"},
 		{name: "rest", offset: 100_000, wantCmd: "REST"},
 		{name: "active port", srv: ftptest.Options{NoEPSV: true}, cfg: Config{Active: true, Ports: ports}, wantCmd: "PORT"},
 		{name: "active ipv4", cfg: Config{Active: true}, wantCmd: "PORT"},
@@ -157,10 +157,10 @@ func TestOpenErrors(t *testing.T) {
 	}{
 		{name: "missing file", req: Request{Cmd: "RETR", Arg: "/nope"}, code: 550, healthy: true},
 		{name: "foreign pasv", srv: ftptest.Options{NoEPSV: true, PASVAddr: nat}, cfg: Config{Policy: PassiveServer},
-			req: Request{Cmd: "RETR", Arg: "/small.txt"}, want: ErrForeign, wantSt: State{NoEPSV: true}, healthy: true},
+			req: Request{Cmd: "RETR", Arg: "/small.txt"}, want: ErrForeign, wantSt: State{NoEPSV: true, EPSVRefused: true}, healthy: true},
 		{name: "foreign pasv allowed, unreachable", srv: ftptest.Options{NoEPSV: true, PASVAddr: nat},
 			cfg: Config{Policy: PassiveServer, AllowForeign: true, Timeout: 200 * time.Millisecond},
-			req: Request{Cmd: "RETR", Arg: "/small.txt"}, want: ErrDial, wantSt: State{NoEPSV: true}},
+			req: Request{Cmd: "RETR", Arg: "/small.txt"}, want: ErrDial, wantSt: State{NoEPSV: true, EPSVRefused: true}},
 		{name: "no rest", srv: ftptest.Options{NoREST: true}, req: Request{Cmd: "RETR", Arg: "/big.bin", Offset: 10},
 			code: 502, wantSt: State{NoREST: true}}, // the open passive connection leaves it broken
 		{name: "no active", srv: ftptest.Options{NoActive: true}, cfg: Config{Active: true},
@@ -172,13 +172,13 @@ func TestOpenErrors(t *testing.T) {
 				return &ftptest.Fault{Reply: "502 No"}
 			}
 			return nil
-		}}, req: Request{Cmd: "RETR", Arg: "/small.txt"}, code: 502, wantSt: State{NoEPSV: true}, healthy: true},
+		}}, req: Request{Cmd: "RETR", Arg: "/small.txt"}, code: 502, wantSt: State{NoEPSV: true, EPSVRefused: true}, healthy: true},
 		{name: "garbled pasv", srv: ftptest.Options{NoEPSV: true, Fault: func(cmd, _ string) *ftptest.Fault {
 			if cmd == "PASV" {
 				return &ftptest.Fault{Reply: "227 nothing here"}
 			}
 			return nil
-		}}, req: Request{Cmd: "RETR", Arg: "/small.txt"}, want: ErrBadReply, wantSt: State{NoEPSV: true}, healthy: true},
+		}}, req: Request{Cmd: "RETR", Arg: "/small.txt"}, want: ErrBadReply, wantSt: State{NoEPSV: true, EPSVRefused: true}, healthy: true},
 		{name: "active, wrong announced address", cfg: Config{Active: true, ActiveAddr: netip.MustParseAddr("127.0.0.2"),
 			Timeout: 300 * time.Millisecond}, req: Request{Cmd: "RETR", Arg: "/small.txt"}},
 		{name: "injected argument", req: Request{Cmd: "RETR", Arg: "/a\r\nDELE /b"}, want: ctrl.ErrInvalidArg, healthy: true},

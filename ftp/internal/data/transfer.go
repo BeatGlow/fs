@@ -33,6 +33,10 @@ const (
 	PassiveServer
 )
 
+// setupGrace is how long the reply is still awaited after the data
+// connection failed.
+const setupGrace = 2 * time.Second
+
 // Sentinel errors.
 var (
 	// ErrForeign matches a data address that is not the control peer's
@@ -92,6 +96,10 @@ type Config struct {
 type State struct {
 	// NoEPSV records that EPSV failed, so PASV is used.
 	NoEPSV bool
+
+	// EPSVRefused records that EPSV failed with a 5yz reply: the server
+	// does not implement it, as opposed to a transient failure.
+	EPSVRefused bool
 
 	// NoREST records that REST was refused.
 	NoREST bool
@@ -233,6 +241,7 @@ func passiveAddr(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State) (net
 			cfg.Log.Debug(ctx, "ftp EPSV reply unreadable, trying PASV")
 		}
 		st.NoEPSV = true
+		st.EPSVRefused = rep.Class() == 5
 	}
 	if !peer.Addr().Unmap().Is4() {
 		return netip.AddrPort{}, errors.New("ftp: EPSV failed and PASV works only over IPv4")
@@ -315,16 +324,29 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 		err     error
 	}
 	ready := make(chan setup, 1)
-	// A failed setup ends the wait for the reply: some servers send
-	// nothing until the data connection works.
+	// A failed setup ends the wait for the reply after setupGrace: some
+	// servers send nothing until the data connection works, and others
+	// refuse the command and close the data connection at about the same
+	// time, so the refusal may come just after the failure it explains.
 	rctx, rcancel := context.WithCancel(ctx)
 	defer rcancel()
+	failed := func() {
+		go func() {
+			t := time.NewTimer(min(setupGrace, cfg.Timeout))
+			defer t.Stop()
+			select {
+			case <-t.C:
+				rcancel()
+			case <-rctx.Done():
+			}
+		}()
+	}
 	go func() {
 		conn := dc
 		if accept != nil {
 			var err error
 			if conn, err = accept(hctx); err != nil {
-				rcancel()
+				failed()
 				ready <- setup{err: err}
 				return
 			}
@@ -336,7 +358,7 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 		tc := tls.Client(conn, c.TLSConfig())
 		if err := tc.HandshakeContext(hctx); err != nil {
 			_ = conn.Close()
-			rcancel()
+			failed()
 			ready <- setup{err: fmt.Errorf("%w: %w", ErrReuse, err)}
 			return
 		}
@@ -346,8 +368,10 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 	if rerr == nil && rep.Class() != 1 && rep.Class() != 2 {
 		rerr = &ctrl.ReplyError{Cmd: r.Cmd, Code: rep.Code, Msg: rep.Msg()}
 	}
-	if rerr != nil && rctx.Err() != nil && ctx.Err() == nil {
-		// The setup failed first; its error says more.
+	var refusal *ctrl.ReplyError
+	if rerr != nil && !errors.As(rerr, &refusal) && rctx.Err() != nil && ctx.Err() == nil {
+		// The setup failed and no reply came; its error says more. A
+		// refusal is handled below: the control connection is in step.
 		su := <-ready
 		c.MarkBroken()
 		dc = nil

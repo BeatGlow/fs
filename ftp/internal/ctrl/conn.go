@@ -166,7 +166,7 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 		// One session cache per control connection: data connections
 		// resume this connection's session, which servers that insist on
 		// session reuse check (RFC 4217 §10, vsftpd require_ssl_reuse).
-		c.tls.ClientSessionCache = tls.NewLRUClientSessionCache(4)
+		c.tls.ClientSessionCache = keepSessions{tls.NewLRUClientSessionCache(4)}
 	}
 	if err := c.greet(dctx); err != nil {
 		_ = raw.Close()
@@ -299,6 +299,21 @@ func (c *Conn) Protected() bool { return c.protected }
 // UTF8 reports whether OPTS UTF8 ON succeeded.
 func (c *Conn) UTF8() bool { return c.utf8 }
 
+// keepSessions is a session cache that ignores deletions. crypto/tls
+// deletes the cached session when a handshake that offered it fails, and a
+// data connection's handshake fails whenever the server refuses the
+// transfer command before it answers the handshake (a missing file, an
+// unknown MLSD). Without the session, every later data connection makes a
+// full handshake, which servers that require session reuse refuse.
+type keepSessions struct{ tls.ClientSessionCache }
+
+// Put stores cs, but never deletes.
+func (k keepSessions) Put(key string, cs *tls.ClientSessionState) {
+	if cs != nil {
+		k.ClientSessionCache.Put(key, cs)
+	}
+}
+
 // TLSConfig returns the TLS configuration of this connection, for its data
 // connections, or nil without TLS. Data connections share its session cache.
 func (c *Conn) TLSConfig() *tls.Config { return c.tls }
@@ -356,8 +371,10 @@ func (c *Conn) Setup(ctx context.Context, o SetupOptions) error {
 	if err := c.Feat(ctx); err != nil {
 		return err
 	}
-	if o.UTF8 && c.feat.Has("UTF8") {
-		// RFC 2640 §3.2. A refusal leaves names as raw bytes.
+	if o.UTF8 {
+		// RFC 2640 §3.2, tried whether or not FEAT lists UTF8: servers
+		// that don't answer FEAT may still have it. A refusal leaves
+		// names as raw bytes.
 		r, err := c.Cmd(ctx, "OPTS", "UTF8 ON")
 		if err != nil {
 			return err

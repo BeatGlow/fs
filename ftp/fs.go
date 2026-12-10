@@ -68,8 +68,18 @@ type core struct {
 	closed atomic.Bool
 	once   sync.Once
 
-	noREST atomic.Bool // the server refused REST
-	plain  atomic.Bool // TLS failed in the default mode on an anonymous login
+	// What the server refused with 500, 502 or 504. Commands are tried
+	// whether or not FEAT lists them, and a refusal is remembered for all
+	// connections, so each costs at most one round trip per FS.
+	noREST atomic.Bool
+	noEPSV atomic.Bool
+	noMLST atomic.Bool
+	noMLSD atomic.Bool
+	noSIZE atomic.Bool
+	noMDTM atomic.Bool
+	noUTF8 atomic.Bool
+
+	plain atomic.Bool // TLS failed in the default mode on an anonymous login
 
 	credMu   sync.Mutex
 	pass     string
@@ -296,13 +306,17 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 		c.passOK = true
 		c.credMu.Unlock()
 	}
-	setup := ctrl.SetupOptions{UTF8: !o.DisableUTF8}
+	setup := ctrl.SetupOptions{UTF8: !o.DisableUTF8 && !c.noUTF8.Load()}
 	if !o.DisableMLSD {
 		setup.Facts = mlstFacts
 	}
 	if err := cc.Setup(dctx, setup); err != nil {
 		return fail(err)
 	}
+	if setup.UTF8 && !cc.UTF8() {
+		c.refused(dctx, &c.noUTF8, "OPTS UTF8")
+	}
+	cn.st.NoEPSV = c.noEPSV.Load()
 	return cn, nil
 }
 
@@ -522,6 +536,9 @@ func (c *core) fallBack(ctx context.Context, err error) bool {
 // text; the error is retryable, and the retry logs in again without TLS.
 func (c *core) open(ctx context.Context, cn *conn, r data.Request) (*data.Transfer, error) {
 	tr, err := data.Open(ctx, cn.Conn, &c.data, &cn.st, r)
+	if cn.st.EPSVRefused && !c.noEPSV.Load() {
+		c.refused(ctx, &c.noEPSV, "EPSV")
+	}
 	if err != nil && cn.Protected() && c.fallBack(ctx, err) {
 		cn.MarkBroken()
 	}
@@ -598,17 +615,23 @@ func (c *core) statPath(ctx context.Context, cn *conn, p string) (list.Entry, er
 	if p == "/" {
 		return list.Entry{Name: "/", Type: list.TypeDir}, nil
 	}
-	if !c.opts.DisableMLSD && cn.Features().Has("MLST") {
+	if !c.opts.DisableMLSD && !c.noMLST.Load() {
 		r, err := cn.Cmd(ctx, "MLST", p)
 		if err != nil {
 			return list.Entry{}, err
 		}
-		if r.Code == 250 {
+		switch {
+		case r.Code == 250:
 			e, err := list.ParseMLST(r.Lines)
 			if err == nil && e.Type != list.TypeLink && e.Type != list.TypeUnknown {
 				return e, nil
 			}
-		} else if r.Class() != 5 || !isUnsupportedCode(r.Code) {
+		case isUnsupportedCode(r.Code):
+			c.refused(ctx, &c.noMLST, "MLST")
+		case r.Class() == 5 && !cn.Features().Has("MLST"):
+			// MLST is not listed, so any 5yz may mean the command is
+			// unknown: the fallbacks below find out what p is.
+		default:
 			return list.Entry{}, &ctrl.ReplyError{Cmd: "MLST", Code: r.Code, Msg: r.Msg()}
 		}
 	}
@@ -643,6 +666,9 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 	}
 	cwd := r
 	e := list.Entry{Name: path.Base(p), Type: list.TypeFile}
+	if c.noSIZE.Load() {
+		return c.noSize(ctx, cn, p)
+	}
 	r, err = cn.Cmd(ctx, "SIZE", p)
 	if err != nil {
 		return list.Entry{}, err
@@ -655,13 +681,8 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 		}
 		e.Size, e.HasSize = n, true
 	case isUnsupportedCode(r.Code):
-		// No SIZE: a name in the parent's listing, even a bare NLST name,
-		// is a file of unknown size.
-		pe, err := c.statFromParent(ctx, cn, p, true)
-		if err == nil && pe.Type == list.TypeUnknown {
-			pe.Type = list.TypeFile
-		}
-		return pe, err
+		c.refused(ctx, &c.noSIZE, "SIZE")
+		return c.noSize(ctx, cn, p)
 	case r.Class() == 5 && cwd.Class() == 5:
 		// Neither a directory nor a file. CWD's reply says more for a
 		// path that should be a directory (a link the server won't
@@ -670,9 +691,15 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 	default:
 		return list.Entry{}, &ctrl.ReplyError{Cmd: "SIZE", Code: r.Code, Msg: r.Msg()}
 	}
+	if c.noMDTM.Load() {
+		return e, nil
+	}
 	r, err = cn.Cmd(ctx, "MDTM", p)
 	if err != nil {
 		return list.Entry{}, err
+	}
+	if isUnsupportedCode(r.Code) {
+		c.refused(ctx, &c.noMDTM, "MDTM")
 	}
 	if r.Code == 213 {
 		raw := strings.TrimSpace(r.Msg())
@@ -681,6 +708,24 @@ func (c *core) probe(ctx context.Context, cn *conn, p string) (list.Entry, error
 		}
 	}
 	return e, nil
+}
+
+// noSize finds p in its parent's listing when the server has no SIZE: a
+// name there, even a bare NLST name, is a file of unknown size.
+func (c *core) noSize(ctx context.Context, cn *conn, p string) (list.Entry, error) {
+	pe, err := c.statFromParent(ctx, cn, p, true)
+	if err == nil && pe.Type == list.TypeUnknown {
+		pe.Type = list.TypeFile
+	}
+	return pe, err
+}
+
+// refused records that the server does not implement cmd, so that no
+// connection asks again.
+func (c *core) refused(ctx context.Context, flag *atomic.Bool, cmd string) {
+	if !flag.Swap(true) {
+		c.log.Debug(ctx, "ftp server does not implement "+cmd+"; not asking again")
+	}
 }
 
 // statFromParent picks p's entry from a listing of its parent, so that
@@ -713,7 +758,7 @@ func (c *core) statFromParent(ctx context.Context, cn *conn, p string, anyType b
 // with "-" are not taken for options, and falls back to NLST names when no
 // line could be parsed.
 func (c *core) listDir(ctx context.Context, cn *conn, dir string) ([]list.Entry, error) {
-	if !c.opts.DisableMLSD && cn.Features().Has("MLST") {
+	if !c.opts.DisableMLSD && !c.noMLSD.Load() {
 		b, err := c.fetch(ctx, cn, data.Request{Cmd: "MLSD", Arg: dir})
 		if err == nil {
 			ents, skipped, err := list.ParseMLSD(b, c.opts.MaxDirEntries)
@@ -722,9 +767,13 @@ func (c *core) listDir(ctx context.Context, cn *conn, dir string) ([]list.Entry,
 			}
 			return ents, err
 		}
-		if !unsupported(err) {
+		switch {
+		case unsupported(err):
+			c.refused(ctx, &c.noMLSD, "MLSD")
+		case cn.Features().Has("MLST") || cn.Broken() || replyCode(err)/100 != 5:
 			return nil, err
 		}
+		// Unlisted, any 5yz may mean MLSD is unknown: LIST says more.
 	}
 	r, err := cn.Cmd(ctx, "CWD", dir)
 	if err != nil {

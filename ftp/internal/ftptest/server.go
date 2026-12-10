@@ -586,6 +586,20 @@ func (ss *session) closePasv() {
 	}
 }
 
+// refuse answers a transfer command it won't run. Like vsftpd, it first
+// takes the client's passive data connection, if one arrives soon, and
+// closes it without TLS, so a client that started a handshake sees it fail.
+func (ss *session) refuse(reply string) {
+	if tl, ok := ss.pasv.(*net.TCPListener); ok {
+		_ = tl.SetDeadline(time.Now().Add(time.Second))
+		if c, err := tl.Accept(); err == nil {
+			_ = c.Close()
+		}
+	}
+	ss.closePasv()
+	ss.reply(reply)
+}
+
 func (ss *session) port(cmd, arg string) {
 	if ss.s.opts.NoActive {
 		ss.reply("502 Not implemented")
@@ -666,20 +680,16 @@ func (ss *session) transfer(cmd, arg string) {
 	fi, err := ss.stat(p)
 	switch {
 	case err != nil:
-		ss.closePasv()
-		ss.reply("550 No such file or directory")
+		ss.refuse("550 No such file or directory")
 		return
 	case cmd == "RETR" && fi.IsDir():
-		ss.closePasv()
-		ss.reply("550 Not a regular file")
+		ss.refuse("550 Not a regular file")
 		return
-	case cmd == "MLSD" && (o.NoMLSD || !fi.IsDir()):
-		ss.closePasv()
-		if o.NoMLSD {
-			ss.reply("502 Not implemented")
-		} else {
-			ss.reply("501 Not a directory")
-		}
+	case cmd == "MLSD" && o.NoMLSD:
+		ss.refuse("502 Not implemented")
+		return
+	case cmd == "MLSD" && !fi.IsDir():
+		ss.refuse("501 Not a directory")
 		return
 	}
 	switch cmd {

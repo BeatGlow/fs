@@ -46,7 +46,7 @@
 //
 // # Listings
 //
-// Listings use MLSD (RFC 3659) when the server offers it: exact sizes, UTC
+// Listings use MLSD (RFC 3659) when the server has it: exact sizes, UTC
 // modification times, the unique fact as [pfs.FileID] and the permission
 // facts. Without it, LIST output in the Unix ls -l and DOS/IIS forms is
 // parsed as a best effort: times have an unknown zone (read as UTC) and
@@ -55,6 +55,11 @@
 // entry from a listing of the parent made within the last few seconds, or
 // CWD, SIZE and MDTM. [pfs.Version] is built from the size and the time as
 // the server wrote it. Names that are not valid UTF-8 are left out.
+//
+// MLSD, MLST, EPSV, SIZE, MDTM, REST and OPTS UTF8 are tried whether or
+// not FEAT lists them, since some servers have commands they don't list
+// or don't answer FEAT at all. A server that refuses one with 500, 502 or
+// 504 is not asked again by any of the file system's connections.
 //
 // # Reading
 //
