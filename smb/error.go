@@ -48,6 +48,10 @@ var (
 	// protocol.
 	ErrProtocol = session.ErrProtocol
 
+	// errEmptyPasswordNoEncrypt refuses a login with an empty password
+	// under EncryptOn: anyone on the network can compute its keys.
+	errEmptyPasswordNoEncrypt = fmt.Errorf("%w: a login with an empty password cannot be encrypted securely", session.ErrEncryptionUnavailable)
+
 	errNoHost = errors.New("smb: URL has no host")
 	errIsDir  = errors.New("is a directory")
 	errNotDir = errors.New("not a directory")

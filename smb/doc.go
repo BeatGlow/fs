@@ -84,7 +84,10 @@
 // connections, so they stay in the clear. ?encrypt=on ([EncryptOn])
 // refuses them instead: an anonymous login then counts as refused, so the
 // client moves on to the credentials provider, and a connection that
-// cannot be encrypted at all fails. ?encrypt=off ([EncryptOff]) encrypts
+// cannot be encrypted at all fails. A login with an empty password is
+// encrypted when it can be, but anyone on the network can compute its
+// keys, so ?encrypt=on refuses it too and asks the provider again.
+// ?encrypt=off ([EncryptOff]) encrypts
 // only what the server demands, a session or share it marks as encrypted.
 //
 // # Reading

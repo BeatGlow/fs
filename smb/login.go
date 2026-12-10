@@ -330,9 +330,9 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 		s.Weak = true
 		if l.o.Encryption == EncryptOn {
 			_ = s.Logoff(ctx)
-			return nil, nil, &loginError{stage: "login", err: session.ErrEncryptionUnavailable}
+			return nil, nil, &loginError{stage: "login", err: errEmptyPasswordNoEncrypt}
 		}
-		if l.o.AllowUnsigned {
+		if l.o.AllowUnsigned && !weak {
 			l.log.Warn(ctx, "smb login with an empty password; the session counts as unsigned")
 		}
 	}
@@ -376,9 +376,10 @@ func (e *loginError) Unwrap() error { return e.err }
 // share's directory. Encryption that the server or EncryptOn asks
 // for counts only after such a session, which has no keys: a user session
 // that cannot encrypt (a 2.x dialect, no shared cipher) will not encrypt
-// with other credentials either.
+// with other credentials either. An empty password is the exception: a
+// real one gives keys that can encrypt.
 func retryable(err error, weak bool) bool {
-	if errors.Is(err, session.ErrSigningUnavailable) || errors.Is(err, ErrUnsigned) {
+	if errors.Is(err, session.ErrSigningUnavailable) || errors.Is(err, ErrUnsigned) || errors.Is(err, errEmptyPasswordNoEncrypt) {
 		return true
 	}
 	if weak && (errors.Is(err, session.ErrEncryptionUnavailable) || errors.Is(err, session.ErrEncryptionRequired)) {

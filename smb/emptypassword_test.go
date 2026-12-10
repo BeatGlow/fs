@@ -40,6 +40,8 @@ func TestEmptyPasswordIsUnsigned(t *testing.T) {
 		// Anyone on the network can compute its keys, so it cannot give
 		// the confidentiality encrypt=on asks for.
 		{name: "URL, encryption required", url: "smb://bob:@localhost:%s/share?unsigned=true&encrypt=on", wantErr: session.ErrEncryptionUnavailable},
+		{name: "URL, encryption required, unsigned not allowed", url: "smb://bob:@localhost:%s/share?encrypt=on", wantErr: session.ErrEncryptionUnavailable},
+		{name: "provider, encryption required", url: "smb://localhost:%s/share?unsigned=true&encrypt=on", creds: emptyCreds, wantErr: session.ErrEncryptionUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -161,4 +163,44 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// TestEmptyPasswordEncryptAsksAgain checks that under encrypt=on a provider
+// answer with an empty password is refused without ending the dial: the
+// provider is asked again, and a real password then logs in. The refusal
+// also names the empty password as its cause.
+func TestEmptyPasswordEncryptAsksAgain(t *testing.T) {
+	t.Parallel()
+	srv, err := smbtest.NewServer(smbtest.Options{
+		Shares:  map[string]gofs.FS{"share": testTree()},
+		Users:   map[string]string{"bob": "", "alice": "pw"},
+		Credits: 64,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	_, port, _ := net.SplitHostPort(srv.Addr())
+
+	var calls atomic.Int32
+	creds := fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
+		calls.Add(1)
+		if req.Attempt <= 1 {
+			return fs.Credentials{Username: "bob"}, nil
+		}
+		return fs.Credentials{Username: "alice", Password: "pw"}, nil
+	})
+	f, err := Dial(t.Context(), "smb://localhost:"+port+"/share?encrypt=on", fs.WithCredentials(creds))
+	if err != nil {
+		t.Fatalf("Dial: %v (provider asked %d times)", err, calls.Load())
+	}
+	_ = f.Close()
+	if got := calls.Load(); got != 2 {
+		t.Errorf("provider asked %d times, want 2", got)
+	}
+
+	_, err = Dial(t.Context(), "smb://bob:@localhost:"+port+"/share?encrypt=on")
+	if !errors.Is(err, session.ErrEncryptionUnavailable) || !strings.Contains(err.Error(), "empty password") {
+		t.Errorf("Dial error %v, want ErrEncryptionUnavailable naming the empty password", err)
+	}
 }
