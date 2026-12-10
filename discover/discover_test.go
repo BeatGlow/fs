@@ -83,15 +83,17 @@ func TestMergeAcrossSources(t *testing.T) {
 			t.Fatalf("%d servers, want 1 merged: %v", len(servers), names(t, nb))
 		}
 		info := servers[0].Info()
-		if info.Name != "Family NAS" || info.Host != "NAS" || info.Domain != "HOME" || info.Model != "Xserve" || info.Port != 445 {
+		if info.Name != "Family NAS" || info.Host != "nas.local" || info.Domain != "HOME" || info.Model != "Xserve" || info.Port != 445 {
 			t.Errorf("merged info = %+v", info)
 		}
 		if !slices.Equal(info.Sources, []Source{MDNS, NetBIOS}) {
 			t.Errorf("sources = %v", info.Sources)
 		}
-		// The URL stays as the first announcement made it: a later
-		// announcement from another source must not redirect it.
-		if got, want := servers[0].URL().String(), "smb://NAS/"; got != want {
+		// NetBIOS answered first, and a bare NetBIOS name is not pinned as
+		// the URL host (a unicast DNS lookup could be answered from off the
+		// link): the URL uses the address that answered. The later mDNS
+		// name improves Info.Host but does not redirect the URL.
+		if got, want := servers[0].URL().String(), "smb://192.168.1.20/"; got != want {
 			t.Errorf("URL = %q, want %q", got, want)
 		}
 		if info.Version < 2 {
@@ -385,7 +387,7 @@ func TestAnnouncementCannotRedirectKnownServer(t *testing.T) {
 		if len(servers) != 2 {
 			t.Fatalf("%d servers, want the trusted one and the rogue one apart", len(servers))
 		}
-		if got, want := servers[0].URL().String(), "disctest://NAS:445/"; got != want {
+		if got, want := servers[0].URL().String(), "disctest://192.168.1.20:445/"; got != want {
 			t.Errorf("trusted URL = %q, want %q", got, want)
 		}
 	})
@@ -406,7 +408,7 @@ func TestSharedAddressCannotChangeURL(t *testing.T) {
 		if len(servers) != 1 {
 			t.Fatalf("%d servers, want 1", len(servers))
 		}
-		if got, want := servers[0].URL().String(), "disctest://NAS:445/"; got != want {
+		if got, want := servers[0].URL().String(), "disctest://192.168.1.20:445/"; got != want {
 			t.Errorf("URL = %q, want %q", got, want)
 		}
 	})
@@ -820,5 +822,36 @@ func TestValidHost(t *testing.T) {
 		if got := validHost(tt.in); got != tt.want {
 			t.Errorf("validHost(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestBareNameIsNotPinnedAsHost(t *testing.T) {
+	tests := []struct {
+		name string
+		src  registry.Source
+		host string
+		want string
+	}{
+		{"netbios", registry.NetBIOS, "NAS", "disctest://192.168.1.20:445/"},
+		{"wsd", registry.WSD, "NAS", "disctest://192.168.1.20:445/"},
+		{"mdns local", registry.MDNS, "nas.local", "disctest://nas.local:445/"},
+		{"mdns not local", registry.MDNS, "nas.example.com", "disctest://192.168.1.20:445/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := newFakeBackend(tt.src)
+				nb := browse(t, []*fakeBackend{b})
+				b.send(ann(tt.src, "x", "NAS", tt.host, "192.168.1.20:445"))
+				synctest.Wait()
+				servers, _ := nb.b.tbl.snapshot()
+				if len(servers) != 1 {
+					t.Fatalf("%d servers, want 1", len(servers))
+				}
+				if got := servers[0].URL().String(); got != tt.want {
+					t.Errorf("URL = %q, want %q", got, tt.want)
+				}
+			})
+		})
 	}
 }

@@ -501,6 +501,7 @@ func (t *table) refresh(s *Server) {
 		return cmp.Or(cmp.Compare(priority(a.key.src), priority(b.key.src)), cmp.Compare(a.key.src, b.key.src), cmp.Compare(a.key.id, b.key.id))
 	})
 	next := ServerInfo{Kind: s.kind, FirstSeen: s.info.FirstSeen, Version: s.info.Version}
+	var hostSrc registry.Source // the source of next.Host
 	var domains []*observation
 	domains = append(domains, obs...)
 	slices.SortStableFunc(domains, func(a, b *observation) int {
@@ -514,7 +515,9 @@ func (t *table) refresh(s *Server) {
 	for _, o := range obs {
 		a := o.a
 		next.Name = cmp.Or(next.Name, a.Name)
-		next.Host = cmp.Or(next.Host, a.Host)
+		if next.Host == "" && a.Host != "" {
+			next.Host, hostSrc = a.Host, o.key.src
+		}
 		next.Path = cmp.Or(next.Path, a.Path)
 		next.User = cmp.Or(next.User, a.User)
 		next.Model = cmp.Or(next.Model, a.Model)
@@ -548,7 +551,10 @@ func (t *table) refresh(s *Server) {
 	}
 	if s.pin == nil {
 		s.pin = &urlPin{host: next.Host, port: next.Port, path: next.Path, user: next.User, domain: next.Domain}
-		if next.Host == "" && len(next.Addrs) > 0 {
+		if len(next.Addrs) > 0 && !pinnableHost(hostSrc, next.Host) {
+			s.pin.host = ""
+		}
+		if s.pin.host == "" && len(next.Addrs) > 0 {
 			s.pin.addr = next.Addrs[0]
 			for _, ap := range next.Addrs {
 				if next.Port == 0 || ap.Port() == next.Port {
@@ -563,8 +569,22 @@ func (t *table) refresh(s *Server) {
 		return
 	}
 	next.Version++
-	s.info, s.url = next, buildURL(next)
+	urlInfo := next
+	if s.pin.host == "" {
+		urlInfo.Host = "" // the URL uses the pinned address
+	}
+	s.info, s.url = next, buildURL(urlInfo)
 	t.notify()
+}
+
+// pinnableHost reports whether a server may be opened by the host name h
+// that source src announced. Only an mDNS ".local" name qualifies: it is
+// resolved on the link. A bare NetBIOS or WS-Discovery name would go to a
+// unicast DNS lookup, which is often empty and which an off-link host can
+// answer, so such a server is opened by the address it answered from. A later
+// mDNS name does not replace that address: any host on the link can send it.
+func pinnableHost(src registry.Source, h string) bool {
+	return src == registry.MDNS && strings.HasSuffix(strings.ToLower(h), ".local")
 }
 
 // urlPin holds the fields of a server's URL as its first observation set
@@ -581,7 +601,10 @@ type urlPin struct {
 // is part of the URL only with a user name; without one it stays a hint that
 // later observations may fill in.
 func (p *urlPin) apply(next *ServerInfo) {
-	next.Host, next.Port, next.Path, next.User = p.host, p.port, p.path, p.user
+	next.Port, next.Path, next.User = p.port, p.path, p.user
+	if p.host != "" {
+		next.Host = p.host
+	}
 	if p.user != "" {
 		next.Domain = p.domain
 	}

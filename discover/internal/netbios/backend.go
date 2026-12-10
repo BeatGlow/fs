@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -342,7 +343,7 @@ func (r *run) announce(i int, ip netip.Addr, st status) {
 		Iface:   r.eps[i].Iface,
 		Expires: expires,
 	}
-	if isHostName(s.server) {
+	if isHostName(s.server) && !strings.Contains(s.server, ".") {
 		a.Host = s.server
 	}
 	if isHostName(s.group) {

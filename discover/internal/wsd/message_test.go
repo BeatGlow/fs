@@ -164,6 +164,7 @@ func TestParseComputer(t *testing.T) {
 		{"nas", "nas", ""},
 		{"nas/", "nas", ""},
 		{"na s/Workgroup:WG", "", "WG"},
+		{"nas.example.com/Workgroup:WG", "", "WG"}, // a dotted name is no bare host name
 		{"nas/Workgroup:W G", "nas", ""},
 		{"nas/Workgroup:", "nas", ""},
 		{"a@b/Domain:x", "", "x"},

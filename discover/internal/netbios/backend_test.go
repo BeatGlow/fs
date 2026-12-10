@@ -262,6 +262,22 @@ func TestRunUnsafeNamesStayOutOfHostAndDomain(t *testing.T) {
 	})
 }
 
+func TestRunDottedNameIsNoHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, col, stop := setup(t, Options{})
+		time.Sleep(time.Second)
+		names := []nbName{{"A.EXAMPLE.COM", 0x20, fActive}, {"WG", 0x00, fActive | fGroup}}
+		follow := answerBroadcast(t, conn, names...)
+		conn.push(string(statusResponse(idOf(follow), names...)), hostSrc)
+		synctest.Wait()
+		got := col.all()
+		if len(got) != 1 || got[0].Host != "" {
+			t.Errorf("announcements = %+v, want no host", got)
+		}
+		_ = stop()
+	})
+}
+
 func TestRunHostileInput(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn, col, stop := setup(t, Options{MaxPacket: 600})

@@ -105,7 +105,7 @@ func clean(s string, limit int) string {
 // plain host name is dropped, because the host goes into a URL.
 func parseComputer(s string) (host, domain string) {
 	name, rest, _ := strings.Cut(s, "/")
-	if isHostName(name) {
+	if isHostName(name) && !strings.Contains(name, ".") {
 		host = name
 	}
 	if kind, dom, ok := strings.Cut(rest, ":"); ok {
