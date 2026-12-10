@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BeatGlow/fs/discover/internal/netx"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 	"github.com/BeatGlow/fs/internal/logx"
 )
@@ -76,7 +77,7 @@ type run struct {
 	ctx    context.Context
 	emitFn func(registry.Announcement)
 	eps    []Endpoint
-	lim    *limiter
+	lim    *netx.Limiter
 	wg     sync.WaitGroup
 	emitMu sync.Mutex
 
@@ -105,7 +106,7 @@ func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) err
 		ctx:     ctx,
 		emitFn:  emit,
 		eps:     eps,
-		lim:     newLimiter(b.o.PacketsPerSecond),
+		lim:     netx.NewLimiter(b.o.PacketsPerSecond, netx.DefaultMaxSources),
 		known:   make(map[netip.Addr]*entry),
 		bcast:   make(map[uint16]time.Time),
 		pending: make(map[uint16]followUp),
@@ -295,7 +296,7 @@ func (r *run) handle(i int, pkt []byte, src netip.AddrPort) {
 	if !ip.Is4() || ip.IsMulticast() || ip.IsUnspecified() || src.Port() == 0 {
 		return
 	}
-	if !r.lim.allow(ip, r.o.Now()) {
+	if !r.lim.Allow(ip, r.o.Now()) {
 		return
 	}
 	st, err := parseNodeStatus(pkt)

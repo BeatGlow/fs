@@ -120,37 +120,6 @@ func TestInstanceLabel(t *testing.T) {
 	}
 }
 
-func TestRateLimiter(t *testing.T) {
-	t.Parallel()
-	now := time.Unix(1000, 0)
-	r := newRateLimiter(5, 2)
-	a, b, c := netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("10.0.0.2"), netip.MustParseAddr("10.0.0.3")
-	ok := 0
-	for range 20 {
-		if r.allow(a, now) {
-			ok++
-		}
-	}
-	if ok != 5 {
-		t.Errorf("burst allowed %d packets, want 5", ok)
-	}
-	if !r.allow(a, now.Add(time.Second)) {
-		t.Error("bucket did not refill")
-	}
-	// Bounded source table: b then c evict the least recently used source.
-	r.allow(b, now)
-	r.allow(c, now)
-	if len(r.srcs) != 2 {
-		t.Errorf("%d sources tracked, want 2", len(r.srcs))
-	}
-	off := newRateLimiter(-1, 1)
-	for range 1000 {
-		if !off.allow(a, now) {
-			t.Fatal("disabled limiter dropped a packet")
-		}
-	}
-}
-
 func TestBuildQueries(t *testing.T) {
 	t.Parallel()
 	qs := []question{{"_nfs._tcp.local.", dnsmessage.TypePTR}, {"bad name with spaces " + strings.Repeat("x", 300), dnsmessage.TypeA}}

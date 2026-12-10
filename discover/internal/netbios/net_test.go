@@ -4,50 +4,26 @@ import (
 	"context"
 	"net"
 	"net/netip"
-	"slices"
 	"testing"
+
+	"github.com/BeatGlow/fs/discover/internal/netx"
 )
 
-func fakeIface(name string, flags net.Flags, prefixes ...string) ifaceInfo {
-	in := ifaceInfo{ifi: &net.Interface{Index: 1, Name: name, Flags: flags}}
+func fakeIface(name string, flags net.Flags, prefixes ...string) netx.Iface {
+	in := netx.Iface{Ifi: &net.Interface{Index: 1, Name: name, Flags: flags}}
 	for _, p := range prefixes {
-		in.addrs = append(in.addrs, netip.MustParsePrefix(p))
+		in.Prefixes = append(in.Prefixes, netip.MustParsePrefix(p))
 	}
 	return in
-}
-
-func TestUsable(t *testing.T) {
-	t.Parallel()
-	up := net.FlagUp | net.FlagBroadcast
-	all := []ifaceInfo{
-		fakeIface("en0", up),
-		fakeIface("lo0", up|net.FlagLoopback),
-		fakeIface("down0", net.FlagBroadcast),
-		fakeIface("nobc0", net.FlagUp),
-		fakeIface("en1", up),
-	}
-	names := func(in []ifaceInfo) []string {
-		var out []string
-		for _, i := range in {
-			out = append(out, i.ifi.Name)
-		}
-		return out
-	}
-	if got := names(usable(all, nil)); !slices.Equal(got, []string{"en0", "en1"}) {
-		t.Errorf("usable(all) = %v", got)
-	}
-	if got := names(usable(all, []string{"en1", "lo0"})); !slices.Equal(got, []string{"en1"}) {
-		t.Errorf("usable(en1,lo0) = %v", got)
-	}
 }
 
 func TestPickNet(t *testing.T) {
 	t.Parallel()
 	in := fakeIface("en0", net.FlagUp, "fe80::1/64", "10.0.0.1/32", "192.168.1.5/24", "10.0.0.5/8")
-	if p, ok := in.pickNet(); !ok || p != netip.MustParsePrefix("192.168.1.5/24") {
+	if p, ok := pickNet(in); !ok || p != netip.MustParsePrefix("192.168.1.5/24") {
 		t.Errorf("pickNet = %v, %v", p, ok)
 	}
-	if _, ok := fakeIface("x", 0, "fe80::1/64").pickNet(); ok {
+	if _, ok := pickNet(fakeIface("x", 0, "fe80::1/64")); ok {
 		t.Error("pickNet found an IPv4 network on an IPv6-only interface")
 	}
 }
@@ -57,19 +33,19 @@ func TestSystemEndpointsLoopback(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	var lo ifaceInfo
+	var lo netx.Iface
 	for i := range all {
 		if all[i].Flags&net.FlagLoopback != 0 {
 			ifi := all[i]
 			ifi.Flags = net.FlagUp | net.FlagBroadcast
-			lo = ifaceInfo{ifi: &ifi, addrs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8")}}
+			lo = netx.Iface{Ifi: &ifi, Prefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8")}}
 		}
 	}
-	if lo.ifi == nil {
+	if lo.Ifi == nil {
 		t.Skip("no loopback interface")
 	}
 	old := listInterfaces
-	listInterfaces = func() ([]ifaceInfo, error) { return []ifaceInfo{lo}, nil }
+	listInterfaces = func() ([]netx.Iface, error) { return []netx.Iface{lo}, nil }
 	t.Cleanup(func() { listInterfaces = old })
 
 	b, _ := New(Options{})
@@ -85,7 +61,7 @@ func TestSystemEndpointsLoopback(t *testing.T) {
 
 func TestSystemEndpointsNoUsableInterface(t *testing.T) {
 	old := listInterfaces
-	listInterfaces = func() ([]ifaceInfo, error) { return nil, nil }
+	listInterfaces = func() ([]netx.Iface, error) { return nil, nil }
 	t.Cleanup(func() { listInterfaces = old })
 	b, _ := New(Options{})
 	if err := b.Run(t.Context(), nil); err == nil {
