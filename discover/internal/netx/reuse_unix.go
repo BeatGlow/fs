@@ -1,6 +1,6 @@
 //go:build linux || darwin || freebsd || netbsd || openbsd || dragonfly
 
-package ssdp
+package netx
 
 import (
 	"syscall"
@@ -8,8 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// reuseControl lets the listener share port 1900 with other SSDP users on
-// the host.
+// reuseControl sets SO_REUSEADDR and SO_REUSEPORT before the bind.
 func reuseControl(_, _ string, c syscall.RawConn) error {
 	var serr error
 	err := c.Control(func(fd uintptr) {

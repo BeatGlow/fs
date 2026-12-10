@@ -325,3 +325,80 @@ func TestIDsSkipZeroAndWrap(t *testing.T) {
 		}
 	})
 }
+
+// TestReadDirDoesNotWaitForClose checks that a listing returns once its
+// CLOSE is written, that the late CLOSE reply frees the in-flight slot, and
+// that a failed CLOSE is logged and kills nothing.
+func TestReadDirDoesNotWaitForClose(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		fault   sftptest.Fault
+		wantLog bool
+	}{
+		{"slow close", sftptest.Fault{Op: wire.TypeClose, Delay: 10 * time.Second, Times: 1}, false},
+		{"failed close", sftptest.Fault{Op: wire.TypeClose, Delay: 10 * time.Second, HasStatus: true, Status: wire.StatusFailure, Times: 1}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rec, lg := newRecorder()
+			bubble(t, nil, Config{Logger: lg, MaxInFlight: 2}, func(c *Client, b *sftptest.Backend) {
+				b.Faults().Add(tt.fault)
+				start := time.Now()
+				ents, err := c.ReadDir(context.Background(), "/music")
+				if err != nil || len(ents) != 3 {
+					t.Fatalf("ReadDir = %d entries, %v", len(ents), err)
+				}
+				if d := time.Since(start); d != 0 {
+					t.Fatalf("ReadDir took %v: it waited for the CLOSE reply", d)
+				}
+				if len(c.slot) != 1 {
+					t.Fatalf("%d slots held, want 1 for the unanswered CLOSE", len(c.slot))
+				}
+				// With MaxInFlight 2 the other slot is free, so calls go on.
+				if _, err := c.Stat(context.Background(), "/hello.txt"); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(11 * time.Second)
+				synctest.Wait()
+				if len(c.slot) != 0 {
+					t.Fatalf("%d slots held after the CLOSE reply", len(c.slot))
+				}
+				if got := rec.has("sftp detached request failed"); got != tt.wantLog {
+					t.Fatalf("failure logged = %v, want %v (log %v)", got, tt.wantLog, rec.msgs)
+				}
+				if rec.has("sftp late reply dropped") {
+					t.Fatalf("a detached reply was logged as a late reply: %v", rec.msgs)
+				}
+				select {
+				case <-c.Done():
+					t.Fatalf("client died: %v", c.Err())
+				default:
+				}
+			})
+		})
+	}
+}
+
+// TestDetachedCloseBoundedByInFlight checks that unanswered CLOSEs hold
+// in-flight slots, so they cannot pile up without limit: with every slot
+// taken, the next listing waits.
+func TestDetachedCloseBoundedByInFlight(t *testing.T) {
+	t.Parallel()
+	bubble(t, nil, Config{MaxInFlight: 2}, func(c *Client, b *sftptest.Backend) {
+		b.Faults().Add(sftptest.Fault{Op: wire.TypeClose, Delay: 10 * time.Second})
+		for range 2 {
+			if _, err := c.ReadDir(context.Background(), "/music"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start := time.Now()
+		if _, err := c.Stat(context.Background(), "/hello.txt"); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d < 9*time.Second {
+			t.Fatalf("Stat ran after %v with both slots held by CLOSEs", d)
+		}
+	})
+}

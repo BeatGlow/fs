@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/BeatGlow/fs/discover/internal/netx"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 	"github.com/BeatGlow/fs/internal/logx"
 )
@@ -23,7 +24,6 @@ const (
 	defaultMaxInstances = 1024
 	defaultMaxTXTBytes  = 4096
 	defaultSourceRate   = 100
-	maxRateSources      = 4096
 	linkRefresh         = 30 * time.Second
 	packetQueue         = 256
 )
@@ -140,7 +140,7 @@ type session struct {
 	ctx     context.Context
 	cache   *cache
 	types   []svcType
-	limiter *rateLimiter
+	limiter *netx.Limiter
 	links   map[linkKey]*linkState
 	pkts    chan rx
 	stop    chan struct{} // closed when the main loop ends
@@ -161,7 +161,7 @@ func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) err
 		cfg:     cfg,
 		ctx:     ctx,
 		types:   types,
-		limiter: newRateLimiter(cfg.SourceRate, maxRateSources),
+		limiter: netx.NewLimiter(cfg.SourceRate, netx.DefaultMaxSources),
 		links:   map[linkKey]*linkState{},
 		pkts:    make(chan rx, packetQueue),
 		stop:    make(chan struct{}),
@@ -300,7 +300,7 @@ func (s *session) handle(p rx, now time.Time) {
 		return
 	case !onLink(ls.ifc, p.src.Addr()):
 		return
-	case !s.limiter.allow(p.src.Addr(), now):
+	case !s.limiter.Allow(p.src.Addr(), now):
 		return
 	}
 	recs, ok := parseResponse(p.data, 4*maxRecordsPerPacket)

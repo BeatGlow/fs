@@ -7,54 +7,12 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
+
+	"github.com/BeatGlow/fs/discover/internal/netx"
 )
 
-// ifaceInfo is the part of net.Interface that endpoint planning needs.
-type ifaceInfo struct {
-	ifi   *net.Interface
-	addrs []netip.Prefix
-}
-
 // listInterfaces reads the system's interfaces; tests replace it.
-var listInterfaces = func() ([]ifaceInfo, error) {
-	all, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ifaceInfo, 0, len(all))
-	for i := range all {
-		addrs, err := all[i].Addrs()
-		if err != nil {
-			continue
-		}
-		info := ifaceInfo{ifi: &all[i]}
-		for _, a := range addrs {
-			if p, err := netip.ParsePrefix(a.String()); err == nil {
-				info.addrs = append(info.addrs, p)
-			}
-		}
-		out = append(out, info)
-	}
-	return out, nil
-}
-
-// usable selects the interfaces to use: up, broadcast-capable, not
-// loopback, and in o.Interfaces when that is set.
-func usable(all []ifaceInfo, names []string) []ifaceInfo {
-	var out []ifaceInfo
-	for _, in := range all {
-		f := in.ifi.Flags
-		if f&net.FlagUp == 0 || f&net.FlagBroadcast == 0 || f&net.FlagLoopback != 0 {
-			continue
-		}
-		if len(names) > 0 && !slices.Contains(names, in.ifi.Name) {
-			continue
-		}
-		out = append(out, in)
-	}
-	return out
-}
+var listInterfaces = netx.Interfaces
 
 // broadcastOf returns the directed broadcast address of the IPv4 network p.
 func broadcastOf(p netip.Prefix) netip.Addr {
@@ -65,8 +23,8 @@ func broadcastOf(p netip.Prefix) netip.Addr {
 
 // pickNet returns the first IPv4 network of an interface that has a
 // broadcast address (a prefix shorter than /31).
-func (in ifaceInfo) pickNet() (netip.Prefix, bool) {
-	for _, p := range in.addrs {
+func pickNet(in netx.Iface) (netip.Prefix, bool) {
+	for _, p := range in.Prefixes {
 		if p.Addr().Is4() && p.Bits() > 0 && p.Bits() < 31 {
 			return p, true
 		}
@@ -83,8 +41,8 @@ func (b *Backend) systemEndpoints(_ context.Context) ([]Endpoint, error) {
 	}
 	var eps []Endpoint
 	var errs []error
-	for _, in := range usable(all, b.o.Interfaces) {
-		p, ok := in.pickNet()
+	for _, in := range netx.Select(all, b.o.Interfaces, net.FlagBroadcast) {
+		p, ok := pickNet(in)
 		if !ok {
 			continue
 		}
@@ -95,7 +53,7 @@ func (b *Backend) systemEndpoints(_ context.Context) ([]Endpoint, error) {
 		}
 		eps = append(eps, Endpoint{
 			Conn:   c,
-			Iface:  in.ifi.Name,
+			Iface:  in.Ifi.Name,
 			Dests:  []netip.AddrPort{netip.AddrPortFrom(broadcastOf(p), nbnsPort)},
 			Subnet: p.Masked(),
 		})

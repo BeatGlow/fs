@@ -51,8 +51,8 @@
 // Each [Options] field with a url tag has a query parameter of that name.
 // Unknown and repeated parameters are errors. A password in the URL is used
 // as a static credential when the caller passes no credentials provider.
-// Settings that could weaken security (TLS configuration, insecure Basic and Bearer,
-// proxy) are not available from a URL.
+// Settings that could weaken security (TLS configuration, insecure Basic and
+// Bearer, proxy) are not available from a URL.
 //
 // # Options
 //

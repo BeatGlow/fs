@@ -103,6 +103,15 @@ type Options struct {
 	// readahead.
 	ReadAhead int `url:"readahead"`
 
+	// PrivilegedPort makes the client connect from a source port below 1024,
+	// trying 1023 down to 600. Linux knfsd exports with the default "secure"
+	// option answer NFS4ERR_PERM to clients on other ports. The pseudo-root
+	// is often exempt, so the server's root lists fine while an export
+	// inside it fails. macOS and Windows let any user bind these ports;
+	// Linux and the BSDs need root or CAP_NET_BIND_SERVICE. It cannot be
+	// combined with Dialer. Default: false. Query parameter: privilegedport.
+	PrivilegedPort bool `url:"privilegedport"`
+
 	// Dialer connects to the server. Default: a net.Dialer. Not available
 	// from a URL.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -172,6 +181,12 @@ func (o *Options) resolved() (Options, error) {
 	}
 	if r.MaxReadSize > r.MaxRecordSize-4096 {
 		return r, fmt.Errorf("nfs: Options.MaxReadSize %d leaves no room in MaxRecordSize %d", r.MaxReadSize, r.MaxRecordSize)
+	}
+	if r.PrivilegedPort {
+		if r.Dialer != nil {
+			return r, errors.New("nfs: Options.PrivilegedPort and Options.Dialer cannot both be set")
+		}
+		r.Dialer = privilegedPortDialer{}.dial
 	}
 	if !r.Anonymous && r.UID == 0 && r.GID == 0 {
 		r.UID, r.GID = processIDs()
@@ -323,6 +338,10 @@ func WithMaxReadFile(n int) Option { return func(o *Options) { o.MaxReadFile = n
 // sequential reads: zero selects the default, a negative value disables
 // read-ahead. URL parameter: readahead.
 func WithReadAhead(n int) Option { return func(o *Options) { o.ReadAhead = n } }
+
+// WithPrivilegedPort sets [Options.PrivilegedPort]: connect from a source port
+// below 1024. URL parameter: privilegedport.
+func WithPrivilegedPort() Option { return func(o *Options) { o.PrivilegedPort = true } }
 
 // WithDialer sets [Options.Dialer], the function that connects to the
 // server. It has no URL parameter.

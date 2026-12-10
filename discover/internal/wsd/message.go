@@ -125,6 +125,11 @@ type message struct {
 
 var errMessage = errors.New("wsd: unusable message")
 
+// errQuery marks a Probe or Resolve: a query from another client, or our own
+// multicast echoed back by a second interface on the same subnet. It is
+// skipped without logging.
+var errQuery = errors.New("wsd: query, not a reply")
+
 // resolveMessage builds a Resolve for the endpoint address epr. A
 // ProbeMatch may omit XAddrs (Samba wsdd does); the host then has to be
 // resolved to learn where its metadata is.
@@ -136,8 +141,8 @@ func resolveMessage(d dialect, epr, id string) []byte {
 }
 
 // parseMessage reads a SOAP envelope holding ProbeMatches, ResolveMatches, Hello or Bye
-// with a token loop. Other messages, including our own multicast Probes
-// seen on a shared socket, give errMessage.
+// with a token loop. Probe and Resolve, including our own multicast seen on
+// a shared socket, give errQuery; anything else gives errMessage.
 func parseMessage(p []byte) (message, error) {
 	var msg message
 	dec := xml.NewDecoder(strings.NewReader(string(p)))
@@ -177,6 +182,8 @@ func parseMessage(p []byte) (message, error) {
 					msg.kind = kindBye
 				case "ResolveMatches":
 					msg.kind = kindResolveMatches
+				case "Probe", "Resolve":
+					return msg, errQuery
 				default:
 					return msg, errMessage
 				}

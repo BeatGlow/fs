@@ -342,8 +342,8 @@ func TestReadDir(t *testing.T) {
 				t.Fatalf("names %v, want %v", names, tc.want)
 			}
 			// Handle closed again.
-			if st := p.b.Stats(); st.OpenHandles != 0 {
-				t.Fatalf("open handles %d after ReadDir", st.OpenHandles)
+			if n := openHandlesAfterReplies(t, p.c, p.b); n != 0 {
+				t.Fatalf("open handles %d after ReadDir", n)
 			}
 		})
 	}
@@ -394,8 +394,8 @@ func TestReadDirErrors(t *testing.T) {
 		if _, err := p.c.ReadDir(context.Background(), "/many"); !errors.Is(err, ErrTooManyEntries) {
 			t.Fatal(err)
 		}
-		if st := p.b.Stats(); st.OpenHandles != 0 {
-			t.Fatalf("handle leaked: %d", st.OpenHandles)
+		if n := openHandlesAfterReplies(t, p.c, p.b); n != 0 {
+			t.Fatalf("handle leaked: %d", n)
 		}
 	})
 	t.Run("entry cap exact", func(t *testing.T) {
@@ -428,8 +428,8 @@ func TestReadDirErrors(t *testing.T) {
 		if _, err := p.c.ReadDir(context.Background(), "/music"); err == nil {
 			t.Fatal("want error")
 		}
-		if st := p.b.Stats(); st.OpenHandles != 0 {
-			t.Fatalf("handle leaked: %d", st.OpenHandles)
+		if n := openHandlesAfterReplies(t, p.c, p.b); n != 0 {
+			t.Fatalf("handle leaked: %d", n)
 		}
 	})
 }

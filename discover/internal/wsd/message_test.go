@@ -1,6 +1,7 @@
 package wsd
 
 import (
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -67,6 +68,28 @@ func TestParseMessage(t *testing.T) {
 			mt := m.matches[0]
 			if mt.epr != tt.wantEPR || mt.isComputer() != tt.wantComp || strings.Join(mt.xaddrs, " ") != strings.Join(tt.wantXAddr, " ") {
 				t.Errorf("match = %+v, want epr %q computer %v xaddrs %v", mt, tt.wantEPR, tt.wantComp, tt.wantXAddr)
+			}
+		})
+	}
+}
+
+func TestParseMessageQueries(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want error
+	}{
+		{"our own probe 1.1", string(probeMessage(dialect11, pubComputerTypes, "urn:uuid:x")), errQuery},
+		{"our own probe 2005/04", string(probeMessage(dialect05, "wsdp:Device", "urn:uuid:y")), errQuery},
+		{"resolve", string(resolveMessage(dialect11, devEPR, "urn:uuid:z")), errQuery},
+		{"unknown body element", soap(dialect11, "i", "<wsd:Hello2/>"), errMessage},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := parseMessage([]byte(tt.in)); !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
 			}
 		})
 	}

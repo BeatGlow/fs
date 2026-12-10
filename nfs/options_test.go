@@ -198,26 +198,27 @@ func TestRegistered(t *testing.T) {
 func TestOptionsURLRoundTrip(t *testing.T) {
 	t.Parallel()
 	in := Options{
-		Versions:      []string{"4.1", "4.0"},
-		UID:           1000,
-		GID:           1001,
-		GIDs:          []uint32{4, 5},
-		Anonymous:     true,
-		DialTimeout:   3 * time.Second,
-		CallTimeout:   20 * time.Second,
-		RetryTimeout:  time.Minute,
-		MaxOpenFiles:  7,
-		MaxInFlight:   9,
-		MaxReadSize:   65536,
-		MaxRecordSize: 1 << 20,
-		MaxReadFile:   1 << 24,
-		ReadAhead:     -1,
+		Versions:       []string{"4.1", "4.0"},
+		UID:            1000,
+		GID:            1001,
+		GIDs:           []uint32{4, 5},
+		Anonymous:      true,
+		DialTimeout:    3 * time.Second,
+		CallTimeout:    20 * time.Second,
+		RetryTimeout:   time.Minute,
+		MaxOpenFiles:   7,
+		MaxInFlight:    9,
+		MaxReadSize:    65536,
+		MaxRecordSize:  1 << 20,
+		MaxReadFile:    1 << 24,
+		ReadAhead:      -1,
+		PrivilegedPort: true,
 	}
 	q, err := urlopt.Encode(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"vers", "uid", "gid", "gids", "anonymous", "dialtimeout", "timeout", "retrytimeout", "maxopen", "maxinflight", "rsize", "maxrecord", "maxreadfile", "readahead"} {
+	for _, key := range []string{"vers", "uid", "gid", "gids", "anonymous", "dialtimeout", "timeout", "retrytimeout", "maxopen", "maxinflight", "rsize", "maxrecord", "maxreadfile", "readahead", "privilegedport"} {
 		if !q.Has(key) {
 			t.Errorf("parameter %q missing from the encoded query %v", key, q)
 		}
@@ -230,8 +231,8 @@ func TestOptionsURLRoundTrip(t *testing.T) {
 		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
 	}
 	keys, err := urlopt.Keys(&Options{})
-	if err != nil || len(keys) != 14 {
-		t.Errorf("Options has %d URL parameters (%v), want 14", len(keys), err)
+	if err != nil || len(keys) != 15 {
+		t.Errorf("Options has %d URL parameters (%v), want 15", len(keys), err)
 	}
 }
 

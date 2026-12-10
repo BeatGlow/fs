@@ -122,6 +122,22 @@ func rawServer(t testing.TB, handle func(req wire.Message, send func(wire.Messag
 	return cc
 }
 
+// openHandlesAfterReplies waits until every request c sent, detached ones
+// included, has its reply, then returns the server's open handle count. A
+// listing closes its handle without waiting, so the count is only settled
+// once the CLOSE reply is in.
+func openHandlesAfterReplies(t testing.TB, c *Client, b *sftptest.Backend) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(c.slot) > 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d requests still in flight", len(c.slot))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return b.Stats().OpenHandles
+}
+
 func ctx5() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Second)
 }

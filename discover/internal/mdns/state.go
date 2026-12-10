@@ -72,8 +72,9 @@ type txtRec struct {
 
 type addrRec struct {
 	rr
-	addr  netip.Addr
-	iface string
+	addr   netip.Addr
+	iface  string
+	onLink bool // inside a prefix of iface, or link-local
 }
 
 type instance struct {
@@ -251,7 +252,16 @@ func (c *cache) applyTXT(r *record, ttl time.Duration, now time.Time) {
 
 func (c *cache) applyAddr(r *record, ttl time.Duration, ifc Interface, now time.Time) {
 	h := c.hosts[r.name]
-	if h == nil || !usableAddr(r.addr) || !onLink(ifc, r.addr) {
+	if h == nil || !usableAddr(r.addr) {
+		return
+	}
+	// An mDNS reflector (a router relaying between VLANs, Avahi with
+	// enable-reflector) repeats records from another subnet with its own
+	// on-link source address, so a host's addresses may lie outside every
+	// prefix of ifc. Private ones are kept and ranked after on-link ones;
+	// off-link public addresses are still dropped.
+	near := onLink(ifc, r.addr)
+	if !near && !r.addr.Unmap().IsPrivate() {
 		return
 	}
 	addr := r.addr.Unmap()
@@ -278,6 +288,7 @@ func (c *cache) applyAddr(r *record, ttl time.Duration, ifc Interface, now time.
 		h.addrs = append(h.addrs, rec)
 	}
 	rec.iface = ifc.Name
+	rec.onLink = near
 	rec.set(now, ttl)
 	c.markUsersDirty(r.name)
 	delete(c.asked, askKey{r.name, dnsmessage.TypeA})
@@ -550,7 +561,7 @@ func (c *cache) announcement(in *instance, h *host) registry.Announcement {
 		}
 		switch u.typ.enrich {
 		case enrichDevice:
-			if m := cleanText(u.txt.kv[txtKeyModel], maxAttrValue); m != "" && a.Model == "" {
+			if m := deviceModel(u.txt.kv[txtKeyModel]); m != "" && a.Model == "" {
 				a.Model = m
 			}
 		case enrichAdisk:
@@ -588,22 +599,27 @@ func linkHost(target string) string {
 	return h
 }
 
-// addrPorts orders addresses: routable IPv4, global IPv6, link-local IPv4,
-// link-local IPv6; arrival order within a class.
+// addrPorts orders addresses: on-link routable IPv4, on-link global IPv6,
+// off-link (reflected) IPv4, off-link IPv6, link-local IPv4, link-local
+// IPv6; arrival order within a class.
 func (c *cache) addrPorts(h *host, port uint16) []netip.AddrPort {
-	rank := func(a netip.Addr) int {
+	rank := func(a *addrRec) int {
 		switch {
-		case a.Is4() && !a.IsLinkLocalUnicast():
-			return 0
-		case a.Is6() && !a.IsLinkLocalUnicast():
-			return 1
-		case a.Is4():
+		case a.addr.IsLinkLocalUnicast() && a.addr.Is4():
+			return 4
+		case a.addr.IsLinkLocalUnicast():
+			return 5
+		case !a.onLink && a.addr.Is4():
 			return 2
+		case !a.onLink:
+			return 3
+		case a.addr.Is4():
+			return 0
 		}
-		return 3
+		return 1
 	}
 	addrs := slices.Clone(h.addrs)
-	slices.SortStableFunc(addrs, func(x, y *addrRec) int { return cmp.Compare(rank(x.addr), rank(y.addr)) })
+	slices.SortStableFunc(addrs, func(x, y *addrRec) int { return cmp.Compare(rank(x), rank(y)) })
 	out := make([]netip.AddrPort, 0, len(addrs))
 	for _, a := range addrs {
 		out = append(out, netip.AddrPortFrom(a.addr, port))
@@ -635,4 +651,15 @@ func signature(a registry.Announcement) string {
 		b.WriteByte(0)
 	}
 	return b.String()
+}
+
+// deviceModel cleans a _device-info model value. Apple devices, and Samba's
+// vfs_fruit imitating them, append the enclosure colour as
+// "@ECOLOR=r,g,b" (for example "MacPro7,1@ECOLOR=226,226,224"); that suffix
+// is dropped.
+func deviceModel(v string) string {
+	if i := strings.Index(v, "@ECOLOR="); i >= 0 {
+		v = v[:i]
+	}
+	return cleanText(v, maxAttrValue)
 }

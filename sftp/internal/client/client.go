@@ -108,6 +108,7 @@ type DirEntry struct {
 type call struct {
 	ch        chan reply
 	abandoned bool
+	detached  bool // sent by sendDetached: nobody ever waits for the reply
 }
 
 type reply struct {
@@ -246,7 +247,12 @@ func (c *Client) deliver(id uint32, msg wire.Message) bool {
 		return false
 	}
 	if cl.abandoned {
-		c.log.Debug(context.Background(), "sftp late reply dropped", slog.Uint64("id", uint64(id)), slog.String("type", msg.Type().String()))
+		switch {
+		case !cl.detached:
+			c.log.Debug(context.Background(), "sftp late reply dropped", slog.Uint64("id", uint64(id)), slog.String("type", msg.Type().String()))
+		case !isOK(msg):
+			c.log.Debug(context.Background(), "sftp detached request failed", slog.Uint64("id", uint64(id)), slog.String("type", msg.Type().String()))
+		}
 		<-c.slot
 		return true
 	}
@@ -263,18 +269,51 @@ func (c *Client) deadErr() error {
 	}
 }
 
+// isOK reports whether msg is a STATUS reply with code OK.
+func isOK(msg wire.Message) bool {
+	st, ok := msg.(*wire.StatusReply)
+	return ok && st.Code == wire.StatusOK
+}
+
 // roundTrip sends req and waits for its reply. A nil error means msg is the
 // server's reply, which may be a STATUS; typed callers interpret it.
 func (c *Client) roundTrip(ctx context.Context, req wire.Message) (wire.Message, error) {
-	if err := c.deadErr(); err != nil {
+	id, cl, err := c.send(ctx, req, false)
+	if err != nil {
 		return nil, err
+	}
+	select {
+	case r := <-cl.ch:
+		<-c.slot
+		return r.msg, r.err
+	case <-ctx.Done():
+		c.abandon(id, cl)
+		return nil, ctx.Err()
+	}
+}
+
+// sendDetached writes req and returns without waiting for the reply. The
+// request holds an in-flight slot until its reply arrives, so MaxInFlight
+// also bounds detached requests; the reader frees the slot and logs a reply
+// that is not STATUS OK. The error covers only getting the request out.
+func (c *Client) sendDetached(ctx context.Context, req wire.Message) error {
+	_, _, err := c.send(ctx, req, true)
+	return err
+}
+
+// send takes an in-flight slot, registers req under a fresh request ID and
+// writes it. On success the caller owns the slot until the reply arrives,
+// except for a detached request, whose slot the reader frees.
+func (c *Client) send(ctx context.Context, req wire.Message, detached bool) (uint32, *call, error) {
+	if err := c.deadErr(); err != nil {
+		return 0, nil, err
 	}
 	select {
 	case c.slot <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return 0, nil, ctx.Err()
 	case <-c.done:
-		return nil, c.Err()
+		return 0, nil, c.Err()
 	}
 
 	var id uint32
@@ -284,7 +323,7 @@ func (c *Client) roundTrip(ctx context.Context, req wire.Message) (wire.Message,
 			err := c.err
 			c.mu.Unlock()
 			<-c.slot
-			return nil, err
+			return 0, nil, err
 		}
 		for {
 			c.nextID++
@@ -299,15 +338,15 @@ func (c *Client) roundTrip(ctx context.Context, req wire.Message) (wire.Message,
 	frame, err := wire.Marshal(nil, req, c.cfg.MaxPacket)
 	if err != nil {
 		<-c.slot
-		return nil, err
+		return 0, nil, err
 	}
-	cl := &call{ch: make(chan reply, 1)}
+	cl := &call{ch: make(chan reply, 1), abandoned: detached, detached: detached}
 	c.mu.Lock()
 	if c.err != nil {
 		err := c.err
 		c.mu.Unlock()
 		<-c.slot
-		return nil, err
+		return 0, nil, err
 	}
 	c.pending[id] = cl
 	c.mu.Unlock()
@@ -321,16 +360,9 @@ func (c *Client) roundTrip(ctx context.Context, req wire.Message) (wire.Message,
 		}
 		c.mu.Unlock()
 		<-c.slot
-		return nil, err
+		return 0, nil, err
 	}
-	select {
-	case r := <-cl.ch:
-		<-c.slot
-		return r.msg, r.err
-	case <-ctx.Done():
-		c.abandon(id, cl)
-		return nil, ctx.Err()
-	}
+	return id, cl, nil
 }
 
 // write sends one frame. A failed write kills the client, since part of the

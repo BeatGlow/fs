@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BeatGlow/fs/discover/internal/netx"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
@@ -86,7 +87,7 @@ type run struct {
 	*Backend
 	ctx     context.Context
 	emitFn  func(registry.Announcement)
-	lim     *limiter
+	lim     *netx.Limiter
 	sem     chan struct{}
 	wg      sync.WaitGroup
 	emitMu  sync.Mutex
@@ -124,7 +125,7 @@ func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) err
 		Backend: b,
 		ctx:     ctx,
 		emitFn:  emit,
-		lim:     newLimiter(b.o.PacketsPerSecond),
+		lim:     netx.NewLimiter(b.o.PacketsPerSecond, netx.DefaultMaxSources),
 		sem:     make(chan struct{}, b.o.MaxFetches),
 		known:   make(map[string]*entry),
 		pending: make(map[string]struct{}),
@@ -268,10 +269,13 @@ func (r *run) handle(pkt []byte, src netip.AddrPort, iface string, ep Endpoint) 
 	if !ip.IsValid() || ip.IsMulticast() || ip.IsUnspecified() || src.Port() == 0 {
 		return
 	}
-	if !r.lim.allow(ip, r.o.Now()) {
+	if !r.lim.Allow(ip, r.o.Now()) {
 		return
 	}
 	m, err := parseMessage(pkt)
+	if errors.Is(err, errQuery) {
+		return
+	}
 	if err != nil {
 		r.o.Log.Debug(r.ctx, "wsd bad packet", slog.Any(logx.KeyErr, err))
 		return

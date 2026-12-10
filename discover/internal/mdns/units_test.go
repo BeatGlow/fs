@@ -120,37 +120,6 @@ func TestInstanceLabel(t *testing.T) {
 	}
 }
 
-func TestRateLimiter(t *testing.T) {
-	t.Parallel()
-	now := time.Unix(1000, 0)
-	r := newRateLimiter(5, 2)
-	a, b, c := netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("10.0.0.2"), netip.MustParseAddr("10.0.0.3")
-	ok := 0
-	for range 20 {
-		if r.allow(a, now) {
-			ok++
-		}
-	}
-	if ok != 5 {
-		t.Errorf("burst allowed %d packets, want 5", ok)
-	}
-	if !r.allow(a, now.Add(time.Second)) {
-		t.Error("bucket did not refill")
-	}
-	// Bounded source table: b then c evict the least recently used source.
-	r.allow(b, now)
-	r.allow(c, now)
-	if len(r.srcs) != 2 {
-		t.Errorf("%d sources tracked, want 2", len(r.srcs))
-	}
-	off := newRateLimiter(-1, 1)
-	for range 1000 {
-		if !off.allow(a, now) {
-			t.Fatal("disabled limiter dropped a packet")
-		}
-	}
-}
-
 func TestBuildQueries(t *testing.T) {
 	t.Parallel()
 	qs := []question{{"_nfs._tcp.local.", dnsmessage.TypePTR}, {"bad name with spaces " + strings.Repeat("x", 300), dnsmessage.TypeA}}
@@ -279,14 +248,24 @@ func TestAddrOrdering(t *testing.T) {
 	t.Parallel()
 	c := newCache(&Config{MaxInstances: 4, MaxTXTBytes: 100}, nil, nil)
 	h := &host{}
-	for _, a := range []string{"fe80::1%en0", "169.254.1.1", "2001:db8::5", "192.168.1.5"} {
-		h.addrs = append(h.addrs, &addrRec{addr: netip.MustParseAddr(a)})
+	for _, a := range []struct {
+		addr   string
+		onLink bool
+	}{
+		{"fe80::1%en0", true},
+		{"fd00::7", false},
+		{"10.1.2.3", false},
+		{"169.254.1.1", true},
+		{"2001:db8::5", true},
+		{"192.168.1.5", true},
+	} {
+		h.addrs = append(h.addrs, &addrRec{addr: netip.MustParseAddr(a.addr), onLink: a.onLink})
 	}
 	var got []string
 	for _, ap := range c.addrPorts(h, 80) {
 		got = append(got, ap.Addr().String())
 	}
-	want := []string{"192.168.1.5", "2001:db8::5", "169.254.1.1", "fe80::1%en0"}
+	want := []string{"192.168.1.5", "2001:db8::5", "10.1.2.3", "fd00::7", "169.254.1.1", "fe80::1%en0"}
 	if !slices.Equal(got, want) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
@@ -334,4 +313,21 @@ func FuzzMDNSResponse(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestDeviceModel(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in, want string
+	}{
+		{"MacPro7,1@ECOLOR=226,226,224", "MacPro7,1"},
+		{"TimeCapsule8,119", "TimeCapsule8,119"},
+		{"@ECOLOR=1,2,3", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := deviceModel(tt.in); got != tt.want {
+			t.Errorf("deviceModel(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
 }

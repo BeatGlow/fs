@@ -1,9 +1,10 @@
 // Package nfs is a read-only NFS client that implements [io/fs.FS].
 //
 // [Dial] connects to the server in an nfs:// URL and mounts its export; the
-// returned [*FS] serves io/fs paths relative to that export. The package speaks NFSv4 and
-// is registered with the github.com/BeatGlow/fs registry as "nfs", so
-// fs.Open(ctx, "nfs://host/export/dir") works after importing this package.
+// returned [*FS] serves io/fs paths relative to that export. The package
+// speaks NFSv4 and is registered with the github.com/BeatGlow/fs registry as
+// "nfs", so fs.Open(ctx, "nfs://host/export/dir") works after importing this
+// package.
 //
 // # Paths and symlinks
 //
@@ -31,8 +32,9 @@
 //
 // Every [Options] field with a url tag has a query parameter of that name:
 // vers, uid, gid, gids, anonymous, dialtimeout, timeout, retrytimeout,
-// maxopen, maxinflight, rsize, maxrecord, maxreadfile and readahead. Durations use
-// time.ParseDuration syntax. Unknown and repeated parameters are errors.
+// maxopen, maxinflight, rsize, maxrecord, maxreadfile, readahead and
+// privilegedport. Durations use time.ParseDuration syntax. Unknown and
+// repeated parameters are errors.
 //
 // The default port is 2049. The whole URL path is the export, so
 // nfs://host/srv/data mounts /srv/data. To mount an export and open a
