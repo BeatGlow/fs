@@ -81,17 +81,21 @@ and certificates (`Trust`). `fs.WithLogger(logger)` turns on debug logging throu
 
 ## Walking a library
 
-`fs.WalkDir` works as in the standard library. On network file systems
-`DirEntry.Info()` comes from the directory listing and costs no extra round trip.
+`fs.WalkDirContext` works like `fs.WalkDir` from the standard library, but passes a
+context to every listing, so a walk of a large share can be cancelled or given a
+deadline. `fs.WalkDir` is the same walk with no cancellation. On network file systems
+an entry's info comes from the directory listing and costs no extra round trip. The
+exception is HTTP with `statmissing`, which sends a HEAD for a file the listing gave
+no exact size for; `fs.EntryInfoContext(ctx, d)` keeps that request under ctx.
 `fs.FileID` and `fs.Version` give an identity and a change token, so an indexer can
 skip unchanged files and spot renames:
 
 ```go
-err := fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
+err := fs.WalkDirContext(ctx, fsys, ".", func(name string, d fs.DirEntry, err error) error {
 	if err != nil || d.IsDir() {
 		return err
 	}
-	info, err := d.Info()
+	info, err := fs.EntryInfoContext(ctx, d)
 	if err != nil {
 		return err
 	}
