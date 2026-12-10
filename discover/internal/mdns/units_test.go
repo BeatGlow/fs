@@ -166,6 +166,38 @@ func TestBuildQueries(t *testing.T) {
 	}
 }
 
+func TestOneShotQueries(t *testing.T) {
+	t.Parallel()
+	qs := []question{
+		{"_smb._tcp.local.", dnsmessage.TypePTR},
+		{"bad name " + strings.Repeat("x", 300), dnsmessage.TypePTR},
+		{"nas.local.", dnsmessage.TypeA},
+	}
+	msgs := oneShotQueries(qs)
+	if len(msgs) != 2 {
+		t.Fatalf("%d messages, want one per valid question", len(msgs))
+	}
+	var got []question
+	for _, m := range msgs {
+		var p dnsmessage.Parser
+		h, err := p.Start(m)
+		if err != nil || h.Response {
+			t.Fatalf("not a query: %v %+v", err, h)
+		}
+		mq, _ := p.AllQuestions()
+		if len(mq) != 1 {
+			t.Fatalf("%d questions in one message, want 1", len(mq))
+		}
+		got = append(got, question{mq[0].Name.String(), mq[0].Type})
+		if answers, _ := p.AllAnswers(); len(answers) != 0 {
+			t.Errorf("%d known answers in a one-shot query, want 0", len(answers))
+		}
+	}
+	if want := []question{qs[0], qs[2]}; !slices.Equal(got, want) {
+		t.Errorf("questions = %v, want %v", got, want)
+	}
+}
+
 func TestParseResponseLimits(t *testing.T) {
 	t.Parallel()
 	msg := nfsReply(t, 120)

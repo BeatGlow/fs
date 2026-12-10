@@ -219,37 +219,67 @@ func TestRefreshQueriesAtEightyPercent(t *testing.T) {
 	})
 }
 
-func TestKnownAnswersInQuery(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		n := newFakeNet(en0)
-		_, stop := run(t, Config{Network: n, Kinds: []string{"nfs"}, MaxInterval: 10 * time.Second})
-		synctest.Wait()
-		l := n.link("en0", false, false)
-		l.drain()
-		l.deliver(nfsReply(t, 4500), "192.168.1.20:5353")
-		synctest.Wait()
-		l.drain()
-		time.Sleep(2 * time.Second) // the next scheduled query
-		synctest.Wait()
-		var known []string
-		for _, p := range l.drain() {
-			var parser dnsmessage.Parser
-			if _, err := parser.Start(p.data); err != nil {
-				t.Fatal(err)
-			}
-			_ = parser.SkipAllQuestions()
-			answers, _ := parser.AllAnswers()
-			for _, a := range answers {
-				if p, ok := a.Body.(*dnsmessage.PTRResource); ok {
-					known = append(known, p.PTR.String())
+// TestQueryForm checks what a re-query looks like once an instance is
+// known. From an ephemeral link every packet is a one-shot query with one
+// question and no known answers, since responders cut legacy unicast replies
+// at 512 bytes and avahi ignores one-shot queries that list known answers.
+// A listening link, used when the ephemeral one cannot be opened, lists the
+// instance as a known answer (RFC 6762 section 7.1).
+func TestQueryForm(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		ephemeral bool // whether the ephemeral link opens
+		known     bool // known answers wanted
+	}{
+		{name: "ephemeral link", ephemeral: true, known: false},
+		{name: "listening link only", ephemeral: false, known: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				n := newFakeNet(en0)
+				if !tt.ephemeral {
+					n.failing[linkKey{"en0", false, false}] = errors.New("no socket")
 				}
-			}
-		}
-		if !slices.Contains(known, "Music._nfs._tcp.local.") {
-			t.Errorf("known answers = %v, want the NFS instance", known)
-		}
-		_ = stop()
-	})
+				_, stop := run(t, Config{Network: n, Kinds: []string{"nfs", "smb"}, Continuous: true, MaxInterval: 10 * time.Second})
+				synctest.Wait()
+				l := n.link("en0", false, !tt.ephemeral)
+				l.drain()
+				l.deliver(nfsReply(t, 4500), "192.168.1.20:5353")
+				synctest.Wait()
+				l.drain()
+				time.Sleep(2 * time.Second) // the next scheduled query
+				synctest.Wait()
+				pkts := l.drain()
+				if len(pkts) == 0 {
+					t.Fatal("no query sent")
+				}
+				var known []string
+				for _, p := range pkts {
+					var parser dnsmessage.Parser
+					if _, err := parser.Start(p.data); err != nil {
+						t.Fatal(err)
+					}
+					qs, _ := parser.AllQuestions()
+					if tt.ephemeral && len(qs) != 1 {
+						t.Errorf("one-shot query with %d questions, want 1", len(qs))
+					}
+					answers, _ := parser.AllAnswers()
+					for _, a := range answers {
+						if p, ok := a.Body.(*dnsmessage.PTRResource); ok {
+							known = append(known, p.PTR.String())
+						}
+					}
+				}
+				if got := slices.Contains(known, "Music._nfs._tcp.local."); got != tt.known {
+					t.Errorf("known answers = %v, want the NFS instance listed: %v", known, tt.known)
+				}
+				_ = stop()
+			})
+		})
+	}
 }
 
 func TestEnrichment(t *testing.T) {
