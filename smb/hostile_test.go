@@ -464,13 +464,22 @@ func TestUpgradeChargedPerResponse(t *testing.T) {
 		f.c.mu.Lock()
 		f.c.upErr = nil
 		f.c.mu.Unlock()
-		sent := countLogins(srv)
 		_, err := f.ReadFile("private/hello.txt")
 		if err == nil {
 			t.Fatal("ReadFile succeeded against a server that refuses every login")
 		}
 		if errors.Is(err, ErrReloginLimit) {
 			limited = err
+			// The call that used the budget up may have sent responses
+			// (a dropped connection is not remembered, so it retries);
+			// the next one must send none.
+			sent := countLogins(srv)
+			f.c.mu.Lock()
+			f.c.upErr = nil
+			f.c.mu.Unlock()
+			if _, err := f.ReadFile("private/hello.txt"); !errors.Is(err, ErrReloginLimit) {
+				t.Errorf("ReadFile with the budget used up = %v, want ErrReloginLimit", err)
+			}
 			if got := countLogins(srv); got != sent {
 				t.Errorf("%d responses sent with the budget used up", got-sent)
 			}
@@ -487,5 +496,57 @@ func TestUpgradeChargedPerResponse(t *testing.T) {
 	f.c.mu.Unlock()
 	if errors.Is(remembered, ErrReloginLimit) {
 		t.Error("ErrReloginLimit was remembered as a refusal")
+	}
+}
+
+// slowPrompt answers the first prompt with alice and blocks the second
+// until its context ends, as a user who takes longer than DialTimeout.
+type slowPrompt struct {
+	mu    sync.Mutex
+	calls []int
+}
+
+func (p *slowPrompt) Credentials(ctx context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
+	p.mu.Lock()
+	p.calls = append(p.calls, req.Attempt)
+	n := len(p.calls)
+	p.mu.Unlock()
+	if n == 2 {
+		<-ctx.Done()
+		return fs.Credentials{}, ctx.Err()
+	}
+	return fs.Credentials{Username: "alice", Password: "wrong"}, nil
+}
+
+// TestUpgradeTimeoutIsNotRemembered checks that a prompt that outlasts
+// DialTimeout is not remembered as a refusal by the server: the next
+// upgrade asks again instead of returning the stored error.
+func TestUpgradeTimeoutIsNotRemembered(t *testing.T) {
+	t.Parallel()
+	srv := authServer(t, nil)
+	p := &slowPrompt{}
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?unsigned=true&dialtimeout=300ms", fs.WithCredentials(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.ReadFile("private/hello.txt"); err == nil {
+		t.Fatal("ReadFile succeeded with a wrong password")
+	}
+	f.c.mu.Lock()
+	remembered := f.c.upErr
+	f.c.mu.Unlock()
+	if remembered != nil {
+		t.Fatalf("a timed out prompt was remembered as a refusal: %v", remembered)
+	}
+	p.mu.Lock()
+	before := len(p.calls)
+	p.mu.Unlock()
+	_, _ = f.ReadFile("private/hello.txt")
+	p.mu.Lock()
+	after := len(p.calls)
+	p.mu.Unlock()
+	if after == before {
+		t.Error("the next upgrade did not ask the provider")
 	}
 }

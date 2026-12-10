@@ -282,12 +282,15 @@ func (c *core) upgrade(ctx context.Context, k *link, failed *session.Session, sh
 	}
 	s, t, sent, err := c.l.upgrade(ctx, k.conn, k.remote, share, refused)
 	if err != nil {
-		// Only a failure after a response went out is remembered: a plain
-		// "no provider" answer, a declined prompt and a refused charge
-		// (ErrReloginLimit, which would lock the user out for a window
-		// after the budget has long recovered) are not. A caller that
-		// gave up says nothing about the server.
-		if sent && !errors.Is(err, ErrReloginLimit) && !errors.Is(err, context.Canceled) {
+		// Only a refusal the server gave after a response went out is
+		// remembered. A plain "no provider" answer, a declined prompt, a
+		// refused charge (ErrReloginLimit, which would lock the user out
+		// for a window after the budget has long recovered), an error from
+		// the provider and a deadline or cancellation of the caller or of
+		// the upgrade itself say nothing about the server: a slow prompt
+		// must not lock the user out. The relogin budget bounds the cost
+		// of the credentials sent meanwhile.
+		if sent && ctx.Err() == nil && serverRefusal(err) {
 			c.mu.Lock()
 			c.upErr, c.upErrAt = err, time.Now()
 			c.mu.Unlock()
@@ -302,6 +305,20 @@ func (c *core) upgrade(ctx context.Context, k *link, failed *session.Session, sh
 		c.signed.Store(true)
 	}
 	return t, nil
+}
+
+// serverRefusal reports whether err is a login the server refused: a
+// failed login status or a guest session in place of a user login. Context
+// errors and errors from the credentials provider are not.
+func serverRefusal(err error) bool {
+	if errors.Is(err, ErrReloginLimit) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, errInsecureGuest) {
+		return true
+	}
+	var e *Error
+	return errors.As(err, &e) && isAuthStatus(wire.Status(e.Status))
 }
 
 // upgradeRefusal returns the error of the last upgrade the server refused
