@@ -147,3 +147,15 @@ func TestListLimits(t *testing.T) {
 		})
 	}
 }
+
+// TestEntryOverheadCoversEntry guards the per-entry estimate behind
+// MaxListBytes: a decoded entry, its file info and its slice slot cost
+// at least 280 bytes, so a smaller figure undercounts the memory a
+// listing holds.
+func TestEntryOverheadCoversEntry(t *testing.T) {
+	t.Parallel()
+	const measured = 88 + 176 + 16 // wire.DirEntry, file info, fs.DirEntry slot
+	if entryOverhead < measured {
+		t.Errorf("entryOverhead = %d, want at least %d", entryOverhead, measured)
+	}
+}

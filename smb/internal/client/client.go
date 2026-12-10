@@ -47,8 +47,11 @@ const (
 	DefaultMaxListBytes = 16 << 20
 
 	// entryOverhead is what one listed entry costs besides its name: the
-	// decoded entry here and the file info built from it by package smb.
-	entryOverhead = 128
+	// decoded wire.DirEntry (88 bytes plus append slack, up to twice that
+	// while a slice grows), the file info package smb builds from it (176
+	// bytes) and the fs.DirEntry slot that holds it (16 bytes). That is
+	// 280 to 370 bytes, rounded up to 384 so the budget is not undercounted.
+	entryOverhead = 384
 
 	// maxEmptyPages is how many QUERY_DIRECTORY pages in a row may succeed
 	// without one usable entry. The first page of a listing often holds
