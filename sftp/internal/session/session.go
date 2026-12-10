@@ -203,7 +203,11 @@ func (s *Session) redial(ctx context.Context) (*Conn, error) {
 			s.log.Debug(ctx, "sftp reconnected", slog.Int(logx.KeyAttempt, attempt), slog.Uint64("gen", c.Gen))
 			return c, nil
 		}
-		if permanent(err) || ctx.Err() != nil || time.Since(start)+backoff > s.cfg.RetryTimeout {
+		if cerr := ctx.Err(); cerr != nil {
+			// The caller gave up; that is the cause, not the refused dial.
+			return nil, fmt.Errorf("sftp: reconnect: %w: %w", cerr, err)
+		}
+		if permanent(err) || time.Since(start)+backoff > s.cfg.RetryTimeout {
 			return nil, fmt.Errorf("sftp: reconnect: %w", err)
 		}
 		s.log.Debug(ctx, "sftp reconnect failed", slog.Int(logx.KeyAttempt, attempt), slog.Any(logx.KeyErr, err))

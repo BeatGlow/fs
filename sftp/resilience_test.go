@@ -104,6 +104,23 @@ func TestReconnectInMidRead(t *testing.T) {
 	}
 }
 
+// dropAndWait drops the server's connections and waits until the client has
+// noticed, so the next call starts from a known state instead of racing the
+// close.
+func dropAndWait(t *testing.T, f *FS, srv *sftptest.Server) {
+	t.Helper()
+	cn := f.c.sess.Current()
+	srv.DropConnections()
+	if cn == nil {
+		return
+	}
+	select {
+	case <-cn.Client.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("client did not notice the dropped connection")
+	}
+}
+
 func TestFileChangedAcrossReconnect(t *testing.T) {
 	t.Parallel()
 	tree := fstest.MapFS{"x": {Data: bytes.Repeat([]byte("a"), 5000), Mode: 0o644, ModTime: modTime}}
@@ -120,7 +137,7 @@ func TestFileChangedAcrossReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	sw.set(fstest.MapFS{"x": {Data: bytes.Repeat([]byte("b"), 6000), Mode: 0o644, ModTime: modTime}}) // another size
-	srv.DropConnections()
+	dropAndWait(t, f, srv)
 	_, err = file.(io.ReaderAt).ReadAt(buf, 0)
 	if !errors.Is(err, ErrChanged) || !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrChanged", err)
@@ -136,7 +153,7 @@ func TestFileChangedAcrossReconnect(t *testing.T) {
 		t.Fatalf("restored file: %q, %v", buf, err)
 	}
 	// A deleted file is not found.
-	srv.DropConnections()
+	dropAndWait(t, f, srv)
 	sw.set(fstest.MapFS{})
 	if _, err = file.(io.ReaderAt).ReadAt(buf, 0); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("deleted file: err = %v", err)
