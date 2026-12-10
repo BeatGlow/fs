@@ -341,3 +341,34 @@ func FuzzParseList(f *testing.F) {
 		}
 	})
 }
+
+func TestParseMonth(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   string
+		want time.Month
+		ok   bool
+	}{
+		{"Jan", time.January, true},
+		{"jan", time.January, true},
+		{"DEC", time.December, true},
+		{"sEp", time.September, true},
+		{"Mar", time.March, true},
+		{"May", time.May, true},
+		{"", 0, false},
+		{"Ja", 0, false},
+		{"Janu", 0, false},
+		{"Jax", 0, false},
+		{"J\xe4n", 0, false},
+		{"nja", 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			t.Parallel()
+			got, ok := parseMonth(tt.in)
+			if got != tt.want || ok != tt.ok {
+				t.Errorf("parseMonth(%q) = %v, %v; want %v, %v", tt.in, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}

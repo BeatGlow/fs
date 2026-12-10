@@ -100,10 +100,29 @@ func ParseNames(data []byte, maxEntries int) ([]Entry, error) {
 	return ents, nil
 }
 
-var months = map[string]time.Month{
-	"jan": time.January, "feb": time.February, "mar": time.March, "apr": time.April,
-	"may": time.May, "jun": time.June, "jul": time.July, "aug": time.August,
-	"sep": time.September, "oct": time.October, "nov": time.November, "dec": time.December,
+// monthNames lists the English month abbreviations, in lower case.
+const monthNames = "janfebmaraprmayjunjulaugsepoctnovdec"
+
+// parseMonth returns the month named by a three-letter English
+// abbreviation in any letter case, without allocating.
+func parseMonth(s string) (time.Month, bool) {
+	if len(s) != 3 {
+		return 0, false
+	}
+	var lower [3]byte
+	for i := range lower {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		lower[i] = c
+	}
+	for i := 0; i < len(monthNames); i += 3 {
+		if string(lower[:]) == monthNames[i:i+3] {
+			return time.Month(i/3 + 1), true
+		}
+	}
+	return 0, false
 }
 
 // field is one whitespace-separated token and where it ends in the line.
@@ -188,7 +207,7 @@ func ParseUnixLine(line string, now time.Time) (Entry, bool) {
 	// Find "size Mmm dd time-or-year" with the month at index m >= 3.
 	m := -1
 	for i := 3; i+2 < len(fs); i++ {
-		if _, ok := months[strings.ToLower(fs[i].s)]; ok && isNum(fs[i-1].s) && isNum(fs[i+1].s) {
+		if _, ok := parseMonth(fs[i].s); ok && isNum(fs[i-1].s) && isNum(fs[i+1].s) {
 			m = i
 			break
 		}
@@ -263,7 +282,7 @@ func specialBit(i int) uint32 {
 }
 
 func unixTime(mon, day, tail string, now time.Time) (time.Time, bool) {
-	month := months[strings.ToLower(mon)]
+	month, _ := parseMonth(mon)
 	d, err := strconv.Atoi(day)
 	if err != nil || d < 1 || d > 31 {
 		return time.Time{}, false
