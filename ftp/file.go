@@ -205,12 +205,21 @@ func (f *File) streamAt(ctx context.Context, off int64) (*stream, error) {
 	return s, nil
 }
 
+// skipBufSize is the size of the buffers skip reads into.
+const skipBufSize = 32 << 10
+
+// skipBufs holds the buffers skip discards into, so that a forward skip
+// does not allocate.
+var skipBufs = sync.Pool{New: func() any { return new([skipBufSize]byte) }}
+
 // skip reads and discards from s up to off.
 func (f *File) skip(ctx context.Context, s *stream, off int64) error {
 	if s.off >= off {
 		return nil
 	}
-	buf := make([]byte, min(off-s.off, 32<<10))
+	arr := skipBufs.Get().(*[skipBufSize]byte) //nolint:forcetypeassert // the pool holds only this type
+	defer skipBufs.Put(arr)
+	buf := arr[:]
 	for s.off < off {
 		n, err := s.tr.Read(ctx, buf[:min(int64(len(buf)), off-s.off)])
 		s.off += int64(n)
