@@ -54,7 +54,7 @@ var (
 
 	// ErrReuse matches a refused TLS handshake on a data connection, which
 	// usually means the server insists on TLS session reuse.
-	ErrReuse = errors.New("ftp: data connection TLS failed; the server may require TLS session reuse, try tls_max=1.2")
+	ErrReuse = errors.New("ftp: data connection TLS failed; the server may require TLS session reuse, try tlsmax=1.2")
 )
 
 // Config says how to make data connections.

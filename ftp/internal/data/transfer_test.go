@@ -418,3 +418,10 @@ func TestCtxErr(t *testing.T) {
 		t.Errorf("addrOf(unix) = %v", got)
 	}
 }
+
+func TestErrReuseNamesURLParameter(t *testing.T) {
+	t.Parallel()
+	if !strings.Contains(ErrReuse.Error(), "tlsmax=1.2") {
+		t.Errorf("ErrReuse = %q, want the tlsmax URL parameter", ErrReuse)
+	}
+}
