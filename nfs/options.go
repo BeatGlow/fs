@@ -105,11 +105,11 @@ type Options struct {
 
 	// ReservedPort makes the client connect from a source port below 1024,
 	// trying 1023 down to 600. Linux knfsd exports with the default "secure"
-	// option refuse other ports and answer NFS4ERR_PERM, often only below the
-	// pseudo-root, so the root of the server lists fine and an export inside
-	// it fails. macOS and Windows let any user bind these ports; Linux and
-	// the BSDs need root or CAP_NET_BIND_SERVICE. It cannot be combined with
-	// Dialer. Default: false. Query parameter: resvport.
+	// option answer NFS4ERR_PERM to clients on other ports. The pseudo-root
+	// is often exempt, so the server's root lists fine while an export
+	// inside it fails. macOS and Windows let any user bind these ports;
+	// Linux and the BSDs need root or CAP_NET_BIND_SERVICE. It cannot be
+	// combined with Dialer. Default: false. Query parameter: resvport.
 	ReservedPort bool `url:"resvport"`
 
 	// Dialer connects to the server. Default: a net.Dialer. Not available
