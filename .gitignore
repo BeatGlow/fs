@@ -16,3 +16,6 @@ coverage.out
 
 # Microsoft Open Specifications PDFs: fetched by scripts/fetch-smb-specs.sh, not committed
 docs/smb/ms/*.pdf
+
+# SFTP integration known_hosts written by make sftp-up
+test/integration/sftp/known_hosts_dir/

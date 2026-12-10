@@ -1,0 +1,28 @@
+# OpenSSH server configuration for SFTP integration testing
+
+# Network and Security
+Port 22
+PermitRootLogin no
+StrictModes yes
+MaxSessions 10
+
+# Authentication
+PasswordAuthentication yes
+PubkeyAuthentication yes
+PermitEmptyPasswords no
+
+# Disable unnecessary features
+AllowAgentForwarding no
+AllowTcpForwarding no
+PermitTunnel no
+X11Forwarding no
+
+# SFTP Subsystem
+Subsystem sftp internal-sftp
+
+# Read-only SFTP for the test user
+Match User test
+    # ForceCommand restricts the user to SFTP only
+    ForceCommand internal-sftp -R
+    # ChrootDirectory /home/test/export would be ideal but requires root-owned dirs
+    # Skipping for now to keep the setup simple
