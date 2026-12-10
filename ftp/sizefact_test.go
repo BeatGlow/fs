@@ -6,6 +6,7 @@ import (
 	"io"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
@@ -91,5 +92,24 @@ func TestCutTransferWithApproximateFact(t *testing.T) {
 	f := dialTo(t, srv, "/")
 	if _, err := f.ReadFile("f"); !errors.Is(err, ErrTruncated) {
 		t.Errorf("ReadFile error = %v, want ErrTruncated", err)
+	}
+}
+
+// TestUnderstatedFactDeadline: ReadFile's deadline does not come from a size
+// fact, which may be far too low. A 64 KiB file whose fact says 1 byte, sent
+// at about 80 KiB/s, takes longer than CallTimeout and must still be read.
+func TestUnderstatedFactDeadline(t *testing.T) {
+	t.Parallel()
+	const n = 64 << 10
+	data := content(7, n)
+	tree := fstest.MapFS{"f": {Data: data, Mode: 0o644, ModTime: modTime}}
+	srv := start(t, tree, &ftptest.Options{SizeFactDelta: -(n - 1), ChunkSize: 4 << 10, ChunkDelay: 50 * time.Millisecond})
+	f := dialTo(t, srv, "/", WithTimeouts(0, 300*time.Millisecond, 0, -1))
+	got, err := f.ReadFile("f")
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Errorf("ReadFile returned %d bytes, want %d", len(got), n)
 	}
 }

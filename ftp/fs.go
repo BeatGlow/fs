@@ -1293,7 +1293,10 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	defer done()
 	var out []byte
 	err = f.c.call(ctx, func(ctx context.Context, cn *conn) error {
-		ctx, cancel := context.WithTimeout(ctx, f.c.wholeFileTimeout(min(max(fi.Size(), 0), limit), fi.hasSize()))
+		// Only an exact size may shorten the deadline: a size fact can be
+		// low, and the throughput floor bounds the read either way.
+		size, exact := fi.exactSize()
+		ctx, cancel := context.WithTimeout(ctx, f.c.wholeFileTimeout(min(max(size, 0), limit), exact))
 		defer cancel()
 		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.join(name)})
 		if err != nil {
@@ -1305,7 +1308,6 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 			}
 		}()
 		lim := limit
-		size, exact := fi.exactSize()
 		if exact {
 			lim = min(lim, size)
 		}
