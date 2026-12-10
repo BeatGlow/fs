@@ -89,6 +89,12 @@ type Options struct {
 	// closes the connection (3.3.5.2.3). Default: 8192.
 	MaxCredits uint16
 
+	// OmitMechListMIC, if set, completes a user logon without the
+	// server's SPNEGO mechListMIC, even when the client sent one, as the
+	// macOS SMB server does (RFC 4178 section 5 c) III). The client's
+	// mechListMIC is still checked.
+	OmitMechListMIC bool
+
 	// Pend, if set, is called with every request that arrives alone in its
 	// frame and passes the checks before processing (sequence window,
 	// signature, Fail), except SESSION_SETUP and CANCEL; requests in a

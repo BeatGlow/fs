@@ -11,8 +11,11 @@ import (
 // initiator's first choice, so RFC 4178 section 5 makes the mechListMIC
 // exchange optional unless the server answers request-mic. The Initiator
 // still sends a mechListMIC whenever the mechanism has a key, as MS-SPNG
-// section 3.1.5.1 (note 8) requires once NTLM carries its own MIC, and then
-// requires the server's mechListMIC in return.
+// section 3.1.5.1 (note 8) requires once NTLM carries its own MIC. It
+// verifies the server's mechListMIC when one comes, but requires one only
+// after request-mic: section 5 c) III lets a server complete without it,
+// and the macOS SMB server does. With one mechanism offered there is no
+// list to downgrade, so the missing MIC protects nothing.
 //
 // An Initiator is used for one negotiation and is not safe for concurrent
 // use.
@@ -160,13 +163,13 @@ func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 		if mechOut != nil {
 			return nil, false, fmt.Errorf("%w: server completed but the mechanism has more to send", errProtocol)
 		}
-		// RFC 4178 section 5 c) I: once the initiator sent a mechListMIC
-		// the acceptor answers with its own; with request-mic the exchange
-		// is required whenever the mechanism has a key.
+		// RFC 4178 section 5 c): the exchange is required only after
+		// request-mic (V); otherwise a server may complete without a
+		// mechListMIC (III), even when the initiator sent one.
 		// ErrMissingMIC comes with done set, so that a caller that can
 		// tell the session is keyless (an SMB guest) may go on.
 		keyed := i.mech.SessionKey() != nil
-		if !i.gotMIC && keyed && (i.sentMIC || i.micNeeded) {
+		if !i.gotMIC && keyed && i.micNeeded {
 			return nil, true, ErrMissingMIC
 		}
 		return nil, true, nil

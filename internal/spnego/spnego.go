@@ -36,7 +36,8 @@ var (
 	ErrMechListMIC = errors.New("spnego: mechListMIC verification failed")
 
 	// ErrMissingMIC reports a server that completed the exchange without
-	// the mechListMIC that RFC 4178 section 5 requires. It also matches
+	// the mechListMIC it asked for with request-mic, which RFC 4178
+	// section 5 then requires. It also matches
 	// ErrProtocol. SMB servers that map a login to the guest account send
 	// none, since a guest session has no key.
 	ErrMissingMIC = fmt.Errorf("%w: server completed without the required mechListMIC", errProtocol)

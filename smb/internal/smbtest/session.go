@@ -139,7 +139,9 @@ func (c *conn) sessionSetup(ctx *reqCtx) result {
 				if !verifyNTLMMAC(out.sessionKey, out.flags, sess.mechList, mic) {
 					return reject(SecInvalidToken)
 				}
-				serverMIC, _ = ntlmMAC(out.sessionKey, out.flags, sess.mechList, false)
+				if !c.s.opts.OmitMechListMIC {
+					serverMIC, _ = ntlmMAC(out.sessionKey, out.flags, sess.mechList, false)
+				}
 			}
 		}
 		return c.finishSession(ctx, sess, out, serverMIC, reauth)

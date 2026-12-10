@@ -209,6 +209,7 @@ func TestStep(t *testing.T) {
 			},
 		},
 		{
+			// RFC 4178 section 5 c) III; the macOS SMB server does this.
 			name: "keyed NTLM: server omits its MIC",
 			mech: &stubMech{steps: ntlmSteps, key: []byte("k"), keyAfter: "challenge"},
 			steps: []exchange{
@@ -216,7 +217,7 @@ func TestStep(t *testing.T) {
 					in:   negResp(negState(1), supported(oidNTLMDER), respToken("challenge")),
 					want: negResp(respToken("authenticate"), mechMIC(clientMIC())),
 				},
-				{in: negResp(negState(0)), wantErr: ErrMissingMIC, done: true},
+				{in: negResp(negState(0)), done: true},
 			},
 		},
 		{

@@ -137,6 +137,10 @@ func TestLoginMatrix(t *testing.T) {
 		{name: "require signing refuses guest", server: mapGuest, user: "guest", path: "/share?sign=true", want: ErrAuth},
 		{name: "require signing with a user", path: "/share?sign=true", answers: []fs.Credentials{alice}, attempts: []int{1}},
 		{name: "domain from the url", user: "HOME;alice:" + alicePassword, path: "/private"},
+		// The macOS SMB server completes without a mechListMIC (RFC 4178
+		// section 5 c) III); the session is still signed.
+		{name: "server omits its mechListMIC", server: omitMIC, user: "alice:" + alicePassword, path: "/private"},
+		{name: "server omits its mechListMIC on 3.0.2", server: omitMIC, user: "alice:" + alicePassword, path: "/private?vers=3.0.2"},
 		{name: "provider domain", path: "/private", answers: []fs.Credentials{{Username: "alice", Password: alicePassword, Domain: "OTHER"}}, attempts: []int{1}},
 	}
 	for _, tt := range tests {
@@ -206,6 +210,7 @@ func TestLoginMatrix(t *testing.T) {
 func deny(o *smbtest.Options)     { o.DenyAnonymous = true }
 func hide(o *smbtest.Options)     { o.HideDeniedShares = true }
 func mapGuest(o *smbtest.Options) { o.MapToGuest = true }
+func omitMIC(o *smbtest.Options)  { o.OmitMechListMIC = true }
 
 // TestTamperedSignature flips one bit of a signed READ response: the
 // client must drop the connection instead of using the data, and must not
