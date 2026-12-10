@@ -16,9 +16,10 @@ It is pure Go (`CGO_ENABLED=0`). Its only dependencies are the standard library 
 | `fs/sftp` | `sftp://user@host/path` | SFTP v3 over SSH: agent, key files, password, known_hosts |
 | `fs/webdav` | `webdav://`, `webdavs://` | PROPFIND and Range reads, Basic, Digest and Bearer auth |
 | `fs/http` | `http://`, `https://` | Directory listings from nginx, Apache, lighttpd and similar servers |
+| `fs/upnp` | `upnp://host:port/?desc=/rootDesc.xml` | UPnP AV / DLNA media servers (MiniDLNA, Jellyfin, NAS boxes); tags from DIDL-Lite |
 | `fs/discover` | (no URL) | Finds servers on the LAN with mDNS, SSDP, WS-Discovery and NetBIOS |
 
-SMB, FTP, S3 and UPnP file systems are planned.
+SMB, FTP and S3 file systems are planned.
 
 ## Opening a share
 

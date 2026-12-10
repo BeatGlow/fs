@@ -142,6 +142,35 @@ Two FLACs were read in full over both protocols. The SHA-256 sums match:
 Both reads come from the same server, so this checks the two clients against each
 other rather than against an independent copy.
 
+## Music over UPnP (Jellyfin DLNA on `tv`)
+
+SSDP found Jellyfin's DLNA server at `10.42.23.14:8096`, and the URL `discover`
+built opened it as is (`upnp://10.42.23.14:8096/?desc=/dlna/<uuid>/description.xml`).
+Default options, read only. `SystemUpdateID` stayed at 2385 during the runs.
+
+| Measure | Result |
+|---|---|
+| Open (description and ContentDirectory) | 4 ms |
+| Root, `Muziek` | 5 and 10 containers in about 1 s each; Jellyfin is slow to build even small results |
+| `Muziek/Songs` | 8,318 items in 8.1 s at page size 200, 8.0 s at 1,000, 7.6 s at 5,000. Cached relist: 24 µs |
+| `Muziek/Albums` walk, 4 workers | 681 containers, 8,318 tracks in 3.5 s, 2.8 s on a new FS, 13 ms from the cache |
+| Stability | Same paths, FileIDs and Versions on both walks. Every album track has the FileID of its entry in `Songs`, since Jellyfin reuses object IDs across views |
+| `~id=` | 21 of 21 sampled object IDs resolve, with the listing's name and Version |
+| Metadata | Size, duration, cover art on every track; artist, album and track number on all but 5. No `upnp:objectUpdateID`, so Version is the metadata hash |
+| Names | 165 numbered duplicates in albums (repeated titles on deluxe and multi-disc albums), 625 in the flat `Songs` list. 944 names with non-ASCII characters |
+| Resources | 6,384 FLAC, 665 MP3, 1,269 MP4 audio. No transcoded resource (`DLNA.ORG_CI=0`); every URL is on the description's host |
+| Tag reads, 26 sampled tracks | 25 ms per file for open, 64 KiB at 0 and 128 bytes at the end. Listed sizes match the served sizes |
+| Full read, 181 MB FLAC | 1.79 s, 101 MB/s. ReadAt in 1 MiB chunks gives the same bytes; a read after Seek to the middle matches |
+| Cancel mid-read | Returns in 31 ms with `context.Canceled`; the file still reads afterwards |
+
+**MP4 audio named `.mov`.** Jellyfin labels M4A tracks `video/quicktime` with a
+`stream.mov` URL, although the class is `audioItem.musicTrack` and the bytes are an
+MP4 (`ftyp`) file. Audio items whose extension comes out as `.mov`, `.qt`, `.mp4` or
+`.m4v` are now named `.m4a`.
+
+One track Jellyfin lists as `audio/flac` starts with an ID3 header. That is the
+file's own content, not something the client changes.
+
 ## Open items
 
 - Confirm the grace-period explanation: restart NFS on the NAS, then time an OPEN
@@ -153,3 +182,4 @@ other rather than against an independent copy.
 - A library with directories over 10,000 entries, NFD names and symlinks. This one has
   none.
 - A SHA-256 comparison against a copy held outside the NAS.
+- UPnP against MiniDLNA with a real music library, and a server without range support.

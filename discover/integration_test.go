@@ -17,6 +17,7 @@ import (
 	"github.com/BeatGlow/fs/discover"
 	_ "github.com/BeatGlow/fs/nfs"
 	"github.com/BeatGlow/fs/sftp"
+	_ "github.com/BeatGlow/fs/upnp"
 	_ "github.com/BeatGlow/fs/webdav"
 )
 
@@ -108,8 +109,47 @@ func TestDiscoverCompose(t *testing.T) {
 		if s == nil {
 			t.Fatal(`no upnp server named "Test DLNA"`)
 		}
-		if s.Supported() {
-			t.Error("upnp must be unsupported")
+		if !s.Supported() {
+			t.Fatal("upnp is registered but the server reports unsupported")
+		}
+		if got := s.URL().Query().Get("desc"); got != "/rootDesc.xml" {
+			t.Errorf("URL %s: desc = %q, want /rootDesc.xml", s.URL(), got)
+		}
+		ents, err := s.ReadDirContext(ctx, ".")
+		if err != nil {
+			t.Fatalf("ReadDir on the discovered MiniDLNA: %v", err)
+		}
+		if len(ents) == 0 {
+			t.Error("the discovered MiniDLNA lists no containers")
+		}
+		// The image holds one small WAV-like file under Music.
+		var wav string
+		err = pfs.WalkDir(s, ".", func(name string, d pfs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), "silence") {
+				wav = name
+				return pfs.SkipAll
+			}
+			return err
+		})
+		if err != nil || wav == "" {
+			t.Fatalf("no silence.wav on the MiniDLNA server (walk error %v)", err)
+		}
+		b, err := s.ReadFileContext(ctx, wav)
+		if err != nil || len(b) < 768 || string(b[:4]) != "RIFF" {
+			t.Fatalf("ReadFile(%q) = %d bytes, %v", wav, len(b), err)
+		}
+		if fi, err := s.StatContext(ctx, wav); err != nil || fi.Size() != int64(len(b)) {
+			t.Errorf("Stat(%q) size = %v, %v; ReadFile read %d bytes", wav, fi, err, len(b))
+		}
+		f, err := s.OpenContext(ctx, wav)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		tail := make([]byte, 12)
+		off := int64(len(b) - len(tail))
+		if _, err := f.ReadAtContext(ctx, tail, off); err != nil || string(tail) != string(b[off:]) {
+			t.Errorf("ReadAt(%d) = %q, %v", off, tail, err)
 		}
 	})
 

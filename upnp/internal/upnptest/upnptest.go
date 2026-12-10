@@ -1,0 +1,590 @@
+// Package upnptest is a fake UPnP MediaServer for tests: an httptest.Server
+// that serves a device description, a ContentDirectory control endpoint
+// (Browse, GetSystemUpdateID, GetSortCapabilities) and the media bytes, from
+// a tree of Nodes. Fields of Server switch on the server quirks the client
+// must survive.
+package upnptest
+
+import (
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	iofs "io/fs"
+	"mime"
+	"net/http"
+	"net/http/httptest"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/BeatGlow/fs/upnp/internal/xmlx"
+)
+
+// Node is one object of the fake content directory.
+type Node struct {
+	// ID is the object ID. Empty IDs are filled in by New.
+	ID string
+
+	// Title is dc:title.
+	Title string
+
+	// Class is upnp:class; New fills in a default.
+	Class string
+
+	// Container makes the node a container.
+	Container bool
+
+	// Children of a container, in server order.
+	Children []*Node
+
+	// Content is the media of an item.
+	Content []byte
+
+	// MIME is the content format; default from the ResPath extension.
+	MIME string
+
+	// ResPath is the URL path of the media; default "/media/<n>.<ext>".
+	ResPath string
+
+	// ResURL, when set, replaces the res URL verbatim.
+	ResURL string
+
+	// RawRes, when set, replaces all <res> elements of the item.
+	RawRes string
+
+	// NoSize leaves out res@size.
+	NoSize bool
+
+	// Artist, Album, Date, Duration, TrackNumber, ObjectUpdateID and
+	// ContainerUpdateID become the matching properties when set.
+	Artist            string
+	Album             string
+	Date              string
+	Duration          string
+	TrackNumber       int
+	ObjectUpdateID    string
+	ContainerUpdateID string
+
+	parent *Node
+}
+
+// Server is a running fake MediaServer. Set the quirk fields before the
+// client sends requests, or under Lock.
+type Server struct {
+	*httptest.Server
+
+	// UDN is the device UDN.
+	UDN string
+
+	// DescPath and ControlPath are the description and control URL paths.
+	DescPath    string
+	ControlPath string
+
+	// ServiceType is the advertised ContentDirectory type.
+	ServiceType string
+
+	// SystemUpdateID is returned by Browse and GetSystemUpdateID.
+	SystemUpdateID atomic.Uint32
+
+	mu    sync.Mutex
+	root  *Node
+	byID  map[string]*Node
+	media map[string]*Node
+
+	// Quirks, guarded by Lock.
+
+	// IgnoreCount returns every child regardless of RequestedCount.
+	IgnoreCount bool
+	// ZeroTotal reports TotalMatches 0.
+	ZeroTotal bool
+	// RepeatPages answers every StartingIndex with the first page.
+	RepeatPages bool
+	// Fault200 answers Browse faults with HTTP 200.
+	Fault200 bool
+	// EmptyEnvelope answers Browse with an envelope without a response.
+	EmptyEnvelope bool
+	// NoRanges ignores Range headers on media and sends the whole body.
+	NoRanges bool
+	// BadContentRange sends a 206 whose Content-Range starts one byte late.
+	BadContentRange bool
+	// NoContentLength streams media without Content-Length or ranges.
+	NoContentLength bool
+	// RejectHead answers HEAD on media with 405.
+	RejectHead bool
+	// RejectFilter answers Browse with fault 402 unless Filter is "*".
+	RejectFilter bool
+	// SortCaps is the GetSortCapabilities answer.
+	SortCaps string
+	// RawResult, when set, is sent as the Browse Result verbatim.
+	RawResult string
+	// Delay is slept before every control response.
+	Delay time.Duration
+
+	browses atomic.Int64
+	gets    atomic.Int64
+	lastArg map[string]string
+}
+
+// New starts a server for the tree under root, which must be a container.
+// IDs left empty become "0" for the root and sequence numbers otherwise.
+func New(root *Node) *Server {
+	s := &Server{
+		UDN:         "uuid:00000000-1111-2222-3333-444444444444",
+		DescPath:    "/rootDesc.xml",
+		ControlPath: "/ctl/ContentDir",
+		ServiceType: "urn:schemas-upnp-org:service:ContentDirectory:1",
+		root:        root,
+		byID:        map[string]*Node{},
+		media:       map[string]*Node{},
+	}
+	if root.ID == "" {
+		root.ID = "0"
+	}
+	root.Container = true
+	n := 0
+	var walk func(p *Node)
+	walk = func(p *Node) {
+		s.byID[p.ID] = p
+		if p.Class == "" {
+			if p.Container {
+				p.Class = "object.container.storageFolder"
+			} else {
+				p.Class = "object.item.audioItem.musicTrack"
+			}
+		}
+		if !p.Container {
+			if p.ResPath == "" {
+				n++
+				p.ResPath = fmt.Sprintf("/media/%d%s", n, extOf(p))
+			}
+			if p.MIME == "" {
+				p.MIME = mime.TypeByExtension(path.Ext(p.ResPath))
+				if p.MIME == "" {
+					p.MIME = "application/octet-stream"
+				}
+			}
+			s.media[p.ResPath] = p
+		}
+		for _, c := range p.Children {
+			if c.ID == "" {
+				n++
+				c.ID = strconv.Itoa(n)
+			}
+			c.parent = p
+			walk(c)
+		}
+	}
+	walk(root)
+	s.SystemUpdateID.Store(1)
+	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+	return s
+}
+
+func extOf(n *Node) string {
+	switch n.MIME {
+	case "audio/flac", "audio/x-flac":
+		return ".flac"
+	case "":
+		return ".mp3"
+	}
+	return ".bin"
+}
+
+// FromFS builds a Node tree from fsys: directories become containers,
+// files items with their bytes as content.
+func FromFS(fsys iofs.FS) (*Node, error) {
+	var build func(dir string, n *Node) error
+	build = func(dir string, n *Node) error {
+		ents, err := iofs.ReadDir(fsys, dir)
+		if err != nil {
+			return err
+		}
+		for _, e := range ents {
+			p := path.Join(dir, e.Name())
+			c := &Node{Title: e.Name(), Container: e.IsDir()}
+			if e.IsDir() {
+				if err := build(p, c); err != nil {
+					return err
+				}
+			} else {
+				b, err := iofs.ReadFile(fsys, p)
+				if err != nil {
+					return err
+				}
+				c.Content = b
+				c.Title = strings.TrimSuffix(e.Name(), path.Ext(e.Name()))
+				c.ResPath = "/media/" + strings.ReplaceAll(p, "/", "_")
+			}
+			n.Children = append(n.Children, c)
+		}
+		return nil
+	}
+	root := &Node{Container: true}
+	return root, build(".", root)
+}
+
+// Lock locks the quirk fields and the tree.
+func (s *Server) Lock() { s.mu.Lock() }
+
+// Unlock unlocks what Lock locked.
+func (s *Server) Unlock() { s.mu.Unlock() }
+
+// DescURL returns the absolute description URL.
+func (s *Server) DescURL() string { return s.URL + s.DescPath }
+
+// Browses returns the number of Browse calls so far.
+func (s *Server) Browses() int64 { return s.browses.Load() }
+
+// MediaGets returns the number of media GET requests so far.
+func (s *Server) MediaGets() int64 { return s.gets.Load() }
+
+// LastArgs returns the arguments of the last control request.
+func (s *Server) LastArgs() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := make(map[string]string, len(s.lastArg))
+	for k, v := range s.lastArg {
+		m[k] = v
+	}
+	return m
+}
+
+// Add appends child to the container with id and bumps SystemUpdateID.
+func (s *Server) Add(id string, child *Node) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.byID[id]
+	if child.ID == "" {
+		child.ID = fmt.Sprintf("added%d", len(s.byID))
+	}
+	if child.Class == "" {
+		child.Class = "object.item.audioItem.musicTrack"
+	}
+	if !child.Container {
+		if child.ResPath == "" {
+			child.ResPath = "/media/" + child.ID + ".mp3"
+		}
+		if child.MIME == "" {
+			child.MIME = "audio/mpeg"
+		}
+		s.media[child.ResPath] = child
+	}
+	child.parent = p
+	p.Children = append(p.Children, child)
+	s.byID[child.ID] = child
+	s.SystemUpdateID.Add(1)
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == s.DescPath && r.Method == http.MethodGet:
+		w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
+		_, _ = io.WriteString(w, s.description())
+	case r.URL.Path == s.ControlPath && r.Method == http.MethodPost:
+		s.control(w, r)
+	case strings.HasPrefix(r.URL.Path, "/media/"):
+		s.serveMedia(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) description() string {
+	return `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+ <specVersion><major>1</major><minor>0</minor></specVersion>
+ <device>
+  <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
+  <friendlyName>Fake Server</friendlyName>
+  <manufacturer>Test</manufacturer>
+  <modelName>Fake</modelName>
+  <UDN>` + s.UDN + `</UDN>
+  <serviceList>
+   <service>
+    <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
+    <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId>
+    <controlURL>/ctl/ConnectionMgr</controlURL>
+    <eventSubURL>/evt/ConnectionMgr</eventSubURL>
+    <SCPDURL>/ConnectionMgr.xml</SCPDURL>
+   </service>
+   <service>
+    <serviceType>` + s.ServiceType + `</serviceType>
+    <serviceId>urn:upnp-org:serviceId:ContentDirectory</serviceId>
+    <controlURL>` + s.ControlPath + `</controlURL>
+    <eventSubURL>/evt/ContentDir</eventSubURL>
+    <SCPDURL>/ContentDir.xml</SCPDURL>
+   </service>
+  </serviceList>
+ </device>
+</root>`
+}
+
+// readArgs extracts the action name and its arguments from a request body.
+func readArgs(r io.Reader) (string, map[string]string, error) {
+	x := xmlx.NewReader(io.LimitReader(r, 1<<20), xmlx.Limits{}, false)
+	action := ""
+	args := map[string]string{}
+	for {
+		tok, err := x.Token()
+		if errors.Is(err, io.EOF) {
+			return action, args, nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		switch x.Depth() {
+		case 3:
+			action = se.Name.Local
+		case 4:
+			v, err := x.Text(1 << 16)
+			if err != nil {
+				return "", nil, err
+			}
+			args[se.Name.Local] = v
+		}
+	}
+}
+
+func (s *Server) control(w http.ResponseWriter, r *http.Request) {
+	action, args, err := readArgs(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	soapAction := strings.Trim(r.Header.Get("Soapaction"), `"`)
+	s.mu.Lock()
+	s.lastArg = args
+	delay := s.Delay
+	s.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if soapAction != s.ServiceType+"#"+action {
+		s.fault(w, 401, "Invalid Action", false)
+		return
+	}
+	switch action {
+	case "Browse":
+		s.browse(w, args)
+	case "GetSystemUpdateID":
+		s.respond(w, action, [][2]string{{"Id", strconv.FormatUint(uint64(s.SystemUpdateID.Load()), 10)}})
+	case "GetSortCapabilities":
+		s.mu.Lock()
+		caps := s.SortCaps
+		s.mu.Unlock()
+		s.respond(w, action, [][2]string{{"SortCaps", caps}})
+	default:
+		s.fault(w, 401, "Invalid Action", false)
+	}
+}
+
+func (s *Server) respond(w http.ResponseWriter, action string, out [][2]string) {
+	var b bytes.Buffer
+	b.WriteString(`<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>`)
+	fmt.Fprintf(&b, `<u:%sResponse xmlns:u="%s">`, action, s.ServiceType)
+	for _, kv := range out {
+		b.WriteString("<" + kv[0] + ">")
+		_ = xml.EscapeText(&b, []byte(kv[1]))
+		b.WriteString("</" + kv[0] + ">")
+	}
+	fmt.Fprintf(&b, `</u:%sResponse></s:Body></s:Envelope>`, action)
+	w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
+	_, _ = w.Write(b.Bytes())
+}
+
+func (s *Server) fault(w http.ResponseWriter, code int, desc string, ok200 bool) {
+	w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
+	if !ok200 {
+		w.WriteHeader(http.StatusInternalServerError)
+	}
+	_, _ = fmt.Fprintf(w, `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>%d</errorCode><errorDescription>%s</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>`, code, desc)
+}
+
+func (s *Server) browse(w http.ResponseWriter, args map[string]string) {
+	s.browses.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.EmptyEnvelope {
+		_, _ = io.WriteString(w, `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body/></s:Envelope>`)
+		return
+	}
+	if s.RejectFilter && args["Filter"] != "*" {
+		s.fault(w, 402, "Invalid Args", s.Fault200)
+		return
+	}
+	n := s.byID[args["ObjectID"]]
+	if n == nil {
+		s.fault(w, 701, "No such object", s.Fault200)
+		return
+	}
+	start, err1 := strconv.Atoi(args["StartingIndex"])
+	count, err2 := strconv.Atoi(args["RequestedCount"])
+	if err1 != nil || err2 != nil || start < 0 || count < 0 {
+		s.fault(w, 402, "Invalid Args", s.Fault200)
+		return
+	}
+	var objs []*Node
+	total := 1
+	switch args["BrowseFlag"] {
+	case "BrowseMetadata":
+		objs = []*Node{n}
+	case "BrowseDirectChildren":
+		kids := n.Children
+		total = len(kids)
+		if s.RepeatPages {
+			start = 0
+		}
+		if start > len(kids) {
+			start = len(kids)
+		}
+		end := len(kids)
+		if count > 0 && !s.IgnoreCount && start+count < end {
+			end = start + count
+		}
+		if s.IgnoreCount {
+			start = 0
+		}
+		objs = kids[start:end]
+	default:
+		s.fault(w, 402, "Invalid Args", s.Fault200)
+		return
+	}
+	if s.ZeroTotal {
+		total = 0
+	}
+	result := s.RawResult
+	switch {
+	case result != "" && start > 0:
+		objs, result = nil, s.didl(nil) // the raw page is the only one
+	case result == "":
+		result = s.didl(objs)
+	}
+	s.respond(w, "Browse", [][2]string{
+		{"Result", result},
+		{"NumberReturned", strconv.Itoa(len(objs))},
+		{"TotalMatches", strconv.Itoa(total)},
+		{"UpdateID", strconv.FormatUint(uint64(s.SystemUpdateID.Load()), 10)},
+	})
+}
+
+func esc(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+func (s *Server) didl(objs []*Node) string {
+	var b strings.Builder
+	b.WriteString(`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">`)
+	for _, n := range objs {
+		parent := "-1"
+		if n.parent != nil {
+			parent = n.parent.ID
+		}
+		tag := "item"
+		if n.Container {
+			tag = "container"
+		}
+		fmt.Fprintf(&b, `<%s id="%s" parentID="%s" restricted="1"`, tag, esc(n.ID), esc(parent))
+		if n.Container {
+			fmt.Fprintf(&b, ` childCount="%d"`, len(n.Children))
+		}
+		b.WriteString(">")
+		fmt.Fprintf(&b, `<dc:title>%s</dc:title><upnp:class>%s</upnp:class>`, esc(n.Title), esc(n.Class))
+		for _, p := range []struct{ tag, v string }{
+			{"upnp:artist", n.Artist}, {"upnp:album", n.Album}, {"dc:date", n.Date},
+			{"upnp:objectUpdateID", n.ObjectUpdateID}, {"upnp:containerUpdateID", n.ContainerUpdateID},
+		} {
+			if p.v != "" {
+				fmt.Fprintf(&b, "<%s>%s</%s>", p.tag, esc(p.v), p.tag)
+			}
+		}
+		if n.TrackNumber > 0 {
+			fmt.Fprintf(&b, "<upnp:originalTrackNumber>%d</upnp:originalTrackNumber>", n.TrackNumber)
+		}
+		if !n.Container {
+			switch {
+			case n.RawRes != "":
+				b.WriteString(n.RawRes)
+			default:
+				u := n.ResURL
+				if u == "" {
+					u = s.URL + n.ResPath
+				}
+				b.WriteString(`<res protocolInfo="http-get:*:` + esc(n.MIME) + `:*"`)
+				if !n.NoSize {
+					fmt.Fprintf(&b, ` size="%d"`, len(n.Content))
+				}
+				if n.Duration != "" {
+					fmt.Fprintf(&b, ` duration="%s"`, esc(n.Duration))
+				}
+				b.WriteString(">" + esc(u) + "</res>")
+			}
+		}
+		fmt.Fprintf(&b, "</%s>", tag)
+	}
+	b.WriteString("</DIDL-Lite>")
+	return b.String()
+}
+
+func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	n := s.media[r.URL.Path]
+	noRanges, badRange, noLen, rejectHead := s.NoRanges, s.BadContentRange, s.NoContentLength, s.RejectHead
+	var content []byte
+	var typ string
+	if n != nil {
+		content, typ = n.Content, n.MIME
+	}
+	s.mu.Unlock()
+	if n == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodHead && rejectHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if r.Method == http.MethodGet {
+		s.gets.Add(1)
+	}
+	w.Header().Set("Content-Type", typ)
+	switch {
+	case noLen:
+		if r.Method == http.MethodHead {
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush() // no Content-Length: chunked
+		}
+		_, _ = w.Write(content)
+	case noRanges:
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		if r.Method == http.MethodHead {
+			return
+		}
+		_, _ = w.Write(content)
+	case badRange && r.Header.Get("Range") != "":
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 1-1/%d", len(content)))
+		w.Header().Set("Content-Length", "1")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(content[1:2])
+	default:
+		w.Header().Set("Accept-Ranges", "bytes")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(content))
+	}
+}

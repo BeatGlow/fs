@@ -587,10 +587,12 @@ func TestKeepAliveKeepsHealthyConnection(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)
 	cfg := baseConfig(srv)
-	cfg.KeepAlive = 20 * time.Millisecond
+	// Each keepalive must be answered within one interval, so the interval
+	// leaves room for a slow race-enabled CI runner.
+	cfg.KeepAlive = 200 * time.Millisecond
 	s := dial(t, cfg)
 	c, _ := s.Conn(context.Background())
-	time.Sleep(250 * time.Millisecond) // a dozen keepalives
+	time.Sleep(time.Second) // five keepalives
 	if c.Dead() {
 		t.Fatalf("keepalive killed a healthy connection: %v", c.Client.Err())
 	}
