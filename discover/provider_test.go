@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -154,6 +155,16 @@ func TestOpenOptionsRejectNilCredentials(t *testing.T) {
 	for _, o := range []fs.OpenOption{fs.WithCredentials(nil), fs.WithCredentials(fs.NewHelper(fs.Helper{}))} {
 		if _, err := Open(context.Background(), WithOpenOptions(o)); err == nil || !strings.Contains(err.Error(), "WithDiscoveredCredentials") {
 			t.Errorf("Open with credentials option %T = %v, want an error naming WithDiscoveredCredentials", o, err)
+		}
+	}
+}
+
+func TestOpenOptionsRejectAddress(t *testing.T) {
+	t.Parallel()
+	for _, addr := range []netip.Addr{netip.MustParseAddr("10.0.0.9"), netip.MustParseAddr("192.0.2.1"), {}} {
+		_, err := Open(context.Background(), WithOpenOptions(fs.WithAddress(addr)))
+		if err == nil || !strings.Contains(err.Error(), "fs.WithAddress") {
+			t.Errorf("Open with WithAddress(%v) in OpenOptions = %v, want an error naming fs.WithAddress", addr, err)
 		}
 	}
 }

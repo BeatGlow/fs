@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -103,7 +104,9 @@ type Options struct {
 	// because it would replace the provider discover wraps (the
 	// DiscoveredCredentials gate, the Name and Source of each request and
 	// the trust decisions). Give fs.WithCredentials to discover itself and
-	// set DiscoveredCredentials.
+	// set DiscoveredCredentials. It must not carry fs.WithAddress either:
+	// discover sets the address of each server, and a shared one would
+	// send every server to the same machine.
 	OpenOptions []fs.OpenOption
 
 	// backends replaces the registered backends in tests.
@@ -144,6 +147,9 @@ func (o Options) resolved() (Options, error) {
 			return o, errors.New("discover: OpenOptions must not carry fs.WithCredentials, which would replace the provider discover wraps; " +
 				"pass fs.WithCredentials to discover itself and set WithDiscoveredCredentials")
 		}
+		if touchesAddress(oo) {
+			return o, errors.New("discover: OpenOptions must not carry fs.WithAddress: discover sets the address of each server itself")
+		}
 	}
 	if o.MaxServers == 0 {
 		o.MaxServers = DefaultMaxServers
@@ -170,6 +176,24 @@ func touchesCredentials(o fs.OpenOption) bool {
 	c := fs.OpenConfig{Credentials: credentialsSentinel}
 	o.ApplyOpen(&c)
 	return c.Credentials != credentialsSentinel
+}
+
+// addressSentinels mark OpenConfig presets in touchesAddress. Two values, so
+// an option that sets one of them is still caught by the other.
+var addressSentinels = [...]netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")}
+
+// touchesAddress reports whether o sets the address to dial, to any value
+// including the zero Addr.
+func touchesAddress(o fs.OpenOption) bool {
+	for _, sentinel := range addressSentinels {
+		c := fs.OpenConfig{}
+		fs.WithAddress(sentinel).ApplyOpen(&c)
+		o.ApplyOpen(&c)
+		if c.Address() != sentinel {
+			return true
+		}
+	}
+	return false
 }
 
 // Option configures discovery. It implements fs.OpenOption, so it is passed
