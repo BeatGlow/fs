@@ -149,6 +149,11 @@ func TestTLSSticky(t *testing.T) {
 			if err == nil {
 				t.Fatal("ReadDir succeeded on a connection without TLS")
 			}
+			if tc.user && (!errors.Is(err, ErrNoTLS) || errors.Is(err, ErrPlainLogin)) {
+				// TLS was proven by the password login, so the second
+				// connection demanded it and AUTH was refused.
+				t.Errorf("ReadDir error = %v, want ErrNoTLS and not ErrPlainLogin", err)
+			}
 			if auth.Load() < 2 {
 				t.Fatalf("AUTH seen %d times, the second connection was never made", auth.Load())
 			}

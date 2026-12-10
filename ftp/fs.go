@@ -82,14 +82,10 @@ type core struct {
 	noMDTM atomic.Bool
 	noUTF8 atomic.Bool
 
-	plain atomic.Bool // TLS failed in the default mode on an anonymous login
-
-	// proven is set once TLS has worked in full: a password login that was
-	// encrypted with protected data connections, or, for an anonymous
-	// login, a protected transfer that started. From then on a connection
-	// that can't be encrypted is an error and not a fallback, which stops
-	// an on-path attacker from stripping AUTH TLS from a later login.
-	proven atomic.Bool
+	// tlsState is what the file system knows about TLS in the default
+	// mode. It leaves tlsUnknown once, by compare-and-swap, so that two
+	// transfers racing on an anonymous login can't set both outcomes.
+	tlsState atomic.Int32
 
 	credMu   sync.Mutex
 	pass     string
@@ -102,6 +98,20 @@ type core struct {
 	dirMu sync.Mutex
 	dirs  map[string]*cachedDir // LIST results, for Stat without MLST
 }
+
+// The values of core.tlsState.
+const (
+	// tlsUnknown: nothing decided yet.
+	tlsUnknown int32 = iota
+	// tlsPlain: TLS failed on an anonymous login; later logins skip it.
+	tlsPlain
+	// tlsProven: TLS has worked in full: a password login that was
+	// encrypted with protected data connections, or, for an anonymous
+	// login, a protected transfer that started. From then on a connection
+	// that can't be encrypted is an error and not a fallback, which stops
+	// an on-path attacker from stripping AUTH TLS from a later login.
+	tlsProven
+)
 
 // cachedDir is a recent LIST result.
 type cachedDir struct {
@@ -306,10 +316,10 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	case TLSNone:
 		mode = ctrl.TLSNone
 	case TLSPrefer:
-		switch {
-		case c.proven.Load():
+		switch c.tlsState.Load() {
+		case tlsProven:
 			mode = ctrl.TLSExplicit
-		case c.plain.Load():
+		case tlsPlain:
 			mode = ctrl.TLSNone
 		}
 	case TLSExplicit, TLSRequired:
@@ -368,15 +378,17 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 		c.passOK = true
 		c.credMu.Unlock()
 	}
-	if !c.anon && cc.Secure() && cc.Protected() {
-		c.proven.Store(true)
-	}
 	setup := ctrl.SetupOptions{UTF8: !o.DisableUTF8 && !c.noUTF8.Load()}
 	if !o.DisableMLSD {
 		setup.Facts = mlstFacts
 	}
 	if err := cc.Setup(dctx, setup); err != nil {
 		return fail(err)
+	}
+	if !c.anon && cc.Secure() && cc.Protected() {
+		// Protected is set by Setup (PBSZ, PROT P), so this is the place
+		// to see that TLS worked in full.
+		c.tlsState.CompareAndSwap(tlsUnknown, tlsProven)
 	}
 	if setup.UTF8 && !cc.UTF8() {
 		c.refused(dctx, &c.noUTF8, "OPTS UTF8")
@@ -566,12 +578,19 @@ func noCancel() {}
 // get takes a connection from the pool, waiting at most CallTimeout for a
 // free one beyond the dial time.
 func (c *core) get(ctx context.Context) (*conn, error) {
-	gctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout+c.opts.DialTimeout)
+	wait := addDuration(c.opts.CallTimeout, c.opts.DialTimeout)
+	gctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	cn, err := c.pool.Get(gctx)
-	for err == nil && c.plain.Load() && cn.Protected() {
-		// Logged in over TLS before the switch to plain text.
+	// Connections logged in over TLS before the switch to plain text are
+	// discarded. The pool holds at most MaxConns of them, so a bounded
+	// number of rounds ends the loop even if every login comes back
+	// protected.
+	for discarded := 0; err == nil && c.tlsState.Load() == tlsPlain && cn.Protected(); discarded++ {
 		c.pool.Discard(cn)
+		if discarded > c.opts.MaxConns {
+			return nil, errors.New("ftp: connections keep coming back protected after the switch to plain text")
+		}
 		cn, err = c.pool.Get(gctx)
 	}
 	if err != nil {
@@ -579,50 +598,26 @@ func (c *core) get(ctx context.Context) (*conn, error) {
 			return nil, fs.ErrClosed
 		}
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			return nil, fmt.Errorf("ftp: no connection free within %v: %w", c.opts.CallTimeout+c.opts.DialTimeout, err)
+			return nil, fmt.Errorf("ftp: no connection free within %v: %w", wait, err)
 		}
 		return nil, err
 	}
 	return cn, nil
 }
 
+// addDuration returns a+b, or the largest duration if the sum overflows.
+// Both are assumed not negative.
+func addDuration(a, b time.Duration) time.Duration {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
 // call runs fn on a pooled connection. When fn fails in a way that may
 // pass (a lost connection, a transient reply), call runs it again on
 // another connection, up to maxRetries times and RetryTimeout in all, so fn
 // must be safe to repeat.
-// fallBack reports whether err, a TLS failure in the default mode, lets
-// the file system go on in plain text: only for anonymous logins, whose
-// data is public and which send no password. Later logins skip TLS. Once
-// TLS has worked on this file system (see core.proven) a failure is an
-// error, since a server that encrypted before has no reason to stop.
-func (c *core) fallBack(ctx context.Context, err error) bool {
-	if !c.anon || c.opts.TLS != TLSPrefer || c.opts.RequireTLS || c.proven.Load() ||
-		!errors.Is(err, ctrl.ErrHandshake) && !errors.Is(err, data.ErrDial) && !errors.Is(err, data.ErrReuse) {
-		return false
-	}
-	if !c.plain.Swap(true) {
-		c.log.Warn(ctx, "ftp TLS failed; going on in plain text for this anonymous login", slog.Any(logx.KeyErr, err))
-	}
-	return true
-}
-
-// open starts a transfer on cn. A TLS data connection that fails in the
-// default mode on an anonymous login switches the file system to plain
-// text; the error is retryable, and the retry logs in again without TLS.
-func (c *core) open(ctx context.Context, cn *conn, r data.Request) (*data.Transfer, error) {
-	tr, err := data.Open(ctx, cn.Conn, &c.data, &cn.st, r)
-	if cn.st.EPSVRefused && !c.noEPSV.Load() {
-		c.refused(ctx, &c.noEPSV, "EPSV")
-	}
-	if err != nil && cn.Protected() && c.fallBack(ctx, err) {
-		cn.MarkBroken()
-	}
-	if err == nil && c.anon && cn.Protected() {
-		c.proven.Store(true)
-	}
-	return tr, err
-}
-
 func (c *core) call(ctx context.Context, fn func(ctx context.Context, cn *conn) error) error {
 	start := time.Now()
 	for attempt := 1; ; attempt++ {
@@ -638,6 +633,42 @@ func (c *core) call(ctx context.Context, fn func(ctx context.Context, cn *conn) 
 			return err
 		}
 	}
+}
+
+// fallBack reports whether err, a TLS failure in the default mode, lets
+// the file system go on in plain text: only for anonymous logins, whose
+// data is public and which send no password. Later logins skip TLS. Once
+// TLS has worked on this file system (tlsProven) a failure is an error,
+// since a server that encrypted before has no reason to stop. The state
+// changes by compare-and-swap only, so of two failures racing with a
+// success exactly one outcome holds.
+func (c *core) fallBack(ctx context.Context, err error) bool {
+	if !c.anon || c.opts.TLS != TLSPrefer || c.opts.RequireTLS ||
+		!errors.Is(err, ctrl.ErrHandshake) && !errors.Is(err, data.ErrDial) && !errors.Is(err, data.ErrReuse) {
+		return false
+	}
+	if c.tlsState.CompareAndSwap(tlsUnknown, tlsPlain) {
+		c.log.Warn(ctx, "ftp TLS failed; going on in plain text for this anonymous login", slog.Any(logx.KeyErr, err))
+		return true
+	}
+	return c.tlsState.Load() == tlsPlain
+}
+
+// open starts a transfer on cn. A TLS data connection that fails in the
+// default mode on an anonymous login switches the file system to plain
+// text; the error is retryable, and the retry logs in again without TLS.
+func (c *core) open(ctx context.Context, cn *conn, r data.Request) (*data.Transfer, error) {
+	tr, err := data.Open(ctx, cn.Conn, &c.data, &cn.st, r)
+	if cn.st.EPSVRefused && !c.noEPSV.Load() {
+		c.refused(ctx, &c.noEPSV, "EPSV")
+	}
+	if err != nil && cn.Protected() && c.fallBack(ctx, err) {
+		cn.MarkBroken()
+	}
+	if err == nil && c.anon && cn.Protected() {
+		c.tlsState.CompareAndSwap(tlsUnknown, tlsProven)
+	}
+	return tr, err
 }
 
 // retry decides whether to run an operation again after err, and waits a
