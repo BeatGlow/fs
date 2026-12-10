@@ -363,7 +363,13 @@ func TestCreditsOnlyFromMatchedResponses(t *testing.T) {
 		}, wantAvail: 1},
 		{name: "interim for the request", extra: func(mid uint64, _ func([]byte) []byte) [][]byte {
 			return [][]byte{interimResp(mid, 2)}
-		}, wantAvail: 3},
+		}, wantAvail: 2}, // the request took one id, so one credit counts
+		{name: "forged interim with many credits", extra: func(mid uint64, _ func([]byte) []byte) [][]byte {
+			return [][]byte{interimResp(mid, 8000)}
+		}, wantAvail: 2},
+		{name: "repeated interims", extra: func(mid uint64, _ func([]byte) []byte) [][]byte {
+			return [][]byte{interimResp(mid, 1), interimResp(mid, 1), interimResp(mid, 1)}
+		}, wantAvail: 2},
 		{name: "bad signature", signed: true, extra: func(mid uint64, sign func([]byte) []byte) [][]byte {
 			m := sign(echoResp(mid, 10))
 			m[48] ^= 1
@@ -538,6 +544,143 @@ func TestEncryptedNextCommand(t *testing.T) {
 			_, err = c.decrypt(out[4:])
 			if tt.wantErr != errors.Is(err, ErrProtocol) || (!tt.wantErr && err != nil) {
 				t.Errorf("decrypt() = %v, want ErrProtocol: %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestCompoundUnknownMessage(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c, srv := pipeConn(t, Config{})
+		// Earn credits for a frame of two requests.
+		go func() { _, _, _ = c.roundTrip(context.Background(), echoReq()) }()
+		first := srv.readRequest()
+		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: first.MessageID, Credits: 8}, 4, 0, 0, 0))
+		errc := make(chan error, 1)
+		go func() {
+			_, err := c.Compound(context.Background(), echoReq(), echoReq())
+			errc <- err
+		}()
+		h := srv.readHeaders()
+		if len(h) != 2 {
+			t.Fatalf("%d requests in the frame", len(h))
+		}
+		echo := func(mid uint64) []byte {
+			return respMsg(wire.Header{Command: wire.CmdEcho, MessageID: mid, Credits: 1}, 4, 0, 0, 0)
+		}
+		srv.reply(echo(h[0].MessageID), echo(99), echo(h[1].MessageID))
+		if err := <-errc; !errors.Is(err, ErrProtocol) {
+			t.Fatalf("Compound = %v, want ErrProtocol", err)
+		}
+		synctest.Wait()
+		select {
+		case <-c.Done():
+		default:
+			t.Error("connection still up")
+		}
+	})
+}
+
+func TestLastReceiveOnlyForAnswers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c, srv := pipeConn(t, Config{})
+		errc := make(chan error, 1)
+		go func() {
+			_, err := c.Compound(context.Background(), echoReq())
+			errc <- err
+		}()
+		h := srv.readRequest()
+		srv.reply(respMsg(wire.Header{Command: wire.CmdOplockBreak, MessageID: wire.UnsolicitedMessageID}))
+		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: h.MessageID + 50, Credits: 1}, 4, 0, 0, 0))
+		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: h.MessageID, Status: wire.StatusPending, Flags: wire.FlagAsyncCommand, AsyncID: 3, Credits: 1}))
+		synctest.Wait()
+		if got := c.LastReceive(); !got.IsZero() {
+			t.Errorf("LastReceive = %v after frames that answered nothing", got)
+		}
+		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: h.MessageID, Credits: 1}, 4, 0, 0, 0))
+		if err := <-errc; err != nil {
+			t.Fatal(err)
+		}
+		if got := c.LastReceive(); got.IsZero() {
+			t.Error("LastReceive not set by an answer")
+		}
+	})
+}
+
+// TestSignerFixedAtSend checks that a response to a signed request is
+// verified even when its session has been dropped meanwhile.
+func TestSignerFixedAtSend(t *testing.T) {
+	t.Parallel()
+	const sessionID = 1
+	key := bytes.Repeat([]byte{7}, 16)
+	tests := []struct {
+		name    string
+		sign    bool
+		wantErr error
+	}{
+		{name: "signed answer after logoff", sign: true},
+		{name: "unsigned answer after logoff", wantErr: ErrProtocol},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c, srv := pipeConn(t, Config{})
+				cs, err := smbcrypto.NewSigner(wire.SigningHMACSHA256, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.setSigner(sessionID, cs)
+				ss, err := smbcrypto.NewSigner(wire.SigningHMACSHA256, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				errc := make(chan error, 1)
+				go func() {
+					req := echoReq()
+					req.SessionID = sessionID
+					_, err := c.Compound(context.Background(), req)
+					errc <- err
+				}()
+				h := srv.readRequest()
+				c.dropSigner(sessionID)
+				resp := respMsg(wire.Header{Command: wire.CmdEcho, MessageID: h.MessageID, SessionID: sessionID, Credits: 1}, 4, 0, 0, 0)
+				if tt.sign {
+					if err := ss.Sign(resp, true, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				srv.reply(resp)
+				if err := <-errc; !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Compound = %v, want %v", err, tt.wantErr)
+				}
+			})
+		})
+	}
+}
+
+func TestTreePipeNeedsIPC(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		share string
+		typ   uint8
+		want  bool
+	}{
+		{"IPC$", "IPC$", wire.ShareTypePipe, true},
+		{"ipc$ lower case", "ipc$", wire.ShareTypePipe, true},
+		{"pipe type on another share", "music", wire.ShareTypePipe, false},
+		{"disk type on IPC$", "IPC$", wire.ShareTypeDisk, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tr := &Tree{sess: &Session{}, share: tt.share, Type: tt.typ}
+			req := tr.Request(wire.CmdCreate, nil)
+			if req.pipe != tt.want {
+				t.Errorf("pipe = %v, want %v", req.pipe, tt.want)
 			}
 		})
 	}

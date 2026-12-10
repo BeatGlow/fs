@@ -27,12 +27,17 @@ func (c *Conn) interim(r *Response) {
 	if ok {
 		cl.asyncID = h.AsyncID
 	}
-	c.mu.Unlock()
-	if matched {
-		// The request is still on the wire, abandoned or not, and the
-		// server counts these credits as granted.
-		c.win.add(h.Credits)
+	// The request is still on the wire, abandoned or not, and the server
+	// counts these credits as granted. An interim response carries no
+	// signature, so anyone on the path can forge it: it grants at most
+	// what the request took, and only once.
+	var credits uint16
+	if matched && !cl.interimCredited {
+		cl.interimCredited = true
+		credits = uint16(min(uint64(h.Credits), cl.ids)) //nolint:gosec // at most Credits
 	}
+	c.mu.Unlock()
+	c.win.add(credits)
 	if !ok {
 		c.log.Debug(context.Background(), "smb interim response dropped",
 			slog.Uint64("mid", h.MessageID), slog.String("command", h.Command.String()))

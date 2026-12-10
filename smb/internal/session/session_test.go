@@ -399,21 +399,19 @@ func TestReaderCompoundPendingAndCredits(t *testing.T) {
 		if h0.MessageID != 0 {
 			t.Fatalf("first MessageId = %d", h0.MessageID)
 		}
-		// An unsolicited message, an interim response granting 2
-		// credits, and an unknown id are dropped; the final response
-		// arrives compounded behind a stray one.
+		// An unsolicited message and an unknown id are dropped; an interim
+		// response grants 2 credits, but only the 1 the request took
+		// counts (the compound case is in TestCompoundUnknownMessage).
 		srv.reply(respMsg(wire.Header{Command: wire.CmdOplockBreak, MessageID: wire.UnsolicitedMessageID}))
 		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, Status: wire.StatusPending, Flags: wire.FlagAsyncCommand, AsyncID: 1, Credits: 2}))
-		srv.reply(
-			respMsg(wire.Header{Command: wire.CmdEcho, MessageID: 99}, 4, 0, 0, 0),
-			respMsg(wire.Header{Command: wire.CmdEcho, MessageID: 0, Credits: 1}, 4, 0, 0, 0),
-		)
+		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: 99}, 4, 0, 0, 0))
+		srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: 0, Credits: 1}, 4, 0, 0, 0))
 		r := <-done
 		if r.err != nil || r.r.Header.MessageID != 0 {
 			t.Fatalf("roundTrip = %+v, %v", r.r, r.err)
 		}
-		if got := c.win.available(); got != 3 {
-			t.Errorf("available credits = %d, want 3", got)
+		if got := c.win.available(); got != 2 {
+			t.Errorf("available credits = %d, want 2", got)
 		}
 
 		// A response with the wrong command fails that request only.

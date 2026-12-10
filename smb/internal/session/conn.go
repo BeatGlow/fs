@@ -36,6 +36,16 @@ type call struct {
 	// maxResp is the largest response message accepted, in bytes.
 	maxResp int
 
+	// ids is the number of message ids the request took, which is the
+	// most an interim response may grant for it.
+	ids uint64
+
+	// signer verifies the response, nil when the request was not signed.
+	// It is fixed when the request is sent, so a session that ends
+	// meanwhile (its signer is dropped) still has its late answers
+	// verified.
+	signer *signer
+
 	// closes is set when a later request of the same compound closes
 	// the handle this one opens, so an abandoned CREATE needs no CLOSE.
 	closes bool
@@ -57,6 +67,10 @@ type call struct {
 	// interim response (section 3.2.5.1.5).
 	asyncID   uint64
 	abandoned bool
+
+	// interimCredited is set once an interim response has granted
+	// credits for this request.
+	interimCredited bool
 }
 
 type callResult struct {
@@ -89,8 +103,10 @@ type Conn struct {
 	// bytes. Negotiate lowers it to what the client can ask for.
 	maxFrame atomic.Int64
 
-	// lastRecv is when the reader last received a frame, in Unix
-	// nanoseconds.
+	// lastRecv is when the reader last received a verified response to a
+	// pending request, in Unix nanoseconds. Frames that match no request
+	// or fail verification do not count: anyone on the path can send
+	// those, and they must not hide a dead link from the keepalive.
 	lastRecv atomic.Int64
 
 	// multiCredit is set after negotiation when the server announced
@@ -105,8 +121,11 @@ type Conn struct {
 
 	negotiated *Negotiated // set once by Negotiate
 
-	// validated is set once FSCTL_VALIDATE_NEGOTIATE_INFO has been sent.
+	// validated is set once FSCTL_VALIDATE_NEGOTIATE_INFO has been answered
+	// and verified. valGate (one token) is held while one is in flight, so
+	// other tree connects wait for its verdict.
 	validated atomic.Bool
+	valGate   chan struct{}
 
 	done   chan struct{}
 	exited chan struct{}
@@ -123,6 +142,7 @@ func NewConn(rwc io.ReadWriteCloser, cfg Config) *Conn {
 		rwc:     rwc,
 		win:     newWindow(),
 		wsem:    make(chan struct{}, 1),
+		valGate: make(chan struct{}, 1),
 		slots:   make(chan struct{}, cfg.MaxInFlight),
 		pending: make(map[uint64]*call),
 		signers: make(map[uint64]*signer),
@@ -195,7 +215,6 @@ func (c *Conn) readLoop() {
 			_ = c.fail(fmt.Errorf("smb session: read: %w", err))
 			return
 		}
-		c.lastRecv.Store(time.Now().UnixNano())
 		if err := c.handleFrame(frame); err != nil {
 			_ = c.fail(err)
 			return
@@ -219,7 +238,7 @@ func (c *Conn) handleFrame(frame []byte) error {
 		// the client MUST disconnect).
 		return fmt.Errorf("%w: protocol id % x", ErrProtocol, frame[:4])
 	}
-	for len(frame) > 0 {
+	for n := 0; len(frame) > 0; n++ {
 		h, err := wire.DecodeHeader(frame)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrProtocol, err)
@@ -233,14 +252,17 @@ func (c *Conn) handleFrame(frame []byte) error {
 			}
 			msg, frame = msg[:next], msg[next:]
 		}
-		if err := c.handleResponse(&Response{Header: h, Msg: msg, Encrypted: encrypted}); err != nil {
+		compound := n > 0 || len(frame) > 0
+		if err := c.handleResponse(&Response{Header: h, Msg: msg, Encrypted: encrypted}, compound); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Conn) handleResponse(r *Response) error {
+// handleResponse delivers one response. compound is set when it is one of
+// several messages of its frame.
+func (c *Conn) handleResponse(r *Response, compound bool) error {
 	h := &r.Header
 	if !h.IsResponse() {
 		return fmt.Errorf("%w: %v message without SERVER_TO_REDIR", ErrProtocol, h.Command)
@@ -263,20 +285,24 @@ func (c *Conn) handleResponse(r *Response) error {
 	}
 	c.mu.Lock()
 	cl := c.pending[h.MessageID]
-	var sg *signer
-	if cl != nil {
-		sg = c.signers[cl.sessionID]
-	}
 	c.mu.Unlock()
 	if cl == nil {
+		if compound {
+			// A server answers a compound in one frame, so a message in
+			// it that answers nothing is not an honest one. Dropping it
+			// would also keep the whole frame alive behind the response
+			// that is delivered.
+			return fmt.Errorf("%w: %v response with unknown message id %d in a compound frame", ErrProtocol, h.Command, h.MessageID)
+		}
 		c.log.Debug(context.Background(), "smb response for unknown request dropped",
 			slog.Uint64("mid", h.MessageID), slog.String("command", h.Command.String()))
 		return nil
 	}
-	if err := checkResponse(r, cl, sg); err != nil {
+	if err := checkResponse(r, cl, cl.signer); err != nil {
 		c.settle(h.MessageID, cl, callResult{err: err})
 		return err
 	}
+	c.lastRecv.Store(time.Now().UnixNano())
 	// Credits granted by a response matched to its request, and verified
 	// on a signed session, count (section 3.2.5.1.4). They are added
 	// before the caller gets its result, so a request it sends next
@@ -618,12 +644,14 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 		c.mu.Unlock()
 		return nil, nil, err
 	}
+	signers := make([]*signer, len(reqs))
 	for i, r := range reqs {
 		if cr != nil {
 			// Encrypted messages are not signed (section 3.2.4.1.1).
 			break
 		}
 		if sg := c.signers[r.SessionID]; sg != nil {
+			signers[i] = sg
 			// The signature covers the message and its padding (MS-SMB2
 			// section 3.1.4.1), so it is computed after NextCommand is set.
 			if err := sg.sign(sent[i], false); err != nil {
@@ -649,6 +677,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 			cmd: r.Command, sessionID: r.SessionID, treeID: r.TreeID, encrypted: cr != nil,
 			ch: make(chan callResult, 1), interim: interim, abandoned: detach,
 			maxResp: respLimit(r.Size), closes: closed, detached: detach,
+			ids: ids[i], signer: signers[i],
 		}
 		closed = closed || r.Command == wire.CmdClose
 		if detach && c.cfg.CallTimeout > 0 {

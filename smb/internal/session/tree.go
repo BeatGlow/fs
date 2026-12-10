@@ -97,12 +97,30 @@ var ErrDowngrade = errors.New("smb session: negotiation was tampered with")
 // offered a 3.x dialect and the server chose anything but 3.1.1 (MS-SMB2
 // sections 3.2.4.2.4 and 3.2.5.14.12). 3.1.1 is protected by the
 // pre-authentication hash instead; unsigned sessions cannot validate.
+//
+// Only a verified match, or a signed answer that is not STATUS_ACCESS_DENIED
+// (a server without the FSCTL), counts as validated. Any other outcome,
+// such as no answer before the call times out or ctx ends, closes the
+// connection: it may be downgraded and the check must not be skipped by
+// the next session. One validation runs at a time, and tree connects that
+// arrive meanwhile wait for its verdict.
 func (t *Tree) validateNegotiate(ctx context.Context) error {
 	c := t.sess.conn
 	n := c.Negotiated()
 	offer := n.offer
 	if !t.sess.Signed() || n.Dialect == wire.Dialect311 || offer == nil ||
-		!offer.Dialects[len(offer.Dialects)-1].Is3() || !c.validated.CompareAndSwap(false, true) {
+		!offer.Dialects[len(offer.Dialects)-1].Is3() || c.validated.Load() {
+		return nil
+	}
+	select {
+	case c.valGate <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.done:
+		return c.Err()
+	}
+	defer func() { <-c.valGate }()
+	if c.validated.Load() {
 		return nil
 	}
 	in := wire.AppendValidateNegotiateRequest(nil, &wire.ValidateNegotiateInfo{
@@ -123,7 +141,11 @@ func (t *Tree) validateNegotiate(ctx context.Context) error {
 	// so an unsigned or forged one has already failed the connection.
 	resps, err := t.Compound(ctx, req)
 	if err != nil {
-		return fmt.Errorf("validate negotiate: %w", err)
+		if c.Err() != nil {
+			return fmt.Errorf("validate negotiate: %w", err)
+		}
+		// Without an answer the negotiation stays unchecked.
+		return c.downgrade(fmt.Sprintf("no answer to FSCTL_VALIDATE_NEGOTIATE_INFO: %v", err))
 	}
 	h := resps[0].Header
 	switch h.Status {
@@ -134,6 +156,7 @@ func (t *Tree) validateNegotiate(ctx context.Context) error {
 		// A signed error answer (servers that do not implement the
 		// FSCTL) cannot be forged, so it does not prove tampering.
 		c.log.Debug(ctx, "smb validate negotiate not supported", slog.String("status", h.Status.String()))
+		c.validated.Store(true)
 		return nil
 	}
 	r, err := wire.DecodeIoctlResponse(resps[0].Msg)
@@ -153,6 +176,7 @@ func (t *Tree) validateNegotiate(ctx context.Context) error {
 	if !got.Equal(want) {
 		return c.downgrade(fmt.Sprintf("server reports %+v, negotiated %+v", got, want))
 	}
+	c.validated.Store(true)
 	return nil
 }
 
@@ -165,7 +189,7 @@ func (c *Conn) downgrade(why string) error {
 
 // Request returns a request on this tree.
 func (t *Tree) Request(cmd wire.Command, body func(b []byte, base int) ([]byte, error)) *Request {
-	return &Request{Command: cmd, SessionID: t.sess.ID, TreeID: t.ID, Body: body, pipe: t.Type == wire.ShareTypePipe}
+	return &Request{Command: cmd, SessionID: t.sess.ID, TreeID: t.ID, Body: body, pipe: t.isPipe()}
 }
 
 // Post sends reqs, which must be on this tree, as one related chain
@@ -192,4 +216,11 @@ func (t *Tree) disconnectQuietly() {
 	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 	defer cancel()
 	_ = t.Disconnect(ctx)
+}
+
+// isPipe reports whether the tree is the named pipe share. The share type
+// comes from the server, so the name asked for must be IPC$ as well
+// (MS-SMB2 section 3.3.5.7 lets only that share hold named pipes).
+func (t *Tree) isPipe() bool {
+	return t.Type == wire.ShareTypePipe && strings.EqualFold(t.share, "IPC$")
 }
