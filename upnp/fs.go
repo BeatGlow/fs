@@ -1,0 +1,579 @@
+package upnp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/httpx"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/upnp/internal/cds"
+	"github.com/BeatGlow/fs/upnp/internal/desc"
+	"github.com/BeatGlow/fs/upnp/internal/didl"
+	"github.com/BeatGlow/fs/upnp/internal/soap"
+)
+
+// descPaths are tried in order when Options.Desc is empty.
+var descPaths = []string{"/rootDesc.xml", "/description.xml", "/DeviceDescription.xml", "/upnp/description.xml"}
+
+// maxDescription bounds a device description in bytes.
+const maxDescription = 256 << 10
+
+// core is the state shared by an FS and its views.
+type core struct {
+	client *httpx.Client
+	cds    *cds.Client
+	opts   Options
+	log    logx.Logger
+	desc   *url.URL // where the description came from
+	dev    *desc.Device
+	sort   string
+
+	filterAll atomic.Bool // Filter "*": by option, or after the server rejected the list
+
+	ctx    context.Context // ends when the FS is closed
+	cancel context.CancelFunc
+	once   sync.Once
+	closed atomic.Bool
+
+	cache *listingCache
+}
+
+// FS is a read-only view of a UPnP ContentDirectory. It is safe for
+// concurrent use. Create one with [Dial] or with fs.Open and a upnp:// URL.
+//
+// Containers are directories and items are files. Names come from dc:title,
+// cleaned and made unique within their container (see the package
+// documentation). A path component "~id=<object ID, URL-escaped>" names an
+// object by ID instead, without listing its parent.
+type FS struct {
+	c      *core
+	rootID string
+	sub    bool // a view made by Sub; closing it does nothing
+}
+
+var (
+	_ pfs.FS          = (*FS)(nil)
+	_ pfs.StatFS      = (*FS)(nil)
+	_ pfs.ReadDirFS   = (*FS)(nil)
+	_ pfs.ReadFileFS  = (*FS)(nil)
+	_ pfs.SubFS       = (*FS)(nil)
+	_ pfs.TypedStatFS = (*FS)(nil)
+)
+
+// Dial connects to a MediaServer and returns its content directory as a
+// file system. rawURL is either a upnp:// URL as fs.Open takes it,
+//
+//	upnp://host:port/Music/Albums?desc=/rootDesc.xml
+//
+// whose path is a container path below Options.Root, or the http:// URL of
+// the device description itself. Dial fetches the description and checks
+// that the device has a ContentDirectory service; ctx bounds only that.
+//
+// opts mix this package's [Option] values with fs.WithLogger. They apply
+// after the URL's query parameters, in the order given.
+func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("upnp: bad URL: %w", errors.Unwrap(err))
+	}
+	cfg, err := pfs.NewOpenConfig("upnp", opts...)
+	if err != nil {
+		return nil, err
+	}
+	return open(ctx, u, cfg)
+}
+
+// dial is Dial with the options collected.
+func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
+	o, err := opts.resolved()
+	if err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if u.Hostname() == "" {
+		return nil, errors.New("upnp: URL has no host")
+	}
+	var (
+		candidates []*url.URL
+		container  string
+	)
+	switch strings.ToLower(u.Scheme) {
+	case "upnp":
+		if u.Port() == "" && looksLikeUDN(u.Hostname()) {
+			return nil, fmt.Errorf("upnp: %q is a device UDN; find the server with package discover, or give host:port: %w", u.Hostname(), errors.ErrUnsupported)
+		}
+		paths := descPaths
+		if o.Desc != "" {
+			paths = []string{o.Desc}
+		}
+		for _, p := range paths {
+			if !strings.HasPrefix(p, "/") {
+				p = "/" + p
+			}
+			du, err := url.Parse("http://" + u.Host + p)
+			if err != nil {
+				return nil, fmt.Errorf("upnp: bad desc %q: %w", p, pfs.ErrInvalid)
+			}
+			candidates = append(candidates, du)
+		}
+		container = strings.Trim(u.Path, "/")
+	case "http", "https":
+		du := *u
+		du.RawQuery, du.Fragment, du.User = "", "", nil
+		candidates = []*url.URL{&du}
+	default:
+		return nil, fmt.Errorf("upnp: unsupported URL scheme %q", u.Scheme)
+	}
+	if container != "" && !fs.ValidPath(container) {
+		return nil, fmt.Errorf("upnp: bad container path %q: %w", container, pfs.ErrInvalid)
+	}
+	client, err := httpx.New(o.httpConfig())
+	if err != nil {
+		return nil, fmt.Errorf("upnp: %w", err)
+	}
+	c := &core{client: client, opts: o, log: o.log, cache: newListingCache(o.MaxChildren)}
+	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.filterAll.Store(o.FilterAll)
+	if o.AllowCrossHost {
+		c.log.Warn(ctx, "cross-host URLs from the server are allowed", slog.String(logx.KeyURL, logx.URL(u)))
+	}
+	if err := c.connect(ctx, candidates); err != nil {
+		c.shutdown()
+		return nil, err
+	}
+	f := &FS{c: c, rootID: o.Root}
+	if container != "" {
+		info, err := f.resolve(ctx, container)
+		if err != nil {
+			c.shutdown()
+			return nil, fmt.Errorf("upnp: container %q: %w", container, wrapErr(err))
+		}
+		if !info.IsDir() {
+			c.shutdown()
+			return nil, fmt.Errorf("upnp: %q is not a container: %w", container, pfs.ErrInvalid)
+		}
+		f.rootID = info.obj.ID
+	}
+	return f, nil
+}
+
+// looksLikeUDN reports whether a URL host is a UUID, as a UDN without its
+// "uuid:" prefix is.
+func looksLikeUDN(h string) bool {
+	if len(h) != 36 {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// connect fetches the first description that parses and has a
+// ContentDirectory, and sets up the cds client.
+func (c *core) connect(ctx context.Context, candidates []*url.URL) error {
+	var firstErr error
+	for _, du := range candidates {
+		dev, err := c.fetchDescription(ctx, du)
+		if err == nil {
+			var svc desc.Service
+			svc, err = dev.ContentDirectory()
+			if err == nil {
+				err = c.allowed(svc.Control)
+			}
+			if err == nil {
+				c.desc, c.dev = du, dev
+				c.cds = &cds.Client{
+					HTTP:        c.client,
+					Control:     svc.Control,
+					ServiceType: svc.Type,
+					MaxResponse: c.opts.MaxResponseSize,
+					MaxDIDL:     int(c.opts.MaxDIDLSize),
+					Timeout:     c.opts.CallTimeout,
+				}
+				break
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if firstErr == nil || !errors.Is(err, fs.ErrNotExist) {
+			firstErr = err
+		}
+	}
+	if c.cds == nil {
+		return fmt.Errorf("upnp: no usable device description on %s: %w", candidates[0].Host, wrapErr(firstErr))
+	}
+	if c.opts.ServerSort {
+		caps, err := c.cds.SortCapabilities(ctx)
+		switch {
+		case err != nil:
+			c.log.Debug(ctx, "GetSortCapabilities failed; sorting locally only", slog.Any(logx.KeyErr, err))
+		case slices.Contains(caps, "dc:title") || slices.Contains(caps, "*"):
+			c.sort = "+dc:title"
+		}
+	}
+	return nil
+}
+
+func (c *core) fetchDescription(ctx context.Context, u *url.URL) (*desc.Device, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+	defer cancel()
+	resp, err := c.client.Do(ctx, &http.Request{Method: http.MethodGet, URL: u, Host: u.Host, Header: http.Header{}})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, httpx.StatusError(resp)
+	}
+	return desc.Parse(httpx.LimitBody(resp.Body, maxDescription), u)
+}
+
+// allowed applies the host policy to a URL the server supplied.
+func (c *core) allowed(u *url.URL) error {
+	if u == nil {
+		return ErrHostPolicy
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("%w: scheme %q", ErrHostPolicy, u.Scheme)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%w: URL has userinfo", ErrHostPolicy)
+	}
+	if c.opts.AllowCrossHost || c.desc == nil && u.Hostname() != "" {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), strings.TrimSuffix(c.descHost(), ".")) {
+		return fmt.Errorf("%w: host %q is not the device host", ErrHostPolicy, u.Hostname())
+	}
+	return nil
+}
+
+func (c *core) descHost() string {
+	if c.desc == nil {
+		return ""
+	}
+	return c.desc.Hostname()
+}
+
+// resolveRef resolves a URL from DIDL-Lite against the description URL and
+// applies the host policy.
+func (c *core) resolveRef(ref string) (*url.URL, error) {
+	u, err := url.Parse(ref)
+	if err != nil {
+		return nil, fmt.Errorf("%w: bad URL", ErrHostPolicy)
+	}
+	u = c.desc.ResolveReference(u)
+	return u, c.allowed(u)
+}
+
+// begin prepares one operation. The returned context ends when ctx ends or
+// the file system is closed.
+func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
+	if c.closed.Load() {
+		return nil, nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.ctx, cancel)
+	return ctx, func() { stop(); cancel() }, nil
+}
+
+func (c *core) shutdown() {
+	c.once.Do(func() {
+		c.closed.Store(true)
+		c.cancel()
+		c.client.CloseIdleConnections()
+	})
+}
+
+// Type returns "upnp".
+func (f *FS) Type() string { return "upnp" }
+
+// Close cancels requests in flight and releases idle connections. Later
+// calls on the FS, its views and its files fail with [io/fs.ErrClosed].
+// Closing a view made by [FS.Sub] does nothing.
+func (f *FS) Close() error {
+	if !f.sub {
+		f.c.shutdown()
+	}
+	return nil
+}
+
+// UDN returns the unique device name of the server, "uuid:...".
+func (f *FS) UDN() string { return f.c.dev.UDN }
+
+// FriendlyName returns the server's name for people.
+func (f *FS) FriendlyName() string { return f.c.dev.FriendlyName }
+
+// SystemUpdateID calls GetSystemUpdateID. The value changes whenever
+// something in the content directory changes, so an indexer can poll it and
+// skip a rescan while it stays the same. Some servers bump it for changes
+// that do not affect what they list.
+func (f *FS) SystemUpdateID(ctx context.Context) (uint32, error) {
+	ctx, done, err := f.c.begin(ctx, "systemupdateid", ".")
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	id, err := f.c.cds.SystemUpdateID(ctx)
+	if err != nil {
+		return 0, f.c.pathError("systemupdateid", ".", err)
+	}
+	return id, nil
+}
+
+// rootInfo describes the root of the view.
+func (f *FS) rootInfo() *fileInfo {
+	return &fileInfo{name: ".", obj: &didl.Object{ID: f.rootID, Container: true, ChildCount: -1}, udn: f.c.dev.UDN, res: -1, size: -1}
+}
+
+// resolve finds the object at name, a valid path.
+func (f *FS) resolve(ctx context.Context, name string) (*fileInfo, error) {
+	cur := f.rootInfo()
+	if name == "." {
+		return cur, nil
+	}
+	parts := strings.Split(name, "/")
+	if len(parts) > f.c.opts.MaxDepth {
+		return nil, fmt.Errorf("%w: path has more than %d components", ErrLimit, f.c.opts.MaxDepth)
+	}
+	for _, p := range parts {
+		if strings.HasPrefix(p, idPrefix) {
+			id, err := url.PathUnescape(p[len(idPrefix):])
+			if err != nil || id == "" {
+				return nil, fmt.Errorf("%w: bad object ID component %q", fs.ErrInvalid, p)
+			}
+			cur, err = f.c.metadata(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if !cur.IsDir() {
+			return nil, fs.ErrNotExist
+		}
+		l, err := f.c.list(ctx, cur.obj.ID)
+		if err != nil {
+			return nil, err
+		}
+		next, ok := l.byName[p]
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		cur = next
+	}
+	return cur, nil
+}
+
+// metadata fetches one object by ID.
+func (c *core) metadata(ctx context.Context, id string) (*fileInfo, error) {
+	var o *didl.Object
+	err := c.withFilter(ctx, func(ctx context.Context, filter string) error {
+		var err error
+		o, err = c.cds.Metadata(ctx, id, filter)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	fi := c.newInfo(o)
+	fi.name = joinName(fi.base, "", fi.ext)
+	return fi, nil
+}
+
+// withFilter runs call with the Browse filter. If the server rejects the
+// property list with a fault that suggests it, the call is retried once with
+// "*", which is then used for the life of the FS.
+func (c *core) withFilter(ctx context.Context, call func(ctx context.Context, filter string) error) error {
+	filter := cds.Filter
+	if c.filterAll.Load() {
+		filter = "*"
+	}
+	err := call(ctx, filter)
+	var fault *soap.Fault
+	if err == nil || filter == "*" || !errors.As(err, &fault) {
+		return err
+	}
+	switch fault.Code {
+	case cds.CodeInvalidArgs, cds.CodeArgumentInvalid, cds.CodeArgumentOutOfRange, cds.CodeActionFailed, cds.CodeCannotProcess:
+	default:
+		return err
+	}
+	c.log.Debug(ctx, "server rejected the Browse filter; using \"*\"", slog.Any(logx.KeyErr, err))
+	if err2 := call(ctx, "*"); err2 != nil {
+		return err
+	}
+	c.filterAll.Store(true)
+	return nil
+}
+
+// newInfo builds the fileInfo of an object, without the unique name.
+func (c *core) newInfo(o *didl.Object) *fileInfo {
+	fi := &fileInfo{obj: o, udn: c.dev.UDN, res: -1, size: -1, mod: parseDate(o.Date)}
+	if !o.Container {
+		fi.res = cds.PickRes(o)
+		if fi.res < 0 {
+			fi.resErr = ErrNoResource
+		} else {
+			r := &o.Res[fi.res]
+			fi.size = r.Size
+			if pi, err := didl.ParseProtocolInfo(r.ProtocolInfo); err == nil {
+				fi.mime = pi.MIME()
+			}
+			fi.resURL, fi.resErr = c.resolveRef(r.URL)
+			if fi.resErr != nil {
+				fi.resURL = nil
+			}
+		}
+	}
+	if o.AlbumArtURI != "" {
+		if u, err := c.resolveRef(o.AlbumArtURI); err == nil {
+			fi.art = u.String()
+		}
+	}
+	fi.base, fi.ext = nameParts(o, fi.resURL, fi.mime)
+	return fi
+}
+
+// probeSize asks the server for the length of an item's resource: HEAD, or
+// a one-byte ranged GET for servers that reject HEAD. It returns -1 when
+// neither tells.
+func (c *core) probeSize(ctx context.Context, u *url.URL) int64 {
+	ctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+	defer cancel()
+	hdr := http.Header{"Accept-Encoding": {"identity"}}
+	resp, err := c.client.Do(ctx, &http.Request{Method: http.MethodHead, URL: u, Host: u.Host, Header: hdr})
+	if err == nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && resp.ContentLength >= 0 {
+			return resp.ContentLength
+		}
+	}
+	hdr = http.Header{"Accept-Encoding": {"identity"}, "Range": {"bytes=0-0"}}
+	resp, err = c.client.Do(ctx, &http.Request{Method: http.MethodGet, URL: u, Host: u.Host, Header: hdr})
+	if err != nil {
+		return -1
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusPartialContent:
+		if _, _, total, err := httpx.ParseContentRange(resp.Header.Get("Content-Range")); err == nil && total >= 0 {
+			return total
+		}
+	case http.StatusOK:
+		return resp.ContentLength
+	}
+	return -1
+}
+
+// statItem returns info, with the size filled in by a probe when the
+// listing had none.
+func (c *core) statItem(ctx context.Context, info *fileInfo) *fileInfo {
+	if info.IsDir() || info.size >= 0 || info.resURL == nil {
+		return info
+	}
+	return info.withSize(c.probeSize(ctx, info.resURL))
+}
+
+// drain reads a little of a body so the connection can be reused, and
+// closes it.
+func drain(b io.ReadCloser) {
+	_, _ = io.CopyN(io.Discard, b, 4096)
+	_ = b.Close()
+}
+
+// listing is the named children of one container.
+type listing struct {
+	entries  []*fileInfo // sorted by name
+	byName   map[string]*fileInfo
+	updateID uint32
+	hasID    bool
+	fetched  time.Time
+	used     uint64 // LRU clock
+}
+
+// list returns the children of the container id, from the cache when it is
+// fresh. Callers asking for the same container at once share one listing.
+func (c *core) list(ctx context.Context, id string) (*listing, error) {
+	if c.opts.ListingTTL < 0 {
+		return c.fetchListing(ctx, id)
+	}
+	if l, ok := c.cache.get(id); ok {
+		if time.Since(l.fetched) < c.opts.ListingTTL {
+			return l, nil
+		}
+		if l.hasID {
+			sid, err := c.cds.SystemUpdateID(ctx)
+			if err == nil && sid == l.updateID {
+				c.cache.touch(id, time.Now())
+				return l, nil
+			}
+		}
+	}
+	return c.cache.do(ctx, c.ctx, id, c.fetchListing)
+}
+
+// fetchListing lists a container from the server and names its entries.
+func (c *core) fetchListing(ctx context.Context, id string) (*listing, error) {
+	var raw *cds.Listing
+	err := c.withFilter(ctx, func(ctx context.Context, filter string) error {
+		var err error
+		raw, err = c.cds.List(ctx, cds.ListArgs{
+			ObjectID:     id,
+			Filter:       filter,
+			SortCriteria: c.sort,
+			PageSize:     c.opts.PageSize,
+			MaxChildren:  c.opts.MaxChildren,
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	l := &listing{byName: make(map[string]*fileInfo, len(raw.Objects)), updateID: raw.UpdateID, hasID: raw.HasUpdateID, fetched: time.Now()}
+	seen := make(map[string]bool, len(raw.Objects))
+	for _, o := range raw.Objects {
+		if o.ID == "" || o.ID == id || seen[o.ID] {
+			continue // no ID, the container itself, or a duplicate from paging
+		}
+		seen[o.ID] = true
+		l.entries = append(l.entries, c.newInfo(o))
+	}
+	assignNames(l.entries)
+	slices.SortFunc(l.entries, func(a, b *fileInfo) int { return strings.Compare(a.name, b.name) })
+	for _, e := range l.entries {
+		l.byName[e.name] = e
+	}
+	return l, nil
+}

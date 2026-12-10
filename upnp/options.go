@@ -1,0 +1,313 @@
+package upnp
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"time"
+
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/httpx"
+	"github.com/BeatGlow/fs/internal/logx"
+)
+
+// Defaults applied by [Dial] to zero [Options] fields.
+const (
+	DefaultRoot            = "0"
+	DefaultPageSize        = 200
+	DefaultMaxResponseSize = 8 << 20
+	DefaultMaxDIDLSize     = 4 << 20
+	DefaultMaxChildren     = 200000
+	DefaultMaxDepth        = 64
+	DefaultMaxConns        = 4
+	DefaultDialTimeout     = 5 * time.Second
+	DefaultCallTimeout     = 15 * time.Second
+	DefaultStallTimeout    = 30 * time.Second
+	DefaultListingTTL      = 30 * time.Second
+	DefaultMaxReadFile     = 256 << 20
+	DefaultUserAgent       = "github.com/BeatGlow/fs UPnP/1.1"
+)
+
+// Upper bounds of the options that have one.
+const (
+	maxPageSize        = 5000
+	maxMaxResponseSize = 64 << 20
+	maxMaxConns        = 64
+)
+
+// Options configures [Dial]. The zero value selects the defaults. Fields with
+// a url tag can also be set from the query string of a upnp:// URL passed to
+// fs.Open; the others only from Go code.
+type Options struct {
+	// Desc is the path of the device description on the host, for example
+	// "/rootDesc.xml". Empty tries a short list of common paths. Ignored
+	// when Dial is given an http:// description URL. Query parameter: desc.
+	Desc string `url:"desc"`
+
+	// Root is the object ID mounted as the file system root. Default "0",
+	// the root container of every ContentDirectory. A container path in a
+	// upnp:// URL is resolved below Root. Query parameter: root.
+	Root string `url:"root"`
+
+	// PageSize is the RequestedCount of each Browse call, from 1 to 5000.
+	// The server may return fewer. Default 200. Query parameter: page.
+	PageSize int `url:"page"`
+
+	// MaxResponseSize bounds one SOAP response body in bytes, at most
+	// 64 MiB. Default 8 MiB. Query parameter: maxresp.
+	MaxResponseSize int64 `url:"maxresp"`
+
+	// MaxDIDLSize bounds the DIDL-Lite document inside one Browse response,
+	// in bytes, at most MaxResponseSize. Default 4 MiB. Query parameter:
+	// maxdidl.
+	MaxDIDLSize int64 `url:"maxdidl"`
+
+	// MaxChildren bounds the entries of one container. A larger container
+	// fails to list with an error matching [ErrLimit]. Default 200000.
+	// Query parameter: maxchildren.
+	MaxChildren int `url:"maxchildren"`
+
+	// MaxDepth bounds the number of components of a path. Default 64.
+	// Query parameter: maxdepth.
+	MaxDepth int `url:"maxdepth"`
+
+	// MaxConns bounds concurrent HTTP requests to the device, from 1 to
+	// 64. Many embedded servers handle only a few at once. Default 4. Query
+	// parameter: conns.
+	MaxConns int `url:"conns"`
+
+	// DialTimeout bounds connecting. Default 5s. Query parameter:
+	// dialtimeout.
+	DialTimeout time.Duration `url:"dialtimeout"`
+
+	// CallTimeout bounds each SOAP call and each wait for response headers.
+	// Default 15s. Query parameter: timeout.
+	CallTimeout time.Duration `url:"timeout"`
+
+	// StallTimeout fails a media body read that delivers fewer than 64 KiB
+	// in this much read time. Default 30s. Query parameter: stalltimeout.
+	StallTimeout time.Duration `url:"stalltimeout"`
+
+	// ListingTTL is how long a container listing is reused without asking
+	// the server. After it, the listing is still reused if the server's
+	// SystemUpdateID has not changed (one small SOAP call). Negative
+	// disables the cache: every lookup lists again. Default 30s. Query
+	// parameter: listingttl.
+	ListingTTL time.Duration `url:"listingttl"`
+
+	// MaxReadFile caps the size ReadFile accepts, in bytes. Default
+	// 256 MiB. Query parameter: maxreadfile.
+	MaxReadFile int64 `url:"maxreadfile"`
+
+	// FilterAll sends Browse Filter "*" instead of the list of properties
+	// the package uses, for servers that reject long filters. Without it
+	// the client still falls back to "*" once if the server rejects the
+	// list. Default false. Query parameter: filterall.
+	FilterAll bool `url:"filterall"`
+
+	// ServerSort sends SortCriteria "+dc:title" when the server lists
+	// dc:title in GetSortCapabilities. Listings are sorted locally either
+	// way; this only changes the order the server pages in. Default false.
+	// Query parameter: serversort.
+	ServerSort bool `url:"serversort"`
+
+	// AllowCrossHost lets control, resource and album art URLs point at a
+	// host other than the description's host. Without it such URLs are
+	// refused, so a server cannot make the client fetch from arbitrary
+	// hosts. Any port of the same host is always allowed. Default false.
+	// Query parameter: crosshost.
+	AllowCrossHost bool `url:"crosshost"`
+
+	// UserAgent is the User-Agent header. Default
+	// "github.com/BeatGlow/fs UPnP/1.1". Query parameter: useragent.
+	UserAgent string `url:"useragent"`
+
+	// Transport replaces the HTTP transport built from the timeouts and
+	// MaxConns. Default none. Not settable from a URL.
+	Transport http.RoundTripper
+
+	// log is built from fs.WithLogger; the nil Logger logs nothing.
+	log logx.Logger
+}
+
+// Option sets one or more fields of [Options]. Pass options to [Dial] or to
+// fs.Open; as an fs.OpenOption an Option applies only to the kind "upnp".
+// Options apply in the order given, after the URL query. The logger is not
+// an option of this package: pass fs.WithLogger.
+type Option func(*Options)
+
+// ApplyOpen implements fs.OpenOption.
+func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+	if o == nil {
+		return
+	}
+	c.AddProtocolOption(o, "upnp")
+}
+
+// WithDesc sets Options.Desc (URL parameter desc).
+func WithDesc(path string) Option { return func(o *Options) { o.Desc = path } }
+
+// WithRoot sets Options.Root (URL parameter root).
+func WithRoot(objectID string) Option { return func(o *Options) { o.Root = objectID } }
+
+// WithPageSize sets Options.PageSize (URL parameter page).
+func WithPageSize(n int) Option { return func(o *Options) { o.PageSize = n } }
+
+// WithLimits sets MaxResponseSize, MaxDIDLSize, MaxChildren and MaxDepth
+// (URL parameters maxresp, maxdidl, maxchildren and maxdepth). A zero
+// argument leaves that field unchanged.
+func WithLimits(maxResponse, maxDIDL int64, maxChildren, maxDepth int) Option {
+	return func(o *Options) {
+		if maxResponse != 0 {
+			o.MaxResponseSize = maxResponse
+		}
+		if maxDIDL != 0 {
+			o.MaxDIDLSize = maxDIDL
+		}
+		if maxChildren != 0 {
+			o.MaxChildren = maxChildren
+		}
+		if maxDepth != 0 {
+			o.MaxDepth = maxDepth
+		}
+	}
+}
+
+// WithMaxConns sets Options.MaxConns (URL parameter conns).
+func WithMaxConns(n int) Option { return func(o *Options) { o.MaxConns = n } }
+
+// WithTimeouts sets DialTimeout, CallTimeout and StallTimeout (URL
+// parameters dialtimeout, timeout and stalltimeout). A zero argument leaves
+// that field unchanged.
+func WithTimeouts(dial, call, stall time.Duration) Option {
+	return func(o *Options) {
+		if dial != 0 {
+			o.DialTimeout = dial
+		}
+		if call != 0 {
+			o.CallTimeout = call
+		}
+		if stall != 0 {
+			o.StallTimeout = stall
+		}
+	}
+}
+
+// WithListingTTL sets Options.ListingTTL (URL parameter listingttl).
+func WithListingTTL(d time.Duration) Option { return func(o *Options) { o.ListingTTL = d } }
+
+// WithMaxReadFile sets Options.MaxReadFile (URL parameter maxreadfile).
+func WithMaxReadFile(n int64) Option { return func(o *Options) { o.MaxReadFile = n } }
+
+// WithFilterAll sets Options.FilterAll to true (URL parameter filterall).
+func WithFilterAll() Option { return func(o *Options) { o.FilterAll = true } }
+
+// WithServerSort sets Options.ServerSort to true (URL parameter serversort).
+func WithServerSort() Option { return func(o *Options) { o.ServerSort = true } }
+
+// WithCrossHost sets Options.AllowCrossHost to true (URL parameter
+// crosshost).
+func WithCrossHost() Option { return func(o *Options) { o.AllowCrossHost = true } }
+
+// WithUserAgent sets Options.UserAgent (URL parameter useragent).
+func WithUserAgent(s string) Option { return func(o *Options) { o.UserAgent = s } }
+
+// WithTransport sets Options.Transport. It has no URL parameter.
+func WithTransport(t http.RoundTripper) Option { return func(o *Options) { o.Transport = t } }
+
+// resolved returns a copy of o with every default applied and every value
+// checked. It is the only place where defaults are chosen.
+func (o *Options) resolved() (Options, error) {
+	r := *o
+	if r.Root == "" {
+		r.Root = DefaultRoot
+	}
+	for _, d := range []struct {
+		name string
+		v    *time.Duration
+		def  time.Duration
+	}{
+		{"DialTimeout", &r.DialTimeout, DefaultDialTimeout},
+		{"CallTimeout", &r.CallTimeout, DefaultCallTimeout},
+		{"StallTimeout", &r.StallTimeout, DefaultStallTimeout},
+	} {
+		if *d.v < 0 {
+			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, d.name)
+		}
+		if *d.v == 0 {
+			*d.v = d.def
+		}
+	}
+	if r.ListingTTL == 0 {
+		r.ListingTTL = DefaultListingTTL
+	}
+	for _, n := range []struct {
+		name     string
+		v        *int
+		def, max int
+	}{
+		{"PageSize", &r.PageSize, DefaultPageSize, maxPageSize},
+		{"MaxChildren", &r.MaxChildren, DefaultMaxChildren, 0},
+		{"MaxDepth", &r.MaxDepth, DefaultMaxDepth, 0},
+		{"MaxConns", &r.MaxConns, DefaultMaxConns, maxMaxConns},
+	} {
+		if *n.v < 0 {
+			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, n.name)
+		}
+		if *n.v == 0 {
+			*n.v = n.def
+		}
+		if n.max > 0 && *n.v > n.max {
+			return r, fmt.Errorf("%w: %s %d exceeds %d", errInvalidOption, n.name, *n.v, n.max)
+		}
+	}
+	for _, n := range []struct {
+		name     string
+		v        *int64
+		def, max int64
+	}{
+		{"MaxResponseSize", &r.MaxResponseSize, DefaultMaxResponseSize, maxMaxResponseSize},
+		{"MaxDIDLSize", &r.MaxDIDLSize, DefaultMaxDIDLSize, 0},
+		{"MaxReadFile", &r.MaxReadFile, DefaultMaxReadFile, 0},
+	} {
+		if *n.v < 0 {
+			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, n.name)
+		}
+		if *n.v == 0 {
+			*n.v = n.def
+		}
+		if n.max > 0 && *n.v > n.max {
+			return r, fmt.Errorf("%w: %s %d exceeds %d", errInvalidOption, n.name, *n.v, n.max)
+		}
+	}
+	if r.MaxDIDLSize > r.MaxResponseSize {
+		r.MaxDIDLSize = r.MaxResponseSize
+	}
+	if r.UserAgent == "" {
+		r.UserAgent = DefaultUserAgent
+	}
+	return r, nil
+}
+
+// httpConfig returns the httpx configuration for resolved options o.
+func (o *Options) httpConfig() httpx.Config {
+	return httpx.Config{
+		// Media servers are on the LAN; an environment proxy would only
+		// get in the way.
+		Proxy:                 func(*http.Request) (*url.URL, error) { return nil, nil },
+		Transport:             o.Transport,
+		DialTimeout:           o.DialTimeout,
+		ResponseHeaderTimeout: o.CallTimeout,
+		StallTimeout:          o.StallTimeout,
+		RetryTimeout:          o.CallTimeout,
+		MaxConnsPerHost:       o.MaxConns,
+		MaxInFlight:           o.MaxConns,
+		MaxRedirects:          3,
+		AllowCrossOrigin:      o.AllowCrossHost,
+		UserAgent:             o.UserAgent,
+		Logger:                o.log,
+	}
+}
+
+// errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
+var errInvalidOption = fmt.Errorf("upnp: invalid option: %w", pfs.ErrInvalid)
