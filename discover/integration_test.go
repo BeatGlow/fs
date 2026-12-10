@@ -84,15 +84,17 @@ func TestDiscoverCompose(t *testing.T) {
 		return nil
 	}
 
+	// mDNS servers open by the address that answered (compose.yml fixes
+	// them); the .local name stays in Info.Host.
 	cases := []struct {
-		typ, name, url string
-		supported      bool
+		typ, name, url, host string
+		supported            bool
 	}{
-		{"nfs", "Test NFS", "nfs://nfs.local/export", true},
-		{"webdav", "Test WebDAV", "webdav://dav.local/dav/", true},
-		{"sftp", "Test SFTP", "sftp://test@sftp.local/home/test/export", true},
-		{"smb", "Test SMB", "smb://smb.local/", true},
-		{"smb", "Fake SMB", "smb://fakesmb.local/", true},
+		{"nfs", "Test NFS", "nfs://172.29.77.10/export", "nfs.local", true},
+		{"webdav", "Test WebDAV", "webdav://172.29.77.11/dav/", "dav.local", true},
+		{"sftp", "Test SFTP", "sftp://test@172.29.77.12/home/test/export", "sftp.local", true},
+		{"smb", "Test SMB", "smb://172.29.77.13/", "smb.local", true},
+		{"smb", "Fake SMB", "smb://172.29.77.30/", "fakesmb.local", true},
 	}
 	for _, c := range cases {
 		t.Run("found/"+c.typ, func(t *testing.T) {
@@ -102,6 +104,9 @@ func TestDiscoverCompose(t *testing.T) {
 			}
 			if got := s.URL().String(); got != c.url {
 				t.Errorf("URL = %q, want %q", got, c.url)
+			}
+			if got := s.Info().Host; got != c.host {
+				t.Errorf("Info.Host = %q, want %q", got, c.host)
 			}
 			if got := s.Supported(); got != c.supported {
 				t.Errorf("Supported = %v, want %v", got, c.supported)
