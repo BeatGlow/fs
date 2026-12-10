@@ -440,3 +440,45 @@ func TestManyFiles(t *testing.T) {
 		t.Errorf("ReadDir over MaxListBytes = %v, want ErrInvalid", err)
 	}
 }
+
+// TestSymlinks: Debian mirrors often make /debian a link into pub/. Stat
+// and the root follow links; ReadDir reports them as links.
+func TestSymlinks(t *testing.T) {
+	t.Parallel()
+	links := map[string]string{"/debian": "/music", "/hello-link": "/hello.txt"}
+	for _, tc := range []struct {
+		name string
+		opts ftptest.Options
+	}{
+		{name: "mlsd", opts: ftptest.Options{Links: links}},
+		{name: "list", opts: ftptest.Options{Links: links, NoMLSD: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := start(t, testTree(), &tc.opts)
+			root := dialTo(t, srv, "/debian")
+			if _, err := root.Stat("a.flac"); err != nil {
+				t.Errorf("root through a link: Stat(a.flac) = %v", err)
+			}
+			f := dialTo(t, srv, "/")
+			if fi, err := f.Stat("debian"); err != nil || !fi.IsDir() || fi.Name() != "debian" {
+				t.Errorf("Stat(debian) = %v, %v; want the linked directory", fi, err)
+			}
+			if fi, err := f.Stat("hello-link"); err != nil || fi.IsDir() || fi.Size() != 13 {
+				t.Errorf("Stat(hello-link) = %v, %v; want the 13-byte file", fi, err)
+			}
+			if got, err := f.ReadFile("hello-link"); err != nil || string(got) != "hello, world\n" {
+				t.Errorf("ReadFile(hello-link) = %q, %v", got, err)
+			}
+			ents, err := f.ReadDir(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range ents {
+				if e.Name() == "debian" && e.Type()&fs.ModeSymlink == 0 {
+					t.Errorf("ReadDir lists debian as %v, want a link", e.Type())
+				}
+			}
+		})
+	}
+}

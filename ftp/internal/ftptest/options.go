@@ -95,6 +95,11 @@ type Options struct {
 	// ExtraList lines are added, as sent, to every MLSD and LIST listing.
 	ExtraList []string
 
+	// Links are symbolic links, from an absolute path to an absolute
+	// target. Commands on a link or below it act on the target; the
+	// link's directory lists it as a link.
+	Links map[string]string
+
 	// MultiLine sends multi-line replies for the greeting and for CWD.
 	MultiLine bool
 
@@ -115,7 +120,7 @@ type Options struct {
 	// ChunkDelay is slept between chunks of data, to make transfers slow.
 	ChunkDelay time.Duration
 
-	// Fault is called for every command after login; a non-nil result is
+	// Fault is called for every command, login included; a non-nil result is
 	// sent instead of the normal reply.
 	Fault func(cmd, arg string) *Fault
 }

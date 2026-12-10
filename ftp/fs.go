@@ -574,7 +574,17 @@ func (c *core) statPath(ctx context.Context, cn *conn, p string) (list.Entry, er
 			return list.Entry{}, &ctrl.ReplyError{Cmd: "MLST", Code: r.Code, Msg: r.Msg()}
 		}
 	}
-	if e, err := c.statFromParent(ctx, cn, p, false); err == nil || cn.Broken() || retryable(err) {
+	e, err := c.statFromParent(ctx, cn, p, false)
+	if err == nil && e.Type == list.TypeLink {
+		// Stat follows links, as io/fs expects: ask what the target is.
+		pe, perr := c.probe(ctx, cn, p)
+		if perr != nil {
+			return list.Entry{}, perr
+		}
+		pe.Name = e.Name
+		return pe, nil
+	}
+	if err == nil || cn.Broken() || retryable(err) {
 		return e, err
 	}
 	// Not in the listing (hidden names, an unreadable parent): ask

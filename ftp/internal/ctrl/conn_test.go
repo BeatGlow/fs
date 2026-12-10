@@ -109,6 +109,9 @@ func TestDialGreetingAndLogin(t *testing.T) {
 	if err := c.Setup(ctx, SetupOptions{UTF8: true, Facts: []string{"type", "size"}}); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
+	if c.Greeting().Code != 220 {
+		t.Errorf("Greeting() = %v", c.Greeting())
+	}
 	if !c.UTF8() || c.Secure() || c.Protected() || c.TLSConfig() != nil || c.Broken() {
 		t.Errorf("state: utf8 %v secure %v protected %v broken %v", c.UTF8(), c.Secure(), c.Protected(), c.Broken())
 	}

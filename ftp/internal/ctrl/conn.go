@@ -133,6 +133,7 @@ type Conn struct {
 	protected bool // PROT P accepted: data connections use TLS
 	utf8      bool
 	broken    bool
+	greeting  Reply
 
 	// Created is when the connection was made.
 	Created time.Time
@@ -190,6 +191,7 @@ func (c *Conn) greet(ctx context.Context) error {
 		if r.Code != 220 {
 			return &ReplyError{Cmd: "greeting", Code: r.Code, Msg: r.Msg()}
 		}
+		c.greeting = r
 		break
 	}
 	if err := c.Feat(ctx); err != nil {
@@ -201,7 +203,19 @@ func (c *Conn) greet(ctx context.Context) error {
 			c.tls = nil
 			break
 		}
-		fallthrough
+		// Some servers list AUTH TLS in FEAT and then refuse it (pure-ftpd
+		// built with TLS but run without it). A refusal is the same as no
+		// offer; a failed handshake is not.
+		err := c.authTLS(ctx)
+		var re *ReplyError
+		if errors.Is(err, ErrNoTLS) && errors.As(err, &re) && !c.broken {
+			c.cfg.Log.Debug(ctx, "ftp AUTH TLS refused; continuing without TLS", slog.Int("code", re.Code))
+			c.tls = nil
+			break
+		}
+		if err != nil {
+			return err
+		}
 	case TLSExplicit:
 		if err := c.authTLS(ctx); err != nil {
 			return err
@@ -265,6 +279,9 @@ func (c *Conn) Feat(ctx context.Context) error {
 	c.feat = ParseFeatures(r)
 	return nil
 }
+
+// Greeting returns the server's 220 reply. Its text is untrusted.
+func (c *Conn) Greeting() Reply { return c.greeting }
 
 // Features returns the server's features from the last FEAT.
 func (c *Conn) Features() Features { return c.feat }

@@ -25,6 +25,8 @@ func TestTLSModes(t *testing.T) {
 		{name: "explicit", opts: ftptest.Options{TLS: ftptest.TLSExplicit, RequireReuse: true}, scheme: "ftp", q: "tls=explicit", wantSecure: true},
 		{name: "required", opts: ftptest.Options{TLS: ftptest.TLSExplicit}, scheme: "ftp", q: "tls=required", wantSecure: true},
 		{name: "explicit refused", scheme: "ftp", q: "tls=explicit", wantErr: ErrNoTLS},
+		{name: "prefer, AUTH refused", opts: ftptest.Options{TLS: ftptest.TLSExplicit, Fault: refuseAUTH}, scheme: "ftp"},
+		{name: "explicit, AUTH refused", opts: ftptest.Options{TLS: ftptest.TLSExplicit, Fault: refuseAUTH}, scheme: "ftp", q: "tls=explicit", wantErr: ErrNoTLS},
 		{name: "none ignores AUTH", opts: ftptest.Options{TLS: ftptest.TLSExplicit}, scheme: "ftp", q: "tls=none"},
 		{name: "implicit", opts: ftptest.Options{TLS: ftptest.TLSImplicit, RequireReuse: true}, scheme: "ftps", wantSecure: true},
 		{name: "tls 1.2 cap", opts: ftptest.Options{TLS: ftptest.TLSExplicit, RequireReuse: true}, scheme: "ftp", q: "tls=explicit&tlsmax=1.2", wantSecure: true},
@@ -59,6 +61,15 @@ func TestTLSModes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refuseAUTH answers AUTH like a pure-ftpd that lists AUTH TLS in FEAT but
+// runs without TLS.
+func refuseAUTH(cmd, _ string) *ftptest.Fault {
+	if cmd == "AUTH" {
+		return &ftptest.Fault{Reply: "500 This security scheme is not implemented"}
+	}
+	return nil
 }
 
 func TestTLSVerification(t *testing.T) {

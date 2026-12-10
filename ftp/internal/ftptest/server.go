@@ -269,7 +269,7 @@ func (ss *session) run() {
 		ss.s.mu.Lock()
 		ss.s.counts[cmd]++
 		ss.s.mu.Unlock()
-		if ss.loggedIn && ss.s.opts.Fault != nil {
+		if ss.s.opts.Fault != nil {
 			if f := ss.s.opts.Fault(cmd, arg); f != nil {
 				if f.Reply != "" {
 					ss.reply(strings.Split(f.Reply, "\n")...)
@@ -487,7 +487,16 @@ func (ss *session) resolve(arg string) (string, bool) {
 	if !strings.HasPrefix(arg, "/") {
 		arg = path.Join(ss.cwd, arg)
 	}
-	return path.Clean(arg), true
+	p := path.Clean(arg)
+	for link, target := range ss.s.opts.Links {
+		if p == link {
+			return target, true
+		}
+		if rest, ok := strings.CutPrefix(p, link+"/"); ok {
+			return path.Join(target, rest), true
+		}
+	}
+	return p, true
 }
 
 // fsPath maps an absolute path to the io/fs name.
@@ -819,6 +828,22 @@ func (ss *session) list(w io.Writer, cmd, p string, fi fs.FileInfo) error {
 			_, _ = fmt.Fprintf(bw, "?? %s ??\r\n", e.Name())
 		default:
 			_, _ = fmt.Fprintf(bw, "%s\r\n", unixLine(e))
+		}
+	}
+	if fi.IsDir() {
+		for link, target := range o.Links {
+			if path.Dir(link) != p {
+				continue
+			}
+			name := path.Base(link)
+			switch {
+			case cmd == "NLST":
+				_, _ = fmt.Fprintf(bw, "%s\r\n", name)
+			case cmd == "MLSD":
+				_, _ = fmt.Fprintf(bw, "type=OS.unix=slink:%s;modify=20170105000000; %s\r\n", target, name)
+			case o.ListFormat == ListUnix:
+				_, _ = fmt.Fprintf(bw, "lrwxrwxrwx    1 ftp      ftp  %10d Jan  5  2017 %s -> %s\r\n", len(target), name, target)
+			}
 		}
 	}
 	if cmd != "NLST" {
