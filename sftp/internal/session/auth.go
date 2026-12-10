@@ -39,7 +39,7 @@ type auth struct {
 
 // methods returns the authentication methods in order of preference. The
 // agent connection, if any, stays open until [auth.close].
-func (a *auth) methods() ([]ssh.AuthMethod, error) {
+func (a *auth) methods(withInteractive bool) ([]ssh.AuthMethod, error) {
 	var ms []ssh.AuthMethod
 	m, err := a.agentMethod()
 	if err != nil {
@@ -52,9 +52,10 @@ func (a *auth) methods() ([]ssh.AuthMethod, error) {
 		ms = append(ms, ssh.PublicKeysCallback(a.fileSigners))
 	}
 	if a.cfg.Creds != nil || a.cfg.Password != "" {
-		ms = append(ms,
-			ssh.RetryableAuthMethod(ssh.PasswordCallback(a.password), maxAttempts),
-			ssh.RetryableAuthMethod(ssh.KeyboardInteractive(a.interactive), maxAttempts))
+		ms = append(ms, ssh.RetryableAuthMethod(ssh.PasswordCallback(a.password), maxAttempts))
+		if withInteractive {
+			ms = append(ms, ssh.RetryableAuthMethod(ssh.KeyboardInteractive(a.interactive), 1))
+		}
 	}
 	return ms, nil
 }

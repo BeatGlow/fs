@@ -414,7 +414,7 @@ func TestIntegrationStrictHostKey(t *testing.T) {
 		t.Fatalf("accept-new: %v", err)
 	}
 	_ = f.Close()
-	if b, err := os.ReadFile(fresh); err != nil || !strings.Contains(string(b), "ssh-") {
+	if b, err := os.ReadFile(fresh); err != nil || !strings.Contains(string(b), " AAAA") {
 		t.Fatalf("known_hosts = %q, %v", b, err)
 	}
 	g, err := dial(fresh)

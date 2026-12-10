@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -76,6 +77,10 @@ type Session struct {
 	sem  chan struct{} // serializes dialing, ctx-aware
 	done chan struct{} // closed by Close
 	wg   sync.WaitGroup
+
+	// noKI is set once a server has shown that it breaks the
+	// keyboard-interactive exchange; see connect.
+	noKI atomic.Bool
 
 	mu     sync.Mutex
 	cur    *Conn
@@ -222,7 +227,22 @@ func permanent(err error) bool {
 }
 
 // connect makes one connection: TCP, SSH, subsystem, SFTP handshake.
+//
+// Some servers (OpenSSH without PAM) advertise keyboard-interactive and then
+// answer failure to its first request, which x/crypto/ssh reports as a
+// protocol error that ends the whole login. When that happens, connect tries
+// once more without that method, and remembers to leave it out.
 func (s *Session) connect(ctx context.Context) (*Conn, error) {
+	c, err := s.connectOnce(ctx, !s.noKI.Load())
+	if err != nil && !s.noKI.Load() && strings.Contains(err.Error(), "unexpected message type 51 (expected 60)") {
+		s.noKI.Store(true)
+		s.log.Debug(ctx, "sftp retrying without keyboard-interactive")
+		return s.connectOnce(ctx, false)
+	}
+	return c, err
+}
+
+func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, error) {
 	cfg := &s.cfg
 	ctx, cancel := context.WithTimeout(ctx, cfg.dialTimeout())
 	defer cancel()
@@ -233,7 +253,7 @@ func (s *Session) connect(ctx context.Context) (*Conn, error) {
 	}
 	a := &auth{cfg: cfg, ctx: ctx}
 	defer a.close()
-	methods, err := a.methods()
+	methods, err := a.methods(interactive)
 	if err != nil {
 		return nil, err
 	}
