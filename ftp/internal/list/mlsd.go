@@ -296,11 +296,15 @@ func daysIn(m time.Month, year int) int {
 	return 31
 }
 
-// ParseMLSD parses MLSD data. Lines that can't be parsed are skipped and
-// counted. cdir and pdir entries are dropped. At most max entries are
+// ParseMLSD parses MLSD data. Lines that can't be parsed, and lines longer
+// than 8 KiB, are skipped and counted. cdir and pdir entries are dropped. At most max entries are
 // returned; more is an error.
 func ParseMLSD(data []byte, maxEntries int) (ents []Entry, skipped int, err error) {
-	for line := range lines(data) {
+	for line, long := range scan(data) {
+		if long {
+			skipped++
+			continue
+		}
 		e, err := ParseMLSDLine(line)
 		if err != nil {
 			skipped++

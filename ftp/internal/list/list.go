@@ -8,15 +8,30 @@ import (
 	"time"
 )
 
+// maxLine is the longest listing line that is parsed. Longer ones are
+// skipped and counted as skipped: no real path is longer than PATH_MAX
+// (4096), so 8 KiB leaves room for the facts or columns that come with a
+// name, and a server can't make a single entry hold megabytes.
+const maxLine = 8 << 10
+
 // Lines yields the lines of data without their line ends, accepting CRLF
-// and bare LF. Empty lines are skipped. Each line is its own copy, so a
-// name kept from it keeps only that line in memory, not the listing.
+// and bare LF. Empty lines and lines longer than maxLine are skipped. Each
+// line is its own copy, so a name kept from it keeps only that line in
+// memory, not the listing.
 func Lines(data []byte) iter.Seq[string] {
-	return lines(data)
+	return func(yield func(string) bool) {
+		for line, long := range scan(data) {
+			if !long && !yield(line) {
+				return
+			}
+		}
+	}
 }
 
-func lines(b []byte) iter.Seq[string] {
-	return func(yield func(string) bool) {
+// scan yields the non-empty lines of b, each as its own copy. A line longer
+// than maxLine is yielded as "" with long set, without a copy.
+func scan(b []byte) iter.Seq2[string, bool] {
+	return func(yield func(string, bool) bool) {
 		for len(b) > 0 {
 			var line []byte
 			if i := bytes.IndexByte(b, '\n'); i < 0 {
@@ -28,7 +43,13 @@ func lines(b []byte) iter.Seq[string] {
 			if len(line) == 0 {
 				continue
 			}
-			if !yield(string(line)) {
+			if len(line) > maxLine {
+				if !yield("", true) {
+					return
+				}
+				continue
+			}
+			if !yield(string(line), false) {
 				return
 			}
 		}
@@ -49,11 +70,16 @@ func capHint(b []byte, maxEntries int) int {
 
 // ParseList parses LIST output, one line at a time in the Unix ls -l form
 // or the DOS/IIS form. now resolves Unix dates without a year. Lines in
-// neither form (a "total" line, a banner) are skipped and counted; the
+// neither form (a "total" line, a banner) and lines longer than 8 KiB are
+// skipped and counted; the
 // "." and ".." entries are dropped. At most maxEntries entries are
 // returned; more is an error.
 func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skipped int, err error) {
-	for line := range lines(data) {
+	for line, long := range scan(data) {
+		if long {
+			skipped++
+			continue
+		}
 		e, ok := ParseUnixLine(line, now)
 		if !ok {
 			e, ok = ParseDOSLine(line)
@@ -76,11 +102,15 @@ func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skippe
 	return ents, skipped, nil
 }
 
-// ParseNames parses NLST output: one name per line. A name with a slash
+// ParseNames parses NLST output: one name per line. Lines longer than 8 KiB
+// are left out. A name with a slash
 // keeps only its last element, since some servers send the path given.
 func ParseNames(data []byte, maxEntries int) ([]Entry, error) {
 	var ents []Entry
-	for line := range lines(data) {
+	for line, long := range scan(data) {
+		if long {
+			continue
+		}
 		if i := strings.LastIndexByte(line, '/'); i >= 0 {
 			line = line[i+1:]
 		}

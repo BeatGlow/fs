@@ -410,3 +410,45 @@ func TestParseTimeMatchesStdlib(t *testing.T) {
 		}
 	}
 }
+
+// TestLongLines: a line over maxLine is skipped, and counted where the
+// parser counts.
+func TestLongLines(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("n", 1<<20)
+	tests := []struct {
+		name        string
+		parse       func() (n, skipped int, err error)
+		wantEntries int
+		wantSkipped int
+	}{
+		{name: "MLSD", wantEntries: 1, wantSkipped: 1, parse: func() (int, int, error) {
+			ents, sk, err := ParseMLSD([]byte("type=file;size=1; "+long+"\r\ntype=file;size=2; ok\r\n"), 100)
+			return len(ents), sk, err
+		}},
+		{name: "LIST", wantEntries: 1, wantSkipped: 1, parse: func() (int, int, error) {
+			ents, sk, err := ParseList([]byte("-rw-r--r--    1 ftp ftp 12 Mar 10 12:34 "+long+"\r\n-rw-r--r--    1 ftp ftp 12 Mar 10 12:34 ok\r\n"), now, 100)
+			return len(ents), sk, err
+		}},
+		{name: "NLST", wantEntries: 1, parse: func() (int, int, error) {
+			ents, err := ParseNames([]byte(long+"\r\nok\r\n"), 100)
+			return len(ents), 0, err
+		}},
+		{name: "MLSD at the limit", wantEntries: 1, parse: func() (int, int, error) {
+			ents, sk, err := ParseMLSD([]byte("type=file; "+strings.Repeat("n", maxLine-len("type=file; "))+"\r\n"), 100)
+			return len(ents), sk, err
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			n, sk, err := tc.parse()
+			if err != nil || n != tc.wantEntries || sk != tc.wantSkipped {
+				t.Errorf("got %d entries, %d skipped, %v; want %d entries, %d skipped", n, sk, err, tc.wantEntries, tc.wantSkipped)
+			}
+		})
+	}
+	if got := slices.Collect(Lines([]byte(long + "\nab\n"))); !slices.Equal(got, []string{"ab"}) {
+		t.Errorf("Lines = %q, want only the short line", got)
+	}
+}
