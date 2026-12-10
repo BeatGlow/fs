@@ -126,6 +126,13 @@ type Transfer struct {
 	eof     bool // data connection at end
 	err     error
 	n       int64
+
+	// The watcher that ends a blocked read when the caller's ctx ends. It
+	// stays registered while Read gets the same ctx, so a transfer costs
+	// one registration, not one per read.
+	watching <-chan struct{} // Done channel of the watched ctx
+	stop     func() bool
+	fired    chan struct{} // closed when the watcher's function has run
 }
 
 // Open starts the transfer r on c. When it returns without error the server
@@ -417,16 +424,21 @@ func (t *Transfer) Read(ctx context.Context, p []byte) (int, error) {
 	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
 		dl = d
 	}
+	t.watch(ctx)
 	_ = t.dc.SetReadDeadline(dl)
-	stop := context.AfterFunc(ctx, func() { _ = t.dc.SetReadDeadline(time.Unix(1, 0)) })
+	if ctx.Done() != nil && ctx.Err() != nil {
+		// ctx ended before the deadline was set, possibly after the
+		// watcher ran.
+		_ = t.dc.SetReadDeadline(time.Unix(1, 0))
+	}
 	n, err := t.dc.Read(p)
-	stop()
 	t.n += int64(n)
 	switch {
 	case err == nil:
 		return n, nil
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
 		// A TLS server may close without close_notify; the reply decides.
+		t.unwatch()
 		t.eof = true
 		if ferr := t.finish(ctx); ferr != nil {
 			t.err = ferr
@@ -438,6 +450,7 @@ func (t *Transfer) Read(ctx context.Context, p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	// Mid-transfer failure: the control connection is out of step.
+	t.unwatch()
 	t.c.MarkBroken()
 	_ = t.dc.Close()
 	if cerr := ctxErr(ctx); cerr != nil {
@@ -445,6 +458,38 @@ func (t *Transfer) Read(ctx context.Context, p []byte) (int, error) {
 	}
 	t.err = fmt.Errorf("ftp: data connection: %w", err)
 	return n, t.err
+}
+
+// watch makes the end of ctx unblock a read of the data connection. It
+// keeps the registration while ctx has the same Done channel.
+func (t *Transfer) watch(ctx context.Context) {
+	done := ctx.Done()
+	if done == t.watching {
+		return
+	}
+	t.unwatch()
+	if done == nil {
+		return
+	}
+	fired := make(chan struct{})
+	dc := t.dc
+	t.watching, t.fired = done, fired
+	t.stop = context.AfterFunc(ctx, func() {
+		_ = dc.SetReadDeadline(time.Unix(1, 0))
+		close(fired)
+	})
+}
+
+// unwatch removes the watcher. If its function already started, unwatch
+// waits for it, so it cannot move a deadline set afterwards.
+func (t *Transfer) unwatch() {
+	if t.stop == nil {
+		return
+	}
+	if !t.stop() {
+		<-t.fired
+	}
+	t.watching, t.stop, t.fired = nil, nil, nil
 }
 
 // finish reads the final reply after the data ended.
@@ -481,6 +526,7 @@ const abortWait = 3 * time.Second
 // few seconds the control connection is marked broken. Close reports
 // whether the control connection can be used again.
 func (t *Transfer) Close() bool {
+	t.unwatch()
 	if t.Done() {
 		return true
 	}

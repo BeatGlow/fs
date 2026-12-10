@@ -330,6 +330,57 @@ func TestReadCancel(t *testing.T) {
 	}
 }
 
+// TestReadContextChanges covers a transfer read with different contexts: a
+// context that ended between two reads fails the next one at once, and a
+// later read with a live context is not affected by the earlier one.
+func TestReadContextChanges(t *testing.T) {
+	t.Parallel()
+	srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 5 * time.Millisecond})
+	c := login(t, srv, ctrl.TLSNone)
+	cfg := Config{Timeout: 5 * time.Second}
+	var st State
+	tr, err := Open(context.Background(), c, &cfg, &st, Request{Cmd: "RETR", Arg: "/big.bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := make([]byte, 1024)
+
+	first, cancelFirst := context.WithCancel(context.Background())
+	for range 2 {
+		if _, err := tr.Read(first, p); err != nil {
+			t.Fatalf("Read with a live context: %v", err)
+		}
+	}
+	// A different context takes over the watcher.
+	second, cancelSecond := context.WithCancel(context.Background())
+	if _, err := tr.Read(second, p); err != nil {
+		t.Fatalf("Read with another context: %v", err)
+	}
+	cancelFirst() // no longer watched, must not disturb the next read
+	if _, err := tr.Read(second, p); err != nil {
+		t.Fatalf("Read after the first context ended: %v", err)
+	}
+	// Background has no Done channel: the watcher is dropped.
+	if _, err := tr.Read(context.Background(), p); err != nil {
+		t.Fatalf("Read with Background: %v", err)
+	}
+	cancelSecond()
+	if _, err := tr.Read(context.Background(), p); err != nil {
+		t.Fatalf("Read after the second context ended: %v", err)
+	}
+	third, cancelThird := context.WithCancel(context.Background())
+	if _, err := tr.Read(third, p); err != nil {
+		t.Fatalf("Read with a third context: %v", err)
+	}
+	cancelThird()
+	start := time.Now()
+	_, err = tr.Read(third, p)
+	if !errors.Is(err, context.Canceled) || time.Since(start) > time.Second {
+		t.Errorf("Read with an ended context = %v after %v, want context.Canceled at once", err, time.Since(start))
+	}
+	_ = tr.Close()
+}
+
 func TestEmptyListing(t *testing.T) {
 	t.Parallel()
 	srv := ftptest.NewServer(t, fstest.MapFS{"d/.keep": {}}, nil)
