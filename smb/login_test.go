@@ -462,3 +462,29 @@ func TestEncryptedLogin(t *testing.T) {
 		})
 	}
 }
+
+// TestForgedGuestWithEncryption checks that a user login answered with an
+// unsigned guest session that also sets ENCRYPT_DATA is the final
+// insecure-guest refusal, not an encryption error that a retry could
+// follow.
+func TestForgedGuestWithEncryption(t *testing.T) {
+	t.Parallel()
+	const cmdSessionSetup = 1
+	srv := authServer(t, func(o *smbtest.Options) {
+		o.MapToGuest = true
+		o.Mutate = func(resp []byte) []byte {
+			if len(resp) >= 68 && binary.LittleEndian.Uint16(resp[12:]) == cmdSessionSetup && binary.LittleEndian.Uint32(resp[8:]) == 0 {
+				binary.LittleEndian.PutUint16(resp[66:], binary.LittleEndian.Uint16(resp[66:])|wire.SessionFlagEncryptData)
+			}
+			return resp
+		}
+	})
+	rec := &recorder{answers: []fs.Credentials{{Username: "carol", Password: "pw"}, {Username: "alice", Password: alicePassword}}}
+	_, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share", fs.WithCredentials(rec))
+	if !errors.Is(err, errInsecureGuest) {
+		t.Fatalf("Dial = %v, want errInsecureGuest", err)
+	}
+	if got := rec.attempts(); !slices.Equal(got, []int{1}) {
+		t.Errorf("provider asked for attempts %v, want [1]", got)
+	}
+}

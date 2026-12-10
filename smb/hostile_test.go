@@ -90,8 +90,8 @@ func TestReloginBounded(t *testing.T) {
 			if !errors.Is(err, errReloginLost) {
 				t.Errorf("Stat %d = %v, want a lost relogin", i, err)
 			}
-		case !errors.Is(err, ErrReloginLimit) || !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), "open the FS again"):
-			t.Errorf("Stat %d = %v, want ErrAuth telling to open the FS again", i, err)
+		case !errors.Is(err, ErrReloginLimit) || !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), "try again later"):
+			t.Errorf("Stat %d = %v, want ErrAuth telling to try again later", i, err)
 		}
 	}
 	if n, want := countLogins(srv), 1+maxRelogins; n != want {
@@ -396,5 +396,96 @@ func TestUpgradeDeclinedPromptNotRemembered(t *testing.T) {
 	rec.mu.Unlock()
 	if _, err := f.ReadFile("private/hello.txt"); err != nil {
 		t.Errorf("after the user answers: %v", err)
+	}
+}
+
+// TestUpgradeDeclinedPromptsNotCharged checks that declined prompts do not
+// use up the upgrade budget: no response went out, so a user who declines
+// many times and then gives the right password is let in.
+func TestUpgradeDeclinedPromptsNotCharged(t *testing.T) {
+	t.Parallel()
+	srv := authServer(t, nil)
+	rec := &recorder{
+		answers: []fs.Credentials{{Username: "alice", Password: alicePassword}},
+		err:     fs.ErrNoCredentials,
+	}
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?unsigned=true", fs.WithCredentials(rec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	for i := range 2*maxRelogins + 2 {
+		_, err := f.ReadFile("private/hello.txt")
+		if !errors.Is(err, ErrAuth) || errors.Is(err, ErrReloginLimit) {
+			t.Fatalf("declined prompt %d: %v, want ErrAuth without ErrReloginLimit", i, err)
+		}
+	}
+	rec.mu.Lock()
+	rec.err = nil
+	rec.mu.Unlock()
+	if _, err := f.ReadFile("private/hello.txt"); err != nil {
+		t.Errorf("after the user answers: %v", err)
+	}
+}
+
+// TestUpgradeChargedPerResponse checks that each response sent after the
+// free first upgrade is charged, not each upgrade: a server that refuses
+// twice and then drops the connection gets at most 3 responses from the
+// free upgrade and maxRelogins from the rest, and the next upgrade fails
+// with ErrReloginLimit without sending anything.
+func TestUpgradeChargedPerResponse(t *testing.T) {
+	t.Parallel()
+	var (
+		srv *smbtest.Server
+		n   atomic.Int32
+	)
+	srv = authServer(t, func(o *smbtest.Options) {
+		o.Fail = func(r smbtest.Request) uint32 {
+			if r.Command != smbtest.CommandSessionSetup || !bytes.Contains(r.Raw, aliceName) {
+				return 0
+			}
+			if n.Add(1)%3 == 0 {
+				srv.DropConnections()
+				return smbtest.StatusAccessDenied
+			}
+			return smbtest.StatusLogonFailure
+		}
+	})
+	rec := &recorder{answers: []fs.Credentials{{Username: "alice", Password: alicePassword}}}
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?unsigned=true", fs.WithCredentials(rec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	var limited error
+	for range 3 + maxRelogins + 3 {
+		// Forget the remembered refusal, as if reloginWindow had passed
+		// for it but not for the budget.
+		f.c.mu.Lock()
+		f.c.upErr = nil
+		f.c.mu.Unlock()
+		sent := countLogins(srv)
+		_, err := f.ReadFile("private/hello.txt")
+		if err == nil {
+			t.Fatal("ReadFile succeeded against a server that refuses every login")
+		}
+		if errors.Is(err, ErrReloginLimit) {
+			limited = err
+			if got := countLogins(srv); got != sent {
+				t.Errorf("%d responses sent with the budget used up", got-sent)
+			}
+		}
+	}
+	if limited == nil {
+		t.Fatal("no ErrReloginLimit")
+	}
+	if got, limit := countLogins(srv), 3+maxRelogins; got > limit {
+		t.Errorf("%d responses sent, want at most %d", got, limit)
+	}
+	f.c.mu.Lock()
+	remembered := f.c.upErr
+	f.c.mu.Unlock()
+	if errors.Is(remembered, ErrReloginLimit) {
+		t.Error("ErrReloginLimit was remembered as a refusal")
 	}
 }

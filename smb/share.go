@@ -280,11 +280,14 @@ func (c *core) upgrade(ctx context.Context, k *link, failed *session.Session, sh
 	if err := c.upgradeRefusal(); err != nil {
 		return nil, err
 	}
-	s, t, err := c.l.upgrade(ctx, k.conn, k.remote, share, refused)
+	s, t, sent, err := c.l.upgrade(ctx, k.conn, k.remote, share, refused)
 	if err != nil {
-		// Only a refusal after credentials were sent is remembered, not
-		// the plain "no provider" answer or a declined prompt.
-		if c.l.o.creds != nil && errors.Is(err, ErrAuth) && !errors.Is(err, fs.ErrNoCredentials) {
+		// Only a failure after a response went out is remembered: a plain
+		// "no provider" answer, a declined prompt and a refused charge
+		// (ErrReloginLimit, which would lock the user out for a window
+		// after the budget has long recovered) are not. A caller that
+		// gave up says nothing about the server.
+		if sent && !errors.Is(err, ErrReloginLimit) && !errors.Is(err, context.Canceled) {
 			c.mu.Lock()
 			c.upErr, c.upErrAt = err, time.Now()
 			c.mu.Unlock()

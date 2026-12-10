@@ -345,3 +345,26 @@ func TestFinalSessionSetup(t *testing.T) {
 		})
 	}
 }
+
+// TestUnsignedGuestWithEncryption checks that a user login answered with an
+// unsigned guest session that also asks for encryption fails with
+// ErrUnsignedGuest, next to the encryption error: the answer can be forged,
+// and the encryption error would hide that.
+func TestUnsignedGuestWithEncryption(t *testing.T) {
+	t.Parallel()
+	opts := smbtest.Options{
+		Shares:     testShares,
+		Credits:    8,
+		MapToGuest: true,
+		Mutate:     setFlag(wire.CmdSessionSetup, 2, uint32(wire.SessionFlagEncryptData), false),
+	}
+	c, _ := dialFake(t, opts, Config{})
+	ctx := t.Context()
+	if _, err := c.Negotiate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.SessionSetup(ctx, ntlm.NewClient(ntlm.Credentials{User: "carol", Password: "pw"}, "TEST", "cifs/test"))
+	if !errors.Is(err, ErrUnsignedGuest) || !errors.Is(err, ErrEncryptionRequired) {
+		t.Fatalf("SessionSetup = %v, want ErrUnsignedGuest and ErrEncryptionRequired", err)
+	}
+}

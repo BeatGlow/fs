@@ -28,9 +28,9 @@ var (
 	// ErrReloginLimit reports that the FS sent the saved credentials to the
 	// server as often as it may within a time window (after reconnects, or
 	// after refused upgrades to a user login), and will not send them
-	// again. It wraps [ErrAuth], but the password was not judged wrong.
-	// Open the FS again to start over.
-	ErrReloginLimit = fmt.Errorf("%w: too many reconnects or logins; open the FS again", ErrAuth)
+	// again until the window has passed. It wraps [ErrAuth], but the
+	// password was not judged wrong.
+	ErrReloginLimit = fmt.Errorf("%w: too many reconnects or logins in a short time; try again later", ErrAuth)
 
 	// ErrConnLost reports that the connection to the server was dropped
 	// (a failed keepalive, repeated timeouts, a protocol error) and the

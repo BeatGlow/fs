@@ -181,8 +181,10 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 //     session, as for a mechanism without a key. That is how a server that
 //     maps a bad password to guest answers. Anyone on the path can forge
 //     such a response, but smb refuses a guest session for a user login
-//     and asks the credentials provider again, so the forgery costs a retry
-//     and gains no access.
+//     and the refusal is final (the provider is not asked again), so the
+//     forgery gains no access and collects no further attempt. A refused
+//     answer carries ErrUnsignedGuest next to the reason (encryption or
+//     signing) that made the session unusable.
 func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcrypto.PreauthHash, final *Response, missingMIC error) error {
 	n := c.Negotiated()
 	key := mech.SessionKey()
@@ -195,7 +197,12 @@ func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcryp
 		// as null. The caller checks that user logins come out signed.
 		return c.unsignedSession(s)
 	case !signed && weak:
-		return c.unsignedSession(s)
+		// A keyed login answered without a signature: say so before the
+		// encryption and signing checks, which would hide it.
+		if err := c.unsignedSession(s); err != nil {
+			return fmt.Errorf("%w: %w", ErrUnsignedGuest, err)
+		}
+		return nil
 	case !signed:
 		return fmt.Errorf("%w: final SESSION_SETUP response is not signed", ErrProtocol)
 	}

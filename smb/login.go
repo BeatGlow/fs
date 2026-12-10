@@ -114,9 +114,11 @@ func (l *login) connect(ctx context.Context, conn *session.Conn, addr, share str
 		if l.o.creds == nil {
 			return nil, nil, l.final(err, share, true)
 		}
-		return l.users(ctx, conn, addr, share, err)
+		s, t, _, err = l.users(ctx, conn, addr, share, err, false)
+		return s, t, err
 	}
-	return l.users(ctx, conn, addr, share, nil)
+	s, t, _, err := l.users(ctx, conn, addr, share, nil, false)
+	return s, t, err
 }
 
 // relogin logs in on conn after a reconnect, as the FS was logged in
@@ -126,9 +128,11 @@ func (l *login) connect(ctx context.Context, conn *session.Conn, addr, share str
 //
 // A reconnect that sends the credentials is limited: at most maxRelogins
 // per reloginWindow, and one that loses the connection after the response
-// went out is not tried again (errReloginLost). The server's GUID is not
-// authenticated, so a spoofer that copies it and drops connections would
-// otherwise collect a fresh NTLMv2 response each time.
+// went out is not tried again within the same call (errReloginLost). The
+// next operation dials again; the budget is what bounds how often. The
+// server's GUID is not authenticated, so a spoofer that copies it and
+// drops connections would otherwise collect a fresh NTLMv2 response each
+// time.
 func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
 	if c := l.accepted.Load(); c != nil {
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
@@ -160,7 +164,7 @@ func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (
 // errReloginLost reports a reconnect that lost the connection after it
 // sent the saved credentials' response. It is permanent: trying again
 // would hand the response to whoever caused the loss once more.
-var errReloginLost = errors.New("smb: connection lost while logging in again; open the FS again")
+var errReloginLost = errors.New("smb: connection lost while logging in again; not retried in this call")
 
 // connectionLost reports whether err is a failure of the connection (it
 // ended, broke or timed out) rather than an answer of the server.
@@ -184,23 +188,27 @@ func lostAfterAnswer(ctx context.Context, err error, answered bool) bool {
 // named a user (whose login is already in use), it returns refused
 // converted as connect would.
 //
-// The first upgrade of an FS is free; each later one counts against the
-// budget of relogins, so that a server that refuses every login cannot
+// The first upgrade of an FS is free. After it, every response sent to
+// the server (not every upgrade, and not a declined prompt) counts against
+// the budget of relogins, so that a server that refuses every login cannot
 // make the client send credentials again and again (see core.upgrade).
-func (l *login) upgrade(ctx context.Context, conn *session.Conn, addr, share string, refused error) (*session.Session, *session.Tree, error) {
+//
+// sent reports whether a response to the server's challenge went out, so
+// that the caller can remember a refusal that cost credentials.
+func (l *login) upgrade(ctx context.Context, conn *session.Conn, addr, share string, refused error) (s *session.Session, t *session.Tree, sent bool, err error) {
 	if l.o.creds == nil || l.o.User != "" || !retryable(refused, true) {
-		return nil, nil, l.final(refused, share, l.o.creds == nil)
+		return nil, nil, false, l.final(refused, share, l.o.creds == nil)
 	}
-	if l.upgraded.Swap(true) && !l.allowRelogin() {
-		return nil, nil, ErrReloginLimit
-	}
-	return l.users(ctx, conn, addr, share, refused)
+	charged := l.upgraded.Swap(true)
+	return l.users(ctx, conn, addr, share, refused, charged)
 }
 
 // users runs the credentials loop for share. lastErr is the refusal that
-// led here, if any.
-func (l *login) users(ctx context.Context, conn *session.Conn, addr, share string, lastErr error) (*session.Session, *session.Tree, error) {
-	sent := false
+// led here, if any. With charged set, each response sent is charged to the
+// relogin budget when it is produced. sent reports whether any response
+// went out.
+func (l *login) users(ctx context.Context, conn *session.Conn, addr, share string, lastErr error, charged bool) (*session.Session, *session.Tree, bool, error) {
+	sent, answered := false, false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		c, err := l.credentials(ctx, addr, attempt)
 		if errors.Is(err, fs.ErrNoCredentials) {
@@ -208,24 +216,32 @@ func (l *login) users(ctx context.Context, conn *session.Conn, addr, share strin
 				// Nothing was sent: the caller must not treat this as a
 				// server refusal (see core.upgrade).
 				if lastErr == nil {
-					return nil, nil, fmt.Errorf("%w: no credentials for %s: %w", ErrAuth, l.host, fs.ErrNoCredentials)
+					return nil, nil, answered, fmt.Errorf("%w: no credentials for %s: %w", ErrAuth, l.host, fs.ErrNoCredentials)
 				}
-				return nil, nil, fmt.Errorf("%w: %w", l.final(lastErr, share, false), fs.ErrNoCredentials)
+				return nil, nil, answered, fmt.Errorf("%w: %w", l.final(lastErr, share, false), fs.ErrNoCredentials)
 			}
 			break
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, answered, err
 		}
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
 		sent = true
-		s, t, err := l.try(ctx, conn, ntlm.NewClient(c, l.o.ClientName, l.spn()), guest, share)
+		mech := &sentMech{Mechanism: ntlm.NewClient(c, l.o.ClientName, l.spn())}
+		if charged && !guest {
+			mech.charge = l.allowRelogin
+		}
+		s, t, err := l.try(ctx, conn, mech, guest, share)
+		answered = answered || mech.answered.Load()
 		if err == nil {
 			l.accepted.Store(&c)
-			return s, t, nil
+			return s, t, answered, nil
+		}
+		if errors.Is(err, ErrReloginLimit) {
+			return nil, nil, answered, ErrReloginLimit
 		}
 		if !retryable(err, guest) {
-			return nil, nil, l.final(err, share, false)
+			return nil, nil, answered, l.final(err, share, false)
 		}
 		lastErr = err
 		l.log.Debug(ctx, "smb login refused", slog.Int("attempt", attempt), slog.Any(logx.KeyErr, err))
@@ -234,9 +250,9 @@ func (l *login) users(ctx context.Context, conn *session.Conn, addr, share strin
 		}
 	}
 	if lastErr == nil {
-		return nil, nil, fmt.Errorf("%w: no credentials for %s", ErrAuth, l.host)
+		return nil, nil, answered, fmt.Errorf("%w: no credentials for %s", ErrAuth, l.host)
 	}
-	return nil, nil, l.final(lastErr, share, false)
+	return nil, nil, answered, l.final(lastErr, share, false)
 }
 
 // credentials returns the credentials for one attempt: from the provider
@@ -290,7 +306,7 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 		// answer as ErrSigningUnavailable. A user login can only get that
 		// when the (unsigned, so forgeable) answer turned it into a guest
 		// session: the same final refusal as below, not a wrong password.
-		if !weak && errors.Is(err, session.ErrSigningUnavailable) {
+		if !weak && (errors.Is(err, session.ErrSigningUnavailable) || errors.Is(err, session.ErrUnsignedGuest)) {
 			return nil, nil, &loginError{stage: "login", err: errInsecureGuest}
 		}
 		return nil, nil, &loginError{stage: "login", err: err}
