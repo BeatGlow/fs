@@ -120,6 +120,18 @@ func (s *Server) DropConnections() {
 	}
 }
 
+// ServeConn serves one SSH connection on c, such as one end of a net.Pipe,
+// and returns when it ends. [Server.Close] closes it like any other
+// connection.
+func (s *Server) ServeConn(c net.Conn) {
+	if !s.track(c) {
+		_ = c.Close()
+		return
+	}
+	defer s.untrack(c)
+	s.serveConn(c)
+}
+
 func (s *Server) track(c net.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
