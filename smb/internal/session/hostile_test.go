@@ -363,13 +363,13 @@ func TestCreditsOnlyFromMatchedResponses(t *testing.T) {
 		}, wantAvail: 1},
 		{name: "interim for the request", extra: func(mid uint64, _ func([]byte) []byte) [][]byte {
 			return [][]byte{interimResp(mid, 2)}
-		}, wantAvail: 2}, // the request took one id, so one credit counts
+		}, wantAvail: 3}, // the interim's 2 and the answer's 1
 		{name: "forged interim with many credits", extra: func(mid uint64, _ func([]byte) []byte) [][]byte {
 			return [][]byte{interimResp(mid, 8000)}
-		}, wantAvail: 2},
+		}, wantAvail: 1 + 1 + minCreditTarget}, // capped at the CreditRequest (the id and the refill), plus the answer's 1
 		{name: "repeated interims", extra: func(mid uint64, _ func([]byte) []byte) [][]byte {
 			return [][]byte{interimResp(mid, 1), interimResp(mid, 1), interimResp(mid, 1)}
-		}, wantAvail: 2},
+		}, wantAvail: 2}, // only the first interim counts
 		{name: "bad signature", signed: true, extra: func(mid uint64, sign func([]byte) []byte) [][]byte {
 			m := sign(echoResp(mid, 10))
 			m[48] ^= 1
@@ -516,6 +516,8 @@ func TestEncryptedNextCommand(t *testing.T) {
 		{"2^32 - 1", 0xFFFFFFFF, true},
 		{"past the frame", 1 << 20, true},
 		{"inside the header", 8, true},
+		{"its own length", wire.HeaderSize + 8, false},
+		{"past its own length", wire.HeaderSize + 16, true},
 		{"unaligned", wire.HeaderSize + 4 + 1, true},
 	}
 	for _, tt := range tests {
@@ -532,7 +534,7 @@ func TestEncryptedNextCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg := respMsg(wire.Header{Command: wire.CmdEcho, MessageID: 1, SessionID: 1, NextCommand: tt.next}, 4, 0, 0, 0)
+			msg := respMsg(wire.Header{Command: wire.CmdEcho, MessageID: 1, SessionID: 1, NextCommand: tt.next}, 4, 0, 0, 0, 0, 0, 0, 0)
 			out, err := srv.Seal(startFrame(nil), msg)
 			if err == nil {
 				err = finishFrame(out)
@@ -682,6 +684,63 @@ func TestTreePipeNeedsIPC(t *testing.T) {
 			if req.pipe != tt.want {
 				t.Errorf("pipe = %v, want %v", req.pipe, tt.want)
 			}
+		})
+	}
+}
+
+// TestCompoundLastNextCommand checks that a NextCommand equal to the length
+// of the last response ends the frame, as Windows sends it (MS-SMB2 section
+// 3.3.4.1.3, footnote 236), and that a larger one is refused.
+func TestCompoundLastNextCommand(t *testing.T) {
+	t.Parallel()
+	const msgLen = wire.HeaderSize + 8
+	tests := []struct {
+		name    string
+		next    uint32
+		wantErr bool
+	}{
+		{"none", 0, false},
+		{"its own length", msgLen, false},
+		{"past its length", msgLen + 8, true},
+		{"unaligned", msgLen + 1, true},
+		{"negative on 32-bit", 0x80000000, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c, srv := pipeConn(t, Config{})
+				go func() { _, _, _ = c.roundTrip(context.Background(), echoReq()) }()
+				first := srv.readRequest()
+				srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: first.MessageID, Credits: 8}, 4, 0, 0, 0))
+				type res struct {
+					resps []*Response
+					err   error
+				}
+				done := make(chan res, 1)
+				go func() {
+					r, err := c.Compound(context.Background(), echoReq(), echoReq())
+					done <- res{r, err}
+				}()
+				h := srv.readHeaders()
+				if len(h) != 2 {
+					t.Fatalf("%d requests in the frame", len(h))
+				}
+				echo := func(mid uint64, next uint32) []byte {
+					return respMsg(wire.Header{Command: wire.CmdEcho, MessageID: mid, Credits: 1, NextCommand: next}, 4, 0, 0, 0, 0, 0, 0, 0)
+				}
+				srv.reply(echo(h[0].MessageID, 0), echo(h[1].MessageID, tt.next))
+				r := <-done
+				if tt.wantErr {
+					if !errors.Is(r.err, ErrProtocol) {
+						t.Errorf("Compound = %v, want ErrProtocol", r.err)
+					}
+					return
+				}
+				if r.err != nil || len(r.resps) != 2 {
+					t.Errorf("Compound = %d responses, %v; want 2, nil", len(r.resps), r.err)
+				}
+			})
 		})
 	}
 }

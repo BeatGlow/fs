@@ -377,3 +377,38 @@ func TestCreditBeforeResult(t *testing.T) {
 		}
 	}
 }
+
+// TestInterimGrantsWholeRequest checks that the credits of an interim
+// response count up to the CreditRequest of the request, not just the ids
+// it took: the first request of a frame also asks to refill the window,
+// and a server grants all of it in the interim response and none in the
+// final one (MS-SMB2 section 3.3.4.3).
+func TestInterimGrantsWholeRequest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c, srv := pipeConn(t, Config{})
+		for i := range 3 {
+			before := c.win.available()
+			errc := make(chan error, 1)
+			go func() {
+				_, _, err := c.roundTrip(context.Background(), echoReq())
+				errc <- err
+			}()
+			h := srv.readRequest()
+			if i == 0 && h.Credits <= 1 {
+				t.Fatalf("CreditRequest = %d, want a request that refills the window", h.Credits)
+			}
+			srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: h.MessageID, Status: wire.StatusPending,
+				Flags: wire.FlagAsyncCommand, AsyncID: 7, Credits: h.Credits}, 9, 0, 0, 0, 0, 0, 0, 0, 0))
+			srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: h.MessageID, Flags: wire.FlagAsyncCommand, AsyncID: 7}, 4, 0, 0, 0))
+			if err := <-errc; err != nil {
+				t.Fatalf("roundTrip %d: %v", i, err)
+			}
+			synctest.Wait()
+			// The request took one id; the server granted CreditRequest.
+			if got, want := c.win.available(), before-1+uint64(h.Credits); got != want {
+				t.Errorf("call %d: available credits = %d, want %d", i, got, want)
+			}
+		}
+	})
+}

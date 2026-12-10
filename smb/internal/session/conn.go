@@ -36,9 +36,14 @@ type call struct {
 	// maxResp is the largest response message accepted, in bytes.
 	maxResp int
 
-	// ids is the number of message ids the request took, which is the
-	// most an interim response may grant for it.
+	// ids is the number of message ids the request took.
 	ids uint64
+
+	// asked is the CreditRequest the request carried, which is the most
+	// an interim response may grant for it. The first request of a frame
+	// asks for more than it takes, to refill the window, and a server
+	// grants all of it in the interim response (MS-SMB2 section 3.3.4.3).
+	asked uint64
 
 	// signer verifies the response, nil when the request was not signed.
 	// It is fixed when the request is sent, so a session that ends
@@ -246,8 +251,12 @@ func (c *Conn) handleFrame(frame []byte) error {
 		msg := frame
 		frame = nil
 		if h.NextCommand != 0 {
-			next := int(h.NextCommand)
-			if next%8 != 0 || next < wire.HeaderSize || next >= len(msg) {
+			// Compare as uint64: int(NextCommand) is negative on 32-bit
+			// platforms for values of 0x80000000 and up. Windows may set
+			// the last message's NextCommand to its own length (section
+			// 3.3.4.1.3, footnote 236); that ends the frame.
+			next := uint64(h.NextCommand)
+			if next%8 != 0 || next < wire.HeaderSize || next > uint64(len(msg)) {
 				return fmt.Errorf("%w: NextCommand %d in a %d-byte frame", ErrProtocol, next, len(msg))
 			}
 			msg, frame = msg[:next], msg[next:]
@@ -593,6 +602,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 	b := startFrame(nil)
 	starts := make([]int, len(reqs))
 	mids := make([]uint64, len(reqs))
+	asked := make([]uint64, len(reqs))
 	mid := first
 	for i, r := range reqs {
 		if i > 0 {
@@ -607,10 +617,11 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 		if i == 0 {
 			ask += deficit
 		}
+		asked[i] = min(ask, maxCredits)
 		h := wire.Header{
 			Command:      r.Command,
 			CreditCharge: charges[i],
-			Credits:      uint16(min(ask, maxCredits)), //nolint:gosec // at most maxCredits
+			Credits:      uint16(asked[i]), //nolint:gosec // at most maxCredits
 			MessageID:    mid,
 			SessionID:    r.SessionID,
 			TreeID:       r.TreeID,
@@ -677,7 +688,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 			cmd: r.Command, sessionID: r.SessionID, treeID: r.TreeID, encrypted: cr != nil,
 			ch: make(chan callResult, 1), interim: interim, abandoned: detach,
 			maxResp: respLimit(r.Size), closes: closed, detached: detach,
-			ids: ids[i], signer: signers[i],
+			ids: ids[i], asked: asked[i], signer: signers[i],
 		}
 		closed = closed || r.Command == wire.CmdClose
 		if detach && c.cfg.CallTimeout > 0 {

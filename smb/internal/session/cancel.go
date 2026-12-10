@@ -30,11 +30,11 @@ func (c *Conn) interim(r *Response) {
 	// The request is still on the wire, abandoned or not, and the server
 	// counts these credits as granted. An interim response carries no
 	// signature, so anyone on the path can forge it: it grants at most
-	// what the request took, and only once.
+	// what the request asked for, and only once.
 	var credits uint16
 	if matched && !cl.interimCredited {
 		cl.interimCredited = true
-		credits = uint16(min(uint64(h.Credits), cl.ids)) //nolint:gosec // at most Credits
+		credits = uint16(min(uint64(h.Credits), cl.asked)) //nolint:gosec // at most Credits
 	}
 	c.mu.Unlock()
 	c.win.add(credits)

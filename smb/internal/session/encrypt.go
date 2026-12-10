@@ -107,9 +107,11 @@ func (c *Conn) decrypt(frame []byte) ([]byte, error) {
 		}
 		// Compare as uint64: int(NextCommand) is negative on 32-bit
 		// platforms for values of 0x80000000 and up.
-		if next := uint64(hd.NextCommand); next%8 != 0 || next < wire.HeaderSize || next >= uint64(len(rest)) {
+		if next := uint64(hd.NextCommand); next%8 != 0 || next < wire.HeaderSize || next > uint64(len(rest)) {
 			return nil, fmt.Errorf("%w: NextCommand %d in a %d-byte encrypted frame", ErrProtocol, next, len(rest))
 		}
+		// A NextCommand equal to the length ends the frame (MS-SMB2
+		// footnote 236).
 		rest = rest[hd.NextCommand:]
 	}
 	return plain, nil
