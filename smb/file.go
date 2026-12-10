@@ -24,11 +24,12 @@ import (
 // that its file id, size and change times are what Open saw, and fails
 // with [ErrChanged] if not.
 type File struct {
-	c    *core
-	name string
-	full string // the path below the FS's share or host root
-	info fs.TypedFileInfo
-	root bool // the host root, whose entries are shares
+	c      *core
+	name   string
+	full   string // the path below the FS's share or host root
+	fsRoot string // the FS root, which links must not leave
+	info   fs.TypedFileInfo
+	root   bool // the host root, whose entries are shares
 
 	hmu     sync.Mutex // guards cl, h, gen and hclosed
 	hclosed bool       // Close has taken the handle; handle must not reopen
@@ -36,6 +37,7 @@ type File struct {
 	h       *client.Handle
 	gen     uint64      // the link h belongs to
 	orig    client.Info // the file as Open saw it
+	release func()      // ends the use of a host-mode share
 
 	mu      sync.Mutex
 	off     int64
@@ -99,20 +101,25 @@ func (f *File) handle(ctx context.Context, k *link) (*client.Client, *client.Han
 		return f.cl, f.h, nil
 	}
 	f.c.log.Debug(ctx, "smb reopening file after reconnect")
-	cl, p, _, err := f.c.target(ctx, k, f.full)
+	pl, err := f.c.target(ctx, k, f.fsRoot, f.full)
 	if err != nil {
 		return nil, nil, err
 	}
-	h, err := cl.Open(ctx, p)
+	h, err := pl.cl.Open(ctx, pl.root, pl.path)
 	if err != nil {
+		pl.release()
 		return nil, nil, err
 	}
 	if !sameFile(&f.orig, &h.Info) {
-		cl.CloseDetached(h)
+		pl.cl.CloseDetached(h)
+		pl.release()
 		return nil, nil, ErrChanged
 	}
-	f.cl, f.h, f.gen = cl, h, k.gen
-	return cl, h, nil
+	if f.release != nil {
+		f.release()
+	}
+	f.cl, f.h, f.gen, f.release = pl.cl, h, k.gen, pl.release
+	return pl.cl, h, nil
 }
 
 // sameFile reports whether b, from a reopen, is the file a describes: the
@@ -365,9 +372,13 @@ func (f *File) Close() error {
 	}
 	<-f.c.slots
 	f.hmu.Lock()
-	cl, h, gen := f.cl, f.h, f.gen
+	cl, h, gen, release := f.cl, f.h, f.gen, f.release
 	f.hclosed = true
 	f.hmu.Unlock()
+	if release != nil {
+		// After the CLOSE below, so the share is not evicted under it.
+		defer release()
+	}
 	// A handle from an older link died with its connection.
 	if k, _ := f.c.live(); k == nil || k.gen != gen {
 		return nil

@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
@@ -72,6 +71,7 @@ type core struct {
 	mu    sync.Mutex // guards the fields below and those of cur marked so
 	cur   *link
 	gen   uint64
+	tick  uint64           // host mode: share use clock, for evictShare
 	known map[string]Share // host mode: the last share list
 }
 
@@ -229,9 +229,10 @@ func (c *core) begin(ctx context.Context, op, name string) (context.Context, con
 }
 
 // check validates name: an io/fs path without characters SMB cannot
-// carry in a name (backslash, colon, NUL).
+// carry in a name (backslash, colon, NUL). Symbolic link targets pass the
+// same check (see client.ValidPath).
 func check(op, name string) error {
-	if !gofs.ValidPath(name) || !utf8.ValidString(name) || strings.ContainsAny(name, "\\:\x00") {
+	if !client.ValidPath(name) {
 		return &gofs.PathError{Op: op, Path: name, Err: gofs.ErrInvalid}
 	}
 	return nil
@@ -282,20 +283,21 @@ func (f *FS) stat(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	}
 	var out fs.TypedFileInfo
 	err = f.c.call(ctx, func(ctx context.Context, k *link) error {
-		cl, p, share, err := f.c.target(ctx, k, full)
+		pl, err := f.c.target(ctx, k, f.root, full)
 		if err != nil {
 			return err
 		}
-		if share != "" && p == "." {
+		defer pl.release()
+		if pl.share != "" && pl.path == "." {
 			// Connecting proved the share exists and admits this session.
-			out = f.c.shareRootInfo(baseName(name), share)
+			out = f.c.shareRootInfo(baseName(name), pl.share)
 			return nil
 		}
-		info, err := cl.Stat(ctx, p)
+		info, err := pl.cl.Stat(ctx, pl.root, pl.path)
 		if err != nil {
 			return err
 		}
-		out = infoOf(baseName(name), info, cl.VolumeSerial())
+		out = infoOf(baseName(name), info, pl.cl.VolumeSerial())
 		return nil
 	})
 	if err != nil {
@@ -342,15 +344,16 @@ func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, er
 			out = ents
 			return err
 		}
-		cl, p, _, err := f.c.target(ctx, k, full)
+		pl, err := f.c.target(ctx, k, f.root, full)
 		if err != nil {
 			return err
 		}
-		ents, err := cl.List(ctx, p)
+		defer pl.release()
+		ents, err := pl.cl.List(ctx, pl.root, pl.path)
 		if err != nil {
 			return err
 		}
-		out = entries(cl, ents)
+		out = entries(pl.cl, ents)
 		return nil
 	})
 	if err != nil {
@@ -468,21 +471,22 @@ func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
 	case <-f.c.done:
 		return nil, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
 	}
-	file := &File{c: f.c, name: name, full: full}
+	file := &File{c: f.c, name: name, full: full, fsRoot: f.root}
 	err = f.c.call(ctx, func(ctx context.Context, k *link) error {
-		cl, p, share, err := f.c.target(ctx, k, full)
+		pl, err := f.c.target(ctx, k, f.root, full)
 		if err != nil {
 			return err
 		}
-		h, err := cl.Open(ctx, p)
+		h, err := pl.cl.Open(ctx, pl.root, pl.path)
 		if err != nil {
+			pl.release()
 			return err
 		}
-		file.info = infoOf(baseName(name), &h.Info, cl.VolumeSerial())
-		if share != "" && p == "." {
-			file.info = f.c.shareRootInfo(baseName(name), share)
+		file.info = infoOf(baseName(name), &h.Info, pl.cl.VolumeSerial())
+		if pl.share != "" && pl.path == "." {
+			file.info = f.c.shareRootInfo(baseName(name), pl.share)
 		}
-		file.cl, file.h, file.gen, file.orig = cl, h, k.gen, h.Info
+		file.cl, file.h, file.gen, file.orig, file.release = pl.cl, h, k.gen, h.Info, pl.release
 		return nil
 	})
 	if err != nil {

@@ -132,13 +132,14 @@ func TestFollowLink(t *testing.T) {
 		{"unparsed too long", `a\b`, `c`, true, 100, "", session.ErrProtocol},
 		{"unparsed tail", `ab\c`, `x`, true, 4, "x/c", nil},
 		{"unparsed mid-name", `ab\c`, `x`, true, 2, "", session.ErrProtocol},
+		{"nothing parsed", `ab`, `x`, true, 4, "", session.ErrProtocol},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := followLink(tt.open, symlinkResponse(tt.sub, tt.relative, tt.unparsed))
-			if got != tt.want || !errors.Is(err, tt.err) {
-				t.Errorf("followLink = %q, %v; want %q, %v", got, err, tt.want, tt.err)
+			if got.next != tt.want || !errors.Is(err, tt.err) {
+				t.Errorf("followLink = %q, %v; want %q, %v", got.next, err, tt.want, tt.err)
 			}
 		})
 	}
@@ -176,35 +177,35 @@ func TestOps(t *testing.T) {
 		t.Errorf("chunk %d serial %#x", c.ReadChunk(), c.VolumeSerial())
 	}
 
-	info, err := c.Stat(ctx, "f.txt")
+	info, err := c.Stat(ctx, ".", "f.txt")
 	if err != nil || info.EndOfFile != 10 || info.IsDir() || info.FileID == 0 {
 		t.Fatalf("Stat = %+v, %v", info, err)
 	}
-	if info, err := c.Stat(ctx, "dlink"); err != nil || !info.IsDir() {
+	if info, err := c.Stat(ctx, ".", "dlink"); err != nil || !info.IsDir() {
 		t.Errorf("Stat(dlink) = %+v, %v", info, err)
 	}
 	var se *session.StatusError
-	if _, err := c.Stat(ctx, "nope"); !errors.As(err, &se) || se.Status != wire.StatusObjectNameNotFound {
+	if _, err := c.Stat(ctx, ".", "nope"); !errors.As(err, &se) || se.Status != wire.StatusObjectNameNotFound {
 		t.Errorf("Stat(nope) = %v", err)
 	}
 
 	for _, dir := range []string{"d", "dlink"} {
-		ents, err := c.List(ctx, dir)
+		ents, err := c.List(ctx, ".", dir)
 		if err != nil || len(ents) != 4 {
 			t.Errorf("List(%s) = %d entries, %v", dir, len(ents), err)
 		}
 	}
-	if ents, err := c.List(ctx, "emptydir"); err != nil || len(ents) != 0 {
+	if ents, err := c.List(ctx, ".", "emptydir"); err != nil || len(ents) != 0 {
 		t.Errorf("List(emptydir) = %v, %v", ents, err)
 	}
-	if ents, err := c.List(ctx, "bad"); err != nil || len(ents) != 1 || ents[0].Name != "ok" {
+	if ents, err := c.List(ctx, ".", "bad"); err != nil || len(ents) != 1 || ents[0].Name != "ok" {
 		t.Errorf("List(bad) = %v, %v", ents, err)
 	}
-	if _, err := c.List(ctx, "f.txt"); err == nil {
+	if _, err := c.List(ctx, ".", "f.txt"); err == nil {
 		t.Error("List(file) succeeded")
 	}
 
-	h, err := c.Open(ctx, "f.txt")
+	h, err := c.Open(ctx, ".", "f.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +226,7 @@ func TestOps(t *testing.T) {
 		t.Errorf("second Close = %v", err)
 	}
 
-	h, err = c.Open(ctx, "big")
+	h, err = c.Open(ctx, ".", "big")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +236,7 @@ func TestOps(t *testing.T) {
 	}
 	c.closeDetached(h.ID)
 
-	h, err = c.Open(ctx, "dlink")
+	h, err = c.Open(ctx, ".", "dlink")
 	if err != nil || h.Path != "d" {
 		t.Fatalf("Open(dlink) = %+v, %v", h, err)
 	}

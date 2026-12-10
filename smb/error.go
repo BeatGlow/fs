@@ -96,7 +96,8 @@ func convert(err error) error {
 	switch {
 	case errors.Is(err, session.ErrClosed):
 		return gofs.ErrClosed
-	case errors.Is(err, client.ErrSymlinkEscapes), errors.Is(err, client.ErrSymlinkLoop), errors.Is(err, client.ErrTooManyEntries):
+	case errors.Is(err, client.ErrSymlinkEscapes), errors.Is(err, client.ErrSymlinkLoop), errors.Is(err, client.ErrBadSymlink),
+		errors.Is(err, client.ErrTooManyEntries):
 		return fmt.Errorf("%w: %w", err, gofs.ErrInvalid)
 	case errors.As(err, &se):
 		if se.Status == wire.StatusEndOfFile {

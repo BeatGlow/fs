@@ -7,6 +7,7 @@ import (
 	gofs "io/fs"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -45,43 +46,87 @@ type Share struct {
 	Type uint32
 }
 
+// maxShares bounds the shares one link keeps connected in host mode. When
+// a new share would pass it, the least recently used share without open
+// files or calls in progress is disconnected.
+const maxShares = 64
+
+// errTooManyShares reports that maxShares shares are in use at once.
+var errTooManyShares = fmt.Errorf("smb: more than %d shares in use at once; close files on other shares first", maxShares)
+
 // shareConn is a share connected in host mode, or a connection under way.
 type shareConn struct {
 	ready chan struct{} // closed once cl and err are set
 	tree  *session.Tree
 	cl    *client.Client
 	err   error
+
+	// Guarded by core.mu.
+	refs int    // calls and open files using the share
+	used uint64 // core.tick at the last use
 }
 
-// target returns the client on k that serves the FS path full (already
-// joined with the FS root) and the path inside its share. In host mode the
-// first element of full names the share, which is connected on first use,
-// and share is that name.
-func (c *core) target(ctx context.Context, k *link, full string) (cl *client.Client, p, share string, err error) {
+// place is where an FS path lives: the client of its share, the path in
+// the share and the directory in the share that links must stay in.
+type place struct {
+	cl *client.Client
+
+	// root is the FS root as a path in the share ("." for the share root).
+	root string
+
+	// path is the path in the share.
+	path string
+
+	// share is the share name in host mode, else "".
+	share string
+
+	// release ends the use of a host-mode share; it is safe to call more
+	// than once.
+	release func()
+}
+
+// target returns the place on k of the FS path full (already joined with
+// the FS root, root). In host mode the first element of full names the
+// share, which is connected on first use. The caller must call release
+// when it stops using the client, which for an open file is at Close.
+func (c *core) target(ctx context.Context, k *link, root, full string) (place, error) {
 	if !c.host {
-		return k.cl, full, "", nil
+		return place{cl: k.cl, root: root, path: full, release: func() {}}, nil
 	}
-	share, p, _ = strings.Cut(full, "/")
+	share, p, _ := strings.Cut(full, "/")
 	if p == "" {
 		p = "."
 	}
-	if strings.ContainsAny(share, `*?"<>|`) {
-		return nil, "", "", gofs.ErrInvalid
+	_, base, _ := strings.Cut(root, "/")
+	if base == "" {
+		base = "."
 	}
-	cl, err = c.share(ctx, k, share)
-	return cl, p, share, err
+	if strings.ContainsAny(share, `*?"<>|`) {
+		return place{}, gofs.ErrInvalid
+	}
+	cl, release, err := c.share(ctx, k, share)
+	if err != nil {
+		return place{}, err
+	}
+	return place{cl: cl, root: base, path: p, share: share, release: release}, nil
 }
 
 // share returns the client of the named share on k, connecting it when it
-// is not connected yet. Concurrent callers wait for one connection. A
-// failure is not kept: the next call tries again.
-func (c *core) share(ctx context.Context, k *link, name string) (*client.Client, error) {
+// is not connected yet, and the function that ends this use of it.
+// Concurrent callers wait for one connection. A failure is not kept: the
+// next call tries again.
+func (c *core) share(ctx context.Context, k *link, name string) (*client.Client, func(), error) {
 	key := strings.ToLower(name) // share names are case-insensitive
 	c.mu.Lock()
 	sc := k.shares[key]
 	if sc == nil {
+		if len(k.shares) >= maxShares && !c.evictShare(k) {
+			c.mu.Unlock()
+			return nil, nil, errTooManyShares
+		}
 		sc = &shareConn{ready: make(chan struct{})}
 		k.shares[key] = sc
+		sc.refs++
 		c.mu.Unlock()
 		// Other callers wait for this connect, so it must not end with
 		// this caller's context: it runs within DialTimeout and stops when
@@ -93,21 +138,70 @@ func (c *core) share(ctx context.Context, k *link, name string) (*client.Client,
 		cancel()
 		if sc.err != nil {
 			c.mu.Lock()
-			delete(k.shares, key)
+			if k.shares[key] == sc {
+				delete(k.shares, key)
+			}
 			c.mu.Unlock()
 		}
 		close(sc.ready)
 	} else {
+		sc.refs++
 		c.mu.Unlock()
+	}
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			c.mu.Lock()
+			sc.refs--
+			c.tick++
+			sc.used = c.tick
+			c.mu.Unlock()
+		})
 	}
 	select {
 	case <-sc.ready:
-		return sc.cl, sc.err
+		if sc.err != nil {
+			release()
+			return nil, nil, sc.err
+		}
+		return sc.cl, release, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		release()
+		return nil, nil, ctx.Err()
 	case <-c.done:
-		return nil, gofs.ErrClosed
+		release()
+		return nil, nil, gofs.ErrClosed
 	}
+}
+
+// evictShare disconnects the least recently used connected share of k that
+// nothing uses, and reports whether there was one. The caller holds c.mu.
+func (c *core) evictShare(k *link) bool {
+	var (
+		key string
+		lru *shareConn
+	)
+	for n, sc := range k.shares {
+		select {
+		case <-sc.ready:
+		default:
+			continue // still connecting
+		}
+		if sc.refs == 0 && (lru == nil || sc.used < lru.used) {
+			key, lru = n, sc
+		}
+	}
+	if lru == nil {
+		return false
+	}
+	delete(k.shares, key)
+	if !c.closed.Load() && lru.tree != nil {
+		// Started under mu, as in install, so Close never sees the
+		// WaitGroup grow while it waits.
+		t := lru.tree
+		c.wg.Go(func() { c.disconnect(t) })
+	}
+	return true
 }
 
 // connectShare connects a disk share on the current session. When an

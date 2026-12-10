@@ -290,8 +290,66 @@ func TestSymlinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, err := gofs.ReadFile(sub, "rel"); err != nil || string(b) != "hello, world\n" {
-		t.Errorf("Sub(links) rel = %q, %v", b, err)
+	// links/rel leads to hello.txt, outside the Sub root.
+	if b, err := gofs.ReadFile(sub, "rel"); !errors.Is(err, gofs.ErrInvalid) {
+		t.Errorf("Sub(links) rel = %q, %v; want ErrInvalid", b, err)
+	}
+	sub, err = f.Sub("links/dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// links/dir is a link itself: the Sub root moves to dir.
+	if b, err := gofs.ReadFile(sub, "a.txt"); err != nil || string(b) != "a\n" {
+		t.Errorf("Sub(links/dir) a.txt = %q, %v", b, err)
+	}
+}
+
+// TestSymlinkConfinement checks that links stay in the URL path and that
+// their targets pass the checks caller paths do.
+func TestSymlinkConfinement(t *testing.T) {
+	t.Parallel()
+	tree := testTree()
+	tree["music/song.mp3"] = &fstest.MapFile{Data: []byte("song")}
+	tree["music/ok"] = &fstest.MapFile{Data: []byte("song.mp3"), Mode: gofs.ModeSymlink}
+	tree["music/private"] = &fstest.MapFile{Data: []byte("../hello.txt"), Mode: gofs.ModeSymlink}
+	tree["music/stream"] = &fstest.MapFile{Data: []byte("song.mp3:secret"), Mode: gofs.ModeSymlink}
+	f, srv := dialFake(t, smbtest.Options{}, tree)
+	m, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share/music")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	h := dialHost(t, srv, "")
+	hs, err := h.Sub("share/music")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hm := hs.(*FS)
+	tests := []struct {
+		fsys *FS
+		name string
+		want string // content; "" for ErrInvalid
+	}{
+		{m, "ok", "song"},
+		{m, "private", ""},
+		{f, "music/private", "hello, world\n"},
+		{m, "stream", ""},
+		{f, "music/stream", ""},
+		{hm, "ok", "song"},
+		{hm, "private", ""},
+		{h, "share/music/private", "hello, world\n"},
+	}
+	for _, tt := range tests {
+		b, err := tt.fsys.ReadFile(tt.name)
+		if tt.want == "" {
+			if !errors.Is(err, gofs.ErrInvalid) {
+				t.Errorf("ReadFile(%q) = %q, %v; want ErrInvalid", tt.name, b, err)
+			}
+			continue
+		}
+		if err != nil || string(b) != tt.want {
+			t.Errorf("ReadFile(%q) = %q, %v; want %q", tt.name, b, err, tt.want)
+		}
 	}
 }
 

@@ -57,7 +57,7 @@ func TestReadAtPipelined(t *testing.T) {
 			if !c.tree.Session().Conn().MultiCredit() && tt.cfg.ReadSize > 64<<10 {
 				t.Skip("fake server without multi-credit")
 			}
-			h, err := c.Open(t.Context(), "f")
+			h, err := c.Open(t.Context(), ".", "f")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,7 +101,7 @@ func TestReadAtFailure(t *testing.T) {
 		return 0
 	}
 	c, _ := newClient(t, smbtest.Options{Fail: failReads}, fstest.MapFS{"f": {Data: data}}, Config{ReadSize: 64 << 10, Pipeline: 4})
-	h, err := c.Open(t.Context(), "f")
+	h, err := c.Open(t.Context(), ".", "f")
 	if err != nil {
 		t.Fatal(err)
 	}
