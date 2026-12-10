@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // Defaults for [Config].

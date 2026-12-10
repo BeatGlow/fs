@@ -3,7 +3,7 @@ package v4
 import (
 	"testing"
 
-	"github.com/beatglow/fs/nfs/internal/proto"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // TestRPCConfigBoundsReplyArrays covers M1: reply arrays are limited well

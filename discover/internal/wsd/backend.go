@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/beatglow/fs/discover/internal/registry"
-	"github.com/beatglow/fs/internal/httpx"
-	"github.com/beatglow/fs/internal/logx"
+	"github.com/BeatGlow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/internal/httpx"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 const smbPort = 445

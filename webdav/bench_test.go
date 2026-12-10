@@ -10,9 +10,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/beatglow/fs"
+	pfs "github.com/BeatGlow/fs"
 
-	"github.com/beatglow/fs/webdav/internal/davtest"
+	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
 
 // benchTree holds a 1500-entry directory, a 1000-entry directory for the

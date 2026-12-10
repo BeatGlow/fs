@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/beatglow/fs/http/internal/index"
+	"github.com/BeatGlow/fs/http/internal/index"
 )
 
 var fuzzLimits = index.Limits{MaxBytes: 1 << 20, MaxEntries: 1000, MaxNameLen: 256}

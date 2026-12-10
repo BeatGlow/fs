@@ -2,7 +2,7 @@
 //
 // [Dial] connects to the server in an nfs:// URL and mounts its export; the
 // returned [*FS] serves io/fs paths relative to that export. The package speaks NFSv4 and
-// is registered with the github.com/beatglow/fs registry as "nfs", so
+// is registered with the github.com/BeatGlow/fs registry as "nfs", so
 // fs.Open(ctx, "nfs://host/export/dir") works after importing this package.
 //
 // # Paths and symlinks
@@ -43,7 +43,7 @@
 // # Contexts
 //
 // [FS] and [File] implement the context-aware interfaces of package
-// github.com/beatglow/fs. Every operation has a Context variant (OpenContext,
+// github.com/BeatGlow/fs. Every operation has a Context variant (OpenContext,
 // StatContext, ReadDirContext, ReadFileContext on the FS; ReadContext,
 // ReadAtContext, SeekContext, ReadDirContext on a File), and the plain
 // method is the same call with a nil context. A context that ends

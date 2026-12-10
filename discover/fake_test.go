@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/discover/internal/registry"
-	"github.com/beatglow/fs/internal/logx"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // fakeBackend is a registry.Backend driven by the test.

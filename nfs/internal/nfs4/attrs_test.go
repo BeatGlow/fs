@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 
 func fullAttrs() *Attrs {

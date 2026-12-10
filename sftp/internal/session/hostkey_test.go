@@ -14,8 +14,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/sftp/internal/sftptest"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 )
 
 func trustCfg(srv *sftptest.Server, files []string, ask pfs.TrustProvider) Config {

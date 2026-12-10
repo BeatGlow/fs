@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/beatglow/fs/nfs/internal/proto"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // endlessBackend serves bytes from every READ and never reports EOF, whatever

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/beatglow/fs/sftp/internal/client"
-	"github.com/beatglow/fs/sftp/internal/session"
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/sftp/internal/client"
+	"github.com/BeatGlow/fs/sftp/internal/session"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // Status codes of the server's replies, as in the protocol draft, section 7.

@@ -1,6 +1,6 @@
 # WebDAV and HTTP standards reference
 
-Reference material for a pure-Go, read-only WebDAV client for `github.com/beatglow/fs`
+Reference material for a pure-Go, read-only WebDAV client for `github.com/BeatGlow/fs`
 (`webdav://` and `webdavs://`). The HTTP layer is Go's `net/http`, so the HTTP
 RFCs here are for behavior we rely on (ranges, conditional requests, redirects,
 authentication), not for reimplementation. Protocol layers above HTTP

@@ -8,8 +8,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // statusErr converts a STATUS reply to an error, or nil for OK.

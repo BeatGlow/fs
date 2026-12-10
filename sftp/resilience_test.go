@@ -13,9 +13,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/sftp/internal/sftptest"
-	"github.com/beatglow/fs/sftp/internal/wire"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/sftp/internal/sftptest"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // swapFS lets a test change the tree the server serves.

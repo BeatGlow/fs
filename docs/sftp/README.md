@@ -1,6 +1,6 @@
 # SFTP and SSH standards reference
 
-Reference material for a pure-Go, read-only SFTP client for `github.com/beatglow/fs`. The
+Reference material for a pure-Go, read-only SFTP client for `github.com/BeatGlow/fs`. The
 SSH transport comes from `golang.org/x/crypto/ssh` (client, `knownhosts`,
 `agent`), so the SSH RFCs here document behavior we rely on and configure. We
 do not reimplement them. The SFTP subsystem protocol is implemented clean-room

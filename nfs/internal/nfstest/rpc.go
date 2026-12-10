@@ -9,7 +9,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 
 // RPC constants from RFC 5531.

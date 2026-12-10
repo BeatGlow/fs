@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 func TestAccess(t *testing.T) {

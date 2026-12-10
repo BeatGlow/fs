@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/beatglow/fs/sftp/internal/client"
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/sftp/internal/client"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // Limits on resolving one path. The server controls the targets of symbolic

@@ -6,7 +6,7 @@ package golden
 import (
 	"fmt"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 
 // Node is the XDR struct node.

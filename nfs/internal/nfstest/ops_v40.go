@@ -1,7 +1,7 @@
 package nfstest
 
 import (
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 func (c *cctx) opSetClientID(a *nfs4.SETCLIENTID4args) (nfs4.NfsResop4, nfs4.Nfsstat4) {

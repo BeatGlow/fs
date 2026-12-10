@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/sftp/internal/client"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/sftp/internal/client"
 )
 
 const (

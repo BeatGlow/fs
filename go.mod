@@ -1,4 +1,4 @@
-module github.com/beatglow/fs
+module github.com/BeatGlow/fs
 
 go 1.27.4
 

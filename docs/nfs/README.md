@@ -1,7 +1,7 @@
 # NFS standards reference
 
 Reference material for building a pure-Go, read-only, unprivileged NFS client
-for `github.com/beatglow/fs`. All documents are plain-text RFCs downloaded from
+for `github.com/BeatGlow/fs`. All documents are plain-text RFCs downloaded from
 <https://www.rfc-editor.org/> (redistributable under the IETF Trust license).
 Errata for any RFC: `https://www.rfc-editor.org/errata/rfcNNNN`.
 

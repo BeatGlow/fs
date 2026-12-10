@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/v4/session"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/v4/session"
 )
 
 // TestCloseDuringRecoveryDestroysNewSession covers L4: Close runs while a

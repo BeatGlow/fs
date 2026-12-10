@@ -9,9 +9,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/sftp/internal/client"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/sftp/internal/client"
 )
 
 // DefaultDialTimeout bounds one connection attempt when [Config.DialTimeout]

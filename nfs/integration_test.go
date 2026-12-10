@@ -22,8 +22,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/nfs"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/nfs"
 )
 
 const bigSize = 5 << 20

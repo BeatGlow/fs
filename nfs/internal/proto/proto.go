@@ -15,7 +15,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // ErrVersionUnsupported is wrapped by a backend's Dial when the server does

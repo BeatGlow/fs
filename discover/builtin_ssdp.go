@@ -1,8 +1,8 @@
 package discover
 
 import (
-	"github.com/beatglow/fs/discover/internal/registry"
-	"github.com/beatglow/fs/discover/internal/ssdp"
+	"github.com/BeatGlow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/discover/internal/ssdp"
 )
 
 func init() {

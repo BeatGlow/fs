@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/beatglow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 func tlsServer(t *testing.T) *httptest.Server {

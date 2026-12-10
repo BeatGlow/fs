@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"github.com/beatglow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/discover/internal/registry"
 )
 
 // run starts a backend on fn in the current synctest bubble and returns the

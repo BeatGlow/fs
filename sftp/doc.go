@@ -1,6 +1,6 @@
 // Package sftp is a read-only file system on an SFTP server. It speaks
 // protocol version 3 over an SSH connection made with golang.org/x/crypto/ssh,
-// and implements the github.com/beatglow/fs interfaces ([pfs.FS], [pfs.File],
+// and implements the github.com/BeatGlow/fs interfaces ([pfs.FS], [pfs.File],
 // [pfs.IdentityInfo]) on top of [io/fs].
 //
 // # Opening

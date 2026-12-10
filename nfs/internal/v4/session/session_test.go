@@ -12,9 +12,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/v4/session"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/v4/session"
 )
 
 func create(t *testing.T, f *fakeServer, mod func(*session.Config)) *session.Session {
@@ -132,7 +132,7 @@ func TestCreateOwnersAreUnique(t *testing.T) {
 	if a.Verifier == b.Verifier {
 		t.Errorf("two clients share verifier %x", a.Verifier)
 	}
-	if !strings.HasPrefix(string(a.Ownerid), "github.com/beatglow/fs") {
+	if !strings.HasPrefix(string(a.Ownerid), "github.com/BeatGlow/fs") {
 		t.Errorf("owner %q does not identify the client", a.Ownerid)
 	}
 }

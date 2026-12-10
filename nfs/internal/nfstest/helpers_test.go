@@ -10,9 +10,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/beatglow/fs/internal/sunrpc"
-	"github.com/beatglow/fs/internal/xdr"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/internal/sunrpc"
+	"github.com/BeatGlow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 // testFS is the tree most tests serve.

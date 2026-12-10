@@ -1,5 +1,5 @@
 // Package webdav is a read-only WebDAV client that implements the file
-// system interfaces of github.com/beatglow/fs.
+// system interfaces of github.com/BeatGlow/fs.
 //
 // [Dial] connects to a collection on a WebDAV server and returns an [*FS]
 // that serves names relative to it. The package registers the kinds "webdav"

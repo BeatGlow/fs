@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 func dataSeg(off uint64, s string) nfs4.ReadPlusContent {

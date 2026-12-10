@@ -7,7 +7,7 @@ package nfs4
 import (
 	"fmt"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 
 // Constants from the specification.

@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/beatglow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 var (

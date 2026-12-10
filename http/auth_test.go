@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/http"
-	"github.com/beatglow/fs/http/internal/idxtest"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/http"
+	"github.com/BeatGlow/fs/http/internal/idxtest"
 )
 
 // basicServer demands Basic credentials test:secret on every request.

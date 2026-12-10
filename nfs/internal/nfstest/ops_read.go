@@ -4,8 +4,8 @@ import (
 	"encoding/binary"
 	"hash/fnv"
 
-	"github.com/beatglow/fs/internal/xdr"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 // holeMin is the shortest run of zero bytes that READ_PLUS and SEEK treat as

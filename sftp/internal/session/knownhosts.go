@@ -21,7 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/beatglow/fs"
+	pfs "github.com/BeatGlow/fs"
 )
 
 // DefaultKnownHosts is the known_hosts file used when none is given.

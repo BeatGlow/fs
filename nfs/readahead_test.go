@@ -10,8 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/nfs/internal/proto"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // bigFake serves a 100-byte file "big" in 10-byte reads.

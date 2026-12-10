@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/discover/internal/registry"
-	"github.com/beatglow/fs/internal/logx"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // Limits on what one observation may carry. Backends already limit input;

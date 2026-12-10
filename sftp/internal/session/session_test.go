@@ -23,10 +23,10 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/sftp/internal/client"
-	"github.com/beatglow/fs/sftp/internal/sftptest"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/sftp/internal/client"
+	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 )
 
 func tree() fstest.MapFS {

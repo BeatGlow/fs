@@ -1,6 +1,6 @@
 # FTP standards reference
 
-Reference material for a pure-Go, read-only FTP/FTPS client for `github.com/beatglow/fs`.
+Reference material for a pure-Go, read-only FTP/FTPS client for `github.com/BeatGlow/fs`.
 All RFCs are plain text from <https://www.rfc-editor.org/>. Errata for any
 RFC: `https://www.rfc-editor.org/errata/rfcNNNN`.
 

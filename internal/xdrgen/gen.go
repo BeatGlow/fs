@@ -95,7 +95,7 @@ func (g *gen) finish() ([]byte, error) {
 			out.WriteString("\n")
 		}
 		if local {
-			out.WriteString("\t\"github.com/beatglow/fs/internal/xdr\"\n")
+			out.WriteString("\t\"github.com/BeatGlow/fs/internal/xdr\"\n")
 		}
 		out.WriteString(")\n\n")
 	}

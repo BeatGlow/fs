@@ -1,6 +1,6 @@
 # Discovery standards reference
 
-Reference material for `github.com/beatglow/fs/discover`: finding shares and servers on
+Reference material for `github.com/BeatGlow/fs/discover`: finding shares and servers on
 the local network so the user can pick one. SSDP is part of the UPnP Device
 Architecture and lives in [`docs/upnp`](../upnp/README.md); it is not copied
 here.

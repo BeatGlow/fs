@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/beatglow/fs/nfs/internal/nfs4"
-	"github.com/beatglow/fs/nfs/internal/v4/session"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/nfs/internal/v4/session"
 )
 
 // seqCall records one SEQUENCE the fake server received.

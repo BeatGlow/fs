@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/beatglow/fs/internal/logx"
-	"github.com/beatglow/fs/nfs/internal/nfs4"
+	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
 // Errors reported by this package.
@@ -198,7 +198,7 @@ func newOwner(override string) (nfs4.ClientOwner4, error) {
 	if len(host) > 64 {
 		host = host[:64]
 	}
-	o.Ownerid = []byte("github.com/beatglow/fs nfs client " + host + " " + hex.EncodeToString(r[:]))
+	o.Ownerid = []byte("github.com/BeatGlow/fs nfs client " + host + " " + hex.EncodeToString(r[:]))
 	return o, nil
 }
 

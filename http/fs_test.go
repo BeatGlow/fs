@@ -14,10 +14,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/beatglow/fs"
-	"github.com/beatglow/fs/http"
-	"github.com/beatglow/fs/http/internal/idxtest"
-	"github.com/beatglow/fs/internal/urlopt"
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/http"
+	"github.com/BeatGlow/fs/http/internal/idxtest"
+	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
 const bigSize = 70_000

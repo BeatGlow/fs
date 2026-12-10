@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/beatglow/fs/internal/xdr"
+	"github.com/BeatGlow/fs/internal/xdr"
 )
 
 type codec interface {

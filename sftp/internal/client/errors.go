@@ -6,7 +6,7 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/beatglow/fs/sftp/internal/wire"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 var (

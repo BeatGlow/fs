@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/beatglow/fs"
+	pfs "github.com/BeatGlow/fs"
 )
 
 // The canned server replies from prebuilt bodies and does no per-request
