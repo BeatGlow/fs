@@ -10,7 +10,7 @@ Guidance for AI agents and contributors working on `github.com/BeatGlow/fs`.
 
 These rules are enforced by the `pure-go` pre-commit hook (`scripts/check-pure-go.sh`) and the `depguard` linter in `.golangci.yml`.
 
-## Clean-room rule (NFS and SFTP clients)
+## Clean-room rule (NFS, SFTP and FTP clients)
 
 The NFSv4 client (`nfs/`, `internal/xdr`, `internal/xdrgen`, `internal/sunrpc`) is a clean-room
 implementation. Allowed references: `docs/nfs/**` (RFCs and extracted XDR),
@@ -23,6 +23,12 @@ Go standard library, and the `golang.org/x/crypto/ssh` documentation. `x/crypto/
 `agent`) is allowed as the SSH transport, but the SFTP subsystem protocol is ours. Do **not** read, search for
 or copy from other SFTP implementations (`pkg/sftp`, OpenSSH `sftp-client.c` and `sftp-server.c`, libssh2,
 etc.). Running OpenSSH `sshd` as a black-box test server is allowed.
+
+The FTP client (`ftp/`, its `internal` packages, `internal/portrange`) is clean-room too. Allowed references:
+`docs/ftp/**`, the shared RFCs at the top of `docs/`, the Go standard library, and this repository's own code.
+Do **not** read, search for or copy from other FTP implementations (`jlaffaye/ftp`, curl's `ftp.c`, lftp,
+vsftpd, pure-ftpd, ProFTPD, etc.). Running vsftpd and pure-ftpd as black-box test servers, and lftp or curl as
+black-box reference clients, is allowed.
 
 ## Reference documents
 
