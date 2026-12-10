@@ -82,14 +82,18 @@ const (
 	// in FEAT, and stays in plain text when it does not or refuses AUTH.
 	// A password login needs TLS: when the server offers none, refuses AUTH
 	// or an attacker removes it from the FEAT reply, the login fails with
-	// [ErrPlainLogin] before any user name or password is sent. TLSNone
+	// [ErrPlainLogin] before USER is sent (FEAT, AUTH and HOST may have
+	// been). TLSNone
 	// opts in to plain-text passwords. An anonymous login goes on in plain
 	// text with a warning when TLS fails (a certificate that doesn't
 	// verify, or TLS data connections that can't be made), and later logins
 	// skip TLS. Once an encrypted password login, or an anonymous one with
 	// a protected transfer, has worked, later connections must use TLS
 	// too (as in TLSExplicit), so a later strip is an error and not a
-	// downgrade. [Options.RequireTLS] forbids the anonymous fallback.
+	// downgrade. For a mirror whose nodes differ, some offering TLS and some
+	// not, that means connections to a node without TLS fail once TLS has
+	// worked on another. [Options.RequireTLS] forbids the anonymous
+	// fallback.
 	TLSPrefer
 
 	// TLSExplicit always sends AUTH TLS and fails if the server refuses.
@@ -187,8 +191,10 @@ type PortRange = portrange.Range
 // the userinfo of the URL as a static fallback.
 type Options struct {
 	// User is the login name. The user part of the URL is the starting
-	// value. Empty means an anonymous login (USER anonymous). Query
-	// parameter: user.
+	// value. Empty means an anonymous login (USER anonymous). The names
+	// "anonymous" and "ftp", in any letter case, are anonymous logins too:
+	// a password given with them is ignored and AnonymousPassword is sent
+	// instead. Query parameter: user.
 	User string `url:"user"`
 
 	// AnonymousPassword is sent as PASS for anonymous logins, by convention
