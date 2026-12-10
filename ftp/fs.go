@@ -119,24 +119,46 @@ const (
 	dirCacheTTL = 5 * time.Second
 	// dirCacheMax bounds the cached listings.
 	dirCacheMax = 64
+	// dirCacheBudget bounds the entries held by all cached listings
+	// together, since a listing may have up to MaxDirEntries entries and
+	// the cache is only a shortcut for Stat. A listing over a quarter of it
+	// is not cached.
+	dirCacheBudget = 20000
 )
 
-// cacheDir stores a LIST result.
+// cacheDir stores a LIST result. Expired listings are dropped on every
+// call, and the oldest ones until the cache holds at most dirCacheBudget
+// entries in at most dirCacheMax listings.
 func (c *core) cacheDir(dir string, ents []list.Entry) {
 	c.dirMu.Lock()
 	defer c.dirMu.Unlock()
+	delete(c.dirs, dir)
+	now := time.Now()
+	total := 0
+	for k, v := range c.dirs {
+		if now.Sub(v.at) > dirCacheTTL {
+			delete(c.dirs, k)
+			continue
+		}
+		total += len(v.ents)
+	}
+	if len(ents) > dirCacheBudget/4 {
+		return
+	}
 	if c.dirs == nil {
 		c.dirs = map[string]*cachedDir{}
 	}
-	if len(c.dirs) >= dirCacheMax {
-		now := time.Now()
+	for len(c.dirs) > 0 && (total+len(ents) > dirCacheBudget || len(c.dirs) >= dirCacheMax) {
+		oldest, oldestAt := "", now.Add(time.Hour)
 		for k, v := range c.dirs {
-			if now.Sub(v.at) > dirCacheTTL || len(c.dirs) >= dirCacheMax {
-				delete(c.dirs, k)
+			if v.at.Before(oldestAt) {
+				oldest, oldestAt = k, v.at
 			}
 		}
+		total -= len(c.dirs[oldest].ents)
+		delete(c.dirs, oldest)
 	}
-	c.dirs[dir] = &cachedDir{ents: ents, at: time.Now()}
+	c.dirs[dir] = &cachedDir{ents: ents, at: now}
 }
 
 // cachedEntry looks name up in a recent listing of dir.
