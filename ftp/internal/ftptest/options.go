@@ -1,0 +1,121 @@
+package ftptest
+
+import (
+	"net/netip"
+	"time"
+)
+
+// Default credentials for a server that names users.
+const (
+	DefaultUser     = "user"
+	DefaultPassword = "pass"
+)
+
+// TLSMode says whether the server offers TLS.
+type TLSMode int
+
+// TLS modes.
+const (
+	// TLSOff offers no TLS: AUTH is refused.
+	TLSOff TLSMode = iota
+	// TLSExplicit accepts AUTH TLS (RFC 4217).
+	TLSExplicit
+	// TLSImplicit starts TLS with the first byte.
+	TLSImplicit
+)
+
+// ListFormat is the format of LIST output.
+type ListFormat int
+
+// LIST formats.
+const (
+	// ListUnix is ls -l output.
+	ListUnix ListFormat = iota
+	// ListDOS is the DOS/IIS format.
+	ListDOS
+	// ListGarbage sends lines no parser understands, so clients fall back
+	// to NLST.
+	ListGarbage
+)
+
+// Fault is a reply the test wants instead of the normal one.
+type Fault struct {
+	// Reply is sent as is, with CRLF added per line. Empty sends nothing.
+	Reply string
+
+	// Hangup closes the control connection after Reply.
+	Hangup bool
+}
+
+// Options configures a [Server]. The zero value is an anonymous server
+// with every feature, plain text only.
+type Options struct {
+	// Users maps user names to passwords. Empty allows anonymous logins
+	// only; non-empty allows only these users unless Anonymous is set.
+	Users map[string]string
+
+	// Anonymous allows anonymous logins also when Users is set.
+	Anonymous bool
+
+	// TLS selects TLS support.
+	TLS TLSMode
+
+	// RequireTLS refuses USER before AUTH TLS and PROT C.
+	RequireTLS bool
+
+	// RequireReuse closes data connections whose TLS session does not
+	// resume an earlier one, as vsftpd's require_ssl_reuse does.
+	RequireReuse bool
+
+	// NoFEAT answers FEAT with 502.
+	NoFEAT bool
+
+	// NoMLSD hides MLST from FEAT and refuses MLSD and MLST.
+	NoMLSD bool
+
+	// NoEPSV refuses EPSV.
+	NoEPSV bool
+
+	// NoREST refuses REST.
+	NoREST bool
+
+	// NoSIZE refuses SIZE and MDTM.
+	NoSIZE bool
+
+	// NoActive refuses PORT and EPRT.
+	NoActive bool
+
+	// PASVAddr is the address reported in PASV replies. The zero value
+	// reports 127.0.0.1.
+	PASVAddr netip.Addr
+
+	// ListFormat selects the LIST output.
+	ListFormat ListFormat
+
+	// ExtraList lines are added, as sent, to every MLSD and LIST listing.
+	ExtraList []string
+
+	// MultiLine sends multi-line replies for the greeting and for CWD.
+	MultiLine bool
+
+	// Delay120 sends "120" before the greeting.
+	Delay120 bool
+
+	// MaxConns refuses control connections beyond this number with 421.
+	// Zero means no limit.
+	MaxConns int
+
+	// TruncateAfter makes RETR close the data connection after this many
+	// bytes and reply 451. Zero means no truncation.
+	TruncateAfter int64
+
+	// NoFinalReply makes a truncated RETR send no reply at all.
+	NoFinalReply bool
+
+	// ChunkDelay is slept between chunks of data, to make transfers slow.
+	ChunkDelay time.Duration
+
+	// Fault is called for every command after login; a non-nil result is
+	// sent instead of the normal reply.
+	Fault func(cmd, arg string) *Fault
+}
