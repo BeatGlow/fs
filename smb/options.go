@@ -79,8 +79,10 @@ type Options struct {
 	// value (smb://DOMAIN;user@host/share), so a query parameter or
 	// [WithUser] replaces it. When it is empty the client logs in
 	// anonymously first and asks the credentials provider only if the
-	// server refuses. The name "guest" with an empty password asks for the
-	// server's guest account. Query parameter: user.
+	// server refuses; a spoofed server can accept that login, so set
+	// RequireSigning when the real server needs a password. The name
+	// "guest" with an empty password asks for the server's guest account.
+	// Query parameter: user.
 	User string `url:"user"`
 
 	// Domain is the account domain or workgroup. The DOMAIN; prefix of the
@@ -96,8 +98,10 @@ type Options struct {
 
 	// RequireSigning fails the dial unless the session is signed, which
 	// rules out guest and anonymous access. User logins are always signed;
-	// this also makes the client announce that it requires signing.
-	// Default false. Query parameter: sign.
+	// this also makes the client announce that it requires signing. It is
+	// the defence against a spoofed server that accepts the anonymous
+	// login tried first when the URL names no user. Default false. Query
+	// parameter: sign.
 	RequireSigning bool `url:"sign"`
 
 	// Encryption says when requests are encrypted. The default,
@@ -117,11 +121,14 @@ type Options struct {
 	// HiddenShares lists, in the share list of a URL without a share,
 	// the shares that servers mark as hidden or administrative: names
 	// ending in "$" (C$, ADMIN$, private ones such as backup$) and shares
-	// with the special flag. Default false. Query parameter: hidden.
+	// with the special flag. It filters the listing only and is no access
+	// control: a share named in a path opens whether or not it is listed.
+	// Default false. Query parameter: hidden.
 	HiddenShares bool `url:"hidden"`
 
-	// DialTimeout bounds TCP connect, negotiation and login. Default 15s.
-	// Query parameter: dialtimeout.
+	// DialTimeout bounds TCP connect, negotiation and login, the calls to
+	// the credentials provider included: a provider that prompts a person
+	// must answer within it. Default 15s. Query parameter: dialtimeout.
 	DialTimeout time.Duration `url:"dialtimeout"`
 
 	// CallTimeout bounds the wait for each response, whatever the
@@ -170,8 +177,11 @@ type Options struct {
 	// 256 MiB. Query parameter: maxreadfile.
 	MaxReadFile int64 `url:"maxreadfile"`
 
-	// MaxEntries bounds the entries of one directory listing; a longer
-	// listing fails with an error that matches [io/fs.ErrInvalid].
+	// MaxEntries bounds the entries the server may send for one directory
+	// listing, the ones the client skips included; a longer listing fails
+	// with an error that matches [io/fs.ErrInvalid]. Independently, the
+	// names of one listing may take at most 16 MiB with a fixed overhead
+	// per entry.
 	// Default 100000, at most 16777216. Query parameter: maxentries.
 	MaxEntries int `url:"maxentries"`
 

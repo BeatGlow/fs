@@ -5,7 +5,8 @@
 //
 // [Dial] and [io/fs] operations work as for the other file systems of this
 // module: listings carry full file information, a stat costs one round
-// trip at any depth, and symbolic links inside the share are followed.
+// trip at any depth, and symbolic links are followed as long as they stay
+// in the file system root (see "Symbolic links" below).
 //
 // # Logging in
 //
@@ -19,6 +20,20 @@
 // URL is used only without a provider and logs a warning. The user
 // "guest" with an empty password asks for the server's guest account.
 // The credentials that worked are kept in memory for the life of the FS.
+//
+// The anonymous attempt has a cost on an untrusted network: a spoofed
+// server (one that answered mDNS or DNS for the name first) can accept it
+// and serve its own files, and the client cannot tell. When the real
+// server needs a password, set [Options].RequireSigning (?sign=true): it
+// refuses anonymous and guest sessions, so only a server that knows the
+// password can complete the login.
+//
+// The credentials provider runs inside the login, so it shares the
+// [Options].DialTimeout budget (?dialtimeout=, default 15s) with the TCP
+// connect and the protocol exchanges, and the connection is dropped when
+// that runs out. A provider that prompts a person needs a longer
+// DialTimeout. In host mode the prompt for a share also holds back other
+// shares that wait for the same login.
 //
 // The client logs in with NTLMv2 inside SPNEGO. User sessions are always
 // signed (HMAC-SHA256, AES-CMAC or AES-GMAC, by dialect), and a response
@@ -70,11 +85,15 @@
 // opens the whole server. Its root lists the disk shares as directories,
 // and each entry's Info().Sys() is a [*Share] with the server's remark.
 // Shares whose names end in "$" and administrative shares are left out
-// unless [Options].HiddenShares is set (?hidden=true). The share list
+// unless [Options].HiddenShares is set (?hidden=true). That only filters
+// the listing and is no access control: a hidden share named in a path
+// opens like any other. The share list
 // must arrive within CallTimeout in all, even from a server that reports
 // it as pending. Paths below the
 // root start with a share name, and each share is connected when a path
-// first uses it.
+// first uses it. At most 64 shares stay connected; a new one disconnects
+// the least recently used share that has no open files, and fails when
+// every share is in use.
 //
 // The list comes from the server service (MS-SRVS NetrShareEnum over
 // DCE/RPC on the srvsvc pipe of IPC$). Opening that pipe needs write
@@ -94,7 +113,14 @@
 // When the connection drops, or the server reports that the session or
 // share connection is gone (it restarted, or expired the session), the
 // next operation dials again, logs in with the credentials that worked
-// before without asking the provider again, and runs once more. Redials
+// before without asking the provider again, and runs once more. With the
+// default dialer a redial goes to the IP address the first dial reached,
+// so a spoofed name lookup cannot redirect it. If the server's GUID or
+// dialect differ from the first connection's, the client logs a warning
+// and logs in anonymously only: the saved credentials never go to a
+// server that may be another machine. If that login or a share refuses,
+// the call fails with [ErrServerChanged]; open the FS again to log in
+// afresh. Redials
 // back off from 100ms to 2s and give up after [Options].RetryTimeout
 // (?retrytimeout=, default 1m; negative turns reconnecting off). Two calls
 // in a row that time out drop the connection, so the next call dials
@@ -114,8 +140,23 @@
 // mixing two versions of the file. Read offsets carry over.
 //
 // A listing holds at most [Options].MaxEntries entries (?maxentries=,
-// default 100000); a longer one fails with an error matching
-// [io/fs.ErrInvalid].
+// default 100000), counting the entries the client skips ("." and "..",
+// names it cannot use), and at most 16 MiB of names plus a fixed overhead
+// per entry. A longer one fails with an error matching [io/fs.ErrInvalid],
+// and so does a server that keeps answering with pages that hold no usable
+// entry.
+//
+// # Symbolic links
+//
+// The server reports a symbolic link in a path, and the client follows it
+// itself, at most 40 links per path. A link must stay in the file system
+// root: the path of the URL, or the directory given to [FS.Sub]. A link
+// under smb://nas/share/music to ../private/x is refused, even though
+// private is in the same share. Absolute links, links out of the share and
+// targets that a caller could not open either (a colon naming a data
+// stream, NUL, wildcards) are refused too. Each of these fails with an
+// error matching [io/fs.ErrInvalid]. A link in the root path itself is
+// followed within the share, and the root moves to where it leads.
 //
 // The client is a clean-room implementation: see the SMB paragraph in
 // AGENTS.md for the references it may be written from.
