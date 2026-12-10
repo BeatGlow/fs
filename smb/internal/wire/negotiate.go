@@ -296,7 +296,7 @@ func DecodeNegotiateResponse(msg []byte) (*NegotiateResponse, error) {
 	copy(r.ServerGUID[:], body[8:24])
 	ctxCount := int(le.Uint16(body[6:]))
 	secOff, secLen := int(le.Uint16(body[56:])), int(le.Uint16(body[58:]))
-	ctxOff := int(le.Uint32(body[60:]))
+	ctxOff := u32Int(body[60:])
 
 	if secLen > 0 {
 		if secOff < HeaderSize+negotiateResponseFixed {

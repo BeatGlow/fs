@@ -210,6 +210,9 @@ func TestCall(t *testing.T) {
 		{name: "short response", chunks: [][]byte{pdu(ptypeResponse, 3, 2, []byte{1})}, err: ErrProtocol},
 		{name: "other context", chunks: [][]byte{pdu(ptypeResponse, 3, 2, []byte{0, 0, 0, 0, 5, 0, 0, 0})}, err: ErrProtocol},
 		{name: "trailing bytes", chunks: [][]byte{append(append([]byte(nil), single...), 5)}, err: ErrProtocol},
+		// alloc_hint is above math.MaxInt32: it must not turn negative where
+		// int has 32 bits.
+		{name: "huge alloc_hint", chunks: [][]byte{pdu(ptypeResponse, 3, 2, append(le.AppendUint32(nil, 0xFFFFFFFF), append([]byte{0, 0, 0, 0}, stubB...)...))}, want: stubB},
 		{name: "fragment over the negotiated size", chunks: [][]byte{pdu(ptypeResponse, 3, 2, response(make([]byte, 4300)))}, err: ErrProtocol},
 	}
 	for _, tt := range tests {

@@ -90,8 +90,8 @@ func ParseDirectory(buf []byte, fn func(*DirEntry), bad func(err error)) error {
 		if err != nil {
 			return fmt.Errorf("directory entry at %d: %w", pos, err)
 		}
-		next := int(le.Uint32(fixed))
-		nameLen := int(le.Uint32(fixed[60:]))
+		next := u32Int(fixed)
+		nameLen := u32Int(fixed[60:])
 		if nameLen > maxNameBytes {
 			return fmt.Errorf("directory entry name of %d bytes: %w", nameLen, errTooMany)
 		}

@@ -69,7 +69,10 @@ func (c *Client) Call(ctx context.Context, opnum uint16, stub []byte) ([]byte, e
 		if first {
 			// alloc_hint is only a hint, and comes from the server:
 			// trust it no further than one fragment's worth of slack.
-			out = make([]byte, 0, min(int(le.Uint32(pdu[16:])), MaxStub, 16*c.maxRecv))
+			// The minimum is taken in uint64, so a hint above
+			// math.MaxInt32 cannot turn negative where int has 32 bits.
+			hint := min(uint64(le.Uint32(pdu[16:])), MaxStub, uint64(16*c.maxRecv)) //nolint:gosec // maxRecv is a small positive fragment size
+			out = make([]byte, 0, int(hint))                                        //nolint:gosec // at most MaxStub
 		}
 		if len(out)+len(pdu)-responseHeaderSize > MaxStub {
 			return nil, fmt.Errorf("%w: response stub over %d bytes", ErrProtocol, MaxStub)

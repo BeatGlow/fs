@@ -3,6 +3,7 @@ package wire
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 )
 
 // Errors returned by the decoders. They are wrapped with context; test with
@@ -20,6 +21,22 @@ var (
 )
 
 var le = binary.LittleEndian
+
+// maxU32Int is the largest multiple of 8 that fits an int32.
+const maxU32Int = math.MaxInt32 &^ 7
+
+// u32Int reads a little-endian uint32 length or offset as an int. A value
+// above maxU32Int comes back as maxU32Int, so it stays positive where int
+// has 32 bits. Every such value is far past any message, so the bounds
+// checks reject it on all platforms alike; being a multiple of 8, it fails
+// those checks rather than an alignment check.
+func u32Int(b []byte) int {
+	v := le.Uint32(b)
+	if v > maxU32Int {
+		return maxU32Int
+	}
+	return int(v)
+}
 
 // field returns b[off:off+n] or ErrShort. It never panics, whatever off and
 // n are.

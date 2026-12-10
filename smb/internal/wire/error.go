@@ -44,7 +44,7 @@ func DecodeErrorResponse(msg []byte) (*ErrorResponse, error) {
 		if err != nil {
 			return nil, fmt.Errorf("error context %d: %w", i, err)
 		}
-		cd, err := field(data, pos+8, int(le.Uint32(hdr)))
+		cd, err := field(data, pos+8, u32Int(hdr))
 		if err != nil {
 			return nil, fmt.Errorf("error context %d data: %w", i, err)
 		}
@@ -90,7 +90,7 @@ func ParseSymlinkError(data []byte) (*SymlinkError, error) {
 		return nil, fmt.Errorf("symlink error: tags %#x %#x: %w", le.Uint32(hdr[4:]), le.Uint32(hdr[8:]), ErrMalformed)
 	}
 	// SymLinkLength excludes itself and must cover what follows.
-	total, err := field(data, 4, int(le.Uint32(hdr)))
+	total, err := field(data, 4, u32Int(hdr))
 	if err != nil {
 		return nil, fmt.Errorf("symlink error length: %w", err)
 	}
