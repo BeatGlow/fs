@@ -11,8 +11,8 @@ coverage.out
 # Build
 *.out
 
-# Agent worktrees
-.claude/worktrees/
+# Claude Code settings and agent worktrees (local only)
+.claude/
 
 # Microsoft Open Specifications PDFs: fetched by scripts/fetch-smb-specs.sh, not committed
 docs/smb/ms/*.pdf
