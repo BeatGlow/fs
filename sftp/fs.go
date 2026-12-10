@@ -60,7 +60,8 @@ type core struct {
 //
 // Symbolic links are followed on the client, one LSTAT per path component,
 // and a link that leads out of the root of the view is an error that matches
-// [io/fs.ErrInvalid].
+// [io/fs.ErrInvalid]. The LSTATs for a path go out together, so resolving it
+// costs about one round trip whatever its depth, plus one per link on it.
 type FS struct {
 	c    *core
 	root string // absolute path on the server, symbolic links resolved
