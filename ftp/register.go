@@ -38,13 +38,16 @@ type tlsRoots struct {
 
 // config builds the base TLS configuration for resolved options o.
 func (t tlsRoots) config(o Options, host string) *tls.Config {
-	var c *tls.Config
+	c := &tls.Config{} //nolint:gosec // MinVersion is set below
 	if o.TLSConfig != nil {
 		c = o.TLSConfig.Clone()
-	} else {
-		c = &tls.Config{RootCAs: t.roots} //nolint:gosec // MinVersion is set below
-		t.trust.Install(c)
 	}
+	if c.RootCAs == nil {
+		c.RootCAs = t.roots
+	}
+	// Install does nothing when the configuration skips verification or
+	// brings its own VerifyConnection, so a caller's own policy stands.
+	t.trust.Install(c)
 	if c.MinVersion < tls.VersionTLS12 {
 		c.MinVersion = tls.VersionTLS12 // RFC 8996
 	}
