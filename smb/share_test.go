@@ -1,6 +1,7 @@
 package smb
 
 import (
+	"context"
 	"errors"
 	gofs "io/fs"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
@@ -369,6 +371,54 @@ func TestShareListFaults(t *testing.T) {
 			}
 			if !errors.Is(err, tt.err) {
 				t.Errorf("ReadDir = %v, want %v", err, tt.err)
+			}
+		})
+	}
+}
+
+// TestShareListPending checks that a share list the server keeps pending
+// fails within CallTimeout, not the eight times CallTimeout a pending
+// request gets, and that the shares still open afterwards.
+func TestShareListPending(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		pend    time.Duration // how long each pipe transceive stays pending; negative: never answered
+		timeout bool
+	}{
+		{name: "answered while pending", pend: 20 * time.Millisecond},
+		{name: "never answered", pend: -1, timeout: true},
+		{name: "answered after CallTimeout", pend: 600 * time.Millisecond, timeout: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := hostServer(t, func(o *smbtest.Options) {
+				o.Pend = func(r smbtest.Request) time.Duration {
+					if r.Command == smbtest.CommandIoctl && r.IPC {
+						return tt.pend
+					}
+					return 0
+				}
+			})
+			f := dialHost(t, srv, "?timeout=300ms")
+			start := time.Now()
+			ents, err := f.ReadDir(".")
+			took := time.Since(start)
+			if !tt.timeout {
+				if err != nil || len(ents) != 3 {
+					t.Fatalf("ReadDir = %d entries, %v", len(ents), err)
+				}
+				return
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "share list") {
+				t.Errorf("ReadDir = %v, want a share-list timeout", err)
+			}
+			if took > 2*time.Second {
+				t.Errorf("ReadDir took %v, want about CallTimeout (300ms)", took)
+			}
+			if _, err := f.ReadDir("music"); err != nil {
+				t.Errorf("ReadDir(music) after the timeout: %v", err)
 			}
 		})
 	}

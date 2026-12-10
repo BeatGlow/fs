@@ -192,16 +192,20 @@ its shares, and the run took 73 s.
 
 **Volumio's share list.** Volumio's Samba log shows `samba-dcerpcd` starting on demand
 at the moment of the request. `rpcd_classic` then failed to set up its endpoints
-because `registry.tdb` could not grow ("expansion failed"), probably a full or
-read-only `/var/lib/samba`. The client sent the share-list request and got no
-answer. Most likely the server answered `STATUS_PENDING`: the client then waits
-eight times `CallTimeout`, four minutes by default. That is far longer than a
-player should wait for a share list. Not confirmed with a capture.
+because `registry.tdb` could not grow ("expansion failed"). `df` on Volumio showed
+why: the root overlay, which holds `/var/lib/samba`, is 100% full (265 MB). The
+client sent the share-list request and got no answer. Most likely the server
+answered `STATUS_PENDING`, and the client then allowed eight times `CallTimeout`,
+four minutes by default. That is far longer than a player should wait for a share
+list. Not confirmed with a capture. Fixed: the whole share-list exchange now has to
+finish within `CallTimeout` (30 s), and `TestShareListPending` covers a server that
+never answers.
 
 **The NAS URL.** `discover` puts the one Time Machine volume from the NAS's `_adisk`
 record in the URL path. That choice was made before `smb://host/` could list
 shares. A music player wants the host, where it can see `media`, not the backup
-share.
+share. Fixed: `discover` now gives `smb://nas.local/` and keeps the volume name
+only as the attribute `adisk.dk0`.
 
 ## Music over UPnP (Jellyfin DLNA on `tv`)
 
@@ -245,6 +249,6 @@ file's own content, not something the client changes.
 - A SHA-256 comparison against a copy held outside the NAS.
 - UPnP against MiniDLNA with a real music library, and a server without range support.
 - SMB against Volumio (guest) and the macOS host, with the user given to `discover`.
-- Volumio's share list once its Samba registry can be written again.
+- Volumio's share list once its root file system has free space again.
 - SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
 - Whether the 33 directories SMB can't list are the group 3001 ones.

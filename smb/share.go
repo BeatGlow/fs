@@ -194,7 +194,7 @@ func (c *core) listShares(ctx context.Context, k *link) ([]fs.DirEntry, error) {
 	c.mu.Lock()
 	ipc, sess, weak := k.ipc, k.sess, k.weak
 	c.mu.Unlock()
-	shares, err := client.ListShares(ctx, ipc, c.log)
+	shares, err := c.listOnce(ctx, ipc)
 	var se *session.StatusError
 	if err != nil && weak && errors.As(err, &se) && se.Status == wire.StatusAccessDenied {
 		var t *session.Tree
@@ -207,7 +207,7 @@ func (c *core) listShares(ctx context.Context, k *link) ([]fs.DirEntry, error) {
 			k.ipc = t
 		}
 		c.mu.Unlock()
-		shares, err = client.ListShares(ctx, t, c.log)
+		shares, err = c.listOnce(ctx, t)
 	}
 	if err != nil {
 		return nil, shareListError(err)
@@ -231,6 +231,25 @@ func (c *core) listShares(ctx context.Context, k *link) ([]fs.DirEntry, error) {
 	slices.SortStableFunc(out, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	out = slices.CompactFunc(out, func(a, b fs.DirEntry) bool { return a.Name() == b.Name() })
 	return out, nil
+}
+
+// listOnce asks the srvsvc pipe on ipc for the share list, within
+// CallTimeout for the whole exchange. A server that keeps answering
+// STATUS_PENDING would otherwise hold each pipe request for eight times
+// CallTimeout. Samba does that when its RPC service fails to start, and a
+// share list is not worth minutes of waiting.
+func (c *core) listOnce(ctx context.Context, ipc *session.Tree) ([]client.Share, error) {
+	d := c.sessCfg.CallTimeout
+	if d <= 0 {
+		return client.ListShares(ctx, ipc, c.log)
+	}
+	lctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	shares, err := client.ListShares(lctx, ipc, c.log)
+	if err != nil && ctx.Err() == nil && errors.Is(lctx.Err(), context.DeadlineExceeded) {
+		return nil, fmt.Errorf("smb: share list not answered within %v: %w", d, session.ErrTimeout)
+	}
+	return shares, err
 }
 
 // shareListError marks the failures that mean the server has no share

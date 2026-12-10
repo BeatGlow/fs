@@ -298,7 +298,7 @@ func TestEnrichment(t *testing.T) {
 			[]spec{srv(smb, "capsule.local.", 445, 120), txt(smb, 120, "u=alice", "p=secret"), a4("capsule.local.", "192.168.1.30", 120)}), "192.168.1.30:5353")
 		synctest.Wait()
 		first, _ := col.last()
-		if first.Path != "" || first.Model != "" {
+		if first.Model != "" || first.Attrs["adisk.dk0"] != "" {
 			t.Fatalf("enriched too early: %+v", first)
 		}
 		l.deliver(response(t,
@@ -309,7 +309,7 @@ func TestEnrichment(t *testing.T) {
 			}), "192.168.1.30:5353")
 		synctest.Wait()
 		got, _ := col.last()
-		if got.Kind != "smb" || got.Model != "TimeCapsule8,119" || got.Path != "/Data" || got.User != "alice" || got.Attrs["adisk.dk0"] != "Data" {
+		if got.Kind != "smb" || got.Model != "TimeCapsule8,119" || got.Path != "" || got.User != "alice" || got.Attrs["adisk.dk0"] != "Data" {
 			t.Errorf("enriched = %+v", got)
 		}
 		if _, leaked := got.Attrs["p"]; leaked {

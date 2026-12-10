@@ -70,7 +70,9 @@
 // opens the whole server. Its root lists the disk shares as directories,
 // and each entry's Info().Sys() is a [*Share] with the server's remark.
 // Shares whose names end in "$" and administrative shares are left out
-// unless [Options].HiddenShares is set (?hidden=true). Paths below the
+// unless [Options].HiddenShares is set (?hidden=true). The share list
+// must arrive within CallTimeout in all, even from a server that reports
+// it as pending. Paths below the
 // root start with a share name, and each share is connected when a path
 // first uses it.
 //
