@@ -11,7 +11,8 @@ import (
 
 // same compares entries without their Facts.
 func same(a, b Entry) bool {
-	a.Facts, b.Facts = nil, nil
+	a.RawFacts, b.RawFacts = "", ""
+	a.HasFacts, b.HasFacts = false, false
 	return reflect.DeepEqual(a, b)
 }
 

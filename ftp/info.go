@@ -2,7 +2,6 @@ package ftp
 
 import (
 	"io/fs"
-	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -118,7 +117,7 @@ func (fi *fileInfo) hasSize() bool { return fi.e.HasSize }
 // Sys returns an *Attr.
 func (fi *fileInfo) Sys() any {
 	return &Attr{
-		Facts:   maps.Clone(fi.e.Facts),
+		Facts:   fi.e.FactMap(),
 		Unique:  fi.e.Unique,
 		Perm:    fi.e.Perm,
 		Owner:   fi.e.Owner,

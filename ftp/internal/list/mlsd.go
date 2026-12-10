@@ -78,8 +78,32 @@ type Entry struct {
 	Owner string
 	Group string
 
-	// Facts holds every MLSD fact, names in lower case. Nil for LIST.
-	Facts map[string]string
+	// HasFacts says the entry came from MLSD or MLST, so RawFacts and
+	// FactMap are meaningful. It is false for LIST.
+	HasFacts bool
+
+	// RawFacts is the fact list as sent, "type=file;size=1;" without the
+	// name. It shares memory with Name; FactMap parses it on demand, so a
+	// large listing does not hold a map per entry.
+	RawFacts string
+}
+
+// FactMap parses RawFacts into a new map: every fact, names in lower case,
+// later duplicates replacing earlier ones. It returns nil unless HasFacts
+// is set. The caller owns the map.
+func (e Entry) FactMap() map[string]string {
+	if !e.HasFacts {
+		return nil
+	}
+	m := make(map[string]string, strings.Count(e.RawFacts, ";"))
+	for f := range strings.SplitSeq(e.RawFacts, ";") {
+		k, v, ok := strings.Cut(f, "=")
+		if !ok || k == "" {
+			continue
+		}
+		m[factName(k)] = v
+	}
+	return m
 }
 
 // Limits on one MLSD line.
@@ -104,7 +128,7 @@ func ParseMLSDLine(line string) (Entry, error) {
 	if len(facts) > maxFactBytes {
 		return Entry{}, fmt.Errorf("%w: facts too long", ErrSyntax)
 	}
-	e := Entry{Name: name, Facts: map[string]string{}}
+	e := Entry{Name: name, HasFacts: true, RawFacts: facts}
 	n := 0
 	for f := range strings.SplitSeq(facts, ";") {
 		if f == "" {
@@ -118,7 +142,6 @@ func ParseMLSDLine(line string) (Entry, error) {
 			return Entry{}, fmt.Errorf("%w: fact without '='", ErrSyntax)
 		}
 		k = factName(k)
-		e.Facts[k] = v
 		if err := e.apply(k, v); err != nil {
 			return Entry{}, err
 		}
