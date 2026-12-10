@@ -42,6 +42,10 @@ type stream struct {
 // on its own connection from the pool. An open transfer that is not read
 // for [Options.StreamIdle] is ended and its connection returned.
 //
+// A transfer that starts after the first one first asks MLST, when the
+// server has it, whether the size, modification time or unique fact still
+// match what Open saw, and fails with fs.ErrChanged if they don't.
+//
 // A file no larger than [Options.SmallFile] is read whole on first use and
 // served from memory.
 type File struct {
@@ -52,6 +56,8 @@ type File struct {
 	dir  bool
 
 	closed atomic.Bool
+
+	streamed atomic.Bool // a transfer has started; later ones check the file first
 
 	mu      sync.Mutex // guards pos and the listing
 	pos     int64
@@ -297,10 +303,20 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 		if err != nil {
 			return nil, err
 		}
+		if f.streamed.Load() {
+			if err := f.verify(ctx, cn); err != nil {
+				f.c.pool.Put(cn)
+				if errors.Is(err, pfs.ErrChanged) || !f.c.retry(ctx, err, attempt, t0) {
+					return nil, err
+				}
+				continue
+			}
+		}
 		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.real, Offset: rest})
 		if err == nil {
 			s := &stream{cn: cn, tr: tr, off: rest, last: time.Now()}
 			f.started()
+			f.streamed.Store(true)
 			return s, nil
 		}
 		// Read before Put: once the connection is back in the pool another
@@ -318,6 +334,46 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 			return nil, err
 		}
 	}
+}
+
+// verify asks MLST whether the file is still the one that was opened, before
+// a transfer restarts in the middle of it. Only facts that the server gave
+// then and gives now are compared: size, modify and unique. It does nothing
+// when MLST is not available, or does not answer with a regular file. A
+// file that changed fails with [pfs.ErrChanged].
+func (f *File) verify(ctx context.Context, cn *conn) error {
+	c := f.c
+	if c.opts.DisableMLSD || c.noMLST.Load() {
+		return nil
+	}
+	mctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+	defer cancel()
+	r, err := cn.Cmd(mctx, "MLST", f.real)
+	if err != nil {
+		return err
+	}
+	switch {
+	case r.Code == 250:
+	case isUnsupportedCode(r.Code):
+		c.refused(ctx, &c.noMLST, "MLST")
+		return nil
+	default:
+		return nil // the RETR that follows says what is wrong
+	}
+	now, perr := list.ParseMLST(r.Lines)
+	if perr != nil {
+		return nil
+	}
+	was := &f.info.e
+	changed := now.Type == list.TypeDir ||
+		now.Type == list.TypeFile && !was.Approx &&
+			(was.HasSize && now.HasSize && was.Size != now.Size ||
+				!was.ModTime.IsZero() && !now.ModTime.IsZero() && !was.ModTime.Equal(now.ModTime) ||
+				was.Unique != "" && now.Unique != "" && was.Unique != now.Unique)
+	if changed {
+		return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+	}
+	return nil
 }
 
 // started counts a new stream and registers the file with the core, so

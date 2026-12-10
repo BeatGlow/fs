@@ -2,10 +2,14 @@ package ftp
 
 import (
 	"context"
+	"errors"
+	"io"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -113,5 +117,54 @@ func TestCloseQuitsInParallel(t *testing.T) {
 	_ = f.Close()
 	if got := time.Since(start); got >= 3*time.Second {
 		t.Errorf("Close took %v with 4 idle connections, want under one quitTimeout plus slack (%v)", got, quitTimeout)
+	}
+}
+
+// TestRestartChecksTheFile: a transfer that restarts after the first one
+// asks MLST, and fails with ErrChanged when the size or the time moved.
+func TestRestartChecksTheFile(t *testing.T) {
+	t.Parallel()
+	newer := modTime.Add(time.Hour)
+	tests := []struct {
+		name    string
+		opts    *ftptest.Options
+		change  func(m *ftptest.MutFS)
+		wantErr bool
+	}{
+		{name: "size and time", change: func(m *ftptest.MutFS) {
+			m.Set("big.bin", &fstest.MapFile{Data: content(9, 3<<20+777), Mode: 0o644, ModTime: newer})
+		}, wantErr: true},
+		{name: "time only", change: func(m *ftptest.MutFS) {
+			m.Set("big.bin", &fstest.MapFile{Data: content(1, 3<<20+12345), Mode: 0o644, ModTime: newer})
+		}, wantErr: true},
+		{name: "size only", change: func(m *ftptest.MutFS) {
+			m.Set("big.bin", &fstest.MapFile{Data: content(9, 3<<20+777), Mode: 0o644, ModTime: modTime})
+		}, wantErr: true},
+		{name: "untouched", change: func(*ftptest.MutFS) {}},
+		{name: "no MLST", opts: &ftptest.Options{NoMLSD: true}, change: func(m *ftptest.MutFS) {
+			m.Set("big.bin", &fstest.MapFile{Data: content(9, 3<<20+12345), Mode: 0o644, ModTime: newer})
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := ftptest.NewMutFS(testTree())
+			srv := start(t, m, tc.opts)
+			f := dialTo(t, srv, "/", WithReads(64<<10, -1))
+			file, err := f.Open("big.bin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = file.Close() }()
+			ra := file.(io.ReaderAt)
+			if _, err := ra.ReadAt(make([]byte, 100), 0); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(m)
+			_, err = ra.ReadAt(make([]byte, 100), 2<<20) // a jump: a new transfer
+			if got := errors.Is(err, pfs.ErrChanged); got != tc.wantErr {
+				t.Errorf("ReadAt after the change: error = %v, want ErrChanged = %v", err, tc.wantErr)
+			}
+		})
 	}
 }
