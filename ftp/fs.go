@@ -507,10 +507,18 @@ func (c *core) begin(ctx context.Context, op, name string) (context.Context, con
 	if err := ctx.Err(); err != nil {
 		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
 	}
+	if ctx == context.Background() {
+		// Nothing to merge: c.ctx is cancelled by Close, as the derived
+		// context would be.
+		return c.ctx, noCancel, nil
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(c.ctx, cancel)
 	return ctx, func() { stop(); cancel() }, nil
 }
+
+// noCancel is the cancel function of a context that needs none.
+func noCancel() {}
 
 // get takes a connection from the pool, waiting at most CallTimeout for a
 // free one beyond the dial time.
