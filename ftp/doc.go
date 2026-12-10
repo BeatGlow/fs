@@ -62,7 +62,8 @@
 // Lines in neither form fall back to NLST names. Stat uses MLST, or the
 // entry from a listing of the parent made within the last few seconds, or
 // CWD, SIZE and MDTM. [pfs.Version] is built from the size and the time as
-// the server wrote it. Names that are not valid UTF-8 are left out.
+// the server wrote it. Names that are not valid UTF-8 are left out, and so
+// are listing lines longer than 8 KiB.
 //
 // MLSD, MLST, EPSV, SIZE, MDTM, REST and OPTS UTF8 are tried whether or
 // not FEAT lists them, since some servers have commands they don't list

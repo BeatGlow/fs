@@ -115,8 +115,9 @@ const (
 
 // cachedDir is a recent LIST result.
 type cachedDir struct {
-	ents []list.Entry
-	at   time.Time
+	ents  []list.Entry
+	bytes int // dirBytes of ents
+	at    time.Time
 
 	// byName maps a name to the index of its first entry. It is built by
 	// the first lookup in a large listing, under dirMu.
@@ -134,34 +135,56 @@ const (
 	dirCacheMax = 64
 	// dirCacheBudget bounds the entries held by all cached listings
 	// together, since a listing may have up to MaxDirEntries entries and
-	// the cache is only a shortcut for Stat. A listing over a quarter of it
-	// is not cached.
+	// the cache is only a shortcut for Stat. One listing may use all of
+	// it, pushing the others out; a longer one is not cached.
 	dirCacheBudget = 20000
+	// dirCacheBytes bounds the approximate memory of all cached listings,
+	// since names and the strings of an entry have no length limit of
+	// their own beyond the line length of the parsers.
+	dirCacheBytes = 16 << 20
+	// entryOverhead is what an entry costs besides its strings, rounded
+	// up, in the estimate dirBytes makes.
+	entryOverhead = 256
 )
 
-// cacheDir stores a LIST result. Expired listings are dropped on every
-// call, and the oldest ones until the cache holds at most dirCacheBudget
-// entries in at most dirCacheMax listings.
+// dirBytes estimates the memory of a listing: the strings of every entry
+// and a fixed cost for the entry itself.
+func dirBytes(ents []list.Entry) int {
+	n := len(ents) * entryOverhead
+	for i := range ents {
+		e := &ents[i]
+		n += len(e.Name) + len(e.ModRaw) + len(e.Unique) + len(e.Perm) + len(e.Target) +
+			len(e.Owner) + len(e.Group) + len(e.RawFacts)
+	}
+	return n
+}
+
+// cacheDir stores a copy of a LIST result. Expired listings are dropped on
+// every call, and the oldest ones until the cache holds at most
+// dirCacheBudget entries and dirCacheBytes bytes in at most dirCacheMax
+// listings. A listing over either budget is not cached.
 func (c *core) cacheDir(dir string, ents []list.Entry) {
 	c.dirMu.Lock()
 	defer c.dirMu.Unlock()
 	delete(c.dirs, dir)
 	now := time.Now()
-	total := 0
+	total, totalBytes := 0, 0
 	for k, v := range c.dirs {
 		if now.Sub(v.at) > dirCacheTTL {
 			delete(c.dirs, k)
 			continue
 		}
 		total += len(v.ents)
+		totalBytes += v.bytes
 	}
-	if len(ents) > dirCacheBudget/4 {
+	size := dirBytes(ents)
+	if len(ents) > dirCacheBudget || size > dirCacheBytes {
 		return
 	}
 	if c.dirs == nil {
 		c.dirs = map[string]*cachedDir{}
 	}
-	for len(c.dirs) > 0 && (total+len(ents) > dirCacheBudget || len(c.dirs) >= dirCacheMax) {
+	for len(c.dirs) > 0 && (total+len(ents) > dirCacheBudget || totalBytes+size > dirCacheBytes || len(c.dirs) >= dirCacheMax) {
 		oldest, oldestAt := "", now.Add(time.Hour)
 		for k, v := range c.dirs {
 			if v.at.Before(oldestAt) {
@@ -169,9 +192,14 @@ func (c *core) cacheDir(dir string, ents []list.Entry) {
 			}
 		}
 		total -= len(c.dirs[oldest].ents)
+		totalBytes -= c.dirs[oldest].bytes
 		delete(c.dirs, oldest)
 	}
-	c.dirs[dir] = &cachedDir{ents: ents, at: now}
+	// A copy of exact length: the caller goes on to change the entries it
+	// got, and the parser's slice may have room to spare.
+	kept := make([]list.Entry, len(ents))
+	copy(kept, ents)
+	c.dirs[dir] = &cachedDir{ents: kept, bytes: size, at: now}
 }
 
 // cachedEntry looks name up in a recent listing of dir.
@@ -448,8 +476,6 @@ func noop(ctx context.Context, cn *conn, d time.Duration) error {
 // that it is a directory. "" and "/~" are the login directory and "/~/x"
 // is x inside it.
 func (c *core) resolveRoot(ctx context.Context, cn *conn, p string) (string, error) {
-	rctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
-	defer cancel()
 	var rel string
 	switch {
 	case p == "" || p == "/~":
@@ -460,9 +486,9 @@ func (c *core) resolveRoot(ctx context.Context, cn *conn, p string) (string, err
 		if err := ctrl.ValidArg(root); err != nil {
 			return "", fmt.Errorf("ftp: root %q: %w", p, errBadName)
 		}
-		return root, c.checkDir(rctx, cn, root, p)
+		return root, c.checkDir(ctx, cn, root, p)
 	}
-	r, err := cn.Cmd(rctx, "PWD")
+	r, err := cn.Cmd(ctx, "PWD")
 	if err != nil {
 		return "", err
 	}
@@ -474,7 +500,7 @@ func (c *core) resolveRoot(ctx context.Context, cn *conn, p string) (string, err
 	if err := ctrl.ValidArg(root); err != nil {
 		return "", fmt.Errorf("ftp: root %q: %w", p, errBadName)
 	}
-	return root, c.checkDir(rctx, cn, root, p)
+	return root, c.checkDir(ctx, cn, root, p)
 }
 
 func (c *core) checkDir(ctx context.Context, cn *conn, root, p string) error {
@@ -719,7 +745,8 @@ func check(op, name string) error {
 
 // statPath describes the server path p. With MLST it is one command;
 // without it a directory is found with CWD and a file with SIZE and MDTM,
-// and as a last resort the parent is listed.
+// and as a last resort the parent is listed. Each command is bounded by
+// CallTimeout, and the listing by ListTimeout.
 func (c *core) statPath(ctx context.Context, cn *conn, p string) (list.Entry, error) {
 	if p == "/" {
 		return list.Entry{Name: "/", Type: list.TypeDir}, nil
@@ -868,7 +895,11 @@ func (c *core) statFromParent(ctx context.Context, cn *conn, p string, anyType b
 		}
 		return e, nil
 	}
-	ents, err := c.listDir(ctx, cn, dir)
+	// The listing of a big directory takes longer than a command, and has
+	// the time of a directory read.
+	lctx, cancel := context.WithTimeout(ctx, c.opts.ListTimeout)
+	defer cancel()
+	ents, err := c.listDir(lctx, cn, dir)
 	if err != nil {
 		return list.Entry{}, err
 	}
@@ -1026,9 +1057,7 @@ func (f *FS) stat(ctx context.Context, op, name string) (*fileInfo, error) {
 	defer done()
 	var e list.Entry
 	err = f.c.call(ctx, func(ctx context.Context, cn *conn) error {
-		cctx, cancel := context.WithTimeout(ctx, f.c.opts.CallTimeout)
-		defer cancel()
-		e, err = f.c.statPath(cctx, cn, f.join(name))
+		e, err = f.c.statPath(ctx, cn, f.join(name))
 		return err
 	})
 	if err != nil {
@@ -1086,16 +1115,14 @@ func (c *core) readDir(parent context.Context, dir string) ([]pfs.DirEntry, erro
 		var err error
 		ents, err = c.listDir(ctx, cn, dir)
 		if err != nil && !cn.Broken() && !retryable(err) {
-			sctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
-			e, serr := c.statPath(sctx, cn, dir)
-			cancel()
+			e, serr := c.statPath(ctx, cn, dir)
 			if serr == nil && e.Type != list.TypeDir {
 				return errNotDir
 			}
 		}
 		if err == nil {
 			ents, err = c.resolveUnknown(ctx, cn, dir, ents)
-			if err != nil && parent.Err() == nil && expired(ctx) {
+			if probesTimedOut(parent, ctx, err) {
 				// The listing is complete; only the probes ran out of
 				// time. The entries left are shown as plain files.
 				c.log.Debug(ctx, "ftp ListTimeout ended the probes", slog.String(logx.KeyPath, dir))
@@ -1121,6 +1148,14 @@ func (c *core) readDir(parent context.Context, dir string) ([]pfs.DirEntry, erro
 	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	out = slices.CompactFunc(out, func(a, b pfs.DirEntry) bool { return a.Name() == b.Name() })
 	return out, nil
+}
+
+// probesTimedOut reports whether err, from the probes after a complete
+// listing, is only the ListTimeout (ctx) running out, and not the caller's
+// own deadline or cancellation (parent), which is an error however late
+// its timer fires.
+func probesTimedOut(parent, ctx context.Context, err error) bool {
+	return err != nil && !expired(parent) && expired(ctx)
 }
 
 // expired reports whether the deadline of ctx has passed or ctx is done.

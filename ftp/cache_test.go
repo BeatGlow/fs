@@ -2,6 +2,7 @@ package ftp
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,16 +79,62 @@ func TestCacheDirBudget(t *testing.T) {
 			t.Errorf("%d listings cached, max %d", len(c.dirs), dirCacheMax)
 		}
 	})
-	t.Run("huge listing is not cached", func(t *testing.T) {
+	t.Run("a listing over the budget is not cached", func(t *testing.T) {
 		t.Parallel()
 		c := &core{}
 		c.cacheDir("/small", ents(3))
-		c.cacheDir("/huge", ents(dirCacheBudget/4+1))
+		c.cacheDir("/huge", ents(dirCacheBudget+1))
 		if _, _, ok := c.cachedEntry("/huge", "x"); ok {
-			t.Error("a listing over a quarter of the budget was cached")
+			t.Error("a listing over the whole budget was cached")
 		}
 		if _, _, ok := c.cachedEntry("/small", "x"); !ok {
 			t.Error("the small listing was dropped by the huge one")
+		}
+	})
+	t.Run("one listing may use the whole budget", func(t *testing.T) {
+		t.Parallel()
+		c := &core{}
+		c.cacheDir("/small", ents(3))
+		c.cacheDir("/big", ents(dirCacheBudget))
+		if _, _, ok := c.cachedEntry("/big", "x"); !ok {
+			t.Error("a listing of exactly the budget was not cached")
+		}
+		if _, _, ok := c.cachedEntry("/small", "x"); ok {
+			t.Error("the small listing was kept beyond the budget")
+		}
+	})
+	t.Run("bytes stay within the budget", func(t *testing.T) {
+		t.Parallel()
+		c := &core{}
+		long := strings.Repeat("n", 1<<20)
+		for i := range 64 {
+			c.cacheDir(fmt.Sprintf("/d%d", i), []list.Entry{{Name: long}})
+			c.dirMu.Lock()
+			total := 0
+			for _, d := range c.dirs {
+				total += d.bytes
+			}
+			c.dirMu.Unlock()
+			if total > dirCacheBytes {
+				t.Fatalf("after %d listings the cache holds about %d bytes, budget %d", i+1, total, dirCacheBytes)
+			}
+		}
+		if _, _, ok := c.cachedEntry("/d63", "x"); !ok {
+			t.Error("the newest listing was evicted")
+		}
+	})
+	t.Run("the cache holds a copy of exact length", func(t *testing.T) {
+		t.Parallel()
+		c := &core{}
+		in := make([]list.Entry, 2, 100)
+		in[0].Name = "a"
+		c.cacheDir("/d", in)
+		in[0].Name = "changed" // what resolveUnknown does to its slice
+		c.dirMu.Lock()
+		got := c.dirs["/d"].ents
+		c.dirMu.Unlock()
+		if cap(got) != 2 || got[0].Name != "a" {
+			t.Errorf("cached slice has cap %d and first name %q, want an exact copy", cap(got), got[0].Name)
 		}
 	})
 	t.Run("expired listings go on the next insert", func(t *testing.T) {
