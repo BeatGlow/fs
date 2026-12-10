@@ -1,0 +1,332 @@
+package list
+
+import (
+	"bytes"
+	"iter"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Lines yields the lines of data without their line ends, accepting CRLF
+// and bare LF. Empty lines are skipped.
+func Lines(data []byte) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for len(data) > 0 {
+			i := bytes.IndexByte(data, '\n')
+			var line []byte
+			if i < 0 {
+				line, data = data, nil
+			} else {
+				line, data = data[:i], data[i+1:]
+			}
+			line = bytes.TrimSuffix(line, []byte{'\r'})
+			if len(line) == 0 {
+				continue
+			}
+			if !yield(string(line)) {
+				return
+			}
+		}
+	}
+}
+
+// ParseList parses LIST output, one line at a time in the Unix ls -l form
+// or the DOS/IIS form. now resolves Unix dates without a year. Lines in
+// neither form (a "total" line, a banner) are skipped and counted; the
+// "." and ".." entries are dropped. At most maxEntries entries are
+// returned; more is an error.
+func ParseList(data []byte, now time.Time, maxEntries int) (ents []Entry, skipped int, err error) {
+	for line := range Lines(data) {
+		e, ok := ParseUnixLine(line, now)
+		if !ok {
+			e, ok = ParseDOSLine(line)
+		}
+		if !ok {
+			skipped++
+			continue
+		}
+		if e.Name == "." || e.Name == ".." {
+			continue
+		}
+		if len(ents) >= maxEntries {
+			return nil, skipped, ErrTooMany
+		}
+		ents = append(ents, e)
+	}
+	return ents, skipped, nil
+}
+
+// ParseNames parses NLST output: one name per line. A name with a slash
+// keeps only its last element, since some servers send the path given.
+func ParseNames(data []byte, maxEntries int) ([]Entry, error) {
+	var ents []Entry
+	for line := range Lines(data) {
+		if i := strings.LastIndexByte(line, '/'); i >= 0 {
+			line = line[i+1:]
+		}
+		if line == "" || line == "." || line == ".." {
+			continue
+		}
+		if len(ents) >= maxEntries {
+			return nil, ErrTooMany
+		}
+		ents = append(ents, Entry{Name: line})
+	}
+	return ents, nil
+}
+
+var months = map[string]time.Month{
+	"jan": time.January, "feb": time.February, "mar": time.March, "apr": time.April,
+	"may": time.May, "jun": time.June, "jul": time.July, "aug": time.August,
+	"sep": time.September, "oct": time.October, "nov": time.November, "dec": time.December,
+}
+
+// field is one whitespace-separated token and where it ends in the line.
+type field struct {
+	s   string
+	end int
+}
+
+// fields splits line at runs of spaces and tabs, keeping positions, up to
+// limit fields.
+func fields(line string, limit int) []field {
+	var out []field
+	i := 0
+	for i < len(line) && len(out) < limit {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+		if i == len(line) {
+			break
+		}
+		j := i
+		for j < len(line) && line[j] != ' ' && line[j] != '\t' {
+			j++
+		}
+		out = append(out, field{s: line[i:j], end: j})
+		i = j
+	}
+	return out
+}
+
+// ParseUnixLine parses one line of ls -l output:
+//
+//	drwxr-xr-x   2 owner group      4096 Jan  2 15:04 name
+//	-rw-r--r--   1 owner group   1234567 Mar 10  2019 name with spaces
+//	lrwxrwxrwx   1 owner group         7 Jan  2 15:04 link -> target
+//
+// The group column may be missing, and devices show "major, minor" instead
+// of a size, so the date is found by its month name. Times are read as UTC
+// and marked approximate; a date without a year gets the latest year that
+// does not put it more than a day after now.
+func ParseUnixLine(line string, now time.Time) (Entry, bool) {
+	if len(line) < 10 {
+		return Entry{}, false
+	}
+	var e Entry
+	switch line[0] {
+	case '-':
+		e.Type = TypeFile
+	case 'd':
+		e.Type = TypeDir
+	case 'l':
+		e.Type = TypeLink
+	case 'b', 'c', 'p', 's', 'D':
+		e.Type = TypeOther
+	default:
+		return Entry{}, false
+	}
+	mode, ok := unixPerm(line[1:10])
+	if !ok {
+		return Entry{}, false
+	}
+	e.Mode, e.HasMode = mode, true
+	fs := fields(line, 9)
+	// Find "size Mmm dd time-or-year" with the month at index m >= 3.
+	m := -1
+	for i := 3; i+2 < len(fs); i++ {
+		if _, ok := months[strings.ToLower(fs[i].s)]; ok && isNum(fs[i-1].s) && isNum(fs[i+1].s) {
+			m = i
+			break
+		}
+	}
+	if m < 0 || fs[m+2].end >= len(line) {
+		return Entry{}, false
+	}
+	t, ok := unixTime(fs[m].s, fs[m+1].s, fs[m+2].s, now)
+	if !ok {
+		return Entry{}, false
+	}
+	e.ModTime, e.Approx = t, true
+	e.ModRaw = fs[m].s + " " + fs[m+1].s + " " + fs[m+2].s
+	if e.Type != TypeOther {
+		n, err := strconv.ParseInt(fs[m-1].s, 10, 64)
+		if err != nil || n < 0 {
+			return Entry{}, false
+		}
+		e.Size, e.HasSize = n, true
+	}
+	if m >= 3 {
+		e.Owner = fs[2].s
+	}
+	if m >= 5 {
+		e.Group = fs[3].s
+	}
+	// The name starts after exactly one separator following the date;
+	// further spaces belong to the name.
+	name := line[fs[m+2].end+1:]
+	if e.Type == TypeLink {
+		if n, target, ok := strings.Cut(name, " -> "); ok {
+			name, e.Target = n, target
+		}
+	}
+	if name == "" || strings.ContainsRune(name, '/') {
+		return Entry{}, false
+	}
+	e.Name = name
+	return e, true
+}
+
+// unixPerm parses the nine permission characters of ls -l.
+func unixPerm(s string) (uint32, bool) {
+	var m uint32
+	for i := range 9 {
+		c := s[i]
+		bit := uint32(1) << (8 - i)
+		switch {
+		case c == '-':
+		case c == "rwxrwxrwx"[i]:
+			m |= bit
+		case i%3 == 2 && (c == 's' || c == 't'):
+			m |= bit | specialBit(i)
+		case i%3 == 2 && (c == 'S' || c == 'T'):
+			m |= specialBit(i)
+		default:
+			return 0, false
+		}
+	}
+	return m, true
+}
+
+// specialBit returns setuid, setgid or sticky for the x column i.
+func specialBit(i int) uint32 {
+	switch i {
+	case 2:
+		return 0o4000
+	case 5:
+		return 0o2000
+	}
+	return 0o1000
+}
+
+func unixTime(mon, day, tail string, now time.Time) (time.Time, bool) {
+	month := months[strings.ToLower(mon)]
+	d, err := strconv.Atoi(day)
+	if err != nil || d < 1 || d > 31 {
+		return time.Time{}, false
+	}
+	if h, mi, ok := strings.Cut(tail, ":"); ok {
+		hh, err1 := strconv.Atoi(h)
+		mm, err2 := strconv.Atoi(mi)
+		if err1 != nil || err2 != nil || hh > 23 || mm > 59 || hh < 0 || mm < 0 {
+			return time.Time{}, false
+		}
+		now = now.UTC()
+		t := time.Date(now.Year(), month, d, hh, mm, 0, 0, time.UTC)
+		if t.After(now.Add(24 * time.Hour)) {
+			t = time.Date(now.Year()-1, month, d, hh, mm, 0, 0, time.UTC)
+		}
+		return t, true
+	}
+	y, err := strconv.Atoi(tail)
+	if err != nil || len(tail) != 4 {
+		return time.Time{}, false
+	}
+	return time.Date(y, month, d, 0, 0, 0, 0, time.UTC), true
+}
+
+// ParseDOSLine parses one line of DOS/IIS LIST output:
+//
+//	01-15-21  03:04PM       <DIR>          Music
+//	01-15-2021  15:04             1234567 song name.mp3
+func ParseDOSLine(line string) (Entry, bool) {
+	fs := fields(line, 3)
+	if len(fs) < 3 || fs[2].end >= len(line) {
+		return Entry{}, false
+	}
+	t, ok := dosTime(fs[0].s, fs[1].s)
+	if !ok {
+		return Entry{}, false
+	}
+	e := Entry{ModTime: t, Approx: true, ModRaw: fs[0].s + " " + fs[1].s}
+	if strings.EqualFold(fs[2].s, "<DIR>") {
+		e.Type = TypeDir
+	} else {
+		n, err := strconv.ParseInt(strings.ReplaceAll(fs[2].s, ",", ""), 10, 64)
+		if err != nil || n < 0 {
+			return Entry{}, false
+		}
+		e.Type, e.Size, e.HasSize = TypeFile, n, true
+	}
+	name := strings.TrimLeft(line[fs[2].end:], " \t")
+	if name == "" || strings.ContainsAny(name, `/\`) {
+		return Entry{}, false
+	}
+	e.Name = name
+	return e, true
+}
+
+func dosTime(date, clock string) (time.Time, bool) {
+	p := strings.Split(date, "-")
+	if len(p) != 3 {
+		return time.Time{}, false
+	}
+	mo, err1 := strconv.Atoi(p[0])
+	d, err2 := strconv.Atoi(p[1])
+	y, err3 := strconv.Atoi(p[2])
+	if err1 != nil || err2 != nil || err3 != nil || mo < 1 || mo > 12 || d < 1 || d > 31 || y < 0 {
+		return time.Time{}, false
+	}
+	switch len(p[2]) {
+	case 2:
+		if y < 70 {
+			y += 2000
+		} else {
+			y += 1900
+		}
+	case 4:
+	default:
+		return time.Time{}, false
+	}
+	upper := strings.ToUpper(clock)
+	pm := strings.HasSuffix(upper, "PM")
+	am := strings.HasSuffix(upper, "AM")
+	if pm || am {
+		upper = upper[:len(upper)-2]
+	}
+	h, mi, ok := strings.Cut(upper, ":")
+	if !ok {
+		return time.Time{}, false
+	}
+	hh, err1 := strconv.Atoi(h)
+	mm, err2 := strconv.Atoi(mi)
+	if err1 != nil || err2 != nil || hh < 0 || hh > 23 || mm < 0 || mm > 59 {
+		return time.Time{}, false
+	}
+	if pm || am {
+		if hh < 1 || hh > 12 {
+			return time.Time{}, false
+		}
+		hh %= 12
+		if pm {
+			hh += 12
+		}
+	}
+	return time.Date(y, time.Month(mo), d, hh, mm, 0, 0, time.UTC), true
+}
+
+func isNum(s string) bool {
+	s = strings.TrimSuffix(s, ",")
+	return s != "" && len(s) <= 20 && digits(s)
+}

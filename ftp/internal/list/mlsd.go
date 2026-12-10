@@ -1,0 +1,257 @@
+// Package list parses FTP directory listings: the machine-readable MLSD and
+// MLST facts of RFC 3659, and, as a best effort, the LIST output of Unix and
+// DOS/IIS servers, which no standard defines. All input is untrusted: the
+// parsers never panic, bound what they keep, and skip lines they do not
+// understand.
+package list
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Type is the kind of a listed entry.
+type Type int
+
+// Entry types.
+const (
+	// TypeUnknown is an entry whose type the listing did not say.
+	TypeUnknown Type = iota
+	// TypeFile is a regular file.
+	TypeFile
+	// TypeDir is a directory.
+	TypeDir
+	// TypeLink is a symbolic link.
+	TypeLink
+	// TypeOther is a device, pipe or anything else.
+	TypeOther
+	// TypeCurrent is the listed directory itself (MLSD cdir).
+	TypeCurrent
+	// TypeParent is the parent directory (MLSD pdir).
+	TypeParent
+)
+
+// Entry is one listed name with what the listing said about it.
+type Entry struct {
+	// Name is the entry's name as sent, without any directory part.
+	Name string
+
+	// Type is the entry's type.
+	Type Type
+
+	// Size is the size in bytes when HasSize is set.
+	Size    int64
+	HasSize bool
+
+	// ModTime is the modification time when it is not the zero time. It is
+	// UTC for MLSD; for LIST it is read as UTC with an unknown real zone,
+	// and Approx is set.
+	ModTime time.Time
+
+	// ModRaw is the time as the server sent it.
+	ModRaw string
+
+	// Approx says ModTime comes from a LIST line: zone unknown, and the
+	// year guessed when the line gave none.
+	Approx bool
+
+	// Unique is the MLSD unique fact, or "".
+	Unique string
+
+	// Perm is the MLSD perm fact, or "".
+	Perm string
+
+	// Mode holds Unix permission bits when HasMode is set: the UNIX.mode
+	// fact, or the permission string of a Unix LIST line.
+	Mode    uint32
+	HasMode bool
+
+	// Target is the link target of a symbolic link, when the listing gave
+	// it.
+	Target string
+
+	// Owner and Group are as listed (UNIX.owner, UNIX.uid and so on, or
+	// the LIST columns).
+	Owner string
+	Group string
+
+	// Facts holds every MLSD fact, names in lower case. Nil for LIST.
+	Facts map[string]string
+}
+
+// Limits on one MLSD line.
+const (
+	maxFacts     = 64
+	maxFactBytes = 1024
+)
+
+// ErrSyntax matches lines that can't be parsed.
+var ErrSyntax = errors.New("ftp: listing line not understood")
+
+// ParseMLSDLine parses one line of MLSD data or of an MLST reply (RFC 3659
+// §7.2): "fact=value;fact=value; name". The facts end at the first space;
+// the name is everything after it, spaces included, so a line without
+// facts starts with the space.
+func ParseMLSDLine(line string) (Entry, error) {
+	line = strings.TrimSuffix(line, "\r")
+	facts, name, ok := strings.Cut(line, " ")
+	if !ok || name == "" {
+		return Entry{}, fmt.Errorf("%w: no name", ErrSyntax)
+	}
+	if len(facts) > maxFactBytes {
+		return Entry{}, fmt.Errorf("%w: facts too long", ErrSyntax)
+	}
+	e := Entry{Name: name, Facts: map[string]string{}}
+	n := 0
+	for f := range strings.SplitSeq(facts, ";") {
+		if f == "" {
+			continue
+		}
+		if n++; n > maxFacts {
+			return Entry{}, fmt.Errorf("%w: too many facts", ErrSyntax)
+		}
+		k, v, ok := strings.Cut(f, "=")
+		if !ok || k == "" {
+			return Entry{}, fmt.Errorf("%w: fact without '='", ErrSyntax)
+		}
+		k = strings.ToLower(k)
+		e.Facts[k] = v
+		if err := e.apply(k, v); err != nil {
+			return Entry{}, err
+		}
+	}
+	return e, nil
+}
+
+// apply stores one fact in e.
+func (e *Entry) apply(k, v string) error {
+	switch k {
+	case "type":
+		e.Type, e.Target = mlsdType(v)
+	case "size":
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			return fmt.Errorf("%w: size %q", ErrSyntax, clip(v))
+		}
+		e.Size, e.HasSize = n, true
+	case "modify":
+		t, err := ParseTime(v)
+		if err != nil {
+			return err
+		}
+		e.ModTime, e.ModRaw = t, v
+	case "unique":
+		e.Unique = v
+	case "perm":
+		e.Perm = v
+	case "unix.mode":
+		n, err := strconv.ParseUint(v, 8, 32)
+		if err != nil {
+			return fmt.Errorf("%w: UNIX.mode %q", ErrSyntax, clip(v))
+		}
+		e.Mode, e.HasMode = uint32(n)&0o7777, true
+	case "unix.owner", "unix.uid":
+		if e.Owner == "" || k == "unix.owner" {
+			e.Owner = v
+		}
+	case "unix.group", "unix.gid":
+		if e.Group == "" || k == "unix.group" {
+			e.Group = v
+		}
+	}
+	return nil
+}
+
+// mlsdType maps the type fact (RFC 3659 §7.5.1) and the OS.unix
+// extensions that servers use for links.
+func mlsdType(v string) (Type, string) {
+	switch lv := strings.ToLower(v); {
+	case lv == "file":
+		return TypeFile, ""
+	case lv == "dir":
+		return TypeDir, ""
+	case lv == "cdir":
+		return TypeCurrent, ""
+	case lv == "pdir":
+		return TypeParent, ""
+	case lv == "os.unix=symlink":
+		return TypeLink, ""
+	case strings.HasPrefix(lv, "os.unix=slink:"):
+		return TypeLink, v[len("os.unix=slink:"):]
+	}
+	return TypeOther, ""
+}
+
+// ParseTime parses the time-val of RFC 3659 §2.3: YYYYMMDDHHMMSS with an
+// optional fraction, in UTC.
+func ParseTime(v string) (time.Time, error) {
+	main, frac, _ := strings.Cut(v, ".")
+	if len(main) != 14 || len(frac) > 9 || !digits(main) || !digits(frac) {
+		return time.Time{}, fmt.Errorf("%w: time %q", ErrSyntax, clip(v))
+	}
+	t, err := time.Parse("20060102150405", main)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: time %q", ErrSyntax, clip(v))
+	}
+	if frac != "" {
+		ns, _ := strconv.Atoi(frac + strings.Repeat("0", 9-len(frac)))
+		t = t.Add(time.Duration(ns))
+	}
+	return t, nil
+}
+
+// ParseMLSD parses MLSD data. Lines that can't be parsed are skipped and
+// counted. cdir and pdir entries are dropped. At most max entries are
+// returned; more is an error.
+func ParseMLSD(data []byte, maxEntries int) (ents []Entry, skipped int, err error) {
+	for line := range Lines(data) {
+		e, err := ParseMLSDLine(line)
+		if err != nil {
+			skipped++
+			continue
+		}
+		if e.Type == TypeCurrent || e.Type == TypeParent {
+			continue
+		}
+		if len(ents) >= maxEntries {
+			return nil, skipped, ErrTooMany
+		}
+		ents = append(ents, e)
+	}
+	return ents, skipped, nil
+}
+
+// ParseMLST parses the lines of a 250 reply to MLST (RFC 3659 §7.2): the
+// first and last lines are free text, and the one in between, which starts
+// with a space, describes the object.
+func ParseMLST(lines []string) (Entry, error) {
+	for _, l := range lines {
+		if strings.HasPrefix(l, " ") {
+			return ParseMLSDLine(l[1:])
+		}
+	}
+	return Entry{}, fmt.Errorf("%w: MLST reply without facts", ErrSyntax)
+}
+
+// ErrTooMany matches a listing with more entries than allowed.
+var ErrTooMany = errors.New("ftp: too many directory entries")
+
+func digits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func clip(s string) string {
+	const n = 32
+	if len(s) > n {
+		return s[:n] + "..."
+	}
+	return s
+}
