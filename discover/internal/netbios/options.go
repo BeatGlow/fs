@@ -54,7 +54,7 @@ type Options struct {
 	// Now replaces time.Now.
 	Now func() time.Time
 
-	// Log receives debug messages. The zero Logger logs nothing.
+	// Log receives debug messages. A nil Logger (the zero value) logs nothing.
 	Log logx.Logger
 }
 
