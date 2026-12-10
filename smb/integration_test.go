@@ -191,8 +191,8 @@ func TestIntegrationPrivateRefusesAnonymous(t *testing.T) {
 	}
 	// By default the anonymous session itself is refused as unsigned.
 	_, err = Dial(t.Context(), "smb://"+testAddr(t)+"/public")
-	if !errors.Is(err, ErrUnsigned) {
-		t.Errorf("Dial(public) = %v, want ErrUnsigned", err)
+	if want := unsignedRefusal(); !errors.Is(err, want) {
+		t.Errorf("Dial(public) = %v, want %v", err, want)
 	}
 }
 
@@ -242,7 +242,7 @@ func TestIntegrationLogin(t *testing.T) {
 		{name: "nas-like share with provider", url: "/music", creds: &countingCreds{c: alice}, attempts: []int{1}},
 		{name: "missing share with user", url: "//alice:alice@" + addr + "/nope", want: gofs.ErrNotExist},
 		{name: "guest", url: "//guest@" + addr + "/public?unsigned=true", guest: true},
-		{name: "guest needs unsigned", url: "//guest@" + addr + "/public", want: ErrUnsigned},
+		{name: "guest needs unsigned", url: "//guest@" + addr + "/public", want: unsignedRefusal()},
 		{name: "require signing anonymous", url: "/public?sign=true", want: ErrAuth},
 		{name: "require signing user", url: "/private?sign=true", creds: &countingCreds{c: alice}, attempts: []int{1}},
 	}
@@ -336,6 +336,16 @@ func encryptionRequired() bool { return os.Getenv("SMB_TEST_ENCRYPT") == "requir
 func noCipherFor(d wire.Dialect) bool {
 	c := os.Getenv("SMB_TEST_CIPHER")
 	return encryptionRequired() && d.Is3() && d != wire.Dialect311 && c != "" && c != "AES-128-CCM"
+}
+
+// unsignedRefusal is the error for an anonymous or guest login without
+// unsigned=true: ErrUnsigned, or ErrAuth when the server requires
+// encryption and refuses such a login itself (ErrUnsigned wraps ErrAuth).
+func unsignedRefusal() error {
+	if encryptionRequired() {
+		return ErrAuth
+	}
+	return ErrUnsigned
 }
 
 func skipGuestWhenEncrypted(t *testing.T) {

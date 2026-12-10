@@ -326,7 +326,7 @@ func TestTimeoutsTearDown(t *testing.T) {
 			return -1 // until cancelled
 		}
 		return 0
-	}}, testTree(), "?timeout=50ms&readahead=-1&keepalive=-1s")
+	}}, testTree(), "?timeout=200ms&readahead=-1&keepalive=-1s")
 	file, err := f.Open("hello.txt")
 	if err != nil {
 		t.Fatal(err)
