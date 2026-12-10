@@ -47,6 +47,10 @@ func baseConfig(srv *sftptest.Server) Config {
 		Password: sftptest.DefaultPassword,
 		Policy:   HostKeyInsecure,
 		Agent:    AgentOff,
+		// The dial timeout also covers decrypting key files. With a wrong
+		// passphrase that is maxAttempts bcrypt runs, which take tens of
+		// seconds under -race on a loaded machine.
+		DialTimeout: 2 * time.Minute,
 	}
 }
 
@@ -587,12 +591,13 @@ func TestKeepAliveKeepsHealthyConnection(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)
 	cfg := baseConfig(srv)
-	// Each keepalive must be answered within one interval, so the interval
-	// leaves room for a slow race-enabled CI runner.
-	cfg.KeepAlive = 200 * time.Millisecond
+	// Each keepalive must be answered within one interval. A loaded CI
+	// runner has stalled this test for over a second, so the interval is
+	// well beyond that.
+	cfg.KeepAlive = 2 * time.Second
 	s := dial(t, cfg)
 	c, _ := s.Conn(context.Background())
-	time.Sleep(time.Second) // five keepalives
+	time.Sleep(5 * time.Second) // two keepalives
 	if c.Dead() {
 		t.Fatalf("keepalive killed a healthy connection: %v", c.Client.Err())
 	}
