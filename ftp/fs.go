@@ -963,12 +963,15 @@ func (c *core) readDir(ctx context.Context, dir string) ([]pfs.DirEntry, error) 
 		return nil, err
 	}
 	out := make([]pfs.DirEntry, 0, len(ents))
-	for _, e := range ents {
+	infos := make([]fileInfo, len(ents)) // one allocation for all entries
+	for i := range ents {
+		e := &ents[i]
 		if !utf8.ValidString(e.Name) || strings.ContainsAny(e.Name, "/\x00") || e.Name == "." || e.Name == ".." {
 			c.log.Debug(ctx, "ftp entry with unusable name skipped", slog.String(logx.KeyPath, dir))
 			continue
 		}
-		out = append(out, dirEntry{info: newInfo(e.Name, e)})
+		infos[i] = fileInfo{name: e.Name, mode: modeOf(*e), e: *e}
+		out = append(out, dirEntry{info: &infos[i]})
 	}
 	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	out = slices.CompactFunc(out, func(a, b pfs.DirEntry) bool { return a.Name() == b.Name() })
