@@ -46,7 +46,10 @@ type ServerInfo struct {
 	// User is a user name hint from the advertisement, never a password.
 	User string
 
-	// Domain is the Windows domain or NetBIOS workgroup, if any.
+	// Domain is the Windows domain or NetBIOS workgroup, if any. It appears
+	// in URL only together with a user name (smb://DOMAIN;user@host/);
+	// otherwise it is a hint the application can show or prefill in its
+	// login prompt.
 	Domain string
 
 	// Model is the device model, if advertised.
@@ -123,10 +126,14 @@ func buildURL(info ServerInfo) *url.URL {
 	if info.Port != 0 && info.Port != defaultPorts[info.Kind] {
 		u.Host += ":" + strconv.Itoa(int(info.Port))
 	}
+	// The SMB domain goes into the URL only together with a user name
+	// (smb://DOMAIN;user@host/). Without one it stays a hint in
+	// ServerInfo.Domain: the empty-user form "DOMAIN;@host" is not defined.
 	switch {
+	case info.User == "":
 	case info.Kind == "smb" && info.Domain != "":
 		u.User = url.User(info.Domain + ";" + info.User)
-	case info.User != "":
+	default:
 		u.User = url.User(info.User)
 	}
 	return u

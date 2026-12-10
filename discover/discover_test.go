@@ -29,7 +29,8 @@ func TestBuildURL(t *testing.T) {
 		{"nfs default port omitted", ServerInfo{Kind: "nfs", Host: "nas.local", Port: 2049, Path: "/export/music"}, "nfs://nas.local/export/music"},
 		{"nfs other port", ServerInfo{Kind: "nfs", Host: "nas.local", Port: 3049, Path: "/x"}, "nfs://nas.local:3049/x"},
 		{"smb with domain and user", ServerInfo{Kind: "smb", Host: "nas", Port: 445, Domain: "WORKGROUP", User: "alice"}, "smb://WORKGROUP;alice@nas/"},
-		{"smb with domain only", ServerInfo{Kind: "smb", Host: "nas", Port: 445, Domain: "HOME"}, "smb://HOME;@nas/"},
+		{"smb with domain only", ServerInfo{Kind: "smb", Host: "nas", Port: 445, Domain: "HOME"}, "smb://nas/"},
+		{"smb with domain and user", ServerInfo{Kind: "smb", Host: "nas", Port: 445, Domain: "HOME", User: "alice"}, "smb://HOME;alice@nas/"},
 		{"smb share path", ServerInfo{Kind: "smb", Host: "capsule.local", Port: 445, Path: "/Data"}, "smb://capsule.local/Data"},
 		{"domain ignored for other kinds", ServerInfo{Kind: "sftp", Host: "h", Port: 22, Domain: "D", User: "bob"}, "sftp://bob@h/"},
 		{"webdavs default port", ServerInfo{Kind: "webdavs", Host: "h", Port: 443, Path: "/dav", User: "u"}, "webdavs://u@h/dav"},
@@ -86,7 +87,7 @@ func TestMergeAcrossSources(t *testing.T) {
 		if !slices.Equal(info.Sources, []Source{MDNS, NetBIOS}) {
 			t.Errorf("sources = %v", info.Sources)
 		}
-		if got, want := servers[0].URL().String(), "smb://HOME;@nas.local/"; got != want {
+		if got, want := servers[0].URL().String(), "smb://nas.local/"; got != want {
 			t.Errorf("URL = %q, want %q", got, want)
 		}
 		if info.Version < 2 {
