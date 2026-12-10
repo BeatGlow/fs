@@ -674,9 +674,11 @@ func TestContextCancel(t *testing.T) {
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
 	s := newServer(t, library())
-	f := dialT(t, s, WithTimeouts(0, 50*time.Millisecond, 0))
+	// The call timeout also bounds the description fetch in Dial, so it
+	// leaves room for a slow CI runner; Delay is far past it.
+	f := dialT(t, s, WithTimeouts(0, 500*time.Millisecond, 0))
 	s.Lock()
-	s.Delay = time.Second
+	s.Delay = 10 * time.Second
 	s.Unlock()
 	if _, err := f.ReadDir("Photos"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("ReadDir with a slow server = %v, want DeadlineExceeded", err)
