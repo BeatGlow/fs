@@ -32,6 +32,14 @@ var (
 	// Open the FS again to start over.
 	ErrReloginLimit = fmt.Errorf("%w: too many reconnects or logins; open the FS again", ErrAuth)
 
+	// ErrConnLost reports that the connection to the server was dropped
+	// (a failed keepalive, repeated timeouts, a protocol error) and the
+	// operation could not be repeated on a new one, for example because
+	// reconnecting is disabled or its time ran out. The FS itself is
+	// still open and the next operation dials again. It does not match
+	// [io/fs.ErrClosed], which is only for an FS that was closed.
+	ErrConnLost = errors.New("smb: connection lost")
+
 	// ErrProtocol matches errors caused by a server that breaks the
 	// protocol.
 	ErrProtocol = session.ErrProtocol
@@ -110,7 +118,9 @@ func convert(err error) error {
 	var se *session.StatusError
 	switch {
 	case errors.Is(err, session.ErrClosed):
-		return gofs.ErrClosed
+		// The FS being closed is handled by pathError; a connection that
+		// was dropped is not a closed FS.
+		return fmt.Errorf("%w: %w", ErrConnLost, err)
 	case errors.Is(err, ErrServerChanged):
 		return err // already says what happened
 	case errors.Is(err, client.ErrSymlinkEscapes), errors.Is(err, client.ErrSymlinkLoop), errors.Is(err, client.ErrBadSymlink),

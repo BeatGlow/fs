@@ -211,6 +211,26 @@ func TestReconnectDisabled(t *testing.T) {
 	}
 }
 
+// TestDroppedIsNotClosed checks that a connection the FS dropped itself
+// (keepalive failure, timeouts) is not reported as a closed FS, which a
+// caller may answer by opening the FS again, and that Close still is.
+func TestDroppedIsNotClosed(t *testing.T) {
+	t.Parallel()
+	f, _ := dialOpts(t, smbtest.Options{}, testTree(), "?retrytimeout=-1s")
+	f.c.invalidate(f.c.cur, errors.New("test"))
+	<-f.c.cur.conn.Done()
+	_, err := f.Stat("hello.txt")
+	if err == nil || errors.Is(err, gofs.ErrClosed) || !errors.Is(err, ErrConnLost) {
+		t.Fatalf("Stat after a drop = %v, want ErrConnLost and not ErrClosed", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Stat("hello.txt"); !errors.Is(err, gofs.ErrClosed) || errors.Is(err, ErrConnLost) {
+		t.Errorf("Stat after Close = %v, want ErrClosed", err)
+	}
+}
+
 // TestReconnectGivesUp checks that a server that stays away fails the
 // operation once RetryTimeout has passed.
 func TestReconnectGivesUp(t *testing.T) {
