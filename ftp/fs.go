@@ -934,7 +934,7 @@ func (c *core) fetch(ctx context.Context, cn *conn, r data.Request) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	b, err := readCapped(ctx, tr, c.opts.MaxListBytes, 0)
+	b, err := readCapped(ctx, tr, c.opts.MaxListBytes, 0, nil)
 	if !tr.Close() {
 		cn.MarkBroken()
 	}
@@ -961,15 +961,21 @@ type chunkReader interface {
 // is not known. The buffer never grows beyond limit+1 bytes, the one extra
 // byte being what shows that the data is too long, and it is reallocated
 // by doubling, so that a server sending without end costs at most about
-// limit+limit/2 bytes at a time.
-func readCapped(ctx context.Context, r chunkReader, limit, hint int64) ([]byte, error) {
+// limit+limit/2 bytes at a time. With fl set, a transfer that falls below
+// the throughput floor fails with a deadline error, whatever the size of
+// each read.
+func readCapped(ctx context.Context, r chunkReader, limit, hint int64, fl *floor) ([]byte, error) {
 	ceiling := limit
 	if ceiling < math.MaxInt64 {
 		ceiling++
 	}
 	first := int64(readCappedStart)
 	if hint > 0 {
-		first = hint + 1
+		// hint+1 would overflow for a hint of MaxInt64.
+		first = ceiling
+		if hint < ceiling {
+			first = hint + 1
+		}
 	}
 	buf := make([]byte, 0, min(first, readFilePrealloc, ceiling))
 	for {
@@ -988,6 +994,9 @@ func readCapped(ctx context.Context, r chunkReader, limit, hint int64) ([]byte, 
 		}
 		if err != nil {
 			return nil, err
+		}
+		if fl.exceeded(int64(len(buf))) {
+			return nil, fl.err()
 		}
 	}
 }
@@ -1164,25 +1173,62 @@ func (c *core) resolveUnknown(ctx context.Context, cn *conn, dir string, ents []
 }
 
 // minThroughput is the slowest rate, in bytes per second, at which a read
-// of a whole file is still wanted: wholeFileTimeout allows that long for it.
-// A server sending more slowly than this ends the read, however often it
-// resets the per-read DataTimeout.
+// of a whole file, or of a ReadAt buffer, is still wanted. A server sending
+// more slowly than this ends the read, however often it resets the
+// per-read DataTimeout.
 const minThroughput = 4 << 10
 
-// maxWholeFileTimeout caps wholeFileTimeout, so that a huge limit does not
-// overflow the duration.
-const maxWholeFileTimeout = 7 * 24 * time.Hour
+// maxWholeFileTimeout caps wholeFileTimeout and the time the throughput
+// floor adds for the bytes received, so that a huge limit does not make a
+// read last for days.
+const maxWholeFileTimeout = 24 * time.Hour
 
-// wholeFileTimeout returns how long a read of the whole file may take: a
-// command's time, plus the time n bytes need at minThroughput. n is the
-// size the server reported; when it did not (known is false), n is
-// MaxReadFile.
+// floor holds the reading of data to minThroughput. A read that began at
+// start may take the grace period, which covers the commands before the
+// data, and 1/minThroughput seconds for every byte received so far, so a
+// transfer that goes on at the floor rate is never cut, and one that
+// stalls is cut after at most one more DataTimeout. A nil *floor allows
+// everything.
+type floor struct {
+	start time.Time
+	grace time.Duration
+}
+
+// newFloor starts a floor now with the given grace period.
+func newFloor(grace time.Duration) *floor { return &floor{start: time.Now(), grace: grace} }
+
+// allowed returns how long a transfer of n bytes so far may have taken.
+func (fl *floor) allowed(n int64) time.Duration {
+	secs := n / minThroughput
+	if secs >= int64(maxWholeFileTimeout/time.Second) {
+		return addDuration(fl.grace, maxWholeFileTimeout)
+	}
+	frac := time.Duration(n%minThroughput) * time.Second / minThroughput
+	return addDuration(fl.grace, time.Duration(secs)*time.Second+frac)
+}
+
+// exceeded reports whether n bytes took longer than the floor allows.
+func (fl *floor) exceeded(n int64) bool {
+	return fl != nil && time.Since(fl.start) > fl.allowed(n)
+}
+
+// err is the error of a transfer below the floor. It matches
+// context.DeadlineExceeded.
+func (fl *floor) err() error {
+	return fmt.Errorf("ftp: transfer slower than %d bytes/s: %w", minThroughput, context.DeadlineExceeded)
+}
+
+// wholeFileTimeout returns the absolute bound on a read of the whole file:
+// a command's time, plus the time n bytes need at minThroughput, at most
+// maxWholeFileTimeout. n is the size the server reported; when it did not
+// (known is false), n is MaxReadFile. The floor ends a slow read sooner;
+// this bound also covers the commands that open the transfer.
 func (c *core) wholeFileTimeout(n int64, known bool) time.Duration {
 	if !known {
 		n = c.opts.MaxReadFile
 	}
 	secs := min(n/minThroughput, int64(maxWholeFileTimeout/time.Second))
-	return c.opts.CallTimeout + time.Duration(secs)*time.Second
+	return addDuration(c.opts.CallTimeout, time.Duration(secs)*time.Second)
 }
 
 // ReadFile returns the contents of the file name, read in one transfer. A
@@ -1228,7 +1274,7 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		if exact {
 			lim = min(lim, size)
 		}
-		b, err := readCapped(ctx, tr, lim, fi.Size())
+		b, err := readCapped(ctx, tr, lim, fi.Size(), newFloor(f.c.opts.CallTimeout))
 		switch {
 		case errors.Is(err, errOverLimit) && exact:
 			return fmt.Errorf("ftp: %w", pfs.ErrChanged)

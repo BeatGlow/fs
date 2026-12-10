@@ -54,7 +54,7 @@ func TestReadCapped(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := &endlessReader{end: tc.end}
-			b, err := readCapped(context.Background(), r, limit, tc.hint)
+			b, err := readCapped(context.Background(), r, limit, tc.hint, nil)
 			if !errors.Is(err, tc.wantErr) || int64(len(b)) != tc.wantLen {
 				t.Fatalf("readCapped = %d bytes, %v; want %d bytes, %v", len(b), err, tc.wantLen, tc.wantErr)
 			}

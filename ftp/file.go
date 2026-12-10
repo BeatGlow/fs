@@ -221,7 +221,7 @@ func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
 		if size, ok := f.info.exactSize(); ok {
 			limit = min(limit, size)
 		}
-		b, err = readCapped(ctx, tr, limit, f.info.Size())
+		b, err = readCapped(ctx, tr, limit, f.info.Size(), newFloor(f.c.opts.CallTimeout))
 		if !tr.Close() {
 			cn.MarkBroken()
 		}
@@ -273,6 +273,10 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int,
 		return 0, err
 	}
 	var n int
+	var fl *floor
+	if full {
+		fl = newFloor(f.c.opts.CallTimeout)
+	}
 	for n < len(p) {
 		m, err := s.tr.Read(ctx, p[n:])
 		n += m
@@ -299,6 +303,10 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int,
 		}
 		if !full && m > 0 {
 			break
+		}
+		if fl.exceeded(int64(n)) {
+			f.release(s)
+			return n, fl.err()
 		}
 	}
 	s.last = time.Now()
@@ -352,6 +360,7 @@ func (f *File) skip(ctx context.Context, s *stream, off int64) error {
 	arr := skipBufs.Get().(*[skipBufSize]byte) //nolint:forcetypeassert // the pool holds only this type
 	defer skipBufs.Put(arr)
 	buf := arr[:]
+	fl, from := newFloor(f.c.opts.CallTimeout), s.off
 	for s.off < off {
 		n, err := s.tr.Read(ctx, buf[:min(int64(len(buf)), off-s.off)])
 		s.off += int64(n)
@@ -360,6 +369,9 @@ func (f *File) skip(ctx context.Context, s *stream, off int64) error {
 		}
 		if err != nil {
 			return err // io.EOF: the file ends before off
+		}
+		if fl.exceeded(s.off - from) {
+			return fl.err()
 		}
 	}
 	return nil

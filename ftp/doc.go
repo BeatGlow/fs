@@ -102,11 +102,13 @@
 // and every data read by [Options.DataTimeout], and a cancelled context
 // stops a transfer at once. A server that sends a byte per read would
 // still hold a call for days, so a whole directory read is bounded by
-// [Options.ListTimeout], and a read of a whole file (ReadFile, or a small
-// file loaded into memory) by CallTimeout plus the file's size at 4 KiB/s.
-// Reads of an open file that stream, one Read at a time, return as data
-// arrives and are bounded by DataTimeout only. A transfer cut short fails
-// with [ErrTruncated]. So does one that ends before the size the server
+// [Options.ListTimeout]. A read that fills a buffer or a file (ReadFile, a
+// small file loaded into memory, ReadAt, and the skip over a gap) must
+// keep up with a floor of 4 KiB/s: it fails with a deadline error once it
+// has run longer than CallTimeout plus the bytes received so far at that
+// rate, and so overruns by at most one DataTimeout. A single Read of an
+// open file that streams returns as data arrives and is bounded by
+// DataTimeout only. A transfer cut short fails with [ErrTruncated]. So does one that ends before the size the server
 // gave for the file, though the server said 226; one that runs past that
 // size fails with fs.ErrChanged. A SIZE reply is exact. The size fact of
 // MLSD and MLST may be approximate (RFC 3659 §7.5.7), so when a transfer
