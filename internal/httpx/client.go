@@ -17,14 +17,11 @@ import (
 	"time"
 
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/timeouts"
 )
 
 const (
-	defaultTimeout      = 10 * time.Second
-	defaultHeaderWait   = 30 * time.Second
-	defaultStall        = 30 * time.Second
-	defaultRetryTimeout = time.Minute
-	defaultUserAgent    = "github.com/BeatGlow/fs"
+	defaultUserAgent = "github.com/BeatGlow/fs"
 
 	maxAttempts  = 8 // sends per request, retries included
 	maxAuthRound = 4 // 401 round trips per request
@@ -117,8 +114,8 @@ type Client struct {
 func New(cfg Config) (*Client, error) {
 	c := &Client{
 		rt:           cfg.Transport,
-		stall:        orDefault(cfg.StallTimeout, defaultStall),
-		retryBudget:  orDefault(cfg.RetryTimeout, defaultRetryTimeout),
+		stall:        orDefault(cfg.StallTimeout, timeouts.Stall),
+		retryBudget:  orDefault(cfg.RetryTimeout, timeouts.Retry),
 		maxRedirects: orDefaultInt(cfg.MaxRedirects, 5),
 		crossOrigin:  cfg.AllowCrossOrigin,
 		userAgent:    cfg.UserAgent,
@@ -170,13 +167,13 @@ func newTransport(cfg Config) *http.Transport {
 		proxy = http.ProxyFromEnvironment
 	}
 	conns := orDefaultInt(cfg.MaxConnsPerHost, 8)
-	dialer := &net.Dialer{Timeout: orDefault(cfg.DialTimeout, defaultTimeout), KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: orDefault(cfg.DialTimeout, timeouts.Dial), KeepAlive: 30 * time.Second}
 	return &http.Transport{
 		Proxy:                 proxy,
 		DialContext:           dialer.DialContext,
 		TLSClientConfig:       tlsCfg,
-		TLSHandshakeTimeout:   orDefault(cfg.TLSHandshakeTimeout, defaultTimeout),
-		ResponseHeaderTimeout: orDefault(cfg.ResponseHeaderTimeout, defaultHeaderWait),
+		TLSHandshakeTimeout:   orDefault(cfg.TLSHandshakeTimeout, timeouts.TLSHandshake),
+		ResponseHeaderTimeout: orDefault(cfg.ResponseHeaderTimeout, timeouts.Call),
 		MaxConnsPerHost:       conns,
 		MaxIdleConnsPerHost:   conns,
 		IdleConnTimeout:       90 * time.Second,

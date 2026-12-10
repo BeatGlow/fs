@@ -45,12 +45,12 @@ const (
 var (
 	errEscape   = fmt.Errorf("%w: symbolic link leaves the file system root", fs.ErrInvalid)
 	errTooMany  = fmt.Errorf("%w: too many symbolic links", fs.ErrInvalid)
-	errBigFile  = fmt.Errorf("%w: file larger than the read limit", fs.ErrInvalid)
 	errLongLink = fmt.Errorf("%w: symbolic link target too long", fs.ErrInvalid)
 	errLongWalk = fmt.Errorf("%w: path too long after expanding symbolic links", fs.ErrInvalid)
 	errNotDir   = fmt.Errorf("%w: not a directory", fs.ErrInvalid)
 	errIsDir    = fmt.Errorf("%w: is a directory", fs.ErrInvalid)
 	errNotRegul = fmt.Errorf("%w: not a regular file or directory", fs.ErrInvalid)
+	errBigFile  = fmt.Errorf("nfs: %w", pfs.ErrFileTooLarge)
 )
 
 // core is the state shared by an [FS] and its Sub views.

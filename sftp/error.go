@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/client"
 	"github.com/BeatGlow/fs/sftp/internal/session"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
@@ -30,8 +31,9 @@ var (
 
 	// ErrChanged reports that a file changed on the server (its size or
 	// modification time) between Open and a read that needed a new server
-	// handle after a reconnect. It matches [io/fs.ErrInvalid].
-	ErrChanged = fmt.Errorf("sftp: file changed since it was opened: %w", fs.ErrInvalid)
+	// handle after a reconnect. It wraps [github.com/BeatGlow/fs.ErrChanged],
+	// which matches [io/fs.ErrInvalid].
+	ErrChanged = fmt.Errorf("sftp: %w", pfs.ErrChanged)
 
 	errIsDir  = errors.New("is a directory")
 	errNotDir = fmt.Errorf("not a directory: %w", fs.ErrNotExist)
@@ -40,7 +42,7 @@ var (
 	errLoop    = fmt.Errorf("too many symbolic links: %w", fs.ErrInvalid)
 	errBadLink = fmt.Errorf("invalid symbolic link: %w", fs.ErrInvalid)
 	errIrreg   = fmt.Errorf("not a regular file: %w", fs.ErrInvalid)
-	errTooBig  = fmt.Errorf("file exceeds MaxReadFile: %w", fs.ErrInvalid)
+	errTooBig  = fmt.Errorf("sftp: %w", pfs.ErrFileTooLarge)
 )
 
 // Error is a failure the server reported in a STATUS reply. Every [FS] and

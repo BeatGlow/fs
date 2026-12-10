@@ -8,7 +8,8 @@ import (
 // Errors returned by the package, besides the io/fs errors.
 var (
 	// ErrChanged reports that the file changed on the server after it was
-	// opened. Open it again to read the new version.
+	// opened. Open it again to read the new version. It wraps
+	// [github.com/BeatGlow/fs.ErrChanged], which matches [io/fs.ErrInvalid].
 	ErrChanged = httpx.ErrChanged
 
 	// ErrRangeUnsupported reports a server that ignores Range requests

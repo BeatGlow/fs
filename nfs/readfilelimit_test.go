@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
@@ -47,8 +48,8 @@ func TestReadFileStopsAtLimit(t *testing.T) {
 		fsys := mountOpts(t, f, Options{})
 		fsys.c.b = e
 		_, err := fsys.ReadFile("hello.txt") // GETATTR says 13 bytes
-		if !errors.Is(err, errBigFile) || !errors.Is(err, fs.ErrInvalid) {
-			t.Fatalf("ReadFile error = %v, want errBigFile wrapping fs.ErrInvalid", err)
+		if !errors.Is(err, errBigFile) || !errors.Is(err, pfs.ErrFileTooLarge) || !errors.Is(err, fs.ErrInvalid) {
+			t.Fatalf("ReadFile error = %v, want errBigFile wrapping fs.ErrFileTooLarge and fs.ErrInvalid", err)
 		}
 		if got, limit := e.served.Load(), int64(13+readFileSlack+1<<16); got > limit {
 			t.Errorf("the server was asked for %d bytes, want at most %d", got, limit)
