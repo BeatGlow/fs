@@ -289,6 +289,40 @@ func TestCallLimits(t *testing.T) {
 	}
 }
 
+// TestCallFragmentFlood checks that a server cannot keep a call busy with
+// fragments that carry nothing or next to nothing.
+func TestCallFragmentFlood(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		body []byte
+	}{
+		{"empty fragments", nil},
+		{"one-byte fragments", []byte{1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			chunks := [][]byte{pdu(ptypeResponse, pfcFirstFrag, 2, response(tt.body))}
+			more := pdu(ptypeResponse, 0, 2, response(tt.body))
+			for range 10000 {
+				chunks = append(chunks, more)
+			}
+			s := &script{t: t, calls: [][][]byte{{goodAck()}, chunks}}
+			c, err := Bind(t.Context(), s, srvsvc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Call(t.Context(), 15, nil); !errors.Is(err, ErrProtocol) {
+				t.Fatalf("Call = %v, want ErrProtocol", err)
+			}
+			if got := len(s.cur); got < 10000-maxFragments-1 {
+				t.Errorf("%d chunks read, want at most %d", 10001-got, maxFragments)
+			}
+		})
+	}
+}
+
 func TestNDR(t *testing.T) {
 	t.Parallel()
 	var e Encoder

@@ -8,6 +8,12 @@ import (
 // MaxStub bounds the reassembled stub data of one response, in bytes.
 const MaxStub = 4 << 20
 
+// maxFragments bounds the fragments of one response. A server that sends
+// many tiny fragments stays under MaxStub but holds the call until its
+// timeout; every fragment of a real answer carries a good share of the
+// negotiated fragment size.
+const maxFragments = 4096
+
 // Call runs operation opnum with the NDR-encoded input stub and returns
 // the output stub, reassembled from its response fragments (C706 section
 // 12.6.2). A fault PDU is returned as a *FaultError.
@@ -39,7 +45,10 @@ func (c *Client) Call(ctx context.Context, opnum uint16, stub []byte) ([]byte, e
 	c.pending = in
 
 	var out []byte
-	for first := true; ; first = false {
+	for n, first := 0, true; ; n, first = n+1, false {
+		if n >= maxFragments {
+			return nil, fmt.Errorf("%w: response of more than %d fragments", ErrProtocol, maxFragments)
+		}
 		pdu, h, err := c.next(ctx, c.maxRecv)
 		if err != nil {
 			return nil, err
@@ -77,8 +86,13 @@ func (c *Client) Call(ctx context.Context, opnum uint16, stub []byte) ([]byte, e
 		if len(out)+len(pdu)-responseHeaderSize > MaxStub {
 			return nil, fmt.Errorf("%w: response stub over %d bytes", ErrProtocol, MaxStub)
 		}
+		last := h.flags&pfcLastFrag != 0
+		if !last && len(pdu) == responseHeaderSize {
+			// An empty fragment that is not the last one makes no progress.
+			return nil, fmt.Errorf("%w: empty response fragment", ErrProtocol)
+		}
 		out = append(out, pdu[responseHeaderSize:]...)
-		if h.flags&pfcLastFrag != 0 {
+		if last {
 			if len(c.pending) != 0 {
 				return nil, fmt.Errorf("%w: %d bytes after the last fragment", ErrProtocol, len(c.pending))
 			}
