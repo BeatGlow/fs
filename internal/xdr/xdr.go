@@ -107,7 +107,7 @@ func (e *Encoder) FixedOpaque(b []byte) {
 // Opaque encodes variable-length opaque data. maxLen is the declared maximum
 // (0 means unbounded); exceeding it returns ErrTooLarge.
 func (e *Encoder) Opaque(b []byte, maxLen int) error {
-	if len(b) > math.MaxUint32 || (maxLen > 0 && len(b) > maxLen) {
+	if int64(len(b)) > math.MaxUint32 || (maxLen > 0 && len(b) > maxLen) {
 		return fmt.Errorf("opaque of %d bytes, max %d: %w", len(b), maxLen, ErrTooLarge)
 	}
 	e.Uint32(uint32(len(b)))
@@ -128,7 +128,7 @@ func (e *Encoder) String(s string, maxLen int) error {
 
 // ArrayLen encodes the length prefix of a variable-length array.
 func (e *Encoder) ArrayLen(n, maxLen int) error {
-	if n < 0 || n > math.MaxUint32 || (maxLen > 0 && n > maxLen) {
+	if n < 0 || int64(n) > math.MaxUint32 || (maxLen > 0 && n > maxLen) {
 		return fmt.Errorf("array of %d elements, max %d: %w", n, maxLen, ErrTooLarge)
 	}
 	e.Uint32(uint32(n))

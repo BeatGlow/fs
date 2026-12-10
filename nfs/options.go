@@ -176,7 +176,7 @@ func (o *Options) resolved() (Options, error) {
 		}
 	}
 	const maxUint32 = 1<<32 - 1
-	if r.MaxReadSize > maxUint32 || r.MaxRecordSize > maxUint32 {
+	if int64(r.MaxReadSize) > maxUint32 || int64(r.MaxRecordSize) > maxUint32 {
 		return r, errors.New("nfs: Options.MaxReadSize or MaxRecordSize exceeds 4 GiB")
 	}
 	if r.MaxReadSize > r.MaxRecordSize-4096 {
