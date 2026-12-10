@@ -82,7 +82,10 @@ func TestMDNSBackendEndToEnd(t *testing.T) {
 		if si.Kind != "nfs" || si.Sources[0] != MDNS || si.Path != "/export/music" {
 			t.Errorf("info = %+v", si)
 		}
-		if got := nb.b.tbl.lookup("Music (nfs)").URL().String(); got != "nfs://nas.local/export/music" {
+		if si.Host != "nas.local" {
+			t.Errorf("Info.Host = %q, want the announced name for display", si.Host)
+		}
+		if got := nb.b.tbl.lookup("Music (nfs)").URL().String(); got != "nfs://192.168.1.20/export/music" {
 			t.Errorf("URL = %q", got)
 		}
 	})

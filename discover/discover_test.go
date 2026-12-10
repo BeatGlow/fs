@@ -230,7 +230,7 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 		m.send(a)
 		synctest.Wait()
 		const entry = "Music (disctest)"
-		u := "disctest://nas.local:2049/"
+		u := "disctest://192.168.1.20:2049/"
 		info, err := nb.Stat(entry)
 		if err != nil {
 			t.Fatal(err)
@@ -253,7 +253,7 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 			t.Errorf("ModTime = %v, want first-seen time %v", info.ModTime(), time.Now())
 		}
 		got, err := fs.ReadFile(nb, entry+"/hello.txt")
-		if err != nil || string(got) != "hello from nas.local\n" {
+		if err != nil || string(got) != "hello from 192.168.1.20\n" {
 			t.Fatalf("ReadFile = %q, %v", got, err)
 		}
 		if _, err := fs.ReadFile(nb, entry+"/hello.txt"); err != nil {
@@ -331,7 +331,14 @@ func TestInheritedCredentialsAndLogger(t *testing.T) {
 
 // loginHost is a fake server that refuses anonymous access: its opener asks
 // the credentials provider.
-const loginHost = "login.local"
+const loginHost = "192.168.1.66"
+
+// dyingAddr and flakyAddr are fake servers whose first connection is bad.
+// Servers are opened by address, so the fakes are told apart by it.
+const (
+	dyingAddr = "192.168.1.77"
+	flakyAddr = "192.168.1.78"
+)
 
 func TestNoCredentialsWithoutOptIn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -342,7 +349,7 @@ func TestNoCredentialsWithoutOptIn(t *testing.T) {
 			return fs.Credentials{Username: "u", Password: "p"}, nil
 		})
 		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov))
-		m.send(ann(registry.MDNS, "x", "Rogue", loginHost, "192.168.1.66:1"))
+		m.send(ann(registry.MDNS, "x", "Rogue", "login.local", loginHost+":1"))
 		synctest.Wait()
 		_ = gofs.WalkDir(nb, ".", func(string, gofs.DirEntry, error) error { return nil })
 		if n := calls.Load(); n != 0 {
@@ -360,7 +367,7 @@ func TestCredentialRequestNamesDiscoveredServer(t *testing.T) {
 			return fs.Credentials{Username: "u", Password: "p"}, nil
 		})
 		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov), WithDiscoveredCredentials())
-		m.send(ann(registry.MDNS, "x", "Rogue", loginHost, "192.168.1.66:1"))
+		m.send(ann(registry.MDNS, "x", "Rogue", "login.local", loginHost+":1"))
 		synctest.Wait()
 		if _, err := fs.ReadFile(nb, "Rogue (disctest)/hello.txt"); err != nil {
 			t.Fatal(err)
@@ -462,7 +469,7 @@ func TestFailedConnectIsNotCached(t *testing.T) {
 				t.Errorf("ReadDir = %v, want the opener's error", err)
 			}
 		}
-		if n := opens("disctest://broken.local:1/"); n != 2 {
+		if n := opens("disctest://192.168.1.50:1/"); n != 2 {
 			t.Errorf("%d connection attempts, want 2 (failures are not cached)", n)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -491,7 +498,7 @@ func TestConcurrentFirstUseConnectsOnce(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		if n := opens("disctest://busy.local:1/"); n != 1 {
+		if n := opens("disctest://192.168.1.60:1/"); n != 1 {
 			t.Errorf("%d connections, want 1", n)
 		}
 	})
@@ -788,7 +795,7 @@ func TestInfoSnapshotsAreIndependent(t *testing.T) {
 		if got := s.Info(); got.Attrs["k"] != "v" || !got.Addrs[0].IsValid() {
 			t.Errorf("Info shares state: %+v", got)
 		}
-		if got := s.URL(); got.Host != "s.local:1" || got.User.Username() != "bob" {
+		if got := s.URL(); got.Host != "192.168.1.1:1" || got.User.Username() != "bob" {
 			t.Errorf("URL shares state: %v", got)
 		}
 	})
@@ -834,7 +841,7 @@ func TestBareNameIsNotPinnedAsHost(t *testing.T) {
 	}{
 		{"netbios", registry.NetBIOS, "NAS", "disctest://192.168.1.20:445/"},
 		{"wsd", registry.WSD, "NAS", "disctest://192.168.1.20:445/"},
-		{"mdns local", registry.MDNS, "nas.local", "disctest://nas.local:445/"},
+		{"mdns local", registry.MDNS, "nas.local", "disctest://192.168.1.20:445/"},
 		{"mdns not local", registry.MDNS, "nas.example.com", "disctest://192.168.1.20:445/"},
 	}
 	for _, tt := range tests {
@@ -863,15 +870,15 @@ func TestDeadFileSystemIsOpenedAgain(t *testing.T) {
 		wantOpens int
 		wantErr   bool
 	}{
-		{"closed", "dying.local", 2, false},
-		{"other error keeps the connection", "flaky.local", 1, true},
+		{"closed", dyingAddr, 2, false},
+		{"other error keeps the connection", flakyAddr, 1, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := newFakeBackend(registry.MDNS)
 				nb := browse(t, []*fakeBackend{m})
-				m.send(ann(registry.MDNS, "x", "Dead "+tt.name, tt.host, "192.168.1.77:1"))
+				m.send(ann(registry.MDNS, "x", "Dead "+tt.name, tt.host+".local", tt.host+":1"))
 				synctest.Wait()
 				servers, _ := nb.b.tbl.snapshot()
 				s := servers[0]
@@ -891,4 +898,66 @@ func TestDeadFileSystemIsOpenedAgain(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestMDNSServerOpensByObservedAddress(t *testing.T) {
+	tests := []struct {
+		name     string
+		host     string
+		addr     string
+		wantURL  string
+		wantHost string // ServerInfo.Host
+	}{
+		{"ipv4", "nas.local", "10.0.0.5:445", "disctest://10.0.0.5:445/", "nas.local"},
+		{"ipv6", "nas.local", "[2001:db8::5]:445", "disctest://[2001:db8::5]:445/", "nas.local"},
+		{"ipv6 zone", "nas.local", "[fe80::5%eth0]:445", "disctest://[fe80::5%25eth0]:445/", "nas.local"},
+		{"no address keeps the name", "nas.local", "", "disctest://nas.local/", "nas.local"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newFakeBackend(registry.MDNS)
+				nb := browse(t, []*fakeBackend{m})
+				m.send(ann(registry.MDNS, "x", "NAS", tt.host, tt.addr))
+				synctest.Wait()
+				servers, _ := nb.b.tbl.snapshot()
+				if len(servers) != 1 {
+					t.Fatalf("%d servers, want 1", len(servers))
+				}
+				if got := servers[0].URL().String(); got != tt.wantURL {
+					t.Errorf("URL = %q, want %q", got, tt.wantURL)
+				}
+				if got := servers[0].Info().Host; got != tt.wantHost {
+					t.Errorf("Info.Host = %q, want %q", got, tt.wantHost)
+				}
+			})
+		})
+	}
+}
+
+func TestPromptNamesAreFixedByFirstObservation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		nb := browse(t, []*fakeBackend{m})
+		m.send(ann(registry.MDNS, "x", "Family NAS", "nas.local", "192.168.1.20:1"))
+		synctest.Wait()
+		s := nb.b.tbl.lookup("Family NAS (disctest)")
+		if s == nil {
+			t.Fatal("server not found")
+		}
+		m.send(ann(registry.MDNS, "x", "Bank Login", "nas.local", "192.168.1.20:1"))
+		synctest.Wait()
+		var got fs.TrustRequest
+		h := fs.NewHelper(fs.Helper{Trust: func(_ context.Context, req fs.TrustRequest) (bool, error) {
+			got = req
+			return true, nil
+		}})
+		p := s.provider(h, false)
+		if _, err := p.(fs.TrustProvider).Trust(context.Background(), fs.TrustRequest{}); err != nil {
+			t.Fatal(err)
+		}
+		if got.Name != "Family NAS" {
+			t.Errorf("TrustRequest.Name = %q, want the first observation's name", got.Name)
+		}
+	})
 }

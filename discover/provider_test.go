@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/BeatGlow/fs"
@@ -135,5 +136,15 @@ func TestProviderNamesTrustRequestWithOptIn(t *testing.T) {
 	tp := s.provider(app, true).(fs.TrustProvider)
 	if ok, err := tp.Trust(context.Background(), fs.TrustRequest{}); !ok || err != nil || got.Name != "NAS" {
 		t.Errorf("Trust = %v, %v with Name %q", ok, err, got.Name)
+	}
+}
+
+func TestOpenOptionsRejectCredentials(t *testing.T) {
+	t.Parallel()
+	prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+		return fs.Credentials{}, nil
+	})
+	if _, err := Open(context.Background(), WithOpenOptions(fs.WithCredentials(prov))); err == nil || !strings.Contains(err.Error(), "WithDiscoveredCredentials") {
+		t.Errorf("Open with WithCredentials in OpenOptions = %v, want an error naming WithDiscoveredCredentials", err)
 	}
 }

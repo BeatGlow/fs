@@ -84,7 +84,7 @@ func init() {
 		fakeMu.Lock()
 		fakeOpens[key]++
 		fakeMu.Unlock()
-		if u.Hostname() == "broken.local" {
+		if u.Hostname() == "192.168.1.50" {
 			return nil, fs.ErrPermission
 		}
 		if u.Hostname() == loginHost {
@@ -95,7 +95,7 @@ func init() {
 				return nil, err
 			}
 		}
-		if u.Hostname() == "dying.local" || u.Hostname() == "flaky.local" {
+		if u.Hostname() == dyingAddr || u.Hostname() == flakyAddr {
 			files := map[string][]byte{"hello.txt": []byte("hello\n")}
 			f := fakeFS{Memory: fs.NewMemory(files), key: key}
 			if fakeOpensOf(key) == 1 { // only the first connection is bad
@@ -130,10 +130,10 @@ func (f flakyFS) ReadFileContext(context.Context, string) ([]byte, error) {
 }
 
 // errFlaky returns what a dead connection reports: fs.ErrClosed for
-// dying.local, another error (one that says the server changed, say) for
-// flaky.local.
+// dyingAddr, another error (one that says the server changed, say) for
+// flakyAddr.
 func errFlaky(host string) error {
-	if host == "dying.local" {
+	if host == dyingAddr {
 		return fs.ErrClosed
 	}
 	return errors.New("server changed")

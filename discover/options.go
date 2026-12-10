@@ -94,10 +94,15 @@ type Options struct {
 	DiscoveredCredentials bool
 
 	// OpenOptions are passed to fs.Open for every server, after the
-	// logger (and, with DiscoveredCredentials, the credentials) discover
-	// inherited. An option meant for
-	// another kind than the server's is left out for that server, so
-	// WithOpenOptions(nfs.WithReadAhead(8)) affects only NFS servers.
+	// logger, root CAs and fingerprint pins discover inherited. An option
+	// meant for another kind than the server's is left out for that server,
+	// so WithOpenOptions(nfs.WithReadAhead(8)) affects only NFS servers.
+	//
+	// OpenOptions must not carry fs.WithCredentials: discover refuses it,
+	// because it would replace the provider discover wraps (the
+	// DiscoveredCredentials gate, the Name and Source of each request and
+	// the trust decisions). Give fs.WithCredentials to discover itself and
+	// set DiscoveredCredentials.
 	OpenOptions []fs.OpenOption
 
 	// backends replaces the registered backends in tests.
@@ -129,6 +134,17 @@ func (o Options) resolved() (Options, error) {
 	}
 	if o.MinTTL < 0 || o.MaxTTL < o.MinTTL {
 		return o, errors.New("discover: TTL limits need 0 <= min <= max")
+	}
+	for _, oo := range o.OpenOptions {
+		if oo == nil {
+			continue
+		}
+		var c fs.OpenConfig
+		oo.ApplyOpen(&c)
+		if c.Credentials != nil {
+			return o, errors.New("discover: OpenOptions must not carry fs.WithCredentials, which would replace the provider discover wraps; " +
+				"pass fs.WithCredentials to discover itself and set WithDiscoveredCredentials")
+		}
 	}
 	if o.MaxServers == 0 {
 		o.MaxServers = DefaultMaxServers

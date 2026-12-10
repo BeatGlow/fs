@@ -322,6 +322,26 @@ func TestRunFailedFetchesAreBounded(t *testing.T) {
 	})
 }
 
+func TestRunOneSourceCannotFillFailureMemory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pages := map[string]string{"http://10.0.0.2:80/d": descXML("uuid:good", "Good", true)}
+		conn, col, rt, stop := setup(t, Options{MaxDevices: 1000, FailTTL: time.Minute, PacketsPerSecond: 1000}, pages)
+		for i := range 50 {
+			conn.push(response(mediaServer1, fmt.Sprintf("uuid:d%d::%s", i, mediaServer1), fmt.Sprintf("http://10.0.0.1/d%d", i), 1800), "10.0.0.1:1900")
+			synctest.Wait()
+		}
+		if n := len(rt.requests()); n != maxFailedPerSource {
+			t.Errorf("%d fetches for the flooding source, want %d", n, maxFailedPerSource)
+		}
+		conn.push(response(mediaServer1, "uuid:good::"+mediaServer1, "http://10.0.0.2/d", 1800), "10.0.0.2:1900")
+		synctest.Wait()
+		if got := col.all(); len(got) != 1 || got[0].Name != "Good" {
+			t.Errorf("announcements = %+v, want the second source's device", got)
+		}
+		_ = stop()
+	})
+}
+
 func TestRunEndpointListenerUsesIfaceOf(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn := newFakeConn()

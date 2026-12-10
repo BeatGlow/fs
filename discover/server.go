@@ -30,8 +30,11 @@ type ServerInfo struct {
 	// Name is the advertised service name.
 	Name string
 
-	// Host is the host name used in the URL, or "" if only addresses are
-	// known.
+	// Host is the host name the server announced, for display, or "" if
+	// only addresses are known. The URL uses it only for a server with no
+	// known address; otherwise the URL holds the first observed address,
+	// because a pure-Go resolver sends a ".local" name to unicast DNS, which
+	// a rogue DHCP or DNS server controls.
 	Host string
 
 	// Addrs are the known addresses with their ports, most preferred first.
@@ -334,6 +337,19 @@ func (s *Server) fs(ctx context.Context, op, name string) (*connection, error) {
 	}
 }
 
+// pinnedName returns the name a credentials or trust prompt shows: the one
+// the server's first observation carried. A later announcement from any
+// machine on the network can replace Info().Name, and a prompt must not
+// change under a user who already decided about this server.
+func (s *Server) pinnedName() string {
+	s.tbl.mu.RLock()
+	defer s.tbl.mu.RUnlock()
+	if s.pin != nil && s.pin.name != "" {
+		return s.pin.name
+	}
+	return s.info.Name
+}
+
 // provider returns the credentials provider for opening this server. It
 // names the server in every request: Name is the advertised name and Source
 // the mechanism that announced it.
@@ -345,7 +361,7 @@ func (s *Server) fs(ctx context.Context, op, name string) (*connection, error) {
 // them to known_hosts), and a discovered server is not one the user chose.
 // Trust goes to p if p is a TrustProvider and declines otherwise.
 func (s *Server) provider(p fs.CredentialsProvider, share bool) fs.CredentialsProvider {
-	name := s.Info().Name
+	name := s.pinnedName()
 	source := string(s.origin)
 	var h fs.Helper
 	if share && p != nil {
