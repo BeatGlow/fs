@@ -160,11 +160,15 @@ func (e *loginError) Unwrap() error { return e.err }
 // enough here", so that other credentials might work. For an anonymous or
 // guest session a missing share counts too: some servers (TrueNAS among
 // them) answer STATUS_BAD_NETWORK_NAME when the user cannot enter the
-// share's directory. So does a server that requires encryption, which
-// guest and anonymous sessions cannot do.
+// share's directory. Encryption that the server or RequireEncryption asks
+// for counts only after such a session, which has no keys: a user session
+// that cannot encrypt (a 2.x dialect, no shared cipher) will not encrypt
+// with other credentials either.
 func retryable(err error, weak bool) bool {
-	if errors.Is(err, session.ErrSigningUnavailable) || errors.Is(err, session.ErrEncryptionUnavailable) ||
-		errors.Is(err, errInsecureGuest) || weak && errors.Is(err, session.ErrEncryptionRequired) {
+	if errors.Is(err, session.ErrSigningUnavailable) || errors.Is(err, errInsecureGuest) {
+		return true
+	}
+	if weak && (errors.Is(err, session.ErrEncryptionUnavailable) || errors.Is(err, session.ErrEncryptionRequired)) {
 		return true
 	}
 	var le *loginError

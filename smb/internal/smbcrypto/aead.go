@@ -39,21 +39,6 @@ func cipherKeyBits(id uint16) int {
 	return 0
 }
 
-// CipherName returns the name of cipher id.
-func CipherName(id uint16) string {
-	switch id {
-	case wire.CipherAES128CCM:
-		return "AES-128-CCM"
-	case wire.CipherAES128GCM:
-		return "AES-128-GCM"
-	case wire.CipherAES256CCM:
-		return "AES-256-CCM"
-	case wire.CipherAES256GCM:
-		return "AES-256-GCM"
-	}
-	return fmt.Sprintf("cipher %#04x", id)
-}
-
 // newAEAD returns the AEAD of cipher id with key: AES-CCM with an 11-byte
 // nonce or AES-GCM with a 12-byte nonce, both with a 16-byte tag (section
 // 2.2.41).
@@ -63,7 +48,7 @@ func newAEAD(id uint16, key []byte) (cipher.AEAD, error) {
 		return nil, fmt.Errorf("%w %#04x", errUnknownCipher, id)
 	}
 	if len(key)*8 != bits {
-		return nil, fmt.Errorf("smb: %d-byte key for %s", len(key), CipherName(id))
+		return nil, fmt.Errorf("smb: %d-byte key for %s", len(key), wire.CipherName(id))
 	}
 	b, err := aes.NewCipher(key)
 	if err != nil {

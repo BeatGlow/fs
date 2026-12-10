@@ -38,9 +38,14 @@
 // AES-128-GCM, AES-128-CCM, AES-256-GCM or AES-256-CCM, in that order of
 // preference. Responses to encrypted requests must come back encrypted,
 // and any that fail to decrypt close the connection. Encrypted messages
-// are not signed as well; encryption authenticates them. With
-// [Options].RequireEncryption (?encrypt=true) the client encrypts
-// everything and refuses connections where it cannot.
+// are not signed as well; encryption authenticates them.
+//
+// Guest and anonymous sessions have no keys, so they stay in the clear
+// even on a server that encrypts its user sessions. With
+// [Options].RequireEncryption (?encrypt=true) the client encrypts every
+// request. An anonymous login then counts as refused, so the client moves
+// on to the credentials provider, and a connection that cannot be
+// encrypted at all (SMB 2.x, or no cipher in common) fails.
 //
 // Share listing (smb://host/) and reconnects come later.
 //

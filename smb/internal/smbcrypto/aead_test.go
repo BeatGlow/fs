@@ -32,7 +32,7 @@ func TestCrypter(t *testing.T) {
 	t.Parallel()
 	msg := bytes.Repeat([]byte("\xfeSMB plaintext "), 40)
 	for _, id := range allCiphers {
-		t.Run(CipherName(id), func(t *testing.T) {
+		t.Run(wire.CipherName(id), func(t *testing.T) {
 			t.Parallel()
 			c, s := pair(t, id, 0x77)
 			if c.Cipher() != id {
@@ -104,7 +104,7 @@ func TestCrypterErrors(t *testing.T) {
 	if _, err := c.Seal(nil, []byte("x")); err == nil {
 		t.Error("Seal after the last nonce succeeded")
 	}
-	if CipherName(9) == "" || cipherKeyBits(9) != 0 {
+	if cipherKeyBits(9) != 0 {
 		t.Error("unknown cipher")
 	}
 }

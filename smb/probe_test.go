@@ -45,8 +45,8 @@ func TestProbe(t *testing.T) {
 			if err != nil {
 				t.Fatalf("probe: %v", err)
 			}
-			if n.Dialect != tt.want || cipherName(n.Cipher) != tt.cipher || signingName(n.SigningAlgorithm) != tt.signing {
-				t.Errorf("probe = %v %s %s, want %v %s %s", n.Dialect, cipherName(n.Cipher), signingName(n.SigningAlgorithm),
+			if n.Dialect != tt.want || wire.CipherName(n.Cipher) != tt.cipher || wire.SigningName(n.SigningAlgorithm) != tt.signing {
+				t.Errorf("probe = %v %s %s, want %v %s %s", n.Dialect, wire.CipherName(n.Cipher), wire.SigningName(n.SigningAlgorithm),
 					tt.want, tt.cipher, tt.signing)
 			}
 		})
@@ -54,7 +54,7 @@ func TestProbe(t *testing.T) {
 	if _, err := probe(t.Context(), "127.0.0.1:1", "", nil); err == nil {
 		t.Error("probe of a closed port succeeded")
 	}
-	if cipherName(9) != "cipher(0x0009)" || signingName(9) != "signing(0x0009)" {
+	if wire.CipherName(9) != "cipher(0x0009)" || wire.SigningName(9) != "signing(0x0009)" {
 		t.Error("unknown ids are not shown in hex")
 	}
 }

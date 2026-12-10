@@ -85,6 +85,39 @@ const (
 	SigningAESGMAC    uint16 = 0x0002
 )
 
+// CipherName returns the specification's name of cipher id, such as
+// "AES-128-GCM", "none" for CipherNone, or "cipher(0x0009)" for an unknown
+// id.
+func CipherName(id uint16) string {
+	switch id {
+	case CipherNone:
+		return "none"
+	case CipherAES128CCM:
+		return "AES-128-CCM"
+	case CipherAES128GCM:
+		return "AES-128-GCM"
+	case CipherAES256CCM:
+		return "AES-256-CCM"
+	case CipherAES256GCM:
+		return "AES-256-GCM"
+	}
+	return fmt.Sprintf("cipher(%#04x)", id)
+}
+
+// SigningName returns the specification's name of signing algorithm id,
+// such as "AES-GMAC", or "signing(0x0009)" for an unknown id.
+func SigningName(id uint16) string {
+	switch id {
+	case SigningHMACSHA256:
+		return "HMAC-SHA256"
+	case SigningAESCMAC:
+		return "AES-CMAC"
+	case SigningAESGMAC:
+		return "AES-GMAC"
+	}
+	return fmt.Sprintf("signing(%#04x)", id)
+}
+
 // CompressionNone is the compression algorithm "NONE" (MS-SMB2 section
 // 2.2.3.1.3).
 const CompressionNone uint16 = 0x0000

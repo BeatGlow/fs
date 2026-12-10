@@ -19,7 +19,6 @@ import (
 	pfs "github.com/BeatGlow/fs"
 
 	"github.com/BeatGlow/fs/smb/internal/session"
-	"github.com/BeatGlow/fs/smb/internal/smbcrypto"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
@@ -95,7 +94,7 @@ func TestIntegrationNegotiate(t *testing.T) {
 			if len(n.GSSToken) == 0 {
 				t.Error("no SPNEGO token in the NEGOTIATE response")
 			}
-			t.Logf("%v cipher %s signing %s max read %d", n.Dialect, cipherName(n.Cipher), signingName(n.SigningAlgorithm), n.MaxReadSize)
+			t.Logf("%v cipher %s signing %s max read %d", n.Dialect, wire.CipherName(n.Cipher), wire.SigningName(n.SigningAlgorithm), n.MaxReadSize)
 		})
 	}
 }
@@ -376,8 +375,8 @@ func TestIntegrationEncryption(t *testing.T) {
 			if s.Encrypted != tt.session || tr.Encrypted != (tt.tree || encryptionRequired()) {
 				t.Errorf("session encrypted %v, tree encrypted %v; want %v, %v", s.Encrypted, tr.Encrypted, tt.session, tt.tree)
 			}
-			if want := os.Getenv("SMB_TEST_CIPHER"); want != "" && smbcrypto.CipherName(s.Cipher) != want {
-				t.Errorf("cipher %s, want %s", smbcrypto.CipherName(s.Cipher), want)
+			if want := os.Getenv("SMB_TEST_CIPHER"); want != "" && wire.CipherName(s.Cipher) != want {
+				t.Errorf("cipher %s, want %s", wire.CipherName(s.Cipher), want)
 			}
 			b, err := f.ReadFile("big.bin")
 			sum := sha256.Sum256(b)

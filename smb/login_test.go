@@ -13,11 +13,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
+	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
 // The test accounts. The passwords are test values only.
@@ -309,5 +311,78 @@ func TestCallTimeout(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("Stat took %v with a 200ms CallTimeout", d)
+	}
+}
+
+func TestEncryptedLogin(t *testing.T) {
+	t.Parallel()
+	alice := pfs.Credentials{Username: "alice", Password: alicePassword}
+	encryptAll := func(o *smbtest.Options) { o.EncryptData = true }
+	encryptPrivate := func(o *smbtest.Options) { o.EncryptShares = []string{"private"} }
+	tests := []struct {
+		name     string
+		server   func(*smbtest.Options)
+		path     string
+		answers  []pfs.Credentials
+		want     error
+		sessEnc  bool
+		treeEnc  bool
+		attempts int
+		plain    bool // anonymous, without keys
+	}{
+		{name: "server encrypts the session", server: encryptAll, path: "/private", answers: []pfs.Credentials{alice}, sessEnc: true, attempts: 1},
+		// EncryptData applies to sessions with keys only, so an anonymous
+		// session stays in the clear (MS-SMB2 section 3.3.5.5.3 step 10).
+		{name: "anonymous on an encrypting server", server: encryptAll, path: "/share", answers: []pfs.Credentials{alice}, plain: true},
+		{name: "encrypted share", server: encryptPrivate, path: "/private", answers: []pfs.Credentials{alice}, treeEnc: true, attempts: 1},
+		{name: "client requires encryption", path: "/share?encrypt=true", answers: []pfs.Credentials{alice}, sessEnc: true, attempts: 1},
+		{name: "encrypt=true skips anonymous without a provider", path: "/share?encrypt=true", want: ErrAuth},
+		{name: "encrypt=true refuses 2.1", path: "/share?encrypt=true&vers=2.1", answers: []pfs.Credentials{alice}, want: session.ErrEncryptionUnavailable, attempts: 1},
+		{name: "encrypt=true refuses guest", server: mapGuest, path: "/share?encrypt=true", answers: []pfs.Credentials{{Username: "guest"}}, want: ErrAuth, attempts: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := authServer(t, tt.server)
+			var opts []pfs.OpenOption
+			rec := &recorder{answers: tt.answers}
+			if tt.answers != nil {
+				opts = append(opts, pfs.WithCredentials(rec))
+			}
+			f, err := Dial(t.Context(), "smb://"+srv.Addr()+tt.path, opts...)
+			if got := len(rec.attempts()); got != tt.attempts {
+				t.Errorf("provider asked %d times, want %d", got, tt.attempts)
+			}
+			if tt.want != nil {
+				if !errors.Is(err, tt.want) {
+					t.Fatalf("Dial = %v, want %v", err, tt.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Dial: %v", err)
+			}
+			defer func() { _ = f.Close() }()
+			s, tr := f.c.sess, f.c.tree
+			if s.Encrypted != tt.sessEnc || tr.Encrypted != tt.treeEnc || (s.Cipher == 0) != tt.plain {
+				t.Errorf("session encrypted %v, tree encrypted %v, cipher %d", s.Encrypted, tr.Encrypted, s.Cipher)
+			}
+			sub, err := f.Sub("dir")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := fstest.TestFS(sub, "a.txt", "sub/deep.txt"); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range srv.Requests() {
+				if r.SessionID != s.ID || r.Command == uint16(wire.CmdSessionSetup) {
+					continue
+				}
+				want := tt.sessEnc || (tt.treeEnc && r.TreeID == tr.ID && r.Command != uint16(wire.CmdTreeConnect))
+				if r.Encrypted != want {
+					t.Errorf("command %d: encrypted %v, want %v", r.Command, r.Encrypted, want)
+				}
+			}
+		})
 	}
 }

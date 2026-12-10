@@ -26,6 +26,7 @@ import (
 	"time"
 
 	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
 const liveDialTimeout = 5 * time.Second
@@ -109,7 +110,7 @@ func TestLiveNegotiate(t *testing.T) {
 			}
 			t.Logf("%-28s dialect %-5v cipher %-11s signing %-11s signing-required %-5v encryption %-5v "+
 				"max read %d write %d transact %d caps %#08x token %d B",
-				addr, n.Dialect, cipherName(n.Cipher), signingName(n.SigningAlgorithm), n.SigningRequired(),
+				addr, n.Dialect, wire.CipherName(n.Cipher), wire.SigningName(n.SigningAlgorithm), n.SigningRequired(),
 				n.SupportsEncryption(), n.MaxReadSize, n.MaxWriteSize, n.MaxTransactSize, n.ServerCapabilities, len(n.GSSToken))
 		})
 	}
@@ -169,9 +170,11 @@ func liveCredentials(t *testing.T) pfs.Credentials {
 }
 
 // TestLiveUserRead logs in to each URL that names a share with the
-// SMB_LIVE_USER credentials, reports dialect and signing, walks and prints
-// checksums as TestLiveGuestRead does. Then it dials once more with a wrong
-// password, which must fail with ErrAuth after one credentials request.
+// SMB_LIVE_USER credentials, reports dialect, signing and encryption, and
+// walks and prints checksums as TestLiveGuestRead does. The URL's query is
+// kept, so ?encrypt=true checks that the server can encrypt. Then it dials
+// once more with a wrong password, which must fail with ErrAuth after one
+// credentials request.
 func TestLiveUserRead(t *testing.T) {
 	t.Parallel()
 	creds := liveCredentials(t)
@@ -184,7 +187,7 @@ func TestLiveUserRead(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), liveWalkTimeout)
 			defer cancel()
-			clean := url.URL{Scheme: "smb", Host: u.Host, Path: u.Path}
+			clean := url.URL{Scheme: "smb", Host: u.Host, Path: u.Path, RawQuery: u.RawQuery}
 			start := time.Now()
 			// WithUser skips the anonymous attempt, so the user login runs
 			// even on shares that allow anonymous access.
@@ -197,6 +200,8 @@ func TestLiveUserRead(t *testing.T) {
 			s := f.c.sess
 			t.Logf("%-28s dialect %v, signed %v (algorithm %d), guest %v, anonymous %v", addr,
 				f.c.conn.Negotiated().Dialect, s.Signed(), s.SigningAlgorithm, s.IsGuest(), s.IsAnonymous())
+			t.Logf("%-28s cipher %s, session encrypted %v, share encrypted %v", addr,
+				wire.CipherName(s.Cipher), s.Encrypted, f.c.tree.Encrypted)
 			if !s.Signed() {
 				t.Errorf("%s: user session is not signed", addr)
 			}
