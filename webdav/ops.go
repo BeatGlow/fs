@@ -136,7 +136,7 @@ func (c *core) readAll(ctx context.Context, u *url.URL, info *fileInfo) ([]byte,
 	limit := c.opts.MaxReadFile
 	if info.size >= 0 {
 		if info.size > limit {
-			return nil, fmt.Errorf("%w: file is %d bytes, Options.MaxReadFile is %d", fs.ErrInvalid, info.size, limit)
+			return nil, fmt.Errorf("webdav: %w: file is %d bytes, Options.MaxReadFile is %d", pfs.ErrFileTooLarge, info.size, limit)
 		}
 		limit = info.size
 	}

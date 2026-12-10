@@ -9,6 +9,7 @@ import (
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/timeouts"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -20,9 +21,9 @@ const (
 	DefaultMaxChildren     = 200000
 	DefaultMaxDepth        = 64
 	DefaultMaxConns        = 4
-	DefaultDialTimeout     = 5 * time.Second
-	DefaultCallTimeout     = 15 * time.Second
-	DefaultStallTimeout    = 30 * time.Second
+	DefaultDialTimeout     = 5 * time.Second  // shorter than timeouts.Dial: media servers are on the LAN
+	DefaultCallTimeout     = 15 * time.Second // shorter than timeouts.Call: SOAP calls are small
+	DefaultStallTimeout    = timeouts.Stall
 	DefaultListingTTL      = 30 * time.Second
 	DefaultMaxReadFile     = 256 << 20
 	DefaultUserAgent       = "github.com/BeatGlow/fs UPnP/1.1"

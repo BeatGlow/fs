@@ -32,7 +32,7 @@ var (
 
 	// ErrChanged reports that the resource changed since its validator was
 	// taken.
-	ErrChanged = errors.New("httpx: resource changed")
+	ErrChanged = fmt.Errorf("http: %w", fs.ErrChanged)
 
 	// ErrBadRange reports a range response that does not match the request.
 	ErrBadRange = errors.New("httpx: unexpected range response")

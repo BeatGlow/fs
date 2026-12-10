@@ -15,7 +15,8 @@ import (
 )
 
 // DefaultDialTimeout bounds one connection attempt when [Config.DialTimeout]
-// is zero.
+// is zero. It is longer than timeouts.Dial because it also covers the SSH
+// handshake, authentication and the SFTP version exchange.
 const DefaultDialTimeout = 15 * time.Second
 
 // HostKeyPolicy says how the server's host key is checked.

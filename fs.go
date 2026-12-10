@@ -2,6 +2,7 @@ package fs
 
 import (
 	"context"
+	"fmt"
 	"io"
 	iofs "io/fs"
 )
@@ -91,6 +92,19 @@ var (
 	ErrClosed     = iofs.ErrClosed
 	SkipDir       = iofs.SkipDir
 	SkipAll       = iofs.SkipAll
+)
+
+// Errors shared by the protocol packages, so that a caller can test for them
+// with [errors.Is] whatever the protocol. Both match [ErrInvalid].
+var (
+	// ErrChanged reports that a file changed on the server after it was
+	// opened, so a read would mix two versions of it. Open it again to read
+	// the new version.
+	ErrChanged = fmt.Errorf("file changed since it was opened: %w", iofs.ErrInvalid)
+
+	// ErrFileTooLarge reports a ReadFile of a file larger than the
+	// protocol's MaxReadFile option.
+	ErrFileTooLarge = fmt.Errorf("file exceeds MaxReadFile: %w", iofs.ErrInvalid)
 )
 
 // Re-exported io/fs file mode bits.

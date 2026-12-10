@@ -57,6 +57,12 @@ follows the same conventions:
 - Fields are separated by a blank line, one field per declaration (no `UID, GID uint32`).
 - Defaults are applied in one place (an unexported `resolved()`-style method), after decoding.
 - Durations use `time.Duration` (URL form `30s`), sizes are plain integers in bytes.
+- Default timeouts come from `internal/timeouts` (`timeouts.Dial`, `Call`, `Stall`, `Retry`, ...).
+  The exported `Default*Timeout` constants are set from them. A package that needs another value
+  keeps it local, with a comment saying why.
+- Errors that mean the same thing in every protocol are shared: `fs.ErrChanged` for a file that
+  changed after it was opened, `fs.ErrFileTooLarge` for a ReadFile over `MaxReadFile`. A package
+  wraps them with its prefix (`fmt.Errorf("sftp: %w", fs.ErrChanged)`) instead of defining its own.
 - Every option is also settable from Go code with a `With*` function returning the package's
   `Option` type (`type Option func(*Options)`), which implements `fs.OpenOption` by calling
   `cfg.AddProtocolOption(o, <the package's kinds>...)`. One `With*` per option, except that options

@@ -12,14 +12,17 @@ import (
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/sunrpc"
+	"github.com/BeatGlow/fs/internal/timeouts"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
 const (
-	DefaultPort         = "2049"
-	DefaultDialTimeout  = 10 * time.Second
-	DefaultCallTimeout  = 30 * time.Second
+	DefaultPort        = "2049"
+	DefaultDialTimeout = timeouts.Dial
+	DefaultCallTimeout = timeouts.Call
+	// DefaultRetryTimeout is longer than timeouts.Retry so that retries
+	// outlast a restarted server's grace period, which lasts one lease time.
 	DefaultRetryTimeout = 90 * time.Second
 	DefaultMaxOpenFiles = 64
 	DefaultMaxInFlight  = 16

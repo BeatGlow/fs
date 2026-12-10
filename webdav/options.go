@@ -14,15 +14,16 @@ import (
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/timeouts"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
 const (
-	DefaultDialTimeout           = 10 * time.Second
-	DefaultTLSHandshakeTimeout   = 10 * time.Second
-	DefaultResponseHeaderTimeout = 30 * time.Second
-	DefaultStallTimeout          = 30 * time.Second
-	DefaultRetryTimeout          = time.Minute
+	DefaultDialTimeout           = timeouts.Dial
+	DefaultTLSHandshakeTimeout   = timeouts.TLSHandshake
+	DefaultResponseHeaderTimeout = timeouts.Call
+	DefaultStallTimeout          = timeouts.Stall
+	DefaultRetryTimeout          = timeouts.Retry
 	DefaultMaxConnsPerHost       = 8
 	DefaultMaxInFlight           = 16
 	DefaultMaxResponseBytes      = 32 << 20

@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/url"
 
+	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 )
 
 // ErrChanged reports that a file changed on the server after it was opened.
-// It matches [io/fs.ErrInvalid].
-var ErrChanged = fmt.Errorf("webdav: file changed since it was opened: %w", fs.ErrInvalid)
+// It wraps [github.com/BeatGlow/fs.ErrChanged], which matches
+// [io/fs.ErrInvalid].
+var ErrChanged = fmt.Errorf("webdav: %w", pfs.ErrChanged)
 
 // Error is a failure reported by the server through an HTTP status. Every
 // [FS] and [File] method wraps it in a [*io/fs.PathError].

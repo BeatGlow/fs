@@ -440,14 +440,14 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	}
 	limit := f.set.MaxReadFile
 	if fl.info.size > limit {
-		return nil, pathErr("readfile", name, fmt.Errorf("%w: file is %d bytes, Options.MaxReadFile is %d", pfs.ErrInvalid, fl.info.size, limit))
+		return nil, pathErr("readfile", name, fmt.Errorf("http: %w: file is %d bytes, Options.MaxReadFile is %d", pfs.ErrFileTooLarge, fl.info.size, limit))
 	}
 	var out []byte
 	chunk := make([]byte, min(f.set.MaxRangeBytes, 1<<20))
 	for off := int64(0); off < fl.info.size; {
 		n, err := fl.ReadAtContext(ctx, chunk, off)
 		if int64(len(out))+int64(n) > limit {
-			return nil, pathErr("readfile", name, fmt.Errorf("%w: more than Options.MaxReadFile (%d) bytes", pfs.ErrInvalid, limit))
+			return nil, pathErr("readfile", name, fmt.Errorf("http: %w: more than Options.MaxReadFile (%d) bytes", pfs.ErrFileTooLarge, limit))
 		}
 		out = append(out, chunk[:n]...)
 		off += int64(n)

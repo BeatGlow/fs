@@ -169,7 +169,7 @@ func (c *core) readAll(ctx context.Context, info *fileInfo) ([]byte, error) {
 	}
 	limit := c.opts.MaxReadFile
 	if info.size > limit {
-		return nil, fmt.Errorf("%w: file is %d bytes, Options.MaxReadFile is %d", fs.ErrInvalid, info.size, limit)
+		return nil, fmt.Errorf("upnp: %w: file is %d bytes, Options.MaxReadFile is %d", pfs.ErrFileTooLarge, info.size, limit)
 	}
 	body, err := c.openBody(ctx, info.resURL, 0)
 	if err != nil {

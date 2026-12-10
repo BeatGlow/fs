@@ -12,6 +12,7 @@ import (
 
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/timeouts"
 	"github.com/BeatGlow/fs/sftp/internal/session"
 )
 
@@ -19,9 +20,9 @@ import (
 const (
 	DefaultPort         = "22"
 	DefaultDialTimeout  = session.DefaultDialTimeout
-	DefaultCallTimeout  = 30 * time.Second
-	DefaultRetryTimeout = time.Minute
-	DefaultKeepAlive    = 30 * time.Second
+	DefaultCallTimeout  = timeouts.Call
+	DefaultRetryTimeout = timeouts.Retry
+	DefaultKeepAlive    = timeouts.KeepAlive
 	DefaultMaxInFlight  = 32
 	DefaultMaxOpenFiles = 64
 	DefaultReadAhead    = 1 << 20
