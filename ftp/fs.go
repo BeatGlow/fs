@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/url"
 	"path"
 	"slices"
@@ -33,9 +34,11 @@ const (
 	maxLoginAttempts = 3
 	// quitTimeout bounds the QUIT sent when a connection is closed.
 	quitTimeout = 2 * time.Second
-	// readFilePrealloc caps the buffer ReadFile allocates up front, since
-	// the size it is based on comes from the server.
+	// readFilePrealloc caps the buffer allocated up front for a transfer,
+	// since the size it is based on comes from the server.
 	readFilePrealloc = 16 << 20
+	// readCappedStart is the first buffer of a transfer of unknown size.
+	readCappedStart = 32 << 10
 )
 
 // mlstFacts are the facts selected with OPTS MLST.
@@ -882,9 +885,12 @@ func (c *core) fetch(ctx context.Context, cn *conn, r data.Request) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	b, err := readAll(ctx, tr, c.opts.MaxListBytes)
+	b, err := readCapped(ctx, tr, c.opts.MaxListBytes, 0)
 	if !tr.Close() {
 		cn.MarkBroken()
+	}
+	if errors.Is(err, errOverLimit) {
+		return nil, list.ErrTooMany
 	}
 	if err != nil {
 		return nil, err
@@ -892,23 +898,43 @@ func (c *core) fetch(ctx context.Context, cn *conn, r data.Request) ([]byte, err
 	return b, nil
 }
 
-// readAll reads a transfer to its end, failing with ErrTooMany after
-// limit bytes.
-func readAll(ctx context.Context, tr *data.Transfer, limit int64) ([]byte, error) {
-	buf := make([]byte, 0, 32<<10)
+// errOverLimit means a transfer held more data than the limit given to
+// readCapped.
+var errOverLimit = errors.New("ftp: data over the limit")
+
+// chunkReader is the part of a data.Transfer that readCapped uses.
+type chunkReader interface {
+	Read(ctx context.Context, p []byte) (int, error)
+}
+
+// readCapped reads r to its end, failing with errOverLimit as soon as more
+// than limit bytes have arrived. hint is the expected length, or 0 when it
+// is not known. The buffer never grows beyond limit+1 bytes, the one extra
+// byte being what shows that the data is too long, and it is reallocated
+// by doubling, so that a server sending without end costs at most about
+// limit+limit/2 bytes at a time.
+func readCapped(ctx context.Context, r chunkReader, limit, hint int64) ([]byte, error) {
+	ceiling := limit
+	if ceiling < math.MaxInt64 {
+		ceiling++
+	}
+	first := int64(readCappedStart)
+	if hint > 0 {
+		first = hint + 1
+	}
+	buf := make([]byte, 0, min(first, readFilePrealloc, ceiling))
 	for {
 		if len(buf) == cap(buf) {
-			if int64(len(buf)) > limit {
-				return nil, list.ErrTooMany
-			}
-			buf = slices.Grow(buf, len(buf))
+			next := make([]byte, len(buf), min(2*int64(cap(buf)), ceiling))
+			copy(next, buf)
+			buf = next
 		}
-		n, err := tr.Read(ctx, buf[len(buf):cap(buf)])
+		n, err := r.Read(ctx, buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
+		if int64(len(buf)) > limit {
+			return nil, errOverLimit
+		}
 		if errors.Is(err, io.EOF) {
-			if int64(len(buf)) > limit {
-				return nil, list.ErrTooMany
-			}
 			return buf, nil
 		}
 		if err != nil {
@@ -1092,27 +1118,12 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 				cn.MarkBroken()
 			}
 		}()
-		buf := make([]byte, 0, min(fi.Size(), limit, readFilePrealloc-1)+1)
-		for {
-			if len(buf) == cap(buf) {
-				if int64(len(buf)) > limit {
-					return errTooBig
-				}
-				buf = slices.Grow(buf, 512)
-			}
-			n, err := tr.Read(ctx, buf[len(buf):cap(buf)])
-			buf = buf[:len(buf)+n]
-			if errors.Is(err, io.EOF) {
-				if int64(len(buf)) > limit {
-					return errTooBig
-				}
-				out = buf
-				return nil
-			}
-			if err != nil {
-				return err
-			}
+		b, err := readCapped(ctx, tr, limit, fi.Size())
+		if errors.Is(err, errOverLimit) {
+			return errTooBig
 		}
+		out = b
+		return err
 	})
 	if err != nil {
 		return nil, f.c.pathError("readfile", name, err)

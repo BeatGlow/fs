@@ -117,9 +117,13 @@ func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		b, err = readAll(ctx, tr, f.c.opts.SmallFile)
+		b, err = readCapped(ctx, tr, f.c.opts.SmallFile, f.info.Size())
 		if !tr.Close() {
 			cn.MarkBroken()
+		}
+		if errors.Is(err, errOverLimit) {
+			// The size reported at Open was at most SmallFile.
+			return fmt.Errorf("ftp: %w", pfs.ErrChanged)
 		}
 		return err
 	})
