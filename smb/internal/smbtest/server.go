@@ -519,6 +519,18 @@ func (s *Server) Close() error {
 	return err
 }
 
+// DropConnections closes every open connection, as a server restart or a
+// network failure would, and keeps listening. It returns how many it
+// closed.
+func (s *Server) DropConnections() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		_ = c.Close()
+	}
+	return len(s.conns)
+}
+
 // Requests returns a copy of the requests received so far, in arrival order
 // across all connections.
 func (s *Server) Requests() []Request {

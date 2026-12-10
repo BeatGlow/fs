@@ -68,6 +68,10 @@ type Conn struct {
 	// cancels counts CANCEL writes still running; Close waits for them.
 	cancels sync.WaitGroup
 
+	// lastRecv is when the reader last received a frame, in Unix
+	// nanoseconds.
+	lastRecv atomic.Int64
+
 	// multiCredit is set after negotiation when the server announced
 	// SMB2_GLOBAL_CAP_LARGE_MTU (MS-SMB2 section 3.2.4.1.5).
 	multiCredit atomic.Bool
@@ -107,6 +111,15 @@ func NewConn(rwc io.ReadWriteCloser, cfg Config) *Conn {
 	}
 	go c.readLoop()
 	return c
+}
+
+// LastReceive returns when the last frame arrived from the server, or the
+// zero time before the first.
+func (c *Conn) LastReceive() time.Time {
+	if ns := c.lastRecv.Load(); ns != 0 {
+		return time.Unix(0, ns)
+	}
+	return time.Time{}
 }
 
 // Done is closed when the connection has failed or been closed.
@@ -160,6 +173,7 @@ func (c *Conn) readLoop() {
 			_ = c.fail(fmt.Errorf("smb session: read: %w", err))
 			return
 		}
+		c.lastRecv.Store(time.Now().UnixNano())
 		if err := c.handleFrame(frame); err != nil {
 			_ = c.fail(err)
 			return

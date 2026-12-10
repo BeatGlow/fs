@@ -183,7 +183,7 @@ func TestLoginMatrix(t *testing.T) {
 				t.Fatalf("Dial = %v, want %v", err, tt.want)
 			}
 			defer func() { _ = f.Close() }()
-			s := f.c.sess
+			s := f.c.cur.sess
 			if s.IsGuest() != tt.guest || (s.IsAnonymous() || !s.Signed()) != (tt.anon || tt.guest) {
 				t.Errorf("guest %v, anonymous %v, signed %v", s.IsGuest(), s.IsAnonymous(), s.Signed())
 			}
@@ -208,8 +208,10 @@ func hide(o *smbtest.Options)     { o.HideDeniedShares = true }
 func mapGuest(o *smbtest.Options) { o.MapToGuest = true }
 
 // TestTamperedSignature flips one bit of a signed READ response: the
-// client must drop the connection instead of using the data. Encryption is
-// off, so the responses are signed rather than encrypted.
+// client must drop the connection instead of using the data, and must not
+// retry the read. The next call runs on a new connection, whose responses
+// are checked again. Encryption is off, so the responses are signed rather
+// than encrypted.
 func TestTamperedSignature(t *testing.T) {
 	t.Parallel()
 	const cmdRead = 8
@@ -226,11 +228,18 @@ func TestTamperedSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := f.ReadFile("hello.txt"); err == nil {
-		t.Fatal("ReadFile accepted a response with a bad signature")
+	first := f.c.cur
+	if _, err := f.ReadFile("hello.txt"); !errors.Is(err, ErrProtocol) {
+		t.Fatalf("ReadFile = %v, want ErrProtocol", err)
 	}
-	if _, err := f.Stat("hello.txt"); err == nil {
-		t.Error("the connection is still usable after a bad signature")
+	if !first.dead() {
+		t.Error("the connection is still up after a bad signature")
+	}
+	if _, err := f.Stat("hello.txt"); err != nil {
+		t.Fatalf("Stat after the bad signature: %v", err)
+	}
+	if f.c.cur == first {
+		t.Error("Stat ran on the connection that saw the bad signature")
 	}
 }
 
@@ -369,7 +378,7 @@ func TestEncryptedLogin(t *testing.T) {
 				t.Fatalf("Dial: %v", err)
 			}
 			defer func() { _ = f.Close() }()
-			s, tr := f.c.sess, f.c.tree
+			s, tr := f.c.cur.sess, f.c.cur.tree
 			if s.Encrypted != tt.sessEnc || tr.Encrypted != tt.treeEnc || (s.Cipher == 0) != tt.plain {
 				t.Errorf("session encrypted %v, tree encrypted %v, cipher %d", s.Encrypted, tr.Encrypted, s.Cipher)
 			}

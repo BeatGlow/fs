@@ -10,6 +10,7 @@ import (
 	"io"
 	gofs "io/fs"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -279,14 +280,14 @@ func TestIntegrationLogin(t *testing.T) {
 				t.Fatalf("Dial: %v", err)
 			}
 			defer func() { _ = f.Close() }()
-			s := f.c.sess
+			s := f.c.cur.sess
 			if s.IsGuest() != tt.guest {
 				t.Errorf("guest = %v, want %v", s.IsGuest(), tt.guest)
 			}
 			if !tt.guest && !s.Signed() {
 				t.Error("user session is not signed")
 			}
-			t.Logf("dialect %v, signing algorithm %d, guest %v", f.c.conn.Negotiated().Dialect, s.SigningAlgorithm, s.IsGuest())
+			t.Logf("dialect %v, signing algorithm %d, guest %v", f.c.cur.conn.Negotiated().Dialect, s.SigningAlgorithm, s.IsGuest())
 			if b, err := f.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
 				t.Errorf("hello.txt = %q, %v", b, err)
 			}
@@ -371,8 +372,8 @@ func TestIntegrationEncryption(t *testing.T) {
 				t.Fatalf("Dial: %v", err)
 			}
 			defer func() { _ = f.Close() }()
-			s, tr := f.c.sess, f.c.tree
-			t.Logf("dialect %v, cipher %#x, session encrypted %v, tree encrypted %v", f.c.conn.Negotiated().Dialect, s.Cipher, s.Encrypted, tr.Encrypted)
+			s, tr := f.c.cur.sess, f.c.cur.tree
+			t.Logf("dialect %v, cipher %#x, session encrypted %v, tree encrypted %v", f.c.cur.conn.Negotiated().Dialect, s.Cipher, s.Encrypted, tr.Encrypted)
 			// A server that requires encryption marks every share too; 2.x
 			// encrypts nothing.
 			if s.Encrypted != (tt.session && top.Is3()) || tr.Encrypted != (tt.tree || encryptionRequired()) {
@@ -570,4 +571,55 @@ func TestIntegrationShares(t *testing.T) {
 			t.Errorf("provider attempts = %v, want [1]", creds.attempts)
 		}
 	})
+}
+
+// TestIntegrationRestartMidRead restarts the Samba container halfway
+// through reading big.bin: the read must carry on after the client dials
+// again and give the right checksum. It runs only when SMB_TEST_CONTAINER
+// names the container (make integration-smb sets it), and it is not
+// parallel, so it runs before the parallel tests are resumed.
+func TestIntegrationRestartMidRead(t *testing.T) {
+	addr := testAddr(t)
+	name := os.Getenv("SMB_TEST_CONTAINER")
+	if name == "" {
+		t.Skip("SMB_TEST_CONTAINER is not set")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	creds := fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"}))
+	f, err := Dial(ctx, "smb://alice@"+addr+"/private?readahead=-1", creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	want, err := f.ReadFile("big.bin.sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := f.OpenContext(ctx, "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	h := sha256.New()
+	if _, err := io.CopyN(h, file, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	first := f.c.cur
+	if out, err := exec.CommandContext(ctx, "docker", "restart", "-t", "1", name).CombinedOutput(); err != nil {
+		t.Fatalf("docker restart: %v: %s", err, out)
+	}
+	n, err := io.Copy(h, file)
+	if err != nil {
+		t.Fatalf("read after the restart: %v", err)
+	}
+	if n != 5<<20-1<<20 {
+		t.Errorf("read %d bytes after the restart, want %d", n, 4<<20)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != strings.TrimSpace(string(want)) {
+		t.Errorf("sha256 %s, want %s", got, want)
+	}
+	if f.c.cur == first {
+		t.Error("the read did not reconnect")
+	}
 }

@@ -53,13 +53,13 @@ type shareConn struct {
 	err   error
 }
 
-// target returns the client that serves the FS path full (already joined
-// with the FS root) and the path inside its share. In host mode the first
-// element of full names the share, which is connected on first use, and
-// share is that name.
-func (c *core) target(ctx context.Context, full string) (cl *client.Client, p, share string, err error) {
+// target returns the client on k that serves the FS path full (already
+// joined with the FS root) and the path inside its share. In host mode the
+// first element of full names the share, which is connected on first use,
+// and share is that name.
+func (c *core) target(ctx context.Context, k *link, full string) (cl *client.Client, p, share string, err error) {
 	if !c.host {
-		return c.cl, full, "", nil
+		return k.cl, full, "", nil
 	}
 	share, p, _ = strings.Cut(full, "/")
 	if p == "" {
@@ -68,25 +68,25 @@ func (c *core) target(ctx context.Context, full string) (cl *client.Client, p, s
 	if strings.ContainsAny(share, `*?"<>|`) {
 		return nil, "", "", gofs.ErrInvalid
 	}
-	cl, err = c.share(ctx, share)
+	cl, err = c.share(ctx, k, share)
 	return cl, p, share, err
 }
 
-// share returns the client of the named share, connecting it when it is
-// not connected yet. Concurrent callers wait for one connection. A
+// share returns the client of the named share on k, connecting it when it
+// is not connected yet. Concurrent callers wait for one connection. A
 // failure is not kept: the next call tries again.
-func (c *core) share(ctx context.Context, name string) (*client.Client, error) {
+func (c *core) share(ctx context.Context, k *link, name string) (*client.Client, error) {
 	key := strings.ToLower(name) // share names are case-insensitive
 	c.mu.Lock()
-	sc := c.shares[key]
+	sc := k.shares[key]
 	if sc == nil {
 		sc = &shareConn{ready: make(chan struct{})}
-		c.shares[key] = sc
+		k.shares[key] = sc
 		c.mu.Unlock()
-		sc.tree, sc.cl, sc.err = c.connectShare(ctx, name)
+		sc.tree, sc.cl, sc.err = c.connectShare(ctx, k, name)
 		if sc.err != nil {
 			c.mu.Lock()
-			delete(c.shares, key)
+			delete(k.shares, key)
 			c.mu.Unlock()
 		}
 		close(sc.ready)
@@ -106,9 +106,9 @@ func (c *core) share(ctx context.Context, name string) (*client.Client, error) {
 // connectShare connects a disk share on the current session. When an
 // anonymous or guest session is refused, it logs in with credentials from
 // the provider and tries again (see login.upgrade).
-func (c *core) connectShare(ctx context.Context, name string) (*session.Tree, *client.Client, error) {
+func (c *core) connectShare(ctx context.Context, k *link, name string) (*session.Tree, *client.Client, error) {
 	c.mu.Lock()
-	sess, weak := c.sess, c.weak
+	sess, weak := k.sess, k.weak
 	c.mu.Unlock()
 	t, err := sess.TreeConnect(ctx, c.l.host, name)
 	if err != nil {
@@ -116,7 +116,7 @@ func (c *core) connectShare(ctx context.Context, name string) (*session.Tree, *c
 		if !weak || !retryable(refused, true) {
 			return nil, nil, shareError(name, err)
 		}
-		if t, err = c.upgrade(ctx, sess, name, refused); err != nil {
+		if t, err = c.upgrade(ctx, k, sess, name, refused); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -141,16 +141,16 @@ func shareError(name string, err error) error {
 	return err
 }
 
-// upgrade logs in with credentials after the weak session failed was
-// refused share, and returns a tree for share on the new session, which
-// then serves every share connected later. Concurrent upgrades ask the
-// provider once: a caller that finds the session already replaced uses
-// the new one.
-func (c *core) upgrade(ctx context.Context, failed *session.Session, share string, refused error) (*session.Tree, error) {
+// upgrade logs in on k with credentials after its weak session, failed,
+// was refused share, and returns a tree for share on the new session,
+// which then serves every share connected later. Concurrent upgrades ask
+// the provider once: a caller that finds the session already replaced
+// uses the new one.
+func (c *core) upgrade(ctx context.Context, k *link, failed *session.Session, share string, refused error) (*session.Tree, error) {
 	c.upMu.Lock()
 	defer c.upMu.Unlock()
 	c.mu.Lock()
-	cur := c.sess
+	cur := k.sess
 	c.mu.Unlock()
 	if cur != failed {
 		t, err := cur.TreeConnect(ctx, c.l.host, share)
@@ -159,13 +159,13 @@ func (c *core) upgrade(ctx context.Context, failed *session.Session, share strin
 		}
 		return t, nil
 	}
-	s, t, err := c.l.upgrade(ctx, c.conn, share, refused)
+	s, t, err := c.l.upgrade(ctx, k.conn, share, refused)
 	if err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
-	c.sess, c.weak = s, s.IsGuest() || s.IsAnonymous() || !s.Signed()
-	c.sessions = append(c.sessions, s)
+	k.sess, k.weak = s, weakSession(s)
+	k.sessions = append(k.sessions, s)
 	c.mu.Unlock()
 	return t, nil
 }
@@ -183,21 +183,21 @@ var errNoShareList = fmt.Errorf("smb: the server does not list its shares; put t
 // listShares returns the server's disk shares as directory entries,
 // sorted by name. Names ending in "$" and shares flagged special are left
 // out unless Options.HiddenShares is set.
-func (c *core) listShares(ctx context.Context) ([]fs.DirEntry, error) {
+func (c *core) listShares(ctx context.Context, k *link) ([]fs.DirEntry, error) {
 	c.mu.Lock()
-	ipc, sess, weak := c.ipc, c.sess, c.weak
+	ipc, sess, weak := k.ipc, k.sess, k.weak
 	c.mu.Unlock()
 	shares, err := client.ListShares(ctx, ipc, c.log)
 	var se *session.StatusError
 	if err != nil && weak && errors.As(err, &se) && se.Status == wire.StatusAccessDenied {
 		var t *session.Tree
-		t, err = c.upgrade(ctx, sess, ipcShare, &loginError{stage: "share", err: err, weak: true})
+		t, err = c.upgrade(ctx, k, sess, ipcShare, &loginError{stage: "share", err: err, weak: true})
 		if err != nil {
 			return nil, err
 		}
 		c.mu.Lock()
-		if c.sess == t.Session() {
-			c.ipc = t
+		if k.sess == t.Session() {
+			k.ipc = t
 		}
 		c.mu.Unlock()
 		shares, err = client.ListShares(ctx, t, c.log)

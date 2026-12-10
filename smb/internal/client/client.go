@@ -34,6 +34,9 @@ const (
 	// when Config.Pipeline is 0.
 	defaultPipeline = 32
 
+	// defaultMaxEntries bounds one listing when Config.MaxEntries is 0.
+	defaultMaxEntries = 100000
+
 	// closeTimeout bounds a CLOSE sent without the caller waiting.
 	closeTimeout = 5 * time.Second
 
@@ -50,6 +53,9 @@ const (
 	listAccess = wire.AccessListDirectory | wire.AccessReadAttributes | wire.AccessSynchronize
 	shareAll   = wire.ShareRead | wire.ShareWrite | wire.ShareDelete
 )
+
+// ErrTooManyEntries means a directory listing passed Config.MaxEntries.
+var ErrTooManyEntries = errors.New("smb: directory has too many entries")
 
 // ErrSymlinkLoop means a path crossed more than MaxSymlinkHops links.
 var ErrSymlinkLoop = errors.New("smb: too many levels of symbolic links")
@@ -86,6 +92,10 @@ type Config struct {
 	// Default 32.
 	Pipeline int
 
+	// MaxEntries bounds the entries of one listing; a longer one fails
+	// with ErrTooManyEntries. Default 100000.
+	MaxEntries int
+
 	// Log receives Debug records.
 	Log logx.Logger
 }
@@ -98,6 +108,7 @@ type Client struct {
 	dirBuf   uint32
 	chunk    int
 	pipeline int
+	maxEnts  int
 }
 
 // New returns a Client on tree. The server's limits lower the sizes in
@@ -114,6 +125,9 @@ func New(ctx context.Context, tree *session.Tree, cfg Config) (*Client, error) {
 	if cfg.Pipeline <= 0 {
 		cfg.Pipeline = defaultPipeline
 	}
+	if cfg.MaxEntries <= 0 {
+		cfg.MaxEntries = defaultMaxEntries
+	}
 	conn := tree.Session().Conn()
 	if !conn.MultiCredit() {
 		cfg.ReadSize = min(cfg.ReadSize, singleCredit)
@@ -123,7 +137,7 @@ func New(ctx context.Context, tree *session.Tree, cfg Config) (*Client, error) {
 		cfg.ReadSize = min(cfg.ReadSize, n.MaxReadSize)
 		cfg.DirBuffer = min(cfg.DirBuffer, n.MaxTransactSize)
 	}
-	c := &Client{tree: tree, log: cfg.Log, dirBuf: cfg.DirBuffer, chunk: int(cfg.ReadSize), pipeline: cfg.Pipeline}
+	c := &Client{tree: tree, log: cfg.Log, dirBuf: cfg.DirBuffer, chunk: int(cfg.ReadSize), pipeline: cfg.Pipeline, maxEnts: cfg.MaxEntries}
 	resps, err := tree.Compound(ctx,
 		c.createReq("", statAccess, wire.OptDirectoryFile),
 		c.queryInfoReq(wire.InfoFilesystem, wire.ClassFileFsVolumeInformation, wire.RelatedFileID),
@@ -466,6 +480,33 @@ func (c *Client) dirEntries(r *session.Response) ([]wire.DirEntry, error) {
 	return out, nil
 }
 
+// ListOpen returns every entry of the open directory h, starting the
+// listing over, so that it can be repeated on a new handle.
+func (c *Client) ListOpen(ctx context.Context, h *Handle) ([]wire.DirEntry, error) {
+	var out []wire.DirEntry
+	for restart := true; ; restart = false {
+		batch, err := c.ReadDir(ctx, h, restart)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if out, err = c.add(out, batch, err); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// add appends a batch to a listing, failing when err is set or the
+// listing passes the entry limit.
+func (c *Client) add(out, batch []wire.DirEntry, err error) ([]wire.DirEntry, error) {
+	if err != nil {
+		return nil, err
+	}
+	if len(out)+len(batch) > c.maxEnts {
+		return nil, fmt.Errorf("%w: more than %d", ErrTooManyEntries, c.maxEnts)
+	}
+	return append(out, batch...), nil
+}
+
 // List returns the entries of directory name, following symbolic links
 // in the path. The CREATE and two QUERY_DIRECTORY requests share one
 // round trip: when the second one reports STATUS_NO_MORE_FILES, a
@@ -502,20 +543,18 @@ func (c *Client) List(ctx context.Context, name string) ([]wire.DirEntry, error)
 			if errors.Is(err, io.EOF) {
 				return resps[0], nil
 			}
-			if err != nil {
+			if out, err = c.add(out, batch, err); err != nil {
 				return nil, err
 			}
-			out = append(out, batch...)
 		}
 		for {
 			batch, err := c.ReadDir(ctx, &Handle{ID: id}, false)
 			if errors.Is(err, io.EOF) {
 				return resps[0], nil
 			}
-			if err != nil {
+			if out, err = c.add(out, batch, err); err != nil {
 				return nil, err
 			}
-			out = append(out, batch...)
 		}
 	})
 	if opened {

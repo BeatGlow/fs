@@ -8,7 +8,9 @@
 // SMB_LIVE_USER and SMB_LIVE_PASSWORD (passed as fs.StaticCredentials, never
 // in a URL) and checks that a wrong password gives ErrAuth, D6 lists the
 // shares of each host (and, with SMB_LIVE_DISCOVER=1, of every SMB server
-// package discover finds).
+// package discover finds), and D7, with SMB_LIVE_LONGREAD set to a file path
+// below the first URL, reads that file slowly for SMB_LIVE_LONGREAD_TIME
+// (default 2m) while the user restarts the server or drops the network.
 
 package smb
 
@@ -200,11 +202,11 @@ func TestLiveUserRead(t *testing.T) {
 				t.Fatalf("dial %s as %s: %v", addr, creds.Username, err)
 			}
 			defer func() { _ = f.Close() }()
-			s := f.c.sess
+			s := f.c.cur.sess
 			t.Logf("%-28s dialect %v, signed %v (algorithm %d), guest %v, anonymous %v", addr,
-				f.c.conn.Negotiated().Dialect, s.Signed(), s.SigningAlgorithm, s.IsGuest(), s.IsAnonymous())
+				f.c.cur.conn.Negotiated().Dialect, s.Signed(), s.SigningAlgorithm, s.IsGuest(), s.IsAnonymous())
 			t.Logf("%-28s cipher %s, session encrypted %v, share encrypted %v", addr,
-				wire.CipherName(s.Cipher), s.Encrypted, f.c.tree.Encrypted)
+				wire.CipherName(s.Cipher), s.Encrypted, f.c.cur.tree.Encrypted)
 			if !s.Signed() {
 				t.Errorf("%s: user session is not signed", addr)
 			}
@@ -396,7 +398,7 @@ func liveListShares(t *testing.T, rawURL, label string, opts ...fs.OpenOption) {
 		return
 	}
 	f.c.mu.Lock()
-	weak := f.c.weak
+	weak := f.c.cur.weak
 	f.c.mu.Unlock()
 	t.Logf("%-28s %-10s %d shares in %v (anonymous or guest session: %v)", f.c.l.host, label, len(ents), time.Since(start).Round(time.Millisecond), weak)
 	for _, e := range ents {
@@ -409,4 +411,66 @@ func liveListShares(t *testing.T, rawURL, label string, opts ...fs.OpenOption) {
 	first := ents[0].Name()
 	inner, err := f.ReadDirContext(ctx, first)
 	t.Logf("%-28s %-10s   %s/: %d entries, %v", f.c.l.host, label, first, len(inner), err)
+}
+
+// TestLiveLongRead reads SMB_LIVE_LONGREAD from the first URL slowly, 64 KiB
+// every 100ms from the start again at EOF, for SMB_LIVE_LONGREAD_TIME. Restart
+// SMB on the server or drop Wi-Fi meanwhile: the read must go on after a
+// reconnect, or fail within RetryTimeout with a clear error. It logs each
+// reconnect.
+func TestLiveLongRead(t *testing.T) {
+	name := os.Getenv("SMB_LIVE_LONGREAD")
+	if name == "" {
+		t.Skip("SMB_LIVE_LONGREAD is not set")
+	}
+	d := 2 * time.Minute
+	if s := os.Getenv("SMB_LIVE_LONGREAD_TIME"); s != "" {
+		var err error
+		if d, err = time.ParseDuration(s); err != nil {
+			t.Fatalf("SMB_LIVE_LONGREAD_TIME: %v", err)
+		}
+	}
+	u := liveURLs(t)[0]
+	var opts []fs.OpenOption
+	if creds, ok := liveCredentialsIfSet(); ok {
+		opts = append(opts, fs.WithCredentials(fs.StaticCredentials(creds)))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), d+2*time.Minute)
+	defer cancel()
+	f, err := Dial(ctx, u.String(), opts...)
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	file, err := f.OpenContext(ctx, name)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = file.Close() }()
+	r := file.(*File)
+	buf := make([]byte, 64<<10)
+	var total int64
+	gen := f.c.cur.gen
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		start := time.Now()
+		n, err := r.ReadContext(ctx, buf)
+		total += int64(n)
+		if errors.Is(err, io.EOF) {
+			if _, err := r.SeekContext(ctx, 0, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+		} else if err != nil {
+			t.Fatalf("read after %d bytes: %v", total, err)
+		}
+		f.c.mu.Lock()
+		g := f.c.cur.gen
+		f.c.mu.Unlock()
+		if g != gen {
+			t.Logf("reconnected (connection %d) after %d bytes; that read took %v", g, total, time.Since(start).Round(time.Millisecond))
+			gen = g
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("read %d bytes over %v on %d connection(s)", total, d, gen)
 }

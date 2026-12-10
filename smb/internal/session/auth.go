@@ -239,6 +239,18 @@ func (s *Session) Logoff(ctx context.Context) error {
 	return decodeOr(wire.DecodeEmpty4(resp.Msg))
 }
 
+// Echo sends an ECHO request on the session (MS-SMB2 section 2.2.28) and
+// waits for the answer. It is the keepalive: it fails when the connection
+// is dead and returns a *StatusError when the server has dropped or
+// expired the session.
+func (s *Session) Echo(ctx context.Context) error {
+	resp, _, err := s.conn.roundTrip(ctx, &Request{Command: wire.CmdEcho, SessionID: s.ID, Body: wire.AppendEmpty4})
+	if err != nil {
+		return err
+	}
+	return decodeOr(wire.DecodeEmpty4(resp.Msg))
+}
+
 func (s *Session) logoffQuietly() {
 	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 	defer cancel()

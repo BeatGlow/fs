@@ -879,3 +879,19 @@ func TestNewServerOptions(t *testing.T) {
 		})
 	}
 }
+
+// TestDropConnections checks that DropConnections ends open connections
+// while the server keeps accepting new ones.
+func TestDropConnections(t *testing.T) {
+	t.Parallel()
+	s := mustServer(t, Options{})
+	k := dialClient(t, s, 0x0311)
+	if n := s.DropConnections(); n != 1 {
+		t.Errorf("DropConnections = %d, want 1", n)
+	}
+	_ = k.c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := k.c.Read(make([]byte, 1)); err == nil {
+		t.Error("the dropped connection still reads")
+	}
+	dialClient(t, s, 0x0311) // a new connection negotiates
+}

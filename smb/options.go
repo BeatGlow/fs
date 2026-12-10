@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -16,14 +17,21 @@ import (
 
 // Defaults and limits of [Options].
 const (
+	// DefaultDialTimeout is longer than the shared dial timeout (10s)
+	// because it bounds more than the TCP connect: NEGOTIATE, the
+	// SESSION_SETUP rounds and the first TREE_CONNECT all fall under it.
 	DefaultDialTimeout = 15 * time.Second
-	DefaultCallTimeout = 30 * time.Second
-	DefaultDirBuffer   = 64 << 10
-	DefaultMaxReadFile = 256 << 20
-	DefaultMaxInFlight = 32
-	DefaultMaxOpen     = 64
-	DefaultReadSize    = 1 << 20
-	DefaultReadAhead   = 1 << 20
+
+	DefaultCallTimeout  = defaults.CallTimeout
+	DefaultRetryTimeout = defaults.RetryTimeout
+	DefaultKeepAlive    = defaults.KeepAlive
+	DefaultMaxReadFile  = defaults.MaxReadFile
+	DefaultMaxOpen      = defaults.MaxOpenFiles
+	DefaultMaxEntries   = defaults.MaxEntries
+	DefaultDirBuffer    = 64 << 10
+	DefaultMaxInFlight  = 32
+	DefaultReadSize     = 1 << 20
+	DefaultReadAhead    = 1 << 20
 
 	minDirBuffer   = 4 << 10
 	maxDirBuffer   = 1 << 20
@@ -32,6 +40,7 @@ const (
 	minReadSize    = 64 << 10
 	maxReadSize    = 8 << 20
 	maxReadAheadSz = 64 << 20
+	maxEntries     = 1 << 24
 
 	// maxClientName is the NetBIOS name length limit.
 	maxClientName = 15
@@ -122,6 +131,16 @@ type Options struct {
 	// Query parameter: timeout.
 	CallTimeout time.Duration `url:"timeout"`
 
+	// RetryTimeout bounds how long an operation keeps redialing and
+	// retrying after the connection is lost. Negative disables
+	// reconnects. Default 1m. Query parameter: retrytimeout.
+	RetryTimeout time.Duration `url:"retrytimeout"`
+
+	// KeepAlive is the interval between ECHO requests that detect a dead
+	// link while the connection is idle. Negative disables them. Default
+	// 30s. Query parameter: keepalive.
+	KeepAlive time.Duration `url:"keepalive"`
+
 	// MaxInFlight bounds the requests waiting for responses at once, which
 	// is also the pipelining depth of one ReadAt. Default 32, at most 256.
 	// Query parameter: maxinflight.
@@ -150,6 +169,11 @@ type Options struct {
 	// MaxReadFile caps the size in bytes that ReadFile returns. Default
 	// 256 MiB. Query parameter: maxreadfile.
 	MaxReadFile int64 `url:"maxreadfile"`
+
+	// MaxEntries bounds the entries of one directory listing; a longer
+	// listing fails with an error that matches [io/fs.ErrInvalid].
+	// Default 100000, at most 16777216. Query parameter: maxentries.
+	MaxEntries int `url:"maxentries"`
 
 	// Dialer connects the TCP socket. Default: a net.Dialer. Go only.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -217,15 +241,19 @@ func WithClientName(name string) Option {
 	return func(o *Options) { o.ClientName = name }
 }
 
-// WithTimeouts sets DialTimeout and CallTimeout (URL parameters dialtimeout
-// and timeout). A zero argument leaves that field unchanged.
-func WithTimeouts(dial, call time.Duration) Option {
+// WithTimeouts sets DialTimeout, CallTimeout, RetryTimeout and KeepAlive
+// (URL parameters dialtimeout, timeout, retrytimeout and keepalive). A zero
+// argument leaves that field unchanged; for the last two a negative value
+// disables the feature.
+func WithTimeouts(dial, call, retry, keepAlive time.Duration) Option {
 	return func(o *Options) {
-		if dial != 0 {
-			o.DialTimeout = dial
-		}
-		if call != 0 {
-			o.CallTimeout = call
+		for _, v := range []struct {
+			dst *time.Duration
+			d   time.Duration
+		}{{&o.DialTimeout, dial}, {&o.CallTimeout, call}, {&o.RetryTimeout, retry}, {&o.KeepAlive, keepAlive}} {
+			if v.d != 0 {
+				*v.dst = v.d
+			}
 		}
 	}
 }
@@ -263,6 +291,11 @@ func WithMaxReadFile(n int64) Option {
 	return func(o *Options) { o.MaxReadFile = n }
 }
 
+// WithMaxEntries sets Options.MaxEntries (URL parameter maxentries).
+func WithMaxEntries(n int) Option {
+	return func(o *Options) { o.MaxEntries = n }
+}
+
 // WithDialer sets Options.Dialer.
 func WithDialer(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
 	return func(o *Options) { o.Dialer = f }
@@ -290,6 +323,13 @@ func (o *Options) resolved() (Options, error) {
 			*d.v = d.def
 		}
 	}
+	// A negative RetryTimeout or KeepAlive turns the feature off.
+	if r.RetryTimeout == 0 {
+		r.RetryTimeout = DefaultRetryTimeout
+	}
+	if r.KeepAlive == 0 {
+		r.KeepAlive = DefaultKeepAlive
+	}
 	if r.DirBuffer == 0 {
 		r.DirBuffer = DefaultDirBuffer
 	}
@@ -305,6 +345,7 @@ func (o *Options) resolved() (Options, error) {
 		{"MaxInFlight", &r.MaxInFlight, DefaultMaxInFlight, 1, maxInFlight},
 		{"MaxOpenFiles", &r.MaxOpenFiles, DefaultMaxOpen, 1, maxOpenFiles},
 		{"ReadSize", &r.ReadSize, DefaultReadSize, minReadSize, maxReadSize},
+		{"MaxEntries", &r.MaxEntries, DefaultMaxEntries, 1, maxEntries},
 	} {
 		if *l.v == 0 {
 			*l.v = l.def

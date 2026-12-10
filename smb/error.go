@@ -4,8 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/smb/internal/client"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -23,7 +24,14 @@ var (
 	errNoHost = errors.New("smb: URL has no host")
 	errIsDir  = errors.New("is a directory")
 	errNotDir = errors.New("not a directory")
-	errTooBig = fmt.Errorf("file exceeds the ReadFile limit: %w", fs.ErrInvalid)
+	errTooBig = fmt.Errorf("smb: %w", fs.ErrFileTooLarge)
+
+	// ErrChanged reports that a file changed on the server after it was
+	// opened: when the connection was lost and the file opened again, its
+	// file id, size or change times were no longer the ones Open saw. It
+	// wraps [github.com/BeatGlow/fs.ErrChanged] and so matches
+	// [io/fs.ErrInvalid].
+	ErrChanged = fmt.Errorf("smb: %w", fs.ErrChanged)
 )
 
 // Error is a failure the server reported as an NTSTATUS code. Every [FS]
@@ -48,19 +56,19 @@ func (e *Error) Error() string {
 func (e *Error) Is(target error) bool {
 	s := wire.Status(e.Status)
 	switch target {
-	case fs.ErrNotExist:
+	case gofs.ErrNotExist:
 		switch s {
 		case wire.StatusObjectNameNotFound, wire.StatusObjectPathNotFound, wire.StatusNoSuchFile,
 			wire.StatusNotFound, wire.StatusBadNetworkName, wire.StatusBadNetworkPath,
 			wire.StatusDeletePending, wire.StatusFileDeleted, wire.StatusNotADirectory:
 			return true
 		}
-	case fs.ErrPermission:
+	case gofs.ErrPermission:
 		switch s {
 		case wire.StatusAccessDenied, wire.StatusSharingViolation, wire.StatusNetworkAccessDenied, wire.StatusCannotDelete:
 			return true
 		}
-	case fs.ErrInvalid:
+	case gofs.ErrInvalid:
 		return s == wire.StatusObjectNameInvalid || s == wire.StatusObjectPathSyntaxBad || s == wire.StatusFileIsADirectory
 	case ErrAuth:
 		return isAuthStatus(s)
@@ -87,9 +95,9 @@ func convert(err error) error {
 	var se *session.StatusError
 	switch {
 	case errors.Is(err, session.ErrClosed):
-		return fs.ErrClosed
-	case errors.Is(err, client.ErrSymlinkEscapes), errors.Is(err, client.ErrSymlinkLoop):
-		return fmt.Errorf("%w: %w", err, fs.ErrInvalid)
+		return gofs.ErrClosed
+	case errors.Is(err, client.ErrSymlinkEscapes), errors.Is(err, client.ErrSymlinkLoop), errors.Is(err, client.ErrTooManyEntries):
+		return fmt.Errorf("%w: %w", err, gofs.ErrInvalid)
 	case errors.As(err, &se):
 		if se.Status == wire.StatusEndOfFile {
 			return io.EOF
@@ -105,14 +113,14 @@ func (c *core) pathError(op, name string, err error) error {
 	if err == nil {
 		return nil
 	}
-	var pe *fs.PathError
+	var pe *gofs.PathError
 	if errors.As(err, &pe) {
 		return err
 	}
 	if c.closed.Load() {
-		err = fs.ErrClosed
+		err = gofs.ErrClosed
 	} else {
 		err = convert(err)
 	}
-	return &fs.PathError{Op: op, Path: name, Err: err}
+	return &gofs.PathError{Op: op, Path: name, Err: err}
 }

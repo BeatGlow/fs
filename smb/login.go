@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
@@ -33,8 +34,8 @@ type login struct {
 	log  logx.Logger
 
 	// accepted are the credentials of the current session, once a user
-	// login succeeded.
-	accepted *ntlm.Credentials
+	// login succeeded. A reconnect logs in with them again.
+	accepted atomic.Pointer[ntlm.Credentials]
 }
 
 // connect logs in on conn and connects to share.
@@ -53,6 +54,26 @@ func (l *login) connect(ctx context.Context, conn *session.Conn, share string) (
 		return l.users(ctx, conn, share, err)
 	}
 	return l.users(ctx, conn, share, nil)
+}
+
+// relogin logs in on conn after a reconnect, as the FS was logged in
+// before: with the credentials that were accepted, or anonymously when
+// none were. It never asks the credentials provider, so a lost connection
+// cannot turn into a password prompt, and a refusal is final.
+func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
+	if c := l.accepted.Load(); c != nil {
+		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
+		s, t, err := l.try(ctx, conn, ntlm.NewClient(*c, l.o.ClientName), guest, share)
+		if err != nil {
+			return nil, nil, l.final(err, share, false)
+		}
+		return s, t, nil
+	}
+	s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, share)
+	if err != nil {
+		return nil, nil, l.final(err, share, true)
+	}
+	return s, t, nil
 }
 
 // upgrade replaces a refused anonymous or guest session: it logs in with
@@ -81,7 +102,7 @@ func (l *login) users(ctx context.Context, conn *session.Conn, share string, las
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
 		s, t, err := l.try(ctx, conn, ntlm.NewClient(c, l.o.ClientName), guest, share)
 		if err == nil {
-			l.accepted = &c
+			l.accepted.Store(&c)
 			return s, t, nil
 		}
 		if !retryable(err, guest) {

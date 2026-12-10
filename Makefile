@@ -224,7 +224,7 @@ integration-smb:
 		[ "$$cipher" = "-" ] && cipher=; \
 		echo "== server max protocol = $$proto, signing = $$signing, encrypt = $$encrypt $$cipher"; \
 		$(MAKE) smb-up SMB_MAX_PROTOCOL=$$proto SMB_SIGNING=$$signing SMB_ENCRYPT=$$encrypt SMB_CIPHERS=$$cipher >/dev/null || { exit_code=1; break; }; \
-		SMB_TEST_ADDR=127.0.0.1:14450 SMB_TEST_MAX_DIALECT=$$dialect SMB_TEST_SIGNING=$$signing \
+		SMB_TEST_ADDR=127.0.0.1:14450 SMB_TEST_CONTAINER=fs-samba SMB_TEST_MAX_DIALECT=$$dialect SMB_TEST_SIGNING=$$signing \
 		SMB_TEST_ENCRYPT=$$encrypt SMB_TEST_CIPHER=$$cipher \
 			go test -tags integration -count=1 -run '^TestIntegration' ./smb/... || exit_code=1; \
 	done; \

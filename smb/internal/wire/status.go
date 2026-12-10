@@ -39,7 +39,7 @@ const (
 	StatusFileIsADirectory       Status = 0xC00000BA
 	StatusNotSupported           Status = 0xC00000BB
 	StatusBadNetworkPath         Status = 0xC00000BE
-	statusNetworkNameDeleted     Status = 0xC00000C9
+	StatusNetworkNameDeleted     Status = 0xC00000C9
 	StatusNetworkAccessDenied    Status = 0xC00000CA
 	StatusBadNetworkName         Status = 0xC00000CC
 	statusRequestNotAccepted     Status = 0xC00000D0
@@ -49,13 +49,13 @@ const (
 	StatusFileDeleted            Status = 0xC0000123
 	statusFileClosed             Status = 0xC0000128
 	StatusAccountExpired         Status = 0xC0000193
-	statusUserSessionDeleted     Status = 0xC0000203
+	StatusUserSessionDeleted     Status = 0xC0000203
 	statusInsuffServerResources  Status = 0xC0000205
 	StatusPasswordMustChange     Status = 0xC0000224
 	StatusNotFound               Status = 0xC0000225
 	StatusAccountLockedOut       Status = 0xC0000234
 	StatusPathNotCovered         Status = 0xC0000257
-	statusNetworkSessionExpired  Status = 0xC000035C
+	StatusNetworkSessionExpired  Status = 0xC000035C
 )
 
 var statusNames = map[Status]string{
@@ -90,7 +90,7 @@ var statusNames = map[Status]string{
 	StatusFileIsADirectory:       "STATUS_FILE_IS_A_DIRECTORY",
 	StatusNotSupported:           "STATUS_NOT_SUPPORTED",
 	StatusBadNetworkPath:         "STATUS_BAD_NETWORK_PATH",
-	statusNetworkNameDeleted:     "STATUS_NETWORK_NAME_DELETED",
+	StatusNetworkNameDeleted:     "STATUS_NETWORK_NAME_DELETED",
 	StatusNetworkAccessDenied:    "STATUS_NETWORK_ACCESS_DENIED",
 	StatusBadNetworkName:         "STATUS_BAD_NETWORK_NAME",
 	statusRequestNotAccepted:     "STATUS_REQUEST_NOT_ACCEPTED",
@@ -100,13 +100,13 @@ var statusNames = map[Status]string{
 	StatusFileDeleted:            "STATUS_FILE_DELETED",
 	statusFileClosed:             "STATUS_FILE_CLOSED",
 	StatusAccountExpired:         "STATUS_ACCOUNT_EXPIRED",
-	statusUserSessionDeleted:     "STATUS_USER_SESSION_DELETED",
+	StatusUserSessionDeleted:     "STATUS_USER_SESSION_DELETED",
 	statusInsuffServerResources:  "STATUS_INSUFF_SERVER_RESOURCES",
 	StatusPasswordMustChange:     "STATUS_PASSWORD_MUST_CHANGE",
 	StatusNotFound:               "STATUS_NOT_FOUND",
 	StatusAccountLockedOut:       "STATUS_ACCOUNT_LOCKED_OUT",
 	StatusPathNotCovered:         "STATUS_PATH_NOT_COVERED",
-	statusNetworkSessionExpired:  "STATUS_NETWORK_SESSION_EXPIRED",
+	StatusNetworkSessionExpired:  "STATUS_NETWORK_SESSION_EXPIRED",
 }
 
 // String returns the NTSTATUS name, or the value in hex for codes not in

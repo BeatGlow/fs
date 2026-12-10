@@ -87,7 +87,33 @@
 // client asks the credentials provider and logs in again; shares
 // connected after that use the new session.
 //
-// Reconnects come later.
+// # Lost connections
+//
+// When the connection drops, or the server reports that the session or
+// share connection is gone (it restarted, or expired the session), the
+// next operation dials again, logs in with the credentials that worked
+// before without asking the provider again, and runs once more. Redials
+// back off from 100ms to 2s and give up after [Options].RetryTimeout
+// (?retrytimeout=, default 1m; negative turns reconnecting off). Two calls
+// in a row that time out drop the connection, so the next call dials
+// afresh. A server that breaks the protocol, a bad signature for one, is
+// not retried.
+//
+// An idle connection sends SMB2 ECHO every [Options].KeepAlive
+// (?keepalive=, default 30s; negative turns it off), so a dead server is
+// noticed before the next read waits on it. Any response from the server
+// counts, so a long read sends no ECHO.
+//
+// The client asks for no durable handles, so an open [File] loses its
+// server handle with the connection. Its next read opens the file again
+// by path and compares the file id, size, last write time and change
+// time with what Open saw. If any differ, the read fails with
+// [ErrChanged] (matching [github.com/BeatGlow/fs.ErrChanged]) rather than
+// mixing two versions of the file. Read offsets carry over.
+//
+// A listing holds at most [Options].MaxEntries entries (?maxentries=,
+// default 100000); a longer one fails with an error matching
+// [io/fs.ErrInvalid].
 //
 // The client is a clean-room implementation: see the SMB paragraph in
 // AGENTS.md for the references it may be written from.
