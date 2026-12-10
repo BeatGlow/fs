@@ -23,11 +23,12 @@ const (
 	DefaultAnonymousPassword = "anonymous@"
 
 	// Timeout defaults. Call, Retry and KeepAlive equal the shared
-	// internal/timeouts values (Call, Retry, KeepAlive) and should be set
-	// from them once that package exists. Dial and Data differ on purpose:
-	// a connect plus greeting plus optional AUTH TLS round trip needs more
-	// than 10s on slow servers, and a data connection that sends nothing
-	// for 15s is better restarted than waited on for the shared 30s stall.
+	// internal/defaults values (CallTimeout, RetryTimeout, KeepAlive) and
+	// are to be set from them once that package exists. Dial and Data
+	// differ on purpose: a connect, greeting and optional AUTH TLS round
+	// trip needs more than the shared 10s on slow servers, and a data
+	// connection that sends nothing for 15s is better restarted than
+	// waited on for the shared 30s stall.
 	DefaultDialTimeout  = 15 * time.Second
 	DefaultCallTimeout  = 30 * time.Second
 	DefaultDataTimeout  = 15 * time.Second
@@ -36,13 +37,19 @@ const (
 	DefaultMaxIdle      = time.Minute
 	DefaultStreamIdle   = 10 * time.Second
 
-	DefaultMaxConns      = 4
+	DefaultMaxConns = 4
+
+	// Shared limits: MaxDirEntries and MaxReadFile equal internal/defaults
+	// MaxEntries and MaxReadFile, and are to be set from them.
+	DefaultMaxDirEntries       = 100000
+	DefaultMaxReadFile   int64 = 256 << 20
+
+	// Limits that follow from FTP itself stay here: listing bytes, reply
+	// lines, and the read strategy.
 	DefaultMaxListBytes  = 64 << 20
-	DefaultMaxDirEntries = 1 << 20
 	DefaultMaxReplyLines = 256
 	DefaultSkipThreshold = 256 << 10
 	DefaultSmallFile     = 1 << 20
-	DefaultMaxReadFile   = 256 << 20
 )
 
 // Upper bounds of the options that have one.
@@ -285,7 +292,7 @@ type Options struct {
 	// MiB. Query parameter: maxlistbytes.
 	MaxListBytes int64 `url:"maxlistbytes"`
 
-	// MaxDirEntries bounds the entries of one directory. Default 1048576.
+	// MaxDirEntries bounds the entries of one directory. Default 100000.
 	// Query parameter: maxentries.
 	MaxDirEntries int `url:"maxentries"`
 
