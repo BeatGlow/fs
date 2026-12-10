@@ -312,11 +312,12 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 			return nil, &ctrl.ReplyError{Cmd: "REST", Code: rep.Code, Msg: rep.Msg()}
 		}
 	}
-	args := []string{}
 	if r.Arg != "" {
-		args = append(args, r.Arg)
+		err = c.Send(ctx, r.Cmd, r.Arg)
+	} else {
+		err = c.Send(ctx, r.Cmd)
 	}
-	if err := c.Send(ctx, r.Cmd, args...); err != nil {
+	if err != nil {
 		return nil, err
 	}
 
@@ -337,23 +338,12 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 	// time, so the refusal may come just after the failure it explains.
 	rctx, rcancel := context.WithCancel(ctx)
 	defer rcancel()
-	failed := func() {
-		go func() {
-			t := time.NewTimer(min(setupGrace, cfg.Timeout))
-			defer t.Stop()
-			select {
-			case <-t.C:
-				rcancel()
-			case <-rctx.Done():
-			}
-		}()
-	}
 	go func() {
 		conn := dc
 		if accept != nil {
 			var err error
 			if conn, err = accept(hctx); err != nil {
-				failed()
+				go awaitGrace(rctx, rcancel, min(setupGrace, cfg.Timeout))
 				ready <- setup{err: err}
 				return
 			}
@@ -365,7 +355,7 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 		tc := tls.Client(conn, c.TLSConfig())
 		if err := tc.HandshakeContext(hctx); err != nil {
 			_ = conn.Close()
-			failed()
+			go awaitGrace(rctx, rcancel, min(setupGrace, cfg.Timeout))
 			ready <- setup{err: fmt.Errorf("%w: %w", ErrReuse, err)}
 			return
 		}
@@ -375,16 +365,16 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 	if rerr == nil && rep.Class() != 1 && rep.Class() != 2 {
 		rerr = &ctrl.ReplyError{Cmd: r.Cmd, Code: rep.Code, Msg: rep.Msg()}
 	}
-	var refusal *ctrl.ReplyError
-	if rerr != nil && !errors.As(rerr, &refusal) && rctx.Err() != nil && ctx.Err() == nil {
-		// The setup failed and no reply came; its error says more. A
-		// refusal is handled below: the control connection is in step.
-		su := <-ready
-		c.MarkBroken()
-		dc = nil
-		return nil, su.err
-	}
 	if rerr != nil {
+		var refusal *ctrl.ReplyError
+		if !errors.As(rerr, &refusal) && rctx.Err() != nil && ctx.Err() == nil {
+			// The setup failed and no reply came; its error says more. A
+			// refusal is handled below: the control connection is in step.
+			su := <-ready
+			c.MarkBroken()
+			dc = nil
+			return nil, su.err
+		}
 		cancel() // ends an accept or handshake in progress
 		if su := <-ready; su.conn != nil {
 			_ = su.conn.Close()
@@ -405,6 +395,17 @@ func start(ctx context.Context, c *ctrl.Conn, cfg *Config, st *State, r Request,
 	dc = su.conn
 	t.dc = dc
 	return t, nil
+}
+
+// awaitGrace cancels the reply wait after d, unless it ends first.
+func awaitGrace(ctx context.Context, cancel context.CancelFunc, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		cancel()
+	case <-ctx.Done():
+	}
 }
 
 // Read reads data. At the end of the data it reads the final reply and
