@@ -1,0 +1,312 @@
+package smb
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/smb/internal/session"
+	"github.com/BeatGlow/fs/smb/internal/smbtest"
+)
+
+// The test accounts. The passwords are test values only.
+const (
+	alicePassword = "alice-secret-1"
+	bobPassword   = "bob-secret-2"
+)
+
+// recorder is a CredentialsProvider that replays answers and records the
+// requests.
+type recorder struct {
+	mu      sync.Mutex
+	answers []pfs.Credentials // answer i for attempt i+1; the last repeats
+	err     error
+	reqs    []pfs.CredentialRequest
+}
+
+func (r *recorder) Credentials(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reqs = append(r.reqs, req)
+	if r.err != nil {
+		return pfs.Credentials{}, r.err
+	}
+	return r.answers[min(len(r.reqs), len(r.answers))-1], nil
+}
+
+func (r *recorder) attempts() []int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []int
+	for _, q := range r.reqs {
+		out = append(out, q.Attempt)
+	}
+	return out
+}
+
+// logBuffer collects log output for the secrets check.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func authServer(t *testing.T, mod func(*smbtest.Options)) *smbtest.Server {
+	t.Helper()
+	opts := smbtest.Options{
+		Credits:    64,
+		Users:      map[string]string{"alice": alicePassword, "bob": bobPassword},
+		Shares:     map[string]fs.FS{"share": testTree(), "private": testTree()},
+		ShareUsers: map[string][]string{"private": {"alice"}},
+	}
+	if mod != nil {
+		mod(&opts)
+	}
+	srv, err := smbtest.NewServer(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	return srv
+}
+
+func TestLoginMatrix(t *testing.T) {
+	t.Parallel()
+	alice := pfs.Credentials{Username: "alice", Password: alicePassword}
+	wrong := pfs.Credentials{Username: "alice", Password: "wrong-password"}
+	bob := pfs.Credentials{Username: "bob", Password: bobPassword}
+	tests := []struct {
+		name     string
+		server   func(*smbtest.Options)
+		user     string // URL userinfo, without @
+		path     string
+		answers  []pfs.Credentials
+		provErr  error
+		opts     []pfs.OpenOption
+		want     error
+		attempts []int
+		guest    bool
+		anon     bool
+	}{
+		{name: "anonymous", path: "/share", anon: true},
+		{name: "anonymous refused, provider asked", server: deny, path: "/share", answers: []pfs.Credentials{alice}, attempts: []int{1}},
+		{name: "share refuses anonymous", path: "/private", answers: []pfs.Credentials{alice}, attempts: []int{1}},
+		{name: "share refuses anonymous, no provider", path: "/private", want: ErrAuth},
+		{name: "hidden share, no provider", server: hide, path: "/private", want: fs.ErrNotExist},
+		{name: "hidden share asks the provider", server: hide, path: "/private", answers: []pfs.Credentials{alice}, attempts: []int{1}},
+		{name: "missing share with a user", path: "/nope", user: "alice:" + alicePassword, want: fs.ErrNotExist},
+		{name: "missing share anonymous", path: "/nope", want: fs.ErrNotExist},
+		{name: "url user asks the provider first", user: "alice", path: "/share", answers: []pfs.Credentials{{Password: alicePassword}}, attempts: []int{1}},
+		{name: "url password", user: "alice:" + alicePassword, path: "/private"},
+		{name: "url password wrong", user: "alice:nope", path: "/private", want: ErrAuth},
+		{name: "url user without password", user: "alice", path: "/private", want: ErrAuth},
+		{name: "wrong password three times", path: "/private", answers: []pfs.Credentials{wrong}, want: ErrAuth, attempts: []int{1, 2, 3}},
+		{name: "second attempt works", path: "/private", answers: []pfs.Credentials{wrong, alice}, attempts: []int{1, 2}},
+		{name: "user not allowed", path: "/private", answers: []pfs.Credentials{bob}, want: ErrAuth, attempts: []int{1, 2, 3}},
+		{name: "provider gives up", path: "/private", provErr: pfs.ErrNoCredentials, want: ErrAuth, attempts: []int{1}},
+		{name: "provider fails", path: "/private", provErr: errors.New("keychain locked"), want: errors.New("keychain locked"), attempts: []int{1}},
+		{name: "provider gives no user", path: "/private", answers: []pfs.Credentials{{Password: "x"}}, want: ErrAuth, attempts: []int{1}},
+		{name: "guest", server: mapGuest, user: "guest", path: "/share", guest: true},
+		{name: "user mapped to guest is refused", server: mapGuest, user: "carol:pw", path: "/share", want: ErrAuth},
+		{name: "require signing refuses anonymous", path: "/share?sign=true", want: ErrAuth},
+		{name: "require signing refuses guest", server: mapGuest, user: "guest", path: "/share?sign=true", want: ErrAuth},
+		{name: "require signing with a user", path: "/share?sign=true", answers: []pfs.Credentials{alice}, attempts: []int{1}},
+		{name: "domain from the url", user: "HOME;alice:" + alicePassword, path: "/private"},
+		{name: "provider domain", path: "/private", answers: []pfs.Credentials{{Username: "alice", Password: alicePassword, Domain: "OTHER"}}, attempts: []int{1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := authServer(t, tt.server)
+			var logs logBuffer
+			opts := append(slices.Clone(tt.opts), pfs.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+			var rec *recorder
+			if tt.answers != nil || tt.provErr != nil {
+				rec = &recorder{answers: tt.answers, err: tt.provErr}
+				opts = append(opts, pfs.WithCredentials(rec))
+			}
+			user := ""
+			if tt.user != "" {
+				user = tt.user + "@"
+			}
+			f, err := Dial(t.Context(), "smb://"+user+srv.Addr()+tt.path, opts...)
+			if rec != nil && !slices.Equal(rec.attempts(), tt.attempts) {
+				t.Errorf("attempts = %v, want %v", rec.attempts(), tt.attempts)
+			}
+			if rec != nil {
+				for _, q := range rec.reqs {
+					if _, ok := q.URL.User.Password(); ok {
+						t.Errorf("credential request URL %v carries a password", q.URL)
+					}
+				}
+			}
+			for _, secret := range []string{alicePassword, bobPassword, "wrong-password"} {
+				if strings.Contains(logs.String(), secret) {
+					t.Errorf("log carries a password: %s", logs.String())
+				}
+				if err != nil && strings.Contains(err.Error(), secret) {
+					t.Errorf("error carries a password: %v", err)
+				}
+			}
+			switch {
+			case tt.want == nil && err != nil:
+				t.Fatalf("Dial: %v", err)
+			case tt.want == nil:
+			case errors.Is(err, tt.want), err != nil && err.Error() != "" && strings.Contains(err.Error(), tt.want.Error()):
+				return
+			default:
+				t.Fatalf("Dial = %v, want %v", err, tt.want)
+			}
+			defer func() { _ = f.Close() }()
+			s := f.c.sess
+			if s.IsGuest() != tt.guest || (s.IsAnonymous() || !s.Signed()) != (tt.anon || tt.guest) {
+				t.Errorf("guest %v, anonymous %v, signed %v", s.IsGuest(), s.IsAnonymous(), s.Signed())
+			}
+			if _, err := f.ReadFile("hello.txt"); err != nil {
+				t.Errorf("ReadFile: %v", err)
+			}
+			// Every request after login on a user session is signed.
+			if s.Signed() {
+				for _, r := range srv.Requests() {
+					if r.SessionID == s.ID && r.Command != 1 && (!r.Signed || !r.SignatureOK) {
+						t.Errorf("command %d: signed %v, signature ok %v", r.Command, r.Signed, r.SignatureOK)
+					}
+				}
+			}
+		})
+	}
+}
+
+func deny(o *smbtest.Options)     { o.DenyAnonymous = true }
+func hide(o *smbtest.Options)     { o.HideDeniedShares = true }
+func mapGuest(o *smbtest.Options) { o.MapToGuest = true }
+
+// TestTamperedSignature flips one bit of a signed READ response: the
+// client must drop the connection instead of using the data.
+func TestTamperedSignature(t *testing.T) {
+	t.Parallel()
+	const cmdRead = 8
+	srv := authServer(t, func(o *smbtest.Options) {
+		o.Mutate = func(resp []byte) []byte {
+			if len(resp) >= 64 && binary.LittleEndian.Uint16(resp[12:]) == cmdRead && binary.LittleEndian.Uint32(resp[16:])&8 != 0 {
+				resp[48] ^= 1
+			}
+			return resp
+		}
+	})
+	f, err := Dial(t.Context(), "smb://alice:"+alicePassword+"@"+srv.Addr()+"/share")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.ReadFile("hello.txt"); err == nil {
+		t.Fatal("ReadFile accepted a response with a bad signature")
+	}
+	if _, err := f.Stat("hello.txt"); err == nil {
+		t.Error("the connection is still usable after a bad signature")
+	}
+}
+
+// TestValidateNegotiate checks the 3.0 downgrade protection.
+func TestValidateNegotiate(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		vers string
+		bad  bool
+		want error
+	}{
+		{"3.0", false, nil},
+		{"3.0.2", false, nil},
+		{"3.0", true, session.ErrDowngrade},
+		{"3.0.2", true, session.ErrDowngrade},
+		{"3.1.1", true, nil}, // 3.1.1 relies on the preauth hash instead
+	} {
+		srv := authServer(t, func(o *smbtest.Options) { o.BadValidateNegotiate = tt.bad })
+		f, err := Dial(t.Context(), "smb://alice:"+alicePassword+"@"+srv.Addr()+"/share?vers="+tt.vers+",2.1")
+		if tt.want == nil {
+			if err != nil {
+				t.Errorf("%s bad=%v: %v", tt.vers, tt.bad, err)
+				continue
+			}
+			_ = f.Close()
+			continue
+		}
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s bad=%v: Dial = %v, want %v", tt.vers, tt.bad, err, tt.want)
+		}
+	}
+}
+
+// stallConn drops everything the server sends once stalled is set, like
+// a server that has stopped answering, until the client closes it.
+type stallConn struct {
+	net.Conn
+	stalled *atomic.Bool
+	once    sync.Once
+	done    chan struct{}
+}
+
+func (c *stallConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if c.stalled.Load() {
+		<-c.done
+		return 0, net.ErrClosed
+	}
+	return n, err
+}
+
+func (c *stallConn) Close() error {
+	c.once.Do(func() { close(c.done) })
+	return c.Conn.Close()
+}
+
+// TestCallTimeout checks that a server that stops answering cannot hang
+// an operation past CallTimeout.
+func TestCallTimeout(t *testing.T) {
+	t.Parallel()
+	srv := authServer(t, nil)
+	var stalled atomic.Bool
+	dial := WithDialer(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		var d net.Dialer
+		c, err := d.DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &stallConn{Conn: c, stalled: &stalled, done: make(chan struct{})}, nil
+	})
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share?timeout=200ms", dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	stalled.Store(true)
+	start := time.Now()
+	if _, err := f.Stat("hello.txt"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Stat on a stalled server = %v, want DeadlineExceeded", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("Stat took %v with a 200ms CallTimeout", d)
+	}
+}

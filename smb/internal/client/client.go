@@ -75,10 +75,14 @@ type Client struct {
 	chunk  int
 }
 
-// New returns a Client on tree. It reads the volume serial number, which
+// New returns a Client on tree that asks for directory listings dirBuf
+// bytes at a time (0 for DefaultDirBuffer). It reads the volume serial number, which
 // file ids are qualified with, in one compound round trip.
-func New(ctx context.Context, tree *session.Tree, log logx.Logger) (*Client, error) {
-	c := &Client{tree: tree, log: log, dirBuf: DefaultDirBuffer, chunk: maxReadChunk}
+func New(ctx context.Context, tree *session.Tree, log logx.Logger, dirBuf uint32) (*Client, error) {
+	if dirBuf == 0 {
+		dirBuf = DefaultDirBuffer
+	}
+	c := &Client{tree: tree, log: log, dirBuf: dirBuf, chunk: maxReadChunk}
 	if n := tree.Session().Conn().Negotiated(); n != nil {
 		c.chunk = int(min(uint32(maxReadChunk), n.MaxReadSize))
 		c.dirBuf = min(c.dirBuf, n.MaxTransactSize)

@@ -24,6 +24,7 @@ type Response struct {
 
 type call struct {
 	cmd       wire.Command
+	sessionID uint64
 	ch        chan callResult // buffered, receives exactly once
 	abandoned bool
 }
@@ -48,9 +49,13 @@ type Conn struct {
 
 	mu      sync.Mutex
 	pending map[uint64]*call
+	signers map[uint64]*signer // by SessionId, for signed sessions
 	err     error
 
 	negotiated *Negotiated // set once by Negotiate
+
+	// validated is set once FSCTL_VALIDATE_NEGOTIATE_INFO has been sent.
+	validated atomic.Bool
 
 	done   chan struct{}
 	exited chan struct{}
@@ -68,6 +73,7 @@ func NewConn(rwc io.ReadWriteCloser, cfg Config) *Conn {
 		win:     newWindow(),
 		wsem:    make(chan struct{}, 1),
 		pending: make(map[uint64]*call),
+		signers: make(map[uint64]*signer),
 		done:    make(chan struct{}),
 		exited:  make(chan struct{}),
 	}
@@ -184,14 +190,27 @@ func (c *Conn) handleResponse(r *Response) error {
 	}
 	c.mu.Lock()
 	cl, ok := c.pending[h.MessageID]
+	var sg *signer
 	if ok {
 		delete(c.pending, h.MessageID)
+		sg = c.signers[cl.sessionID]
 	}
 	c.mu.Unlock()
 	if !ok {
 		c.log.Debug(context.Background(), "smb response for unknown request dropped",
 			slog.Uint64("mid", h.MessageID), slog.String("command", h.Command.String()))
 		return nil
+	}
+	if sg != nil {
+		// Every response in a signed session must verify (MS-SMB2
+		// section 3.2.5.1.3); a bad one ends the connection.
+		if err := sg.verify(r.Msg); err != nil {
+			err = fmt.Errorf("%w: %v response: %w", ErrProtocol, h.Command, err)
+			if !cl.abandoned {
+				cl.ch <- callResult{err: err}
+			}
+			return err
+		}
 	}
 	if cl.abandoned {
 		return nil
@@ -208,7 +227,12 @@ func (c *Conn) handleResponse(r *Response) error {
 // Request is one request to send. Body appends the message body to b; the
 // header that offsets are measured from starts at b[base].
 type Request struct {
-	Command   wire.Command
+	Command wire.Command
+
+	// Ctl is the FSCTL code of an IOCTL request, checked against the
+	// allow-list.
+	Ctl uint32
+
 	SessionID uint64
 	TreeID    uint32
 	Body      func(b []byte, base int) ([]byte, error)
@@ -253,6 +277,11 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 	for _, r := range reqs {
 		if err := checkCommand(r.Command); err != nil {
 			return nil, nil, err
+		}
+		if r.Command == wire.CmdIoctl {
+			if err := checkIoctl(r.Ctl); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	if err := c.deadErr(); err != nil {
@@ -306,6 +335,18 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 		}
 		sent[i] = b[starts[i]:end]
 	}
+	c.mu.Lock()
+	for i, r := range reqs {
+		if sg := c.signers[r.SessionID]; sg != nil {
+			// The signature covers the message and its padding (MS-SMB2
+			// section 3.1.4.1), so it is computed after NextCommand is set.
+			if err := sg.sign(sent[i]); err != nil {
+				c.mu.Unlock()
+				return nil, nil, err
+			}
+		}
+	}
+	c.mu.Unlock()
 
 	calls := make([]*call, len(reqs))
 	c.mu.Lock()
@@ -315,7 +356,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request) ([]*Response, [][]byte
 		return nil, nil, err
 	}
 	for i, r := range reqs {
-		calls[i] = &call{cmd: r.Command, ch: make(chan callResult, 1)}
+		calls[i] = &call{cmd: r.Command, sessionID: r.SessionID, ch: make(chan callResult, 1)}
 		c.pending[first+uint64(i)] = calls[i]
 	}
 	c.mu.Unlock()

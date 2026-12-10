@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -180,5 +181,132 @@ func TestIntegrationPrivateRefusesAnonymous(t *testing.T) {
 	_, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private")
 	if !errors.Is(err, ErrAuth) {
 		t.Errorf("Dial(private) = %v, want ErrAuth", err)
+	}
+}
+
+// countingCreds answers with c and records the requests.
+type countingCreds struct {
+	c        pfs.Credentials
+	mu       sync.Mutex
+	attempts []int
+	urls     []string
+}
+
+func (p *countingCreds) Credentials(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.attempts = append(p.attempts, req.Attempt)
+	p.urls = append(p.urls, req.URL.String())
+	return p.c, nil
+}
+
+func signingMandatory() bool { return os.Getenv("SMB_TEST_SIGNING") == "mandatory" }
+
+func TestIntegrationLogin(t *testing.T) {
+	t.Parallel()
+	addr := testAddr(t)
+	alice := pfs.Credentials{Username: "alice", Password: "alice"}
+	tests := []struct {
+		name     string
+		url      string
+		creds    *countingCreds
+		opts     []pfs.OpenOption
+		want     error // nil: success
+		attempts []int
+		guest    bool
+	}{
+		{name: "provider", url: "/private", creds: &countingCreds{c: alice}, attempts: []int{1}},
+		{name: "provider with domain", url: "/private", creds: &countingCreds{c: pfs.Credentials{Username: "alice", Password: "alice", Domain: "WORKGROUP"}}, attempts: []int{1}},
+		{name: "url password", url: "//alice:alice@" + addr + "/private"},
+		{name: "url domain", url: "//WORKGROUP;alice:alice@" + addr + "/private"},
+		{name: "wrong password", url: "/private", creds: &countingCreds{c: pfs.Credentials{Username: "alice", Password: "nope"}}, want: ErrAuth, attempts: []int{1, 2, 3}},
+		{name: "wrong url password", url: "//alice:nope@" + addr + "/private", want: ErrAuth},
+		{name: "user without password", url: "//alice@" + addr + "/private", want: ErrAuth},
+		{name: "user not allowed on share", url: "/private", creds: &countingCreds{c: pfs.Credentials{Username: "bob", Password: "bob"}}, want: ErrAuth, attempts: []int{1, 2, 3}},
+		{name: "anonymous refused, then provider", url: "/private", creds: &countingCreds{c: alice}, attempts: []int{1}},
+		// Samba answers ACCESS_DENIED here; the NAS-style BAD_NETWORK_NAME
+		// is covered against the fake server.
+		{name: "nas-like share anonymous", url: "/music", want: ErrAuth},
+		{name: "nas-like share with provider", url: "/music", creds: &countingCreds{c: alice}, attempts: []int{1}},
+		{name: "missing share with user", url: "//alice:alice@" + addr + "/nope", want: fs.ErrNotExist},
+		{name: "guest", url: "//guest@" + addr + "/public", guest: true},
+		{name: "require signing anonymous", url: "/public?sign=true", want: ErrAuth},
+		{name: "require signing user", url: "/private?sign=true", creds: &countingCreds{c: alice}, attempts: []int{1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			raw := "smb:" + tt.url
+			if !strings.HasPrefix(tt.url, "//") {
+				raw = "smb://" + addr + tt.url
+			}
+			opts := tt.opts
+			if tt.creds != nil {
+				opts = append(opts, pfs.WithCredentials(tt.creds))
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			f, err := Dial(ctx, raw, opts...)
+			if tt.creds != nil && !slices.Equal(tt.creds.attempts, tt.attempts) {
+				t.Errorf("attempts = %v, want %v", tt.creds.attempts, tt.attempts)
+			}
+			if tt.creds != nil {
+				for _, u := range tt.creds.urls {
+					if strings.Contains(u, "alice:") || strings.Contains(u, "nope") {
+						t.Errorf("credential request URL %q carries a password", u)
+					}
+				}
+			}
+			if tt.want != nil {
+				if !errors.Is(err, tt.want) {
+					t.Fatalf("Dial = %v, want %v", err, tt.want)
+				}
+				if strings.Contains(err.Error(), "alice:alice") || strings.Contains(err.Error(), ":nope") {
+					t.Errorf("error %q carries a password", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Dial: %v", err)
+			}
+			defer func() { _ = f.Close() }()
+			s := f.c.sess
+			if s.IsGuest() != tt.guest {
+				t.Errorf("guest = %v, want %v", s.IsGuest(), tt.guest)
+			}
+			if !tt.guest && !s.Signed() {
+				t.Error("user session is not signed")
+			}
+			t.Logf("dialect %v, signing algorithm %d, guest %v", f.c.conn.Negotiated().Dialect, s.SigningAlgorithm, s.IsGuest())
+			if b, err := f.ReadFile("hello.txt"); err != nil || string(b) != "hello, world\n" {
+				t.Errorf("hello.txt = %q, %v", b, err)
+			}
+			if _, err := f.ReadDir("."); err != nil {
+				t.Errorf("ReadDir: %v", err)
+			}
+		})
+	}
+}
+
+func TestIntegrationSignedTestFS(t *testing.T) {
+	t.Parallel()
+	f, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private", pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Username: "alice", Password: "alice"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	// fstest reads every file in tiny pieces, so skip the 5 MiB big.bin.
+	sub, err := f.Sub("dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fstest.TestFS(sub, "sub/deep.txt"); err != nil {
+		t.Error(err)
+	}
+	b, err := f.ReadFile("big.bin")
+	sum := sha256.Sum256(b)
+	want, _ := f.ReadFile("big.bin.sha256")
+	if err != nil || hex.EncodeToString(sum[:]) != strings.TrimSpace(string(want)) {
+		t.Errorf("big.bin over a signed session: %d bytes, %v", len(b), err)
 	}
 }

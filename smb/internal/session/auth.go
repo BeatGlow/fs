@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/BeatGlow/fs/internal/spnego"
+	"github.com/BeatGlow/fs/smb/internal/smbcrypto"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
@@ -16,6 +18,11 @@ const maxSetupRounds = 8
 // session or share, which this version of the client cannot do yet.
 var ErrEncryptionRequired = errors.New("smb session: server requires encryption")
 
+// ErrSigningUnavailable means signing was required but the session cannot
+// be signed: the server made it a guest or anonymous session, or the
+// mechanism produced no key.
+var ErrSigningUnavailable = errors.New("smb session: signing required but the session has no key")
+
 // Session is an authenticated SMB2 session on a connection.
 type Session struct {
 	conn *Conn
@@ -25,6 +32,10 @@ type Session struct {
 
 	// Flags are the SessionFlags of the final SESSION_SETUP response.
 	Flags uint16
+
+	// SigningAlgorithm is the algorithm the session is signed with, or -1
+	// for an unsigned (guest or anonymous) session.
+	SigningAlgorithm int
 }
 
 // IsGuest reports whether the server mapped the session to its guest
@@ -34,6 +45,9 @@ func (s *Session) IsGuest() bool { return s.Flags&wire.SessionFlagIsGuest != 0 }
 // IsAnonymous reports whether the session is a null session.
 func (s *Session) IsAnonymous() bool { return s.Flags&wire.SessionFlagIsNull != 0 }
 
+// Signed reports whether the session's messages are signed.
+func (s *Session) Signed() bool { return s.SigningAlgorithm >= 0 }
+
 // Conn returns the connection the session runs on.
 func (s *Session) Conn() *Conn { return s.conn }
 
@@ -41,8 +55,10 @@ func (s *Session) Conn() *Conn { return s.conn }
 // (MS-SMB2 sections 3.2.4.2.3 and 3.2.5.3). A rejected login is returned
 // as a *StatusError for SESSION_SETUP, for example STATUS_LOGON_FAILURE.
 //
-// Only sessions without a key (anonymous) are supported so far: signing
-// and the 3.1.1 key derivation arrive with password logins.
+// A session with a key (a user login) signs every request and requires a
+// valid signature on every response. Guest and anonymous sessions are
+// unsigned, and fail with ErrSigningUnavailable when Config.RequireSigning
+// is set.
 func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Session, error) {
 	n := c.Negotiated()
 	if n == nil {
@@ -57,10 +73,14 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 	if c.cfg.RequireSigning {
 		secMode = uint8(wire.SigningRequired)
 	}
+	// Section 3.2.5.3.1: the 3.1.1 session hash starts from the
+	// connection's and takes in every SESSION_SETUP request and every
+	// response except the final one.
+	preauth := n.Preauth
 	var sid uint64
 	for range maxSetupRounds {
 		req := &wire.SessionSetupRequest{SecurityMode: secMode, Token: tok}
-		resp, _, err := c.roundTrip(ctx, &Request{
+		resp, sent, err := c.roundTrip(ctx, &Request{
 			Command:   wire.CmdSessionSetup,
 			SessionID: sid,
 			Body: func(b []byte, base int) ([]byte, error) {
@@ -75,6 +95,7 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 			return nil, fmt.Errorf("%w: SESSION_SETUP response for session %#x (want %#x)", ErrProtocol, h.SessionID, sid)
 		}
 		sid = h.SessionID
+		preauth.Add(sent)
 		r, err := wire.DecodeSessionSetupResponse(resp.Msg)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrProtocol, err)
@@ -82,7 +103,15 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 		var out []byte
 		done := false
 		if len(r.Token) > 0 {
-			if out, done, err = ini.Step(r.Token); err != nil {
+			out, done, err = ini.Step(r.Token)
+			// A server that maps the login to guest or null has no key
+			// and so sends no mechListMIC. Such a session is never signed,
+			// and smb refuses a guest session nobody asked for.
+			keyless := r.SessionFlags&(wire.SessionFlagIsGuest|wire.SessionFlagIsNull) != 0
+			if errors.Is(err, spnego.ErrMissingMIC) && keyless && h.Status == wire.StatusSuccess {
+				err = nil
+			}
+			if err != nil {
 				return nil, fmt.Errorf("session setup: %w", err)
 			}
 		}
@@ -90,6 +119,7 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 			if len(out) == 0 {
 				return nil, fmt.Errorf("%w: server wants more but SPNEGO has nothing to send", ErrProtocol)
 			}
+			preauth.Add(resp.Msg)
 			tok = out
 			continue
 		}
@@ -98,8 +128,8 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 		if len(r.Token) > 0 && !done {
 			return nil, fmt.Errorf("%w: SESSION_SETUP succeeded before SPNEGO completed", ErrProtocol)
 		}
-		s := &Session{conn: c, ID: sid, Flags: r.SessionFlags}
-		if err := c.checkSession(s, mech); err != nil {
+		s := &Session{conn: c, ID: sid, Flags: r.SessionFlags, SigningAlgorithm: -1}
+		if err := c.finishSession(s, mech, &preauth, resp); err != nil {
 			s.logoffQuietly()
 			return nil, err
 		}
@@ -108,21 +138,58 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 	return nil, fmt.Errorf("%w: SESSION_SETUP did not finish in %d rounds", ErrProtocol, maxSetupRounds)
 }
 
-// checkSession applies the client rules that decide whether a finished
-// session is usable.
-func (c *Conn) checkSession(s *Session, mech spnego.Mechanism) error {
-	if s.Flags&wire.SessionFlagEncryptData != 0 && c.Negotiated().Dialect.Is3() {
+// finishSession applies the rules of MS-SMB2 section 3.2.5.3.1 to a
+// finished login: whether the session is usable, its signing key, and the
+// signature of the final response.
+func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcrypto.PreauthHash, final *Response) error {
+	n := c.Negotiated()
+	if s.Flags&wire.SessionFlagEncryptData != 0 && n.Dialect.Is3() {
 		return fmt.Errorf("session setup: %w", ErrEncryptionRequired)
 	}
-	if !s.IsAnonymous() && !s.IsGuest() && len(mech.SessionKey()) > 0 {
-		return errors.New("smb session: signed sessions are not supported yet")
+	// A mechanism without a key logged in anonymously, whatever flags the
+	// server sets: Samba does not always flag an anonymous login as null.
+	// The caller checks that user logins come out signed.
+	key := mech.SessionKey()
+	if s.IsAnonymous() || s.IsGuest() || len(key) == 0 {
+		if c.cfg.RequireSigning {
+			return ErrSigningUnavailable
+		}
+		c.log.Warn(context.Background(), "smb session is unsigned", slog.Bool("guest", s.IsGuest()), slog.Bool("anonymous", s.IsAnonymous()))
+		return nil
 	}
+	var sessionKey [16]byte // first 16 bytes, zero-padded
+	copy(sessionKey[:], key)
+	var signKey []byte
+	switch {
+	case n.Dialect == wire.Dialect311:
+		signKey = smbcrypto.KDF(sessionKey[:], smbcrypto.LabelSigning311, preauth[:], 128)
+	case n.Dialect.Is3():
+		signKey = smbcrypto.KDF(sessionKey[:], smbcrypto.LabelSigning30, smbcrypto.ContextSigning30, 128)
+	default:
+		signKey = sessionKey[:]
+	}
+	sg, err := smbcrypto.NewSigner(n.SigningAlgorithm, signKey)
+	if err != nil {
+		return err
+	}
+	signed := final.Header.Flags&wire.FlagSigned != 0
+	if n.Dialect == wire.Dialect311 && !signed {
+		return fmt.Errorf("%w: final SESSION_SETUP response is not signed", ErrProtocol)
+	}
+	if signed {
+		if err := sg.Verify(final.Msg, true, false); err != nil {
+			return fmt.Errorf("%w: final SESSION_SETUP response: %w", ErrProtocol, err)
+		}
+	}
+	c.setSigner(s.ID, sg)
+	s.SigningAlgorithm = int(n.SigningAlgorithm)
 	return nil
 }
 
 // Logoff ends the session (MS-SMB2 section 2.2.7).
 func (s *Session) Logoff(ctx context.Context) error {
 	resp, _, err := s.conn.roundTrip(ctx, &Request{Command: wire.CmdLogoff, SessionID: s.ID, Body: wire.AppendEmpty4})
+	s.conn.dropSigner(s.ID)
 	if err != nil {
 		return err
 	}

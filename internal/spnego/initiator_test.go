@@ -216,7 +216,7 @@ func TestStep(t *testing.T) {
 					in:   negResp(negState(1), supported(oidNTLMDER), respToken("challenge")),
 					want: negResp(respToken("authenticate"), mechMIC(clientMIC())),
 				},
-				{in: negResp(negState(0)), wantErr: ErrProtocol},
+				{in: negResp(negState(0)), wantErr: ErrMissingMIC, done: true},
 			},
 		},
 		{
@@ -254,7 +254,7 @@ func TestStep(t *testing.T) {
 					in:   negResp(negState(3), supported(oidNTLMDER), respToken("challenge")),
 					want: negResp(respToken("authenticate"), mechMIC(clientMIC())),
 				},
-				{in: negResp(negState(0)), wantErr: ErrProtocol},
+				{in: negResp(negState(0)), wantErr: ErrMissingMIC, done: true},
 			},
 		},
 		{

@@ -4,7 +4,9 @@
 // They are not part of make check or make integration and are never run by
 // automation. Set SMB_LIVE_URLS to a comma-separated list of smb:// URLs.
 // Each delivery of the client adds checks here: D0 connects, D1 negotiates,
-// D2 walks and reads shares that allow anonymous access.
+// D2 walks and reads shares that allow anonymous access, D3 logs in with
+// SMB_LIVE_USER and SMB_LIVE_PASSWORD (passed as fs.StaticCredentials, never
+// in a URL) and checks that a wrong password gives ErrAuth.
 
 package smb
 
@@ -19,8 +21,11 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	pfs "github.com/BeatGlow/fs"
 )
 
 const liveDialTimeout = 5 * time.Second
@@ -139,52 +144,123 @@ func TestLiveGuestRead(t *testing.T) {
 			clean := url.URL{Scheme: "smb", Host: u.Host, Path: u.Path}
 			start := time.Now()
 			f, err := Dial(ctx, clean.String())
-			if errors.Is(err, ErrAuth) {
+			if errors.Is(err, ErrAuth) || errors.Is(err, fs.ErrNotExist) {
 				t.Skipf("%s: anonymous access refused: %v", addr, err)
 			}
 			if err != nil {
 				t.Fatalf("dial %s: %v", addr, err)
 			}
 			defer func() { _ = f.Close() }()
-			dialed := time.Since(start)
-			var files, dirs int
-			var flacs, others []string
-			start = time.Now()
-			err = fs.WalkDir(f, ".", func(p string, d fs.DirEntry, err error) error {
-				if err != nil {
-					t.Logf("%s: %v", p, err)
-					return nil
-				}
-				if files+dirs >= liveWalkEntries {
-					return errWalkDone
-				}
-				switch {
-				case d.IsDir():
-					dirs++
-				case d.Type().IsRegular():
-					files++
-					if strings.EqualFold(pathExt(p), ".flac") {
-						flacs = append(flacs, p)
-					} else {
-						others = append(others, p)
-					}
-				}
-				return nil
-			})
-			if err != nil && !errors.Is(err, errWalkDone) {
-				t.Fatalf("walk: %v", err)
+			liveWalk(ctx, t, f, addr, time.Since(start))
+		})
+	}
+}
+
+// liveCredentials returns the credentials in SMB_LIVE_USER and
+// SMB_LIVE_PASSWORD, or skips the test. SMB_LIVE_USER may be DOMAIN;user.
+func liveCredentials(t *testing.T) pfs.Credentials {
+	t.Helper()
+	user := os.Getenv("SMB_LIVE_USER")
+	if user == "" {
+		t.Skip("SMB_LIVE_USER is not set")
+	}
+	domain, user := splitUser(user)
+	return pfs.Credentials{Username: user, Domain: domain, Password: os.Getenv("SMB_LIVE_PASSWORD")}
+}
+
+// TestLiveUserRead logs in to each URL that names a share with the
+// SMB_LIVE_USER credentials, reports dialect and signing, walks and prints
+// checksums as TestLiveGuestRead does. Then it dials once more with a wrong
+// password, which must fail with ErrAuth after one credentials request.
+func TestLiveUserRead(t *testing.T) {
+	t.Parallel()
+	creds := liveCredentials(t)
+	for _, u := range liveURLs(t) {
+		addr := liveAddr(u)
+		t.Run(addr+u.EscapedPath(), func(t *testing.T) {
+			t.Parallel()
+			if strings.Trim(u.Path, "/") == "" {
+				t.Skip("needs a share")
 			}
-			t.Logf("%-28s dial %v, walked %d dirs and %d files in %v", addr,
-				dialed.Round(time.Millisecond), dirs, files, time.Since(start).Round(time.Millisecond))
-			for _, p := range append(flacs, others...)[:min(liveSums, len(flacs)+len(others))] {
-				sum, n, elapsed, err := liveSum(ctx, f, p)
-				if err != nil {
-					t.Errorf("read %s: %v", p, err)
-					continue
+			ctx, cancel := context.WithTimeout(t.Context(), liveWalkTimeout)
+			defer cancel()
+			clean := url.URL{Scheme: "smb", Host: u.Host, Path: u.Path}
+			start := time.Now()
+			// WithUser skips the anonymous attempt, so the user login runs
+			// even on shares that allow anonymous access.
+			asUser := WithUser(creds.Username, creds.Domain)
+			f, err := Dial(ctx, clean.String(), asUser, pfs.WithCredentials(pfs.StaticCredentials(creds)))
+			if err != nil {
+				t.Fatalf("dial %s as %s: %v", addr, creds.Username, err)
+			}
+			defer func() { _ = f.Close() }()
+			s := f.c.sess
+			t.Logf("%-28s dialect %v, signed %v (algorithm %d), guest %v, anonymous %v", addr,
+				f.c.conn.Negotiated().Dialect, s.Signed(), s.SigningAlgorithm, s.IsGuest(), s.IsAnonymous())
+			if !s.Signed() {
+				t.Errorf("%s: user session is not signed", addr)
+			}
+			liveWalk(ctx, t, f, addr, time.Since(start))
+
+			bad := creds
+			bad.Password += "-wrong"
+			var asked atomic.Int32
+			provider := pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+				asked.Add(1)
+				if req.Attempt > 1 {
+					return pfs.Credentials{}, pfs.ErrNoCredentials
 				}
-				t.Logf("%-28s sha256 %s  %s (%d bytes, %v)", addr, sum, p, n, elapsed.Round(time.Millisecond))
+				return bad, nil
+			})
+			_, err = Dial(ctx, clean.String(), asUser, pfs.WithCredentials(provider))
+			t.Logf("%-28s wrong password: %v (%d credentials requests)", addr, err, asked.Load())
+			if !errors.Is(err, ErrAuth) || asked.Load() != 2 {
+				t.Errorf("%s: wrong password gave %v after %d requests, want ErrAuth after 2 (one answer, one give-up)", addr, err, asked.Load())
 			}
 		})
+	}
+}
+
+// liveWalk walks f up to liveWalkEntries entries and logs the SHA-256 of
+// the first liveSums files, FLACs first.
+func liveWalk(ctx context.Context, t *testing.T, f *FS, addr string, dialed time.Duration) {
+	t.Helper()
+	var files, dirs int
+	var flacs, others []string
+	start := time.Now()
+	err := fs.WalkDir(f, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			t.Logf("%s: %v", p, err)
+			return nil
+		}
+		if files+dirs >= liveWalkEntries {
+			return errWalkDone
+		}
+		switch {
+		case d.IsDir():
+			dirs++
+		case d.Type().IsRegular():
+			files++
+			if strings.EqualFold(pathExt(p), ".flac") {
+				flacs = append(flacs, p)
+			} else {
+				others = append(others, p)
+			}
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errWalkDone) {
+		t.Fatalf("walk: %v", err)
+	}
+	t.Logf("%-28s dial %v, walked %d dirs and %d files in %v", addr,
+		dialed.Round(time.Millisecond), dirs, files, time.Since(start).Round(time.Millisecond))
+	for _, p := range append(flacs, others...)[:min(liveSums, len(flacs)+len(others))] {
+		sum, n, elapsed, err := liveSum(ctx, f, p)
+		if err != nil {
+			t.Errorf("read %s: %v", p, err)
+			continue
+		}
+		t.Logf("%-28s sha256 %s  %s (%d bytes, %v)", addr, sum, p, n, elapsed.Round(time.Millisecond))
 	}
 }
 

@@ -195,7 +195,6 @@ func TestIoctl(t *testing.T) {
 		{name: "not a link", ctl: 0x000900A8, fid: file, flags: 1, want: StatusNotAReparsePoint},
 		{name: "not an FSCTL", ctl: 0x000900A8, fid: link, flags: 0, want: StatusNotSupported},
 		{name: "unknown FSCTL", ctl: 0x00090000, fid: link, flags: 1, want: StatusNotSupported},
-		{name: "validate negotiate", ctl: 0x00140204, fid: allFF, flags: 1, want: StatusNotSupported},
 		{name: "DFS referral", ctl: 0x00060194, fid: allFF, flags: 1, want: StatusNotSupported},
 		{name: "validate negotiate on a file", ctl: 0x00140204, fid: file, flags: 1, want: StatusInvalidParameter},
 		{name: "closed file", ctl: 0x000900A8, fid: allFF, flags: 1, want: StatusFileClosed},

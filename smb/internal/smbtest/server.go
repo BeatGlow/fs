@@ -19,7 +19,11 @@ type Options struct {
 	Dialects []uint16
 
 	// SigningRequired sets SMB2_NEGOTIATE_SIGNING_REQUIRED in the
-	// response's SecurityMode. SMB2_NEGOTIATE_SIGNING_ENABLED is always set.
+	// response's SecurityMode and requires signed requests on every user
+	// session ([MS-SMB2] 3.3.5.5.3 step 5); anonymous and guest sessions
+	// stay unsigned. A user session also requires signing when the client
+	// sets SMB2_NEGOTIATE_SIGNING_REQUIRED in its SESSION_SETUP request.
+	// SMB2_NEGOTIATE_SIGNING_ENABLED is always set.
 	SigningRequired bool
 
 	// Capabilities are the global capabilities the server has. Each
@@ -90,6 +94,37 @@ type Options struct {
 	// DenyAnonymous makes an anonymous NTLM AUTHENTICATE fail with
 	// STATUS_ACCESS_DENIED instead of creating a null session.
 	DenyAnonymous bool
+
+	// Users maps user names to passwords for NTLMv2 logons. Names match
+	// ignoring case; the NTLM domain the client sends is accepted whatever
+	// it is. A wrong password, or an unknown user without MapToGuest, fails
+	// with STATUS_LOGON_FAILURE. Default: no users, so only anonymous (and
+	// with MapToGuest, guest) logons succeed.
+	Users map[string]string
+
+	// MapToGuest logs an unknown user on as Guest ([MS-NLMP] 3.2.5.1.2):
+	// the SESSION_SETUP response sets SMB2_SESSION_FLAG_IS_GUEST and the
+	// session has no signing key. A known user with a wrong password still
+	// fails.
+	MapToGuest bool
+
+	// ShareUsers maps share names (matched ignoring case) to the users
+	// allowed to connect to them. A share without an entry is open to every
+	// session, anonymous and guest included; a share with an entry is open
+	// only to the users it lists (matched ignoring case), never to
+	// anonymous or guest sessions. Others get STATUS_ACCESS_DENIED at
+	// TREE_CONNECT.
+	ShareUsers map[string][]string
+
+	// HideDeniedShares answers a TREE_CONNECT that ShareUsers denies with
+	// STATUS_BAD_NETWORK_NAME instead of STATUS_ACCESS_DENIED, as some NAS
+	// servers do for users who may not enter the share's directory.
+	HideDeniedShares bool
+
+	// BadValidateNegotiate makes the FSCTL_VALIDATE_NEGOTIATE_INFO response
+	// name a dialect other than the negotiated one, to test a client's
+	// downgrade detection ([MS-SMB2] 3.2.5.14.12).
+	BadValidateNegotiate bool
 
 	// DirBatch, if positive, caps the number of entries in one
 	// QUERY_DIRECTORY response, to force clients to page. Default: no cap
@@ -207,6 +242,14 @@ type Request struct {
 	// Signed reports SMB2_FLAGS_SIGNED in the header.
 	Signed bool
 
+	// SignatureOK reports that the request was signed and its signature
+	// verified with the session's key ([MS-SMB2] 3.3.5.2.4).
+	SignatureOK bool
+
+	// MechListMIC reports, for a SESSION_SETUP request, that its SPNEGO
+	// NegTokenResp carried a mechListMIC (RFC 4178 4.2.2).
+	MechListMIC bool
+
 	// Name is the CREATE file name, decoded from UTF-16.
 	Name string
 
@@ -259,8 +302,8 @@ type Request struct {
 }
 
 // Server is an in-process SMB2 server on a loopback TCP port that serves
-// Options.Shares read-only to anonymous NTLM sessions. Its methods are safe
-// for concurrent use.
+// Options.Shares read-only to anonymous, guest and NTLMv2 user sessions.
+// Its methods are safe for concurrent use.
 //
 // Each connection follows [MS-SMB2] 3.3.5.2: frames with a non-zero first
 // byte, a length over 1 MiB or an invalid SMB2 header close the connection
@@ -369,9 +412,9 @@ func (s *Server) serveConn(c *conn) {
 }
 
 // record appends a request to the op log and returns the logged entry.
-func (s *Server) record(connIndex, frame int, h header, msg []byte) Request {
+func (s *Server) record(connIndex, frame int, h header, msg []byte, sigOK bool) Request {
 	r := decodeRequest(h, msg)
-	r.Conn, r.Frame = connIndex, frame
+	r.Conn, r.Frame, r.SignatureOK = connIndex, frame, sigOK
 	s.mu.Lock()
 	s.log = append(s.log, r)
 	s.mu.Unlock()

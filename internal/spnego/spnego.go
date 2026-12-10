@@ -3,6 +3,7 @@ package spnego
 import (
 	encasn1 "encoding/asn1"
 	"errors"
+	"fmt"
 )
 
 // Object identifiers used in negotiation.
@@ -33,6 +34,12 @@ var (
 	// ErrMechListMIC reports a server mechListMIC that failed verification
 	// (RFC 4178 section 5).
 	ErrMechListMIC = errors.New("spnego: mechListMIC verification failed")
+
+	// ErrMissingMIC reports a server that completed the exchange without
+	// the mechListMIC that RFC 4178 section 5 requires. It also matches
+	// ErrProtocol. SMB servers that map a login to the guest account send
+	// none, since a guest session has no key.
+	ErrMissingMIC = fmt.Errorf("%w: server completed without the required mechListMIC", ErrProtocol)
 )
 
 // Mechanism is one GSS-API mechanism carried inside SPNEGO, such as NTLM.

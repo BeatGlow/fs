@@ -15,6 +15,10 @@ const (
 	// authenticateSize is the AUTHENTICATE_MESSAGE without payload, through
 	// the 16-byte MIC field (section 2.2.1.3).
 	authenticateSize = 88
+
+	// micOffset is where the 16-byte MIC field of an AUTHENTICATE_MESSAGE
+	// starts, after the Version field (section 2.2.1.3).
+	micOffset = 72
 )
 
 // marshalNegotiate builds a NEGOTIATE_MESSAGE (section 2.2.1.1) with no
@@ -89,7 +93,7 @@ func (a *authenticate) marshal() ([]byte, error) {
 	b = appendFields(b, len(a.encryptedRandomSessionKey), offsets[key])
 	b = binary.LittleEndian.AppendUint32(b, a.flags)
 	b = append(b, a.version[:]...)
-	b = append(b, make([]byte, 16)...) // MIC
+	b = append(b, make([]byte, 16)...) // MIC at micOffset
 	for _, p := range payload {
 		b = append(b, p...)
 	}

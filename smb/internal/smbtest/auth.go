@@ -10,7 +10,7 @@ import (
 
 // This file holds the GSS side of SESSION_SETUP: the SPNEGO tokens of
 // RFC 4178 section 4 and [MS-SPNG] 2.2.1, and an NTLM acceptor ([MS-NLMP])
-// that only accepts anonymous logons.
+// that accepts anonymous logons; ntlm.go checks the others.
 
 // DER object identifiers, content octets only.
 var (
@@ -145,6 +145,7 @@ func der(tag byte, parts ...[]byte) []byte {
 // uses.
 type negTokenInit struct {
 	mechTypes [][]byte // OID contents
+	mechList  []byte   // the DER MechTypeList as received, which mechListMIC covers (RFC 4178 5)
 	mechToken []byte
 }
 
@@ -180,6 +181,7 @@ func parseInitialToken(tok []byte) (negTokenInit, error) {
 			if err != nil || len(rest) != 0 {
 				return t, errBadToken
 			}
+			t.mechList = field
 			for len(list) > 0 {
 				var oid []byte
 				oid, list, err = derExpect(list, tagOID)
@@ -205,42 +207,50 @@ func parseInitialToken(tok []byte) (negTokenInit, error) {
 }
 
 // parseNegTokenResp parses a NegTokenResp (RFC 4178 4.2.2) and returns its
-// responseToken.
-func parseNegTokenResp(tok []byte) ([]byte, error) {
+// responseToken and mechListMIC (nil when absent).
+func parseNegTokenResp(tok []byte) (resp, mic []byte, err error) {
 	choice, rest, err := derExpect(tok, tagCtx1)
 	if err != nil || len(rest) != 0 {
-		return nil, errBadToken
+		return nil, nil, errBadToken
 	}
 	seq, rest, err := derExpect(choice, tagSequence)
 	if err != nil || len(rest) != 0 {
-		return nil, errBadToken
+		return nil, nil, errBadToken
 	}
-	var resp []byte
 	for len(seq) > 0 {
 		tag, field, next, err := derTLV(seq)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		seq = next
-		if tag == tagCtx2 {
+		switch tag {
+		case tagCtx2:
 			resp, _, err = derExpect(field, tagOctetString)
-			if err != nil {
-				return nil, err
+		case tagCtx3:
+			mic, _, err = derExpect(field, tagOctetString)
+			if mic == nil && err == nil {
+				mic = []byte{} // present but empty
 			}
 		}
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	return resp, nil
+	return resp, mic, nil
 }
 
-// negTokenResp encodes a NegTokenResp. supportedMech and responseToken are
-// left out when nil.
-func negTokenResp(state byte, supportedMech, responseToken []byte) []byte {
+// negTokenResp encodes a NegTokenResp. supportedMech, responseToken and
+// mechListMIC are left out when nil.
+func negTokenResp(state byte, supportedMech, responseToken, mechListMIC []byte) []byte {
 	parts := [][]byte{der(tagCtx0, der(tagEnumerated, []byte{state}))}
 	if supportedMech != nil {
 		parts = append(parts, der(tagCtx1, der(tagOID, supportedMech)))
 	}
 	if responseToken != nil {
 		parts = append(parts, der(tagCtx2, der(tagOctetString, responseToken)))
+	}
+	if mechListMIC != nil {
+		parts = append(parts, der(tagCtx3, der(tagOctetString, mechListMIC)))
 	}
 	return der(tagCtx1, der(tagSequence, parts...))
 }

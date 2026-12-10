@@ -434,8 +434,9 @@ func TestDial(t *testing.T) {
 		{"smb://" + open.Addr() + "/share/hello.txt", nil},
 		{"smb://" + open.Addr() + "/share/missing", fs.ErrNotExist},
 		{"smb://" + open.Addr() + "/", errors.ErrUnsupported},
-		{"smb://user@" + open.Addr() + "/share", errors.ErrUnsupported},
-		{"smb://" + open.Addr() + "/share?x=1", errors.ErrUnsupported},
+		{"smb://user@" + open.Addr() + "/share", ErrAuth},
+		{"smb://" + open.Addr() + "/share?x=1", nil},
+		{"smb://" + open.Addr() + "/share?timeout=-1s", fs.ErrInvalid},
 		{"smb:///share", nil},
 		{"http://" + open.Addr() + "/share", nil},
 	}

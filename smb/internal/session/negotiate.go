@@ -58,6 +58,10 @@ type Negotiated struct {
 	// Preauth is the pre-authentication hash after NEGOTIATE (3.1.1
 	// only; zero otherwise).
 	Preauth smbcrypto.PreauthHash
+
+	// offer is the NEGOTIATE request as sent, which
+	// FSCTL_VALIDATE_NEGOTIATE_INFO repeats.
+	offer *wire.NegotiateRequest
 }
 
 // SigningRequired reports whether the server requires signed messages.
@@ -197,6 +201,7 @@ func (c *Conn) checkNegotiateResponse(req *wire.NegotiateRequest, r *wire.Negoti
 		ServerStartTime:    r.ServerStartTime,
 		GSSToken:           bytes.Clone(r.SecurityBuffer),
 		SigningAlgorithm:   wire.SigningHMACSHA256,
+		offer:              req,
 	}
 	switch {
 	case r.Dialect == wire.Dialect311:

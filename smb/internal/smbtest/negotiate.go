@@ -11,7 +11,17 @@ type negotiateResult struct {
 	status  uint32 // 0 on success, else the status of the ERROR response
 	dialect uint16
 	caps    uint32 // Capabilities sent in the response
+	secMode uint16 // SecurityMode sent in the response
 	body    []byte // response body after the header, when status is 0
+
+	// The client's request fields that FSCTL_VALIDATE_NEGOTIATE_INFO
+	// checks (3.3.5.15.12).
+	clientDialects []uint16
+	clientGUID     [16]byte
+	clientSecMode  uint16
+	clientCaps     uint32
+
+	contexts clientContexts
 }
 
 // clientContexts holds what the server took from a 3.1.1
@@ -73,7 +83,17 @@ func (o *Options) negotiate(msg []byte, now time.Time) negotiateResult {
 	}
 
 	resp := o.negotiateBody(dialect, clientCaps, cc, now)
-	return negotiateResult{dialect: dialect, caps: le.Uint32(resp[24:]), body: resp}
+	return negotiateResult{
+		dialect:        dialect,
+		caps:           le.Uint32(resp[24:]),
+		secMode:        le.Uint16(resp[2:]),
+		body:           resp,
+		clientDialects: offered,
+		clientGUID:     [16]byte(body[12:28]),
+		clientSecMode:  le.Uint16(body[4:]),
+		clientCaps:     clientCaps,
+		contexts:       cc,
+	}
 }
 
 // parseContexts walks the NegotiateContextList of a 3.1.1 request and

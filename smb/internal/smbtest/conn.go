@@ -28,6 +28,8 @@ type conn struct {
 	dialect     uint16
 	multiCredit bool // Connection.SupportsMultiCredit
 	win         window
+	neg         negotiateResult // what NEGOTIATE settled, for signing and validation
+	preauth     [64]byte        // Connection.PreauthIntegrityHashValue (3.1.1)
 
 	sessions map[uint64]*session
 }
@@ -85,7 +87,19 @@ type session struct {
 	id        uint64
 	valid     bool // Session.State is Valid
 	anonymous bool
-	stage     int // authInit, authNTLMNegotiate or authNTLMAuth
+	guest     bool
+	user      string // the Options.Users key of a user session
+	stage     int    // authInit, authNTLMNegotiate or authNTLMAuth
+
+	// signer signs and verifies messages; nil for anonymous, guest and
+	// unauthenticated sessions.
+	signer          *signer
+	signingRequired bool     // Session.SigningRequired
+	preauth         [64]byte // Session.PreauthIntegrityHashValue (3.1.1)
+
+	ntlm      ntlmExchange
+	mechList  []byte // the client's DER MechTypeList
+	ntlmFirst bool   // NTLM was the client's first mechanism
 
 	trees    map[uint32]*tree
 	nextTree uint32
@@ -128,6 +142,9 @@ type result struct {
 	errData []byte
 	errCtx  bool // 3.1.1 only: send errData in one error context even if empty
 	hangup  bool // close the connection without a reply
+
+	sign    *signer  // sign the response with this signer even if the request was not signed
+	preauth *session // hash the response into this session's preauthentication hash
 }
 
 func fail(status uint32) result { return result{status: status} }
@@ -197,7 +214,7 @@ func (c *conn) handleNegotiate(msg []byte, frame int) ([]byte, bool) {
 	if !valid {
 		return nil, false
 	}
-	req := c.s.record(c.index, frame, h, msg)
+	req := c.s.record(c.index, frame, h, msg, false)
 	if h.command != CommandNegotiate {
 		return nil, false // 3.3.5.2.2: disconnect without a reply
 	}
@@ -215,11 +232,18 @@ func (c *conn) handleNegotiate(msg []byte, frame int) ([]byte, bool) {
 	}
 	c.negotiated = true
 	c.dialect = r.dialect
+	c.neg = r
 	c.multiCredit = r.dialect != Dialect202 && r.caps&CapLargeMTU != 0
 	c.win = window{lo: h.messageID + 1, hi: h.messageID + 1, used: map[uint64]bool{}}
 	resp := responseHeader(msg, h, 0, c.win.grant(o.Credits))
 	clear(resp[36:48]) // 2.2.1: TreeId and SessionId are 0
-	return append(resp, r.body...), true
+	resp = append(resp, r.body...)
+	if r.dialect == Dialect311 {
+		// 3.3.5.4: the hash starts from zero and takes in the request and
+		// the response.
+		c.preauth = preauthHash(preauthHash([64]byte{}, msg), resp)
+	}
+	return resp, true
 }
 
 // splitChain splits a frame into the requests of a compound chain
@@ -269,10 +293,21 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 	}
 
 	ch := &chain{idsOK: true}
-	var out [][]byte
+	type part struct {
+		msg     []byte
+		signer  *signer
+		preauth *session
+	}
+	var out []part
 	for i, p := range parts {
 		h := headers[i]
-		req := c.s.record(c.index, frame, h, p)
+		isRelated := i > 0 && related && !mixed
+		sid := h.sessionID
+		if isRelated {
+			sid = ch.sessionID
+		}
+		sigOK, sigStatus, verified := c.checkSignature(p, h, sid)
+		req := c.s.record(c.index, frame, h, p, sigOK)
 		if h.command == CommandNegotiate || h.command > CommandOplockBreak {
 			return nil, false // 3.3.5.4 and 3.3.5.2.6
 		}
@@ -291,7 +326,7 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 		}
 
 		ctx := &reqCtx{msg: p, h: h, body: p[headerSize:], chain: ch, sessionID: h.sessionID, treeID: h.treeID}
-		ctx.related = i > 0 && related && !mixed
+		ctx.related = isRelated
 		if ctx.related {
 			ctx.sessionID, ctx.treeID = ch.sessionID, ch.treeID
 		}
@@ -300,6 +335,8 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 		switch {
 		case mixed:
 			res = fail(StatusInvalidParameter)
+		case sigStatus != 0:
+			res = fail(sigStatus)
 		case injected != 0:
 			res = fail(injected)
 		case ctx.related && ch.abort != 0:
@@ -313,7 +350,14 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 		if res.hangup {
 			return nil, false
 		}
-		out = append(out, c.encode(ctx, res))
+		// 3.3.4.1.1: a response is signed when its request was, with the
+		// key that verified it; 3.3.5.5.3 step 12 adds the final
+		// SESSION_SETUP response of a user session.
+		sgn := verified
+		if res.sign != nil {
+			sgn = res.sign
+		}
+		out = append(out, part{msg: c.encode(ctx, res), signer: sgn, preauth: res.preauth})
 
 		ch.sessionID, ch.treeID = ctx.sessionID, ctx.treeID
 		failed := res.body == nil
@@ -330,7 +374,8 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 		return nil, true
 	}
 	var b []byte
-	for i, r := range out {
+	for i, o := range out {
+		r := o.msg
 		if i > 0 && related && !mixed {
 			le.PutUint32(r[16:], le.Uint32(r[16:])|flagRelated)
 		}
@@ -338,9 +383,47 @@ func (c *conn) handleFrame(msg []byte, frame int) (resp []byte, keep bool) {
 			r = append(r, make([]byte, align8(len(r))-len(r))...)
 			le.PutUint32(r[20:], len32(len(r)))
 		}
+		// 3.1.4.1: the signature of a compounded response covers its
+		// padding.
+		if o.signer != nil {
+			o.signer.sign(r)
+		}
+		if o.preauth != nil {
+			o.preauth.preauth = preauthHash(o.preauth.preauth, r)
+		}
 		b = append(b, r...)
 	}
 	return b, true
+}
+
+// checkSignature applies 3.3.5.2.4 to the request msg of session sid. ok
+// reports a valid signature, and verified is then the signer that checked
+// it. A non-zero status fails the request: STATUS_USER_SESSION_DELETED for
+// a signed request of an unknown session, STATUS_NOT_SUPPORTED when the
+// session has no key, STATUS_ACCESS_DENIED for a bad signature or for an
+// unsigned request of a session with Session.SigningRequired. The server
+// keeps the connection open in both STATUS_ACCESS_DENIED cases, as
+// Windows does (<263>, <264>).
+func (c *conn) checkSignature(msg []byte, h header, sid uint64) (ok bool, status uint32, verified *signer) {
+	if h.command == CommandNegotiate {
+		return false, 0, nil // 3.3.5.4 rejects a second NEGOTIATE
+	}
+	sess := c.sessions[sid]
+	if h.flags&flagSigned == 0 {
+		if sess != nil && sess.signingRequired && h.command != CommandCancel {
+			return false, StatusAccessDenied, nil
+		}
+		return false, 0, nil
+	}
+	switch {
+	case sess == nil:
+		return false, StatusUserSessionDeleted, nil
+	case sess.signer == nil:
+		return false, StatusNotSupported, nil
+	case !sess.signer.verify(msg):
+		return false, StatusAccessDenied, nil
+	}
+	return true, 0, sess.signer
 }
 
 // largeCommand reports whether 3.3.5.2 allows requests of this command to

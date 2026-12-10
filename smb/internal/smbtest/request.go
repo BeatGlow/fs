@@ -53,6 +53,14 @@ func decodeRequest(h header, msg []byte) Request {
 		if has(8) {
 			r.CtlCode = le.Uint32(body[4:])
 		}
+	case CommandSessionSetup:
+		if !has(16) {
+			break
+		}
+		if b, ok := span(msg, int(le.Uint16(body[12:])), int(le.Uint16(body[14:]))); ok {
+			_, mic, err := parseNegTokenResp(b)
+			r.MechListMIC = err == nil && mic != nil
+		}
 	case CommandTreeConnect:
 		if !has(8) {
 			break

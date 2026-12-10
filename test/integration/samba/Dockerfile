@@ -6,10 +6,12 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends samba \
     && rm -rf /var/lib/apt/lists/*
 
-# Test account for the private share. These are throwaway test values, as
-# for the SFTP server (test/test).
+# Test accounts: alice may use private and music, bob only public. These
+# are throwaway test values, as for the SFTP server (test/test).
 RUN useradd -M -s /usr/sbin/nologin alice && \
-    (echo alice; echo alice) | smbpasswd -a -s alice
+    (echo alice; echo alice) | smbpasswd -a -s alice && \
+    useradd -M -s /usr/sbin/nologin bob && \
+    (echo bob; echo bob) | smbpasswd -a -s bob
 
 COPY smb.conf /etc/samba/smb.conf
 COPY testtree.sh /testtree.sh

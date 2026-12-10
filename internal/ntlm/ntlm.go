@@ -18,6 +18,16 @@ var (
 	// ErrNoKey reports a MIC operation on a context that has no session key,
 	// such as an anonymous one.
 	ErrNoKey = errors.New("ntlm: no session key")
+
+	// ErrUnsupported reports a CHALLENGE_MESSAGE whose choices are too weak
+	// for an NTLMv2 Client (MS-NLMP section 3.1.5.1.2): no extended session
+	// security, no signing, or a TargetInfo without the NetBIOS computer and
+	// domain names.
+	ErrUnsupported = errors.New("ntlm: server's security choices not accepted")
+
+	// ErrBadMIC reports a server mechListMIC that does not match the one
+	// computed with the server signing key.
+	ErrBadMIC = errors.New("ntlm: bad MIC")
 )
 
 // NegotiateFlags bits (MS-NLMP section 2.2.2.5). The letters in the comments

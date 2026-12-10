@@ -8,9 +8,20 @@
 // client needs:
 //
 //   - NEGOTIATE for dialects 2.0.2 to 3.1.1.
-//   - SESSION_SETUP with SPNEGO ([MS-SPNG], RFC 4178) and NTLM ([MS-NLMP]).
-//     Only anonymous logons succeed; other users get
-//     STATUS_LOGON_FAILURE. Replies are never signed.
+//   - SESSION_SETUP with SPNEGO ([MS-SPNG], RFC 4178) and NTLM ([MS-NLMP]):
+//     anonymous logons, NTLMv2 logons of [Options.Users] (with the
+//     AUTHENTICATE_MESSAGE MIC, key exchange and the SPNEGO mechListMIC
+//     checked) and, with [Options.MapToGuest], guest logons of unknown
+//     users. Other attempts fail with STATUS_LOGON_FAILURE.
+//   - Signing for user sessions ([MS-SMB2] 3.1.4.1, 3.3.4.1.1, 3.3.5.2.4):
+//     HMAC-SHA256 on 2.0.2 and 2.1, AES-CMAC on 3.0 and 3.0.2, and the
+//     negotiated algorithm on 3.1.1, with keys from the 3.1.4.2 KDF and,
+//     on 3.1.1, the session's preauthentication hash. The final
+//     SESSION_SETUP response of a user session is signed, as is every
+//     response to a correctly signed request. A bad signature, or an
+//     unsigned request on a session that requires signing, fails with
+//     STATUS_ACCESS_DENIED and the connection stays open. Anonymous and
+//     guest sessions are never signed.
 //   - LOGOFF, TREE_CONNECT, TREE_DISCONNECT and ECHO.
 //   - CREATE with FILE_OPEN of existing files and directories for read
 //     access. Symbolic links in the share (fs.ReadLink) stop a CREATE with
@@ -18,6 +29,11 @@
 //     unless FILE_OPEN_REPARSE_POINT opens the final link itself.
 //   - CLOSE, READ, QUERY_DIRECTORY, QUERY_INFO and the
 //     FSCTL_GET_REPARSE_POINT IOCTL.
+//   - FSCTL_VALIDATE_NEGOTIATE_INFO (3.3.5.15.12) on connections below
+//     3.1.1; any mismatch, and any such request on 3.1.1, closes the
+//     connection.
+//   - Per-share user lists ([Options.ShareUsers]) checked at
+//     TREE_CONNECT.
 //   - Related and unrelated compound chains, the MessageId sequence window
 //     and multi-credit requests.
 //

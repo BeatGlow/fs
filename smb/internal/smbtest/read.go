@@ -126,6 +126,9 @@ func (c *conn) ioctl(ctx *reqCtx, sess *session) result {
 		if [16]byte(body[8:24]) != allOnes {
 			return fail(StatusInvalidParameter)
 		}
+		if ctl == fsctlValidateNegotiateInfo && c.s.opts.implements3x() {
+			return c.validateNegotiate(ctx)
+		}
 		return fail(StatusNotSupported)
 	}
 	fid, status := ctx.fileID(8)

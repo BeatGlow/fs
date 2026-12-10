@@ -1,15 +1,35 @@
 // Package smb is a read-only file system on an SMB 2 or 3 server,
 // registered for smb:// URLs:
 //
-//	smb://host[:port]/share[/path]
+//	smb://[[DOMAIN;]user[:password]@]host[:port]/share[/path][?param=value...]
 //
-// This version logs in anonymously only, without signing or encryption,
-// and opens shares that allow that, such as guest shares on a NAS or a
-// music player. [Dial] and [io/fs] operations work as for the other file
-// systems of this module: listings carry full file information, a stat
-// costs one round trip at any depth, and symbolic links inside the share
-// are followed. Still to come: password logins,
-// signing, encryption, share listing, reconnects.
+// [Dial] and [io/fs] operations work as for the other file systems of this
+// module: listings carry full file information, a stat costs one round
+// trip at any depth, and symbolic links inside the share are followed.
+//
+// # Logging in
+//
+// Without a user name in the URL the client tries an anonymous login
+// first, so no password goes to a server that does not ask for one. When
+// the server refuses, it asks the credentials provider from
+// fs.WithCredentials, at most three times. Some NAS servers answer that a
+// share does not exist when the user may not enter it, so for an
+// anonymous login that answer also leads to the provider. With a user
+// name in the URL the provider is asked straight away. A password in the
+// URL is used only without a provider and logs a warning. The user
+// "guest" with an empty password asks for the server's guest account.
+// The credentials that worked are kept in memory for the life of the FS.
+//
+// The client logs in with NTLMv2 inside SPNEGO. User sessions are always
+// signed (HMAC-SHA256, AES-CMAC or AES-GMAC, by dialect), and a response
+// with a bad signature closes the connection. On 3.0 and 3.0.2 the client
+// checks the negotiation afterwards (FSCTL_VALIDATE_NEGOTIATE_INFO); on
+// 3.1.1 the preauthentication hash covers it. Guest and anonymous sessions
+// cannot be signed: the client logs a warning, and [Options].RequireSigning
+// refuses them. A user login that the server turns into a guest session
+// fails, since that session would belong to someone else and be unsigned.
+//
+// Encryption, share listing (smb://host/) and reconnects come later.
 //
 // The client is a clean-room implementation: see the SMB paragraph in
 // AGENTS.md for the references it may be written from.

@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -70,7 +72,87 @@ func (s *Session) TreeConnect(ctx context.Context, server, share string) (*Tree,
 		t.disconnectQuietly()
 		return nil, fmt.Errorf("tree connect %s: %w", share, ErrEncryptionRequired)
 	}
+	if err := t.validateNegotiate(ctx); err != nil {
+		t.disconnectQuietly()
+		return nil, err
+	}
 	return t, nil
+}
+
+// ErrDowngrade means FSCTL_VALIDATE_NEGOTIATE_INFO found that the
+// NEGOTIATE exchange was tampered with. The connection is closed.
+var ErrDowngrade = errors.New("smb session: negotiation was tampered with")
+
+// validateNegotiate runs FSCTL_VALIDATE_NEGOTIATE_INFO once per
+// connection, on the first tree of a signed session, when the client
+// offered a 3.x dialect and the server chose anything but 3.1.1 (MS-SMB2
+// sections 3.2.4.2.4 and 3.2.5.14.12). 3.1.1 is protected by the
+// pre-authentication hash instead; unsigned sessions cannot validate.
+func (t *Tree) validateNegotiate(ctx context.Context) error {
+	c := t.sess.conn
+	n := c.Negotiated()
+	offer := n.offer
+	if !t.sess.Signed() || n.Dialect == wire.Dialect311 || offer == nil ||
+		!offer.Dialects[len(offer.Dialects)-1].Is3() || !c.validated.CompareAndSwap(false, true) {
+		return nil
+	}
+	in := wire.AppendValidateNegotiateRequest(nil, &wire.ValidateNegotiateInfo{
+		Capabilities: offer.Capabilities,
+		GUID:         offer.ClientGUID,
+		SecurityMode: offer.SecurityMode,
+		Dialects:     offer.Dialects,
+	})
+	req := t.Request(wire.CmdIoctl, func(b []byte, base int) ([]byte, error) {
+		return wire.AppendIoctlRequest(b, base, &wire.IoctlRequest{
+			CtlCode:           wire.FsctlValidateNegotiateInfo,
+			FileID:            wire.RelatedFileID,
+			Input:             in,
+			MaxOutputResponse: wire.ValidateNegotiateResponseSize,
+		})
+	})
+	req.Ctl = wire.FsctlValidateNegotiateInfo
+	// The response is verified like every response of a signed session,
+	// so an unsigned or forged one has already failed the connection.
+	resps, err := t.Compound(ctx, req)
+	if err != nil {
+		return fmt.Errorf("validate negotiate: %w", err)
+	}
+	h := resps[0].Header
+	switch h.Status {
+	case wire.StatusSuccess:
+	case wire.StatusAccessDenied:
+		return c.downgrade("server denied FSCTL_VALIDATE_NEGOTIATE_INFO")
+	default:
+		// A signed error answer (servers that do not implement the
+		// FSCTL) cannot be forged, so it does not prove tampering.
+		c.log.Debug(ctx, "smb validate negotiate not supported", slog.String("status", h.Status.String()))
+		return nil
+	}
+	r, err := wire.DecodeIoctlResponse(resps[0].Msg)
+	if err != nil {
+		return c.downgrade(err.Error())
+	}
+	got, err := wire.ParseValidateNegotiateResponse(r.Output)
+	if err != nil {
+		return c.downgrade(err.Error())
+	}
+	want := &wire.ValidateNegotiateInfo{
+		Capabilities: n.ServerCapabilities,
+		GUID:         n.ServerGUID,
+		SecurityMode: n.ServerSecurityMode,
+		Dialects:     []wire.Dialect{n.Dialect},
+	}
+	if !got.Equal(want) {
+		return c.downgrade(fmt.Sprintf("server reports %+v, negotiated %+v", got, want))
+	}
+	return nil
+}
+
+// downgrade closes the connection after a failed validation.
+func (c *Conn) downgrade(why string) error {
+	err := fmt.Errorf("%w: %s", ErrDowngrade, why)
+	_ = c.fail(err)
+	return err
 }
 
 // Request returns a request on this tree.

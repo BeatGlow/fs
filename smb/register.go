@@ -7,14 +7,11 @@ import (
 	"net"
 	"net/url"
 	"strings"
-	"time"
 
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/urlopt"
 )
-
-// closeTimeout bounds a CLOSE sent when a File is closed.
-const closeTimeout = 5 * time.Second
 
 func init() {
 	pfs.Register("smb", open)
@@ -39,22 +36,48 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, erro
 	if port == "" {
 		port = DefaultPort
 	}
+	var o Options
 	if u.User != nil {
-		return nil, fmt.Errorf("smb: user names and passwords in the URL are not supported yet: %w", errors.ErrUnsupported)
+		o.Domain, o.User = splitUser(u.User.Username())
+		o.password, o.hasPassword = u.User.Password()
 	}
-	if len(u.Query()) > 0 {
-		return nil, fmt.Errorf("smb: URL parameters are not supported yet: %w", errors.ErrUnsupported)
+	if err := urlopt.Decode(&o, u.Query()); err != nil {
+		return nil, fmt.Errorf("smb: URL %q: %w", u.Redacted(), err)
 	}
-	if len(cfg.ProtocolOptions("smb")) > 0 {
-		return nil, fmt.Errorf("smb: options are not supported yet: %w", errors.ErrUnsupported)
+	for _, v := range cfg.ProtocolOptions("smb") {
+		opt, ok := v.(Option)
+		if !ok {
+			return nil, fmt.Errorf("smb: unexpected option type %T", v)
+		}
+		opt(&o)
+	}
+	// Credentials and the logger come from the fs options, after the Option
+	// values, which cannot touch them.
+	o.creds = cfg.Credentials
+	addr := net.JoinHostPort(host, port)
+	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "smb", logx.KeyHost, addr)
+	if o.hasPassword && o.creds == nil {
+		o.log.Warn(ctx, "smb password taken from the URL; prefer fs.WithCredentials")
+	}
+	r, err := o.resolved()
+	if err != nil {
+		return nil, err
 	}
 	share, root, err := splitPath(u.Path)
 	if err != nil {
 		return nil, err
 	}
-	addr := net.JoinHostPort(host, port)
-	log := logx.New(cfg.Logger).With(logx.KeyKind, "smb", logx.KeyHost, addr)
-	return dial(ctx, log, addr, host, share, root)
+	l := &login{o: &r, u: u, host: host, share: share, log: r.log}
+	return dial(ctx, &r, l, addr, root)
+}
+
+// splitUser splits the URL user DOMAIN;user (or the escaped form
+// DOMAIN%3Buser) into its parts.
+func splitUser(s string) (domain, user string) {
+	if d, u, ok := strings.Cut(s, ";"); ok {
+		return d, u
+	}
+	return "", s
 }
 
 // splitPath splits the URL path /share/dir/... into the share name and a
@@ -77,16 +100,28 @@ func splitPath(p string) (share, root string, err error) {
 	return share, rest, nil
 }
 
-// Dial connects to the server named by rawURL, logs in anonymously and
-// returns a file system rooted at the URL's path. The URL form is
+// Dial connects to the server named by rawURL, logs in and returns a file
+// system rooted at the URL's path. The URL form is
 //
-//	smb://host[:port]/share[/path]
+//	smb://[[DOMAIN;]user[:password]@]host[:port]/share[/path][?param=value...]
 //
-// The path must name a directory. This version supports anonymous access
-// only: a URL with a user name or query parameters fails with an error
-// that matches [errors.ErrUnsupported], and so does a URL without a share.
-// A server or share that refuses anonymous access gives an error that
-// matches [ErrAuth].
+// The path must name a directory. A URL without a share fails with an
+// error that matches [errors.ErrUnsupported]: listing a server's shares
+// comes later.
+//
+// Without a user name the client logs in anonymously first. When the
+// server refuses (or answers that the share does not exist, which some NAS
+// servers do for users who may not enter it), it asks the credentials
+// provider from [pfs.WithCredentials], up to three times. A password in
+// the URL is a static fallback for when no provider is given; avoid it.
+// The user "guest" with an empty password asks for the guest account.
+// Logins that fail for good give an error that matches [ErrAuth]. User
+// sessions are always signed.
+//
+// Dial uses the query parameters and options as [pfs.Open] does: the url
+// tags of [Options] first, then opts in the order given. opts mix this
+// package's [Option] values with [pfs.WithCredentials] and [pfs.WithLogger];
+// an option for another kind of file system fails with [pfs.ErrOptionKind].
 //
 // ctx bounds connecting and logging in only. Call [FS.Close] to release
 // the connection.

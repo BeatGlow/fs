@@ -1,0 +1,181 @@
+package smb
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/urlopt"
+	"github.com/BeatGlow/fs/smb/internal/wire"
+)
+
+func TestDecodeURLParameters(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		query string
+		want  Options
+		err   string
+	}{
+		{name: "empty"},
+		{
+			name:  "everything",
+			query: "user=bob&domain=HOME&vers=3.0,3.1.1&sign=true&client=PLAYER&dialtimeout=3s&timeout=4s&dirbuf=8192&maxreadfile=2048",
+			want: Options{User: "bob", Domain: "HOME", Dialects: []string{"3.0", "3.1.1"}, RequireSigning: true, ClientName: "PLAYER",
+				DialTimeout: 3 * time.Second, CallTimeout: 4 * time.Second, DirBuffer: 8192, MaxReadFile: 2048},
+		},
+		{name: "repeated vers", query: "vers=2.1&vers=3.0", want: Options{Dialects: []string{"2.1", "3.0"}}},
+		{name: "unknown parameter", query: "bogus=1", err: "bogus"},
+		{name: "repeated parameter", query: "timeout=1s&timeout=2s", err: "timeout"},
+		{name: "bad duration", query: "timeout=soon", err: "timeout"},
+		{name: "bad bool", query: "sign=maybe", err: "sign"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			q, err := url.ParseQuery(tt.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got Options
+			err = urlopt.Decode(&got, q)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Fatalf("err = %v, want %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got  %+v\nwant %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func apply(opts ...Option) Options {
+	var o Options
+	for _, f := range opts {
+		f(&o)
+	}
+	return o
+}
+
+func TestWithOptions(t *testing.T) {
+	t.Parallel()
+	dl := func(context.Context, string, string) (net.Conn, error) { return nil, nil }
+	o := apply(
+		WithUser("u", "D"), WithDialects("2.1"), WithRequireSigning(), WithClientName("C"),
+		WithTimeouts(time.Second, 2*time.Second), WithDirBuffer(4096), WithMaxReadFile(7), WithDialer(dl),
+	)
+	if o.User != "u" || o.Domain != "D" || !reflect.DeepEqual(o.Dialects, []string{"2.1"}) || !o.RequireSigning ||
+		o.ClientName != "C" || o.DialTimeout != time.Second || o.CallTimeout != 2*time.Second ||
+		o.DirBuffer != 4096 || o.MaxReadFile != 7 || o.Dialer == nil {
+		t.Errorf("options = %+v", o)
+	}
+	o = apply(WithUser("a", "D"), WithUser("b", ""), WithTimeouts(time.Second, 2*time.Second), WithTimeouts(0, 5*time.Second))
+	if o.User != "b" || o.Domain != "D" || o.DialTimeout != time.Second || o.CallTimeout != 5*time.Second {
+		t.Errorf("zero arguments must keep fields: %+v", o)
+	}
+}
+
+func TestOptionAppliesOnlyToSMB(t *testing.T) {
+	t.Parallel()
+	if _, err := pfs.NewOpenConfig("smb", WithRequireSigning()); err != nil {
+		t.Fatalf("smb: %v", err)
+	}
+	if _, err := pfs.NewOpenConfig("nfs", WithRequireSigning()); !errors.Is(err, pfs.ErrOptionKind) {
+		t.Fatalf("nfs: err = %v, want ErrOptionKind", err)
+	}
+	var nilOpt Option
+	if _, err := pfs.NewOpenConfig("nfs", nilOpt); err != nil {
+		t.Fatalf("nil option: %v", err)
+	}
+}
+
+func TestResolved(t *testing.T) {
+	t.Parallel()
+	r, err := (&Options{}).resolved()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.DialTimeout != DefaultDialTimeout || r.CallTimeout != DefaultCallTimeout || r.DirBuffer != DefaultDirBuffer ||
+		r.MaxReadFile != DefaultMaxReadFile || r.ClientName == "" || len(r.ClientName) > 15 {
+		t.Errorf("defaults = %+v", r)
+	}
+	if d, err := r.dialects(); err != nil || len(d) != 5 {
+		t.Errorf("default dialects = %v, %v", d, err)
+	}
+	if d, err := (&Options{Dialects: []string{"2.0.2", " 3.1.1"}}).dialects(); err != nil || !reflect.DeepEqual(d, []wire.Dialect{wire.Dialect202, wire.Dialect311}) {
+		t.Errorf("dialects = %v, %v", d, err)
+	}
+	bad := []Options{
+		{DialTimeout: -1},
+		{CallTimeout: -time.Second},
+		{DirBuffer: 100},
+		{DirBuffer: 2 << 20},
+		{MaxReadFile: -1},
+		{Dialects: []string{"1.0"}},
+		{ClientName: "MUCH-TOO-LONG-A-NAME"},
+		{ClientName: "a.b"},
+		{User: "a\x00b"},
+	}
+	for _, o := range bad {
+		if _, err := o.resolved(); !errors.Is(err, pfs.ErrInvalid) {
+			t.Errorf("resolved(%+v) = %v, want ErrInvalid", o, err)
+		}
+	}
+}
+
+func TestSplitUser(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string][2]string{
+		"alice":      {"", "alice"},
+		"HOME;alice": {"HOME", "alice"},
+		";alice":     {"", "alice"},
+		"HOME;a;b":   {"HOME", "a;b"},
+	} {
+		d, u := splitUser(in)
+		if d != want[0] || u != want[1] {
+			t.Errorf("splitUser(%q) = %q, %q", in, d, u)
+		}
+	}
+}
+
+func FuzzOpenURL(f *testing.F) {
+	for _, s := range []string{
+		"smb://host/share", "smb://HOME;alice:pw@host:445/share/a/b?vers=3.0&sign=true",
+		"smb://[::1]:4450/share", "smb://host/", "smb://host/share?bogus=1", "smb://host/sh:are",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		u, err := url.Parse(raw)
+		if err != nil || !strings.EqualFold(u.Scheme, "smb") {
+			return
+		}
+		// A dialer that refuses keeps the fuzzer off the network.
+		refuse := WithDialer(func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("no network in the fuzzer")
+		})
+		cfg, err := pfs.NewOpenConfig("smb", refuse)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = openConfig(t.Context(), u, cfg)
+		if err == nil {
+			t.Fatal("opened without a network")
+		}
+		if pw, ok := u.User.Password(); ok && len(pw) > 3 && strings.Contains(err.Error(), pw) {
+			t.Fatalf("error %q contains the password", err)
+		}
+	})
+}

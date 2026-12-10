@@ -45,7 +45,7 @@ func newClient(t *testing.T, opts smbtest.Options, tree fs.FS) (*Client, *smbtes
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := New(ctx, tr, logx.Logger{})
+	c, err := New(ctx, tr, logx.Logger{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

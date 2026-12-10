@@ -11,6 +11,7 @@ import (
 
 const (
 	sessionFlagBinding = 0x01   // 2.2.5 SMB2_SESSION_FLAG_BINDING
+	sessionFlagIsGuest = 0x0001 // 2.2.6 SMB2_SESSION_FLAG_IS_GUEST
 	sessionFlagIsNull  = 0x0002 // 2.2.6 SMB2_SESSION_FLAG_IS_NULL
 
 	shareTypeDisk = 0x01 // 2.2.10 SMB2_SHARE_TYPE_DISK
@@ -24,7 +25,8 @@ const (
 )
 
 // sessionSetup processes SESSION_SETUP (3.3.5.5). The GSS token must be
-// SPNEGO; the only mechanism is NTLM, and only anonymous logons succeed.
+// SPNEGO and the only mechanism is NTLM: anonymous logons, NTLMv2 logons of
+// Options.Users and, with Options.MapToGuest, guest logons succeed.
 func (c *conn) sessionSetup(ctx *reqCtx) result {
 	if !checkBody(ctx.body, 25) {
 		return fail(StatusInvalidParameter)
@@ -36,8 +38,9 @@ func (c *conn) sessionSetup(ctx *reqCtx) result {
 
 	var sess *session
 	if ctx.sessionID == 0 {
-		// 3.3.5.5.1: a new session, InProgress.
-		sess = &session{id: c.s.newID(), trees: map[uint32]*tree{}, opens: map[uint64]*open{}}
+		// 3.3.5.5.1: a new session, InProgress, whose preauthentication
+		// hash starts from the connection's.
+		sess = &session{id: c.s.newID(), trees: map[uint32]*tree{}, opens: map[uint64]*open{}, preauth: c.preauth}
 		c.sessions[sess.id] = sess
 	} else {
 		if ctx.body[2]&sessionFlagBinding != 0 {
@@ -50,7 +53,23 @@ func (c *conn) sessionSetup(ctx *reqCtx) result {
 		}
 	}
 	ctx.sessionID = sess.id
+	reauth := sess.valid
 
+	// 3.3.5.5.3: on 3.1.1 every SESSION_SETUP request of a new session
+	// goes into Session.PreauthIntegrityHashValue, and so does every
+	// response except the final successful one. Reauthentication leaves
+	// the hash alone.
+	track := c.dialect == Dialect311 && !reauth
+	if track {
+		sess.preauth = preauthHash(sess.preauth, ctx.msg)
+	}
+	more := func(token []byte) result {
+		r := sessionResponse(StatusMoreProcessingRequired, 0, token)
+		if track {
+			r.preauth = sess
+		}
+		return r
+	}
 	// 3.3.5.5.3: a GSS failure removes the session.
 	reject := func(status uint32) result {
 		c.closeSession(sess)
@@ -65,20 +84,23 @@ func (c *conn) sessionSetup(ctx *reqCtx) result {
 		if !containsOID(init.mechTypes, oidNTLM) {
 			return reject(StatusNotSupported)
 		}
-		if !bytes.Equal(init.mechTypes[0], oidNTLM) || init.mechToken == nil {
+		sess.mechList = bytes.Clone(init.mechList)
+		sess.ntlmFirst = bytes.Equal(init.mechTypes[0], oidNTLM)
+		if !sess.ntlmFirst || init.mechToken == nil {
 			// The optimistic token, if any, is for another mechanism:
 			// select NTLM and wait for its first token (RFC 4178 3.2).
 			sess.stage = authNTLMNegotiate
-			return sessionResponse(StatusMoreProcessingRequired, 0, negTokenResp(negAcceptIncomplete, oidNTLM, nil))
+			return more(negTokenResp(negAcceptIncomplete, oidNTLM, nil, nil))
 		}
 		challenge, err := ntlmChallenge(init.mechToken, time.Now())
 		if err != nil {
 			return reject(SecInvalidToken)
 		}
+		sess.ntlm = ntlmExchange{negotiate: bytes.Clone(init.mechToken), challenge: challenge}
 		sess.stage = authNTLMAuth
-		return sessionResponse(StatusMoreProcessingRequired, 0, negTokenResp(negAcceptIncomplete, oidNTLM, challenge))
+		return more(negTokenResp(negAcceptIncomplete, oidNTLM, challenge, nil))
 	case authNTLMNegotiate:
-		mt, err := parseNegTokenResp(token)
+		mt, _, err := parseNegTokenResp(token)
 		if err != nil {
 			return reject(SecInvalidToken)
 		}
@@ -86,25 +108,78 @@ func (c *conn) sessionSetup(ctx *reqCtx) result {
 		if err != nil {
 			return reject(SecInvalidToken)
 		}
+		sess.ntlm = ntlmExchange{negotiate: bytes.Clone(mt), challenge: challenge}
 		sess.stage = authNTLMAuth
-		return sessionResponse(StatusMoreProcessingRequired, 0, negTokenResp(negAcceptIncomplete, nil, challenge))
+		return more(negTokenResp(negAcceptIncomplete, nil, challenge, nil))
 	default:
-		mt, err := parseNegTokenResp(token)
+		mt, mic, err := parseNegTokenResp(token)
 		if err != nil {
 			return reject(SecInvalidToken)
 		}
-		anon, err := ntlmIsAnonymous(mt)
-		switch {
-		case err != nil:
-			return reject(SecInvalidToken)
-		case !anon:
-			return reject(StatusLogonFailure)
-		case c.s.opts.DenyAnonymous:
-			return reject(StatusAccessDenied)
+		out := sess.ntlm.authenticate(mt, &c.s.opts)
+		if out.status != 0 {
+			return reject(out.status)
 		}
-		sess.valid, sess.anonymous, sess.stage = true, true, authInit
-		return sessionResponse(0, sessionFlagIsNull, negTokenResp(negAcceptCompleted, nil, nil))
+		var serverMIC []byte
+		if out.sessionKey != nil {
+			// RFC 4178 5: the MIC exchange is mandatory when NTLM was not
+			// the client's first choice; [MS-SPNG] <8>: also when the
+			// AUTHENTICATE_MESSAGE carries a MIC. A MIC that is sent is
+			// always checked ([MS-SPNG] 3.2.5.1: sequence number 0 and a
+			// fresh RC4 state).
+			switch {
+			case mic == nil && (out.micPresent || !sess.ntlmFirst):
+				return reject(SecInvalidToken)
+			case mic != nil:
+				if !verifyNTLMMAC(out.sessionKey, out.flags, sess.mechList, mic) {
+					return reject(SecInvalidToken)
+				}
+				serverMIC, _ = ntlmMAC(out.sessionKey, out.flags, sess.mechList, false)
+			}
+		}
+		return c.finishSession(ctx, sess, out, serverMIC, reauth)
 	}
+}
+
+// finishSession completes a successful logon (3.3.5.5.3 steps 4 to 14):
+// it sets the session's identity and, for a user session, its signing key
+// and Session.SigningRequired, and signs the final response.
+func (c *conn) finishSession(ctx *reqCtx, sess *session, out ntlmOutcome, mic []byte, reauth bool) result {
+	sess.stage = authInit
+	sess.valid = true
+	sess.anonymous, sess.guest, sess.user = out.anonymous, out.guest, out.user
+	var flags uint16
+	switch {
+	case out.anonymous:
+		flags = sessionFlagIsNull
+	case out.guest:
+		flags = sessionFlagIsGuest
+	}
+	res := sessionResponse(0, flags, negTokenResp(negAcceptCompleted, nil, nil, mic))
+	if out.sessionKey == nil {
+		// Anonymous and guest sessions have no session security
+		// ([MS-NLMP] 3.4) and are never signed.
+		sess.signer, sess.signingRequired = nil, false
+		return res
+	}
+	if !reauth || sess.signer == nil {
+		// Step 6 and 3.3.1.8: Session.SessionKey is the first 16 bytes of
+		// the NTLM ExportedSessionKey. Step 7 derives the signing key.
+		key := make([]byte, 16)
+		copy(key, out.sessionKey)
+		cc := c.neg.contexts
+		sess.signer = newSigner(c.dialect, cc.signing, cc.sawSigning, key, sess.preauth[:])
+	}
+	// Step 5: the client's SecurityMode, or the server's own policy for a
+	// session that is neither anonymous nor guest. Step 10's "otherwise"
+	// branch, which would require signing on every session, is not
+	// applied: a client only signs when the negotiate response or its own
+	// configuration requires it (3.2.5.3.1), so it would lock out
+	// conforming clients.
+	sess.signingRequired = ctx.body[3]&signingRequired != 0 || c.s.opts.SigningRequired
+	// Step 12: the final response of a user session is signed.
+	res.sign = sess.signer
+	return res
 }
 
 // sessionResponse builds a SESSION_SETUP response (2.2.6).
@@ -161,6 +236,12 @@ func (c *conn) treeConnect(ctx *reqCtx, sess *session) result {
 		if !strings.EqualFold(name, share) {
 			continue
 		}
+		if !c.s.opts.shareAllows(name, sess) {
+			if c.s.opts.HideDeniedShares {
+				return fail(StatusBadNetworkName)
+			}
+			return fail(StatusAccessDenied)
+		}
 		sess.nextTree++
 		tr := &tree{id: sess.nextTree, server: host, share: name, fsys: fsys}
 		sess.trees[tr.id] = tr
@@ -188,4 +269,24 @@ func (c *conn) treeDisconnect(ctx *reqCtx, sess *session, tr *tree) result {
 	}
 	delete(sess.trees, tr.id)
 	return ok([]byte{4, 0, 0, 0})
+}
+
+// shareAllows reports whether Options.ShareUsers lets sess connect to the
+// share name (a key of Options.Shares).
+func (o *Options) shareAllows(name string, sess *session) bool {
+	for share, users := range o.ShareUsers {
+		if !strings.EqualFold(share, name) {
+			continue
+		}
+		if sess.user == "" {
+			return false // anonymous and guest sessions
+		}
+		for _, u := range users {
+			if strings.EqualFold(u, sess.user) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }

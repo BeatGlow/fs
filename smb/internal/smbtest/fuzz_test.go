@@ -13,11 +13,20 @@ func FuzzAuthTokens(f *testing.F) {
 	f.Add(initToken([][]byte{ntlmOID}, ntlmNegotiate(0)))
 	f.Add(respToken(ntlmAuthenticate([]byte{0}, nil, "")))
 	f.Add(ntlmAuthenticate(make([]byte, 24), make([]byte, 24), "user"))
+	neg := ntlmNegotiate(0)
+	chal, err := ntlmChallenge(neg, time.Time{})
+	if err != nil {
+		f.Fatal(err)
+	}
+	x := ntlmExchange{negotiate: neg, challenge: chal}
+	opts := &Options{Users: map[string]string{"user": "pw"}}
 	f.Fuzz(func(_ *testing.T, b []byte) {
 		_, _ = parseInitialToken(b)
-		_, _ = parseNegTokenResp(b)
+		_, _, _ = parseNegTokenResp(b)
 		_, _ = ntlmChallenge(b, time.Time{})
 		_, _ = ntlmIsAnonymous(b)
+		_ = x.authenticate(b, opts)
+		_, _, _ = avPairs(b, avFlags)
 	})
 }
 

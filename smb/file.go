@@ -66,7 +66,8 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.info.IsDir() {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
-	ctx, err := f.c.begin(ctx, "read", f.name)
+	ctx, cancel, err := f.c.begin(ctx, "read", f.name)
+	defer cancel()
 	if err != nil {
 		return 0, err
 	}
@@ -106,7 +107,8 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	if off < 0 {
 		return 0, &fs.PathError{Op: "readat", Path: f.name, Err: fs.ErrInvalid}
 	}
-	ctx, err := f.c.begin(ctx, "readat", f.name)
+	ctx, cancel, err := f.c.begin(ctx, "readat", f.name)
+	defer cancel()
 	if err != nil {
 		return 0, err
 	}
@@ -131,7 +133,9 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	if f.info.IsDir() {
 		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrInvalid}
 	}
-	if _, err := f.c.begin(ctx, "seek", f.name); err != nil {
+	_, cancel, err := f.c.begin(ctx, "seek", f.name)
+	cancel()
+	if err != nil {
 		return 0, err
 	}
 	f.mu.Lock()
@@ -168,7 +172,8 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error
 	if !f.info.IsDir() {
 		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrInvalid}
 	}
-	ctx, err := f.c.begin(ctx, "readdir", f.name)
+	ctx, cancel, err := f.c.begin(ctx, "readdir", f.name)
+	defer cancel()
 	if err != nil {
 		return nil, err
 	}

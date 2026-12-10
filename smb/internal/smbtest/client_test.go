@@ -177,6 +177,11 @@ type client struct {
 	sid     uint64
 	tid     uint32
 	charge  uint16 // CreditCharge for the next requests
+
+	// signKey, when set, signs every request built by msg with the
+	// algorithm signAlg (see tSign).
+	signKey []byte
+	signAlg uint16
 }
 
 func dialClient(t *testing.T, s *Server, dialect uint16) *client {
@@ -200,7 +205,11 @@ func (k *client) msg(cmd uint16, body []byte) []byte {
 	le16.PutUint16(h[6:], k.charge)
 	le16.PutUint32(h[36:], k.tid)
 	le16.PutUint64(h[40:], k.sid)
-	return append(h, body...)
+	h = append(h, body...)
+	if k.signKey != nil {
+		tSignMsg(k.signAlg, k.signKey, h)
+	}
+	return h
 }
 
 func (k *client) do(cmd uint16, body []byte) resp {

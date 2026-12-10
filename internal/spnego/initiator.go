@@ -66,7 +66,8 @@ func (i *Initiator) InitToken() ([]byte, error) {
 // tokens, a missing responseToken while the server is still waiting for one,
 // and a mechListMIC that fails or is missing when RFC 4178 section 5 or
 // MS-SPNG require it. After an error, or once done is true, the negotiation
-// is over and further calls fail.
+// is over and further calls fail. A missing mechListMIC fails with
+// ErrMissingMIC and done set to true, since the server did complete.
 func (i *Initiator) Step(serverToken []byte) (out []byte, done bool, err error) {
 	switch {
 	case !i.started:
@@ -79,7 +80,7 @@ func (i *Initiator) Step(serverToken []byte) (out []byte, done bool, err error) 
 	out, done, err = i.step(serverToken)
 	if err != nil {
 		i.failed = true
-		return nil, false, err
+		return nil, done && errors.Is(err, ErrMissingMIC), err
 	}
 	i.done = done
 	return out, done, nil
@@ -162,9 +163,11 @@ func (i *Initiator) step(serverToken []byte) ([]byte, bool, error) {
 		// RFC 4178 section 5 c) I: once the initiator sent a mechListMIC
 		// the acceptor answers with its own; with request-mic the exchange
 		// is required whenever the mechanism has a key.
+		// ErrMissingMIC comes with done set, so that a caller that can
+		// tell the session is keyless (an SMB guest) may go on.
 		keyed := i.mech.SessionKey() != nil
 		if !i.gotMIC && keyed && (i.sentMIC || i.micNeeded) {
-			return nil, false, fmt.Errorf("%w: server completed without the required mechListMIC", ErrProtocol)
+			return nil, true, ErrMissingMIC
 		}
 		return nil, true, nil
 	}

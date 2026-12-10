@@ -17,7 +17,6 @@ import (
 
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
-	"github.com/BeatGlow/fs/internal/ntlm"
 	"github.com/BeatGlow/fs/smb/internal/client"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -27,30 +26,31 @@ const (
 	// DefaultPort is the SMB port (Direct TCP, MS-SMB2 section 2.1).
 	DefaultPort = "445"
 
-	// dialTimeout bounds connecting and logging in.
-	dialTimeout = 15 * time.Second
-
-	// maxReadFile is the largest file ReadFile reads.
-	maxReadFile = 256 << 20
-
 	// readFilePrealloc caps the buffer ReadFile allocates up front, since
 	// the size it is based on comes from the server.
 	readFilePrealloc = 16 << 20
 
-	// workstation is the name sent in NTLM messages.
+	// workstation is the NTLM workstation name when the host name does
+	// not fit.
 	workstation = "BEATGLOW"
+
+	// closeTimeout bounds cleanup requests (CLOSE, TREE_DISCONNECT,
+	// LOGOFF) sent without a caller context.
+	closeTimeout = 5 * time.Second
 )
 
 // core is the state shared by an FS, its Sub views and its files.
 type core struct {
-	conn   *session.Conn
-	sess   *session.Session
-	tree   *session.Tree
-	cl     *client.Client
-	log    logx.Logger
-	closed atomic.Bool
-	once   sync.Once
-	errC   error
+	conn        *session.Conn
+	sess        *session.Session
+	tree        *session.Tree
+	cl          *client.Client
+	log         logx.Logger
+	callTimeout time.Duration
+	maxReadFile int64
+	closed      atomic.Bool
+	once        sync.Once
+	errC        error
 }
 
 // FS is a read-only file system on one SMB share. It implements
@@ -67,16 +67,30 @@ var (
 	_ fs.SubFS        = (*FS)(nil)
 )
 
-// dial connects to addr, logs in anonymously and connects to share.
-func dial(ctx context.Context, log logx.Logger, addr, host, share, root string) (_ *FS, err error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+// dial connects to addr, logs in and connects to the share named by l.
+func dial(ctx context.Context, o *Options, l *login, addr, root string) (_ *FS, err error) {
+	ctx, cancel := context.WithTimeout(ctx, o.DialTimeout)
 	defer cancel()
-	var d net.Dialer
-	nc, err := d.DialContext(ctx, "tcp", addr)
+	dialer := o.Dialer
+	if dialer == nil {
+		var d net.Dialer
+		dialer = d.DialContext
+	}
+	nc, err := dialer(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("smb: %w", err)
 	}
-	conn := session.NewConn(nc, session.Config{ServerName: host, Logger: log})
+	dialects, err := o.dialects()
+	if err != nil {
+		_ = nc.Close()
+		return nil, err
+	}
+	conn := session.NewConn(nc, session.Config{
+		ServerName:     l.host,
+		Logger:         o.log,
+		Dialects:       dialects,
+		RequireSigning: o.RequireSigning,
+	})
 	defer func() {
 		if err != nil {
 			_ = conn.Close()
@@ -88,20 +102,18 @@ func dial(ctx context.Context, log logx.Logger, addr, host, share, root string) 
 	if _, err := conn.Negotiate(ctx); err != nil {
 		return nil, err
 	}
-	sess, err := conn.SessionSetup(ctx, ntlm.NewAnonymous(workstation))
+	sess, tree, err := l.connect(ctx, conn)
 	if err != nil {
-		return nil, authError(err)
+		return nil, convertLogin(err)
 	}
-	log.Warn(ctx, "smb session is anonymous and unsigned")
-	tree, err := sess.TreeConnect(ctx, host, share)
-	if err != nil {
-		return nil, fmt.Errorf("smb: share %q: %w", share, authError(err))
-	}
-	cl, err := client.New(ctx, tree, log)
+	cl, err := client.New(ctx, tree, o.log, uint32(o.DirBuffer)) //nolint:gosec // at most 1 MiB
 	if err != nil {
 		return nil, err
 	}
-	f := &FS{c: &core{conn: conn, sess: sess, tree: tree, cl: cl, log: log}, root: root}
+	f := &FS{c: &core{
+		conn: conn, sess: sess, tree: tree, cl: cl, log: o.log,
+		callTimeout: o.CallTimeout, maxReadFile: o.MaxReadFile,
+	}, root: root}
 	fi, err := f.stat(ctx, ".")
 	if err != nil {
 		return nil, err
@@ -115,14 +127,15 @@ func dial(ctx context.Context, log logx.Logger, addr, host, share, root string) 
 	return f, nil
 }
 
-// authError marks logon and access failures at SESSION_SETUP or
-// TREE_CONNECT as [ErrAuth].
-func authError(err error) error {
+// convertLogin returns login errors with the internal status errors
+// converted; errors that already match ErrAuth or name the share pass
+// unchanged.
+func convertLogin(err error) error {
 	var se *session.StatusError
-	if errors.As(err, &se) && (isAuthStatus(se.Status) || se.Status == wire.StatusAccessDenied) {
-		return fmt.Errorf("%w: %w", ErrAuth, convert(err))
+	if errors.Is(err, ErrAuth) || !errors.As(err, &se) {
+		return err
 	}
-	return convert(err)
+	return fmt.Errorf("smb: %w", convert(err))
 }
 
 // Type returns "smb".
@@ -135,7 +148,7 @@ func (f *FS) Close() error {
 	c := f.c
 	c.once.Do(func() {
 		c.closed.Store(true)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		defer cancel()
 		_ = c.tree.Disconnect(ctx)
 		_ = c.sess.Logoff(ctx)
@@ -147,18 +160,21 @@ func (f *FS) Close() error {
 	return c.errC
 }
 
-// begin checks ctx and the FS state before an operation.
-func (c *core) begin(ctx context.Context, op, name string) (context.Context, error) {
+// begin checks ctx and the FS state before an operation and returns the
+// context for its requests, bounded by CallTimeout. The caller must call
+// the cancel function.
+func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return ctx, &fs.PathError{Op: op, Path: name, Err: err}
+		return ctx, func() {}, &fs.PathError{Op: op, Path: name, Err: err}
 	}
 	if c.closed.Load() {
-		return ctx, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+		return ctx, func() {}, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
 	}
-	return ctx, nil
+	ctx, cancel := context.WithTimeout(ctx, c.callTimeout)
+	return ctx, cancel, nil
 }
 
 // check validates name: an io/fs path without characters SMB cannot
@@ -201,7 +217,8 @@ func (f *FS) StatContext(ctx context.Context, name string) (pfs.FileInfo, error)
 }
 
 func (f *FS) stat(ctx context.Context, name string) (*fileInfo, error) {
-	ctx, err := f.c.begin(ctx, "stat", name)
+	ctx, cancel, err := f.c.begin(ctx, "stat", name)
+	defer cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +254,8 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 // ReadDirContext is ReadDir with a context. A directory whose listing
 // fits in one buffer costs one round trip; the CLOSE is not waited for.
 func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
-	ctx, err := f.c.begin(ctx, "readdir", name)
+	ctx, cancel, err := f.c.begin(ctx, "readdir", name)
+	defer cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -267,8 +285,8 @@ func (f *FS) ReadFile(name string) ([]byte, error) {
 	return f.ReadFileContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadFileContext is ReadFile with a context. Files larger than 256 MiB
-// fail with an error that matches [io/fs.ErrInvalid].
+// ReadFileContext is ReadFile with a context. Files larger than
+// Options.MaxReadFile fail with an error that matches [io/fs.ErrInvalid].
 func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	file, err := f.open(ctx, "readfile", name)
 	if err != nil {
@@ -279,17 +297,18 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errIsDir}
 	}
 	size := file.info.Size()
+	maxReadFile := f.c.maxReadFile
 	if size > maxReadFile {
 		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errTooBig}
 	}
 	buf := make([]byte, 0, min(size, readFilePrealloc)+1)
 	for {
 		if len(buf) == cap(buf) {
-			buf = slices.Grow(buf, min(max(cap(buf), 4096), maxReadFile-len(buf)+1))
+			buf = slices.Grow(buf, int(min(int64(max(cap(buf), 4096)), maxReadFile-int64(len(buf))+1)))
 		}
 		n, err := file.ReadContext(ctx, buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
-		if len(buf) > maxReadFile {
+		if int64(len(buf)) > maxReadFile {
 			return nil, &fs.PathError{Op: "readfile", Path: name, Err: errTooBig}
 		}
 		if errors.Is(err, io.EOF) {
@@ -338,7 +357,8 @@ func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
 }
 
 func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
-	ctx, err := f.c.begin(ctx, op, name)
+	ctx, cancel, err := f.c.begin(ctx, op, name)
+	defer cancel()
 	if err != nil {
 		return nil, err
 	}
