@@ -1,0 +1,90 @@
+# End-to-end test for package discover. Docker Desktop on macOS cannot pass
+# multicast from containers to the host, so the test binary runs in a
+# container on the same bridge network as the advertisers.
+name: fs-discover
+
+volumes:
+  nfs-export:
+
+networks:
+  lan:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.77.0/24
+
+services:
+  nfs:
+    build: ../ganesha
+    image: beatglow/fs-nfs-ganesha:latest
+    hostname: nfs
+    privileged: true
+    volumes:
+      # Ganesha's VFS FSAL needs a real volume; the overlay root has no file handles.
+      - nfs-export:/export
+    networks:
+      lan: {ipv4_address: 172.29.77.10}
+
+  dav:
+    build: ../apache
+    image: beatglow/fs-apache-webdav:latest
+    hostname: dav
+    networks:
+      lan: {ipv4_address: 172.29.77.11}
+
+  sftp:
+    build: ../sftp
+    image: beatglow/fs-sftp:latest
+    hostname: sftp
+    networks:
+      lan: {ipv4_address: 172.29.77.12}
+
+  avahi:
+    build: ./avahi
+    image: beatglow/fs-discover-avahi:latest
+    hostname: avahi
+    networks:
+      lan: {ipv4_address: 172.29.77.20}
+
+  minidlna:
+    build: ./minidlna
+    image: beatglow/fs-discover-minidlna:latest
+    hostname: minidlna
+    networks:
+      lan: {ipv4_address: 172.29.77.21}
+
+  wsdd:
+    profiles: [wsd]
+    build: ./wsdd
+    image: beatglow/fs-discover-wsdd:latest
+    hostname: fakesmb
+    networks:
+      lan: {ipv4_address: 172.29.77.22}
+
+  nmbd:
+    profiles: [netbios]
+    build: ./nmbd
+    image: beatglow/fs-discover-nmbd:latest
+    hostname: fakenb
+    networks:
+      lan: {ipv4_address: 172.29.77.23}
+
+  runner:
+    profiles: [run]
+    image: debian:bookworm-slim
+    hostname: runner
+    volumes:
+      - ./discover.test:/discover.test:ro
+    environment:
+      DISCOVER_TEST: "1"
+      DISCOVER_TEST_WSD: ${DISCOVER_TEST_WSD:-}
+      DISCOVER_TEST_NETBIOS: ${DISCOVER_TEST_NETBIOS:-}
+      DISCOVER_TEST_DEBUG: ${DISCOVER_TEST_DEBUG:-}
+    # The mDNS host names resolve through avahi's /etc/avahi/hosts; the
+    # container resolver does not do mDNS, so map them for the dial.
+    extra_hosts:
+      - "nfs.local:172.29.77.10"
+      - "dav.local:172.29.77.11"
+      - "sftp.local:172.29.77.12"
+    networks:
+      lan: {ipv4_address: 172.29.77.99}

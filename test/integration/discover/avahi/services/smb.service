@@ -1,0 +1,11 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name>Fake SMB</name>
+  <service>
+    <type>_smb._tcp</type>
+    <domain-name>local</domain-name>
+    <host-name>fakesmb.local</host-name>
+    <port>445</port>
+  </service>
+</service-group>

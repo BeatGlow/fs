@@ -1,0 +1,13 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name>Test SFTP</name>
+  <service>
+    <type>_sftp-ssh._tcp</type>
+    <domain-name>local</domain-name>
+    <host-name>sftp.local</host-name>
+    <port>22</port>
+    <txt-record>path=/home/test/export</txt-record>
+    <txt-record>u=test</txt-record>
+  </service>
+</service-group>
