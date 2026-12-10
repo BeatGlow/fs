@@ -1192,12 +1192,25 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 				cn.MarkBroken()
 			}
 		}()
-		b, err := readCapped(ctx, tr, limit, fi.Size())
-		if errors.Is(err, errOverLimit) {
+		lim := limit
+		size, exact := fi.exactSize()
+		if exact {
+			lim = min(lim, size)
+		}
+		b, err := readCapped(ctx, tr, lim, fi.Size())
+		switch {
+		case errors.Is(err, errOverLimit) && exact:
+			return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+		case errors.Is(err, errOverLimit):
 			return errTooBig
+		case err != nil:
+			return err
+		}
+		if err := fi.checkLength(int64(len(b)), true); err != nil {
+			return err
 		}
 		out = b
-		return err
+		return nil
 	})
 	if err != nil {
 		return nil, f.c.pathError("readfile", name, err)

@@ -13,6 +13,7 @@ import (
 
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/data"
+	"github.com/BeatGlow/fs/ftp/internal/list"
 )
 
 // preferredReadSize is the read size File suggests for io.Copy.
@@ -98,6 +99,32 @@ func (f *File) fail(op string, err error) error {
 	return f.c.pathError(op, f.name, err)
 }
 
+// exactSize returns the size when the server stated it for a regular file:
+// the size fact of MLSD or MLST, or a SIZE reply. A size read from a LIST
+// line is not exact (for a link it is the link's own length), and a
+// transfer is not held to it.
+func (fi *fileInfo) exactSize() (int64, bool) {
+	return fi.e.Size, fi.e.HasSize && fi.e.Type == list.TypeFile && !fi.e.Approx
+}
+
+// checkLength compares the length a transfer has reached, at its end when
+// eof is set, with the size the server stated for the file. More data than
+// that means the file changed; a transfer that ends early, which a server
+// may still confirm with 226, is cut short. Without an exact size it
+// accepts anything.
+func (fi *fileInfo) checkLength(got int64, eof bool) error {
+	size, ok := fi.exactSize()
+	switch {
+	case !ok:
+		return nil
+	case got > size:
+		return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+	case eof && got < size:
+		return fmt.Errorf("%w: %d of %d bytes", data.ErrTruncated, got, size)
+	}
+	return nil
+}
+
 // smallFile reports whether the file is served from memory.
 func (f *File) smallFile() bool {
 	s := f.info.Size()
@@ -119,13 +146,20 @@ func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		b, err = readCapped(ctx, tr, f.c.opts.SmallFile, f.info.Size())
+		limit := f.c.opts.SmallFile
+		if size, ok := f.info.exactSize(); ok {
+			limit = min(limit, size)
+		}
+		b, err = readCapped(ctx, tr, limit, f.info.Size())
 		if !tr.Close() {
 			cn.MarkBroken()
 		}
 		if errors.Is(err, errOverLimit) {
 			// The size reported at Open was at most SmallFile.
 			return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+		}
+		if err == nil {
+			err = f.info.checkLength(int64(len(b)), true)
 		}
 		return err
 	})
@@ -171,6 +205,13 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int,
 		m, err := s.tr.Read(ctx, p[n:])
 		n += m
 		s.off += int64(m)
+		if cerr := f.info.checkLength(s.off, errors.Is(err, io.EOF)); cerr != nil {
+			if size, _ := f.info.exactSize(); s.off > size {
+				n -= int(s.off - size) // what came beyond the size is not returned
+			}
+			f.release(s)
+			return n, cerr
+		}
 		if errors.Is(err, io.EOF) {
 			f.release(s)
 			return n, io.EOF
@@ -230,6 +271,9 @@ func (f *File) skip(ctx context.Context, s *stream, off int64) error {
 	for s.off < off {
 		n, err := s.tr.Read(ctx, buf[:min(int64(len(buf)), off-s.off)])
 		s.off += int64(n)
+		if cerr := f.info.checkLength(s.off, errors.Is(err, io.EOF)); cerr != nil {
+			return cerr
+		}
 		if err != nil {
 			return err // io.EOF: the file ends before off
 		}

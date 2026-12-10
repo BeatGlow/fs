@@ -32,7 +32,8 @@ var (
 	ErrForeign = data.ErrForeign
 
 	// ErrTruncated means a transfer ended without the server confirming
-	// it.
+	// it, or ended before the size that the server gave in an MLSD or MLST
+	// fact or a SIZE reply for the file, even if it confirmed the end.
 	ErrTruncated = data.ErrTruncated
 
 	// ErrTLSReuse means a TLS handshake on a data connection failed, which

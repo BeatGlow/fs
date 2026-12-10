@@ -102,7 +102,10 @@
 // file loaded into memory) by CallTimeout plus the file's size at 4 KiB/s.
 // Reads of an open file that stream, one Read at a time, return as data
 // arrives and are bounded by DataTimeout only. A transfer cut short fails
-// with [ErrTruncated].
+// with [ErrTruncated]. So does one that ends before the size the server
+// gave for the file in an MLSD or MLST fact or a SIZE reply, though the
+// server said 226; one that runs past that size fails with fs.ErrChanged.
+// A size read from a LIST line is not held to, and nor is an unknown one.
 //
 // # Logging
 //
