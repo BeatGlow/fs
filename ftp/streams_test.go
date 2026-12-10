@@ -1,0 +1,78 @@
+package ftp
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/BeatGlow/fs/ftp/internal/ftptest"
+)
+
+// TestCloseCutsParkedStreamAfterAnotherEnded checks that a File with two
+// streams stays registered until both are released, so that closing the FS
+// cuts the one still parked.
+func TestCloseCutsParkedStreamAfterAnotherEnded(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), nil)
+	f := dialTo(t, srv, "/")
+	file, err := f.Open("big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fl, ok := file.(*File)
+	if !ok {
+		t.Fatalf("Open returned %T", file)
+	}
+	ctx := context.Background()
+	s1, err := fl.start(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := fl.start(ctx, 2<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fl.release(s2) // the other stream ends while s1 is in use
+	fl.park(s1)
+	f.c.shutdown()
+	if open, _ := f.c.pool.Stats(); open != 0 {
+		t.Errorf("%d connections still open after FS.Close", open)
+	}
+}
+
+// TestStartNoRESTRace starts four transfers at once on a server that
+// refuses REST, with two connections. The first refusal sets the flag, and
+// the transfers still waiting for a connection send REST on the one that
+// comes back: the refusal flag of a connection must not be read after the
+// connection went back to the pool. Run with -race: the check is for the
+// detector, the test does not fail on its own.
+func TestStartNoRESTRace(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), &ftptest.Options{
+		NoREST: true,
+		Fault: func(cmd, _ string) *ftptest.Fault {
+			if cmd == "REST" {
+				time.Sleep(50 * time.Millisecond) // let every transfer pass the flag check
+			}
+			return nil
+		},
+	})
+	f := dialTo(t, srv, "/", WithMaxConns(2), WithReads(1<<20, 0), WithActive(true, "127.0.0.1"))
+	var files []*File
+	for range 4 {
+		file, err := f.Open("big.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file.(*File)) //nolint:forcetypeassert // Open returns *File
+	}
+	var wg sync.WaitGroup
+	for i, file := range files {
+		wg.Go(func() {
+			defer func() { _ = file.Close() }()
+			_, _ = file.ReadAt(make([]byte, 10), int64(i+1)*1000)
+		})
+	}
+	wg.Wait()
+}

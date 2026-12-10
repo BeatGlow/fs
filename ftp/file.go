@@ -58,9 +58,10 @@ type File struct {
 	listing []pfs.DirEntry
 	dirPos  int
 
-	smu   sync.Mutex // guards cur and timer
+	smu   sync.Mutex // guards cur, live and timer
 	cur   *stream
 	timer *time.Timer
+	live  int // streams started and not yet released, parked or in use
 
 	small     sync.Mutex // guards cache
 	cache     []byte
@@ -249,11 +250,14 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.real, Offset: rest})
 		if err == nil {
 			s := &stream{cn: cn, tr: tr, off: rest, last: time.Now()}
-			f.track(true)
+			f.started()
 			return s, nil
 		}
+		// Read before Put: once the connection is back in the pool another
+		// goroutine may use it.
+		noREST := cn.st.NoREST
 		f.c.pool.Put(cn)
-		if cn.st.NoREST && rest > 0 {
+		if noREST && rest > 0 {
 			f.c.noREST.Store(true)
 			if off <= f.c.opts.SkipThreshold {
 				continue
@@ -266,16 +270,30 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 	}
 }
 
-// track registers the file with the core while it may hold a stream, so
+// started counts a new stream and registers the file with the core, so
 // that Close of the FS can end it.
-func (f *File) track(on bool) {
+func (f *File) started() {
+	f.smu.Lock()
+	defer f.smu.Unlock()
+	f.live++
 	f.c.filesMu.Lock()
-	defer f.c.filesMu.Unlock()
-	if on {
-		f.c.files[f] = struct{}{}
-	} else {
-		delete(f.c.files, f)
+	f.c.files[f] = struct{}{}
+	f.c.filesMu.Unlock()
+}
+
+// ended counts a released stream. The file leaves the core's list with
+// its last stream: a parked stream of a file whose other stream just
+// ended must still be cut by Close of the FS.
+func (f *File) ended() {
+	f.smu.Lock()
+	defer f.smu.Unlock()
+	f.live--
+	if f.live > 0 {
+		return
 	}
+	f.c.filesMu.Lock()
+	delete(f.c.files, f)
+	f.c.filesMu.Unlock()
 }
 
 // take removes the parked stream, if any.
@@ -331,12 +349,7 @@ func (f *File) release(s *stream) {
 	} else {
 		f.c.pool.Discard(s.cn)
 	}
-	f.smu.Lock()
-	idle := f.cur == nil
-	f.smu.Unlock()
-	if idle {
-		f.track(false)
-	}
+	f.ended()
 }
 
 // dropStream ends the parked stream. With hard set it cuts the connection
@@ -344,7 +357,6 @@ func (f *File) release(s *stream) {
 func (f *File) dropStream(hard bool) {
 	s := f.take()
 	if s == nil {
-		f.track(false)
 		return
 	}
 	if hard {
