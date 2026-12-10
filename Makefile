@@ -50,6 +50,8 @@ fuzz:
 	go test -run '^$$' -fuzz '^FuzzParsePASV$$' -fuzztime 30s -parallel 2 ./ftp/internal/data
 	go test -run '^$$' -fuzz '^FuzzParseMLSD$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
 	go test -run '^$$' -fuzz '^FuzzParseList$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
+	go test -run '^$$' -fuzz '^FuzzParseMLSDLine$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
+	go test -run '^$$' -fuzz '^FuzzParseFeatures$$' -fuzztime 30s -parallel 2 ./ftp/internal/ctrl
 
 .PHONY: check
 check: fmt-check pure-go vet lint race
