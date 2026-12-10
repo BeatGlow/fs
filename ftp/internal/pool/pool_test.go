@@ -251,3 +251,38 @@ func TestAdopt(t *testing.T) {
 		t.Errorf("Get after Adopt and Put = %v, %v with %d dials; want the adopted conn", c, err, d.n)
 	}
 }
+
+// slowConn takes a second to close, as a QUIT the server never answers.
+type slowConn struct{ fakeConn }
+
+func (c *slowConn) Close() error { time.Sleep(time.Second); return nil }
+
+func TestCloseIdleInParallel(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p := New(Config[*slowConn]{
+			Dial: func(context.Context) (*slowConn, error) { return &slowConn{}, nil },
+			Max:  4,
+		})
+		ctx := context.Background()
+		var conns []*slowConn
+		for range 4 {
+			c, err := p.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns = append(conns, c)
+		}
+		for _, c := range conns {
+			p.Put(c)
+		}
+		start := time.Now()
+		p.Close()
+		if got := time.Since(start); got != time.Second {
+			t.Errorf("Close of 4 idle connections took %v, want 1s (in parallel)", got)
+		}
+		if open, idle := p.Stats(); open != 0 || idle != 0 {
+			t.Errorf("after Close: open %d, idle %d, want 0, 0", open, idle)
+		}
+	})
+}

@@ -76,3 +76,42 @@ func TestStartNoRESTRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestCloseQuitsInParallel checks that FS.Close waits for QUIT on all idle
+// connections together: with a server that never answers, it takes one
+// quitTimeout and not one per connection.
+func TestCloseQuitsInParallel(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), &ftptest.Options{
+		Fault: func(cmd, _ string) *ftptest.Fault {
+			if cmd == "QUIT" {
+				return &ftptest.Fault{} // no reply
+			}
+			return nil
+		},
+	})
+	f := dialTo(t, srv, "/", WithMaxConns(4))
+	var files []*File
+	for range 4 {
+		file, err := f.Open("big.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fl := file.(*File) //nolint:forcetypeassert // Open returns *File
+		if _, err := fl.ReadAt(make([]byte, 10), 0); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, fl)
+	}
+	for _, fl := range files {
+		_ = fl.Close()
+	}
+	if _, idle := f.c.pool.Stats(); idle < 4 {
+		t.Fatalf("%d idle connections, want 4", idle)
+	}
+	start := time.Now()
+	_ = f.Close()
+	if got := time.Since(start); got >= 3*time.Second {
+		t.Errorf("Close took %v with 4 idle connections, want under one quitTimeout plus slack (%v)", got, quitTimeout)
+	}
+}

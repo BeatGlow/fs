@@ -201,7 +201,9 @@ func (p *Pool[C]) Stats() (open, idle int) {
 }
 
 // Close closes the idle connections and makes Get fail. Connections in
-// use are closed when they are returned.
+// use are closed when they are returned. The idle ones are closed at the
+// same time, so that Close takes as long as the slowest of them and not
+// the sum: a Conn.Close may wait for a server that never answers QUIT.
 func (p *Pool[C]) Close() {
 	p.mu.Lock()
 	if p.closed {
@@ -213,7 +215,9 @@ func (p *Pool[C]) Close() {
 	p.idle = nil
 	p.signal()
 	p.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, ic := range idle {
-		p.discard(ic.c)
+		wg.Go(func() { p.discard(ic.c) })
 	}
+	wg.Wait()
 }
