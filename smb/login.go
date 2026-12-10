@@ -325,7 +325,16 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 		return nil, nil, &loginError{stage: "login", err: errInsecureGuest}
 	}
 	if empty {
+		// Its keys derive from values on the wire: signing proves nothing,
+		// and an eavesdropper can decrypt what it encrypts.
 		s.Weak = true
+		if l.o.Encryption == EncryptOn {
+			_ = s.Logoff(ctx)
+			return nil, nil, &loginError{stage: "login", err: session.ErrEncryptionUnavailable}
+		}
+		if l.o.AllowUnsigned {
+			l.log.Warn(ctx, "smb login with an empty password; the session counts as unsigned")
+		}
 	}
 	if weakSession(s) {
 		weak = true

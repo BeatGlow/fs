@@ -1,15 +1,20 @@
 package smb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	gofs "io/fs"
+	"log/slog"
 	"net"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
 )
 
@@ -32,6 +37,9 @@ func TestEmptyPasswordIsUnsigned(t *testing.T) {
 		{name: "provider, refused by default", url: "smb://localhost:%s/share", creds: emptyCreds, wantErr: ErrUnsigned},
 		{name: "URL, allowed", url: "smb://bob:@localhost:%s/share?unsigned=true"},
 		{name: "provider, allowed", url: "smb://localhost:%s/share?unsigned=true", creds: emptyCreds},
+		// Anyone on the network can compute its keys, so it cannot give
+		// the confidentiality encrypt=on asks for.
+		{name: "URL, encryption required", url: "smb://bob:@localhost:%s/share?unsigned=true&encrypt=on", wantErr: session.ErrEncryptionUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,4 +117,48 @@ func TestEmptyPasswordReconnectNotSigned(t *testing.T) {
 	if _, err := f.Stat("hello.txt"); errors.Is(err, ErrServerChanged) {
 		t.Fatalf("Stat after the drop: %v, want an anonymous login to the changed server", err)
 	}
+}
+
+// TestEmptyPasswordWarns checks that an accepted empty-password login is
+// logged as a Warn, since it gives a session that counts as unsigned.
+func TestEmptyPasswordWarns(t *testing.T) {
+	t.Parallel()
+	srv, err := smbtest.NewServer(smbtest.Options{
+		Shares:  map[string]gofs.FS{"share": testTree()},
+		Users:   map[string]string{"bob": ""},
+		Credits: 64,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	_, port, _ := net.SplitHostPort(srv.Addr())
+	var buf syncBuffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	f, err := Dial(t.Context(), "smb://bob:@localhost:"+port+"/share?unsigned=true", fs.WithLogger(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if !strings.Contains(buf.String(), "empty password") {
+		t.Errorf("no Warn for the empty-password login; log:\n%s", buf.String())
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the handler's concurrent writes.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

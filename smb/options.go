@@ -104,8 +104,9 @@ type Options struct {
 	// with AllowUnsigned. Default false. Query parameter: sign.
 	RequireSigning bool `url:"sign"`
 
-	// AllowUnsigned lets the client use anonymous and guest sessions, and
-	// any session the server does not sign. They cannot be told from a
+	// AllowUnsigned lets the client use anonymous and guest sessions,
+	// logins with an empty password (whose keys anyone on the network can
+	// compute), and any session the server does not sign. They cannot be told from a
 	// spoofed server's, which can serve tampered files, so they are
 	// refused by default: an anonymous login that succeeds counts as
 	// refused and the credentials provider is asked, and without one
@@ -118,8 +119,9 @@ type Options struct {
 	// Encryption says when requests are encrypted. The default,
 	// [EncryptAuto], encrypts whenever the connection can. [EncryptOn]
 	// fails the dial when it cannot: that needs SMB 3.0 or later, a cipher
-	// both sides support, and a user login, since guest and anonymous
-	// sessions have no key. [EncryptOff] encrypts only what the server
+	// both sides support, and a user login with a password, since guest
+	// and anonymous sessions have no key and an empty password gives one
+	// that anyone on the network can compute. [EncryptOff] encrypts only what the server
 	// demands, per session or per share. Query parameter: encrypt (auto,
 	// on or off).
 	Encryption EncryptionMode `url:"encrypt"`
