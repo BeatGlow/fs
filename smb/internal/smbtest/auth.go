@@ -36,6 +36,7 @@ const (
 const (
 	negAcceptCompleted  = 0
 	negAcceptIncomplete = 1
+	negRequestMIC       = 3
 )
 
 // NTLM negotiate flags ([MS-NLMP] 2.2.2.5). The letters are the spec's bit

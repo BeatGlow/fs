@@ -103,7 +103,11 @@ func (c *conn) sessionSetup(ctx *reqCtx) result {
 		}
 		sess.ntlm = ntlmExchange{negotiate: bytes.Clone(init.mechToken), challenge: challenge}
 		sess.stage = authNTLMAuth
-		return more(negTokenResp(negAcceptIncomplete, oidNTLM, challenge, nil))
+		state := byte(negAcceptIncomplete)
+		if c.s.opts.RequestMIC {
+			state = negRequestMIC
+		}
+		return more(negTokenResp(state, oidNTLM, challenge, nil))
 	case authNTLMNegotiate:
 		mt, _, err := parseNegTokenResp(token)
 		if err != nil {
@@ -162,7 +166,11 @@ func (c *conn) finishSession(ctx *reqCtx, sess *session, out ntlmOutcome, mic []
 	case out.guest:
 		flags = sessionFlagIsGuest
 	}
-	res := sessionResponse(0, flags, negTokenResp(negAcceptCompleted, nil, nil, mic))
+	var token []byte
+	if !c.s.opts.OmitFinalToken {
+		token = negTokenResp(negAcceptCompleted, nil, nil, mic)
+	}
+	res := sessionResponse(0, flags, token)
 	if out.sessionKey == nil {
 		// Anonymous and guest sessions have no session security
 		// ([MS-NLMP] 3.4) and are never signed or encrypted.

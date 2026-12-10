@@ -171,7 +171,9 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 	// A login with a user name must give a signed user session. A server
 	// that maps it to guest (Samba's "map to guest = bad password") would
 	// otherwise hand out an unsigned session for the wrong account, which
-	// is what Windows calls an insecure guest logon.
+	// is what Windows calls an insecure guest logon. The guest flag of an
+	// unsigned response can be forged, so refusing here, and asking the
+	// provider again, is all an attacker can get from it.
 	if !weak && !s.Signed() {
 		_ = s.Logoff(ctx)
 		return nil, nil, &loginError{stage: "login", err: errInsecureGuest}

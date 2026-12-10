@@ -95,6 +95,16 @@ type Options struct {
 	// mechListMIC is still checked.
 	OmitMechListMIC bool
 
+	// RequestMIC, if set, answers the client's optimistic NTLM token with
+	// negState request-mic instead of accept-incomplete (RFC 4178 section
+	// 5), which makes the server's mechListMIC mandatory for the client.
+	RequestMIC bool
+
+	// OmitFinalToken, if set, sends the final SESSION_SETUP response with
+	// an empty security buffer, which MS-SMB2 section 3.2.5.3.1 allows; the
+	// mechListMIC that would have gone in it is not sent.
+	OmitFinalToken bool
+
 	// Pend, if set, is called with every request that arrives alone in its
 	// frame and passes the checks before processing (sequence window,
 	// signature, Fail), except SESSION_SETUP and CANCEL; requests in a

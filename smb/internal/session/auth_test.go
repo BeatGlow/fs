@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"io/fs"
@@ -8,6 +9,8 @@ import (
 	"testing/fstest"
 
 	"github.com/BeatGlow/fs/internal/ntlm"
+	"github.com/BeatGlow/fs/internal/spnego"
+	"github.com/BeatGlow/fs/smb/internal/smbcrypto"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
@@ -183,5 +186,162 @@ func TestTreeCompound(t *testing.T) {
 	}
 	if _, err := c.Compound(ctx, &Request{Command: wire.CmdWrite}); !errors.Is(err, errNotAllowed) {
 		t.Errorf("WRITE = %v", err)
+	}
+}
+
+// keyTap passes on the session key of the NTLM client it wraps, once the
+// client has one, so that a test server can sign with it.
+type keyTap struct {
+	*ntlm.Client
+	keys chan []byte
+}
+
+func (k keyTap) Continue(in []byte) ([]byte, error) {
+	out, err := k.Client.Continue(in)
+	if key := k.SessionKey(); key != nil {
+		k.keys <- key
+	}
+	return out, err
+}
+
+// finalSetup describes how a test rewrites the final SESSION_SETUP
+// response: flags ORed into SessionFlags, the security buffer dropped,
+// and whether it is sent signed (with the session's real key) or not.
+type finalSetup struct {
+	flags    uint16
+	noToken  bool
+	unsigned bool
+}
+
+// rewriteSetup returns a Mutate function for a 2.x or 3.0.x connection.
+// It turns the server's first negState into request-mic when requestMIC
+// is set, and rewrites the final SESSION_SETUP response as f says,
+// re-signing it with the key from keys.
+func rewriteSetup(t *testing.T, dialect wire.Dialect, keys <-chan []byte, requestMIC bool, f finalSetup) func([]byte) []byte {
+	return func(b []byte) []byte {
+		h, err := wire.DecodeHeader(b)
+		if err != nil || h.Command != wire.CmdSessionSetup || len(b) < wire.HeaderSize+8 {
+			return b
+		}
+		body := b[wire.HeaderSize:]
+		switch h.Status {
+		case wire.StatusMoreProcessingRequired:
+			if requestMIC {
+				// negState [0] ENUMERATED accept-incomplete (1) becomes
+				// request-mic (3); the response is not signed.
+				if i := bytes.Index(b, []byte{0xa0, 0x03, 0x0a, 0x01, 0x01}); i >= 0 {
+					b[i+4] = 3
+				}
+			}
+			return b
+		case wire.StatusSuccess:
+		default:
+			return b
+		}
+		binary.LittleEndian.PutUint16(body[2:], binary.LittleEndian.Uint16(body[2:])|f.flags)
+		if f.noToken {
+			binary.LittleEndian.PutUint16(body[6:], 0)
+			b = b[:wire.HeaderSize+8]
+		}
+		if f.unsigned {
+			binary.LittleEndian.PutUint32(b[16:], binary.LittleEndian.Uint32(b[16:])&^wire.FlagSigned)
+			clear(b[48:64])
+			return b
+		}
+		var key [16]byte
+		copy(key[:], <-keys)
+		alg, signKey := uint16(0), key[:]
+		if dialect.Is3() {
+			alg, signKey = 1, smbcrypto.KDF(key[:], smbcrypto.LabelSigning30, smbcrypto.ContextSigning30, 128)
+		}
+		sg, err := smbcrypto.NewSigner(alg, signKey)
+		if err != nil {
+			t.Error(err)
+			return b
+		}
+		if err := sg.Sign(b, true, false); err != nil {
+			t.Error(err)
+		}
+		return b
+	}
+}
+
+// TestFinalSessionSetup checks how a user login treats the final
+// SESSION_SETUP response: its signature is checked before its flags are
+// believed, every dialect needs it signed unless it is a guest or null
+// session, and a request-mic is enforced when no final token comes.
+func TestFinalSessionSetup(t *testing.T) {
+	t.Parallel()
+	guest, null := uint16(wire.SessionFlagIsGuest), uint16(wire.SessionFlagIsNull)
+	tests := []struct {
+		name       string
+		dialect    wire.Dialect
+		requestMIC bool
+		final      finalSetup
+		want       error // nil: a session is set up
+		wantGuest  bool  // the session is an unsigned guest session
+	}{
+		{name: "2.1 signed", dialect: wire.Dialect210},
+		{name: "3.0.2 signed", dialect: wire.Dialect302},
+		{name: "3.0.2 signed without a final token", dialect: wire.Dialect302, final: finalSetup{noToken: true}},
+		// MS-SMB2 section 3.3.5.5.3 step 12: the server signs the final
+		// response of every session that is neither guest nor null.
+		{name: "2.0.2 unsigned", dialect: wire.Dialect202, final: finalSetup{unsigned: true}, want: ErrProtocol},
+		{name: "2.1 unsigned", dialect: wire.Dialect210, final: finalSetup{unsigned: true}, want: ErrProtocol},
+		{name: "3.0 unsigned", dialect: wire.Dialect300, final: finalSetup{unsigned: true}, want: ErrProtocol},
+		{name: "3.0.2 unsigned", dialect: wire.Dialect302, final: finalSetup{unsigned: true}, want: ErrProtocol},
+		// A server that knows the password and signs is not mapping to
+		// guest, whatever the flags say.
+		{name: "2.1 signed guest", dialect: wire.Dialect210, final: finalSetup{flags: guest}, want: ErrProtocol},
+		{name: "3.0.2 signed guest", dialect: wire.Dialect302, final: finalSetup{flags: guest}, want: ErrProtocol},
+		{name: "3.0.2 signed null", dialect: wire.Dialect302, final: finalSetup{flags: null}, want: ErrProtocol},
+		// Map to guest: unsigned and flagged, so an unsigned guest
+		// session that smb refuses for a user login.
+		{name: "3.0.2 unsigned guest", dialect: wire.Dialect302, final: finalSetup{flags: guest, unsigned: true}, wantGuest: true},
+		{name: "unsigned guest after request-mic", dialect: wire.Dialect302, requestMIC: true, final: finalSetup{flags: guest, unsigned: true, noToken: true}, wantGuest: true},
+		// RFC 4178 section 5: request-mic makes the server's MIC
+		// mandatory, also when the final response has no token.
+		{name: "request-mic, no final token", dialect: wire.Dialect302, requestMIC: true, final: finalSetup{noToken: true}, want: spnego.ErrMissingMIC},
+		{name: "2.1 request-mic, no final token", dialect: wire.Dialect210, requestMIC: true, final: finalSetup{noToken: true}, want: spnego.ErrMissingMIC},
+		{name: "request-mic answered", dialect: wire.Dialect302, requestMIC: true},
+		{name: "request-mic, signed guest", dialect: wire.Dialect302, requestMIC: true, final: finalSetup{flags: guest, noToken: true}, want: ErrProtocol},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			keys := make(chan []byte, 1)
+			opts := smbtest.Options{
+				Shares:   testShares,
+				Credits:  8,
+				Users:    map[string]string{"alice": alice.Password},
+				Dialects: []uint16{uint16(tt.dialect)},
+				Mutate:   rewriteSetup(t, tt.dialect, keys, tt.requestMIC, tt.final),
+			}
+			c, _ := dialFake(t, opts, Config{Encryption: EncryptOff})
+			ctx := t.Context()
+			if _, err := c.Negotiate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			mech := keyTap{Client: ntlm.NewClient(alice, "TEST", "cifs/test"), keys: keys}
+			s, err := c.SessionSetup(ctx, mech)
+			switch {
+			case tt.want == nil && err != nil:
+				t.Fatalf("SessionSetup = %v, want a session", err)
+			case tt.want != nil:
+				if !errors.Is(err, tt.want) {
+					t.Fatalf("SessionSetup = %v, want %v", err, tt.want)
+				}
+				if errors.Is(err, ErrSigningUnavailable) {
+					t.Errorf("SessionSetup = %v, which smb would retry", err)
+				}
+				return
+			}
+			if s.IsGuest() != tt.wantGuest || s.Signed() == tt.wantGuest {
+				t.Errorf("guest %v, signed %v; want guest %v", s.IsGuest(), s.Signed(), tt.wantGuest)
+			}
+			if _, err := s.TreeConnect(ctx, "server", "share"); err != nil {
+				t.Errorf("TreeConnect: %v", err)
+			}
+		})
 	}
 }

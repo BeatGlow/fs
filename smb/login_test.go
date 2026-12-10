@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/spnego"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -145,6 +146,17 @@ func TestLoginMatrix(t *testing.T) {
 		// The NTLMv2 response names the host of the URL (MS-NLMP section
 		// 3.1.5.1.2), which the server can check against its own names.
 		{name: "target name is the url host", server: wantTarget("cifs/127.0.0.1"), user: "alice:" + alicePassword, path: "/private"},
+		// MS-SMB2 section 3.2.5.3.1 lets the final response carry no
+		// token. After request-mic the server's mechListMIC is still
+		// required (RFC 4178 section 5), and a server that maps the user
+		// to guest still only gets a refusal.
+		{name: "server omits its final token", server: noFinalToken, user: "alice:" + alicePassword, path: "/private"},
+		{name: "server omits its final token on 2.1", server: noFinalToken, user: "alice:" + alicePassword, path: "/private?vers=2.1"},
+		{name: "request-mic, server omits its mechListMIC", server: requestMIC(omitMIC), user: "alice:" + alicePassword, path: "/private", want: spnego.ErrMissingMIC},
+		{name: "request-mic, server omits its final token", server: requestMIC(noFinalToken), user: "alice:" + alicePassword, path: "/private", want: spnego.ErrMissingMIC},
+		{name: "request-mic, final token on 3.0.2", server: requestMIC(nil), user: "alice:" + alicePassword, path: "/private?vers=3.0.2"},
+		{name: "request-mic, user mapped to guest", server: requestMIC(mapGuest), path: "/private", answers: []fs.Credentials{{Username: "carol", Password: "pw"}, alice}, attempts: []int{1, 2}},
+		{name: "request-mic, guest without a final token", server: requestMIC(func(o *smbtest.Options) { o.MapToGuest, o.OmitFinalToken = true, true }), user: "guest", path: "/share", guest: true},
 		{name: "target name of another server", server: wantTarget("cifs/other"), user: "alice:" + alicePassword, path: "/private", want: ErrAuth},
 	}
 	for _, tt := range tests {
@@ -215,6 +227,19 @@ func deny(o *smbtest.Options)     { o.DenyAnonymous = true }
 func hide(o *smbtest.Options)     { o.HideDeniedShares = true }
 func mapGuest(o *smbtest.Options) { o.MapToGuest = true }
 func omitMIC(o *smbtest.Options)  { o.OmitMechListMIC = true }
+
+func noFinalToken(o *smbtest.Options) { o.OmitFinalToken = true }
+
+// requestMIC returns a server option that answers with request-mic and
+// then applies mod, if any.
+func requestMIC(mod func(*smbtest.Options)) func(*smbtest.Options) {
+	return func(o *smbtest.Options) {
+		o.RequestMIC = true
+		if mod != nil {
+			mod(o)
+		}
+	}
+}
 
 // wantTarget returns a server option that accepts user logons naming spn
 // only.

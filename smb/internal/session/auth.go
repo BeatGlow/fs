@@ -65,9 +65,11 @@ func (s *Session) Conn() *Conn { return s.conn }
 // as a *StatusError for SESSION_SETUP, for example STATUS_LOGON_FAILURE.
 //
 // A session with a key (a user login) signs every request and requires a
-// valid signature on every response. Guest and anonymous sessions are
-// unsigned, and fail with ErrSigningUnavailable when Config.RequireSigning
-// is set.
+// valid signature on every response, the final SESSION_SETUP response
+// included, on every dialect. The one exception is an unsigned final
+// response flagged guest or null, which makes an unsigned session. Guest
+// and anonymous sessions are unsigned, and fail with ErrSigningUnavailable
+// when Config.RequireSigning is set.
 func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Session, error) {
 	n := c.Negotiated()
 	if n == nil {
@@ -111,18 +113,28 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 		}
 		var out []byte
 		done := false
-		if len(r.Token) > 0 {
+		// missingMIC is set when the server asked for a mechListMIC and
+		// completed without one. A server that maps the login to guest
+		// or null has no key and so sends none, but the session flags
+		// that say so cannot be trusted yet: finishSession decides once
+		// it has looked at the signature.
+		var missingMIC error
+		switch {
+		case len(r.Token) > 0:
 			out, done, err = ini.Step(r.Token)
-			// A server that maps the login to guest or null has no key
-			// and so sends no mechListMIC. Such a session is never signed,
-			// and smb refuses a guest session nobody asked for.
-			keyless := r.SessionFlags&(wire.SessionFlagIsGuest|wire.SessionFlagIsNull) != 0
-			if errors.Is(err, spnego.ErrMissingMIC) && keyless && h.Status == wire.StatusSuccess {
-				err = nil
+			if errors.Is(err, spnego.ErrMissingMIC) && h.Status == wire.StatusSuccess {
+				missingMIC, err = err, nil
 			}
-			if err != nil {
-				return nil, fmt.Errorf("session setup: %w", err)
+		case h.Status == wire.StatusSuccess:
+			// No final token: SPNEGO never sees the end of the exchange,
+			// so the request-mic rule is checked here.
+			err = ini.Finish()
+			if errors.Is(err, spnego.ErrMissingMIC) {
+				missingMIC, err = err, nil
 			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("session setup: %w", err)
 		}
 		if h.Status == wire.StatusMoreProcessingRequired {
 			if len(out) == 0 {
@@ -138,7 +150,7 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 			return nil, fmt.Errorf("%w: SESSION_SETUP succeeded before SPNEGO completed", ErrProtocol)
 		}
 		s := &Session{conn: c, ID: sid, Flags: r.SessionFlags, SigningAlgorithm: -1}
-		if err := c.finishSession(s, mech, &preauth, resp); err != nil {
+		if err := c.finishSession(s, mech, &preauth, resp, missingMIC); err != nil {
 			s.logoffQuietly()
 			return nil, err
 		}
@@ -149,27 +161,43 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 
 // finishSession applies the rules of MS-SMB2 section 3.2.5.3.1 to a
 // finished login: whether the session is usable, its signing key, and the
-// signature of the final response.
-func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcrypto.PreauthHash, final *Response) error {
+// signature of the final response. missingMIC is the SPNEGO error for a
+// server that asked for a mechListMIC and sent none, or nil.
+//
+// The session flags come from the server and mean nothing until the
+// signature over them is checked, so a keyed login is judged in this
+// order:
+//
+//   - A signed final response is verified first. A server signs it only
+//     for a session that is neither guest nor null (MS-SMB2 section
+//     3.3.5.5.3, step 12), and it can only sign with the key of the user's
+//     password, so a valid signature next to IS_GUEST or IS_NULL is a
+//     contradiction and fails with ErrProtocol. So does a missing
+//     mechListMIC the server asked for.
+//   - An unsigned final response must carry IS_GUEST or IS_NULL: step 12
+//     makes the server sign every other one, on every dialect. Without
+//     either flag it fails with ErrProtocol.
+//   - An unsigned response with IS_GUEST or IS_NULL makes an unsigned
+//     session, as for a mechanism without a key. That is how a server that
+//     maps a bad password to guest answers. Anyone on the path can forge
+//     such a response, but smb refuses a guest session for a user login
+//     and asks the credentials provider again, so the forgery costs a retry
+//     and gains no access.
+func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcrypto.PreauthHash, final *Response, missingMIC error) error {
 	n := c.Negotiated()
-	encryptData := s.Flags&wire.SessionFlagEncryptData != 0 && n.Dialect.Is3()
-	// A mechanism without a key logged in anonymously, whatever flags the
-	// server sets: Samba does not always flag an anonymous login as null.
-	// The caller checks that user logins come out signed.
 	key := mech.SessionKey()
-	if s.IsAnonymous() || s.IsGuest() || len(key) == 0 {
-		switch {
-		case encryptData:
-			// No key, so nothing to encrypt with.
-			return fmt.Errorf("session setup: %w", ErrEncryptionRequired)
-		case c.cfg.Encryption == EncryptOn:
-			return ErrEncryptionUnavailable
-		}
-		if c.cfg.RequireSigning {
-			return ErrSigningUnavailable
-		}
-		c.log.Warn(context.Background(), "smb session is unsigned", slog.Bool("guest", s.IsGuest()), slog.Bool("anonymous", s.IsAnonymous()))
-		return nil
+	signed := final.Header.Flags&wire.FlagSigned != 0
+	weak := s.IsGuest() || s.IsAnonymous()
+	switch {
+	case len(key) == 0:
+		// A mechanism without a key logged in anonymously, whatever flags
+		// the server sets: Samba does not always flag an anonymous login
+		// as null. The caller checks that user logins come out signed.
+		return c.unsignedSession(s)
+	case !signed && weak:
+		return c.unsignedSession(s)
+	case !signed:
+		return fmt.Errorf("%w: final SESSION_SETUP response is not signed", ErrProtocol)
 	}
 	var sessionKey [16]byte // first 16 bytes, zero-padded
 	copy(sessionKey[:], key)
@@ -186,20 +214,38 @@ func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcryp
 	if err != nil {
 		return err
 	}
-	signed := final.Header.Flags&wire.FlagSigned != 0
-	if n.Dialect == wire.Dialect311 && !signed {
-		return fmt.Errorf("%w: final SESSION_SETUP response is not signed", ErrProtocol)
+	if err := sg.Verify(final.Msg, true, false); err != nil {
+		return fmt.Errorf("%w: final SESSION_SETUP response: %w", ErrProtocol, err)
 	}
-	if signed {
-		if err := sg.Verify(final.Msg, true, false); err != nil {
-			return fmt.Errorf("%w: final SESSION_SETUP response: %w", ErrProtocol, err)
-		}
+	if weak {
+		return fmt.Errorf("%w: signed SESSION_SETUP response claims a guest or null session", ErrProtocol)
 	}
+	if missingMIC != nil {
+		return fmt.Errorf("session setup: %w", missingMIC)
+	}
+	encryptData := s.Flags&wire.SessionFlagEncryptData != 0 && n.Dialect.Is3()
 	if err := c.startEncryption(s, encryptData, sessionKey[:], key, preauth); err != nil {
 		return err
 	}
 	c.setSigner(s.ID, sg)
 	s.SigningAlgorithm = int(n.SigningAlgorithm)
+	return nil
+}
+
+// unsignedSession accepts s as a session without keys (guest or
+// anonymous), unless the server or the configuration needs encryption or
+// signing, which such a session cannot do.
+func (c *Conn) unsignedSession(s *Session) error {
+	switch {
+	case s.Flags&wire.SessionFlagEncryptData != 0 && c.Negotiated().Dialect.Is3():
+		// No key, so nothing to encrypt with.
+		return fmt.Errorf("session setup: %w", ErrEncryptionRequired)
+	case c.cfg.Encryption == EncryptOn:
+		return ErrEncryptionUnavailable
+	case c.cfg.RequireSigning:
+		return ErrSigningUnavailable
+	}
+	c.log.Warn(context.Background(), "smb session is unsigned", slog.Bool("guest", s.IsGuest()), slog.Bool("anonymous", s.IsAnonymous()))
 	return nil
 }
 
