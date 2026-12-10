@@ -178,6 +178,31 @@ Reconnects were not tested live: the servers are in production and can't be
 restarted for a test. `TestIntegrationRestartMidRead` restarts the Samba container
 halfway through a read instead, and the read finishes with the right checksum.
 
+### SMB servers from `discover`
+
+`TestLiveDiscoverShares` (`SMB_LIVE_DISCOVER=1`), run without `SMB_LIVE_USER`, so
+every server was opened anonymously. The scan found three SMB servers; none listed
+its shares, and the run took 73 s.
+
+| Server | URL from `discover` | Result |
+|---|---|---|
+| VOLUMIO (Samba 4.17.12, Debian) | `smb://volumio.local/` | The login worked, but the share list waited until the test's one-minute deadline |
+| dragon (macOS) | `smb://dragon.local/` | Anonymous login refused, `STATUS_LOGON_FAILURE`, as expected without credentials |
+| nas (TrueNAS) | `smb://nas.local/timemachine` | Anonymous `TREE_CONNECT` refused, as expected without credentials |
+
+**Volumio's share list.** Volumio's Samba log shows `samba-dcerpcd` starting on demand
+at the moment of the request. `rpcd_classic` then failed to set up its endpoints
+because `registry.tdb` could not grow ("expansion failed"), probably a full or
+read-only `/var/lib/samba`. The client sent the share-list request and got no
+answer. Most likely the server answered `STATUS_PENDING`: the client then waits
+eight times `CallTimeout`, four minutes by default. That is far longer than a
+player should wait for a share list. Not confirmed with a capture.
+
+**The NAS URL.** `discover` puts the one Time Machine volume from the NAS's `_adisk`
+record in the URL path. That choice was made before `smb://host/` could list
+shares. A music player wants the host, where it can see `media`, not the backup
+share.
+
 ## Music over UPnP (Jellyfin DLNA on `tv`)
 
 SSDP found Jellyfin's DLNA server at `10.42.23.14:8096`, and the URL `discover`
@@ -219,7 +244,7 @@ file's own content, not something the client changes.
   none.
 - A SHA-256 comparison against a copy held outside the NAS.
 - UPnP against MiniDLNA with a real music library, and a server without range support.
-- SMB against Volumio (guest) and the macOS host, and share listing from `discover`
-  (`SMB_LIVE_DISCOVER=1`).
+- SMB against Volumio (guest) and the macOS host, with the user given to `discover`.
+- Volumio's share list once its Samba registry can be written again.
 - SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
 - Whether the 33 directories SMB can't list are the group 3001 ones.
