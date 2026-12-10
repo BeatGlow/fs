@@ -73,10 +73,11 @@ func (k *link) dead() bool {
 	}
 }
 
-// weakSession reports whether s is anonymous, guest or unsigned: a session
-// that a share may refuse where a user session would be let in.
+// weakSession reports whether s is anonymous, guest, unsigned or logged in
+// with an empty password: a session without integrity, which a share may
+// refuse where a user session would be let in.
 func weakSession(s *session.Session) bool {
-	return s.IsGuest() || s.IsAnonymous() || !s.Signed()
+	return s.IsGuest() || s.IsAnonymous() || !s.Signed() || s.Weak
 }
 
 // dialLink connects to the server, negotiates, logs in and connects to the

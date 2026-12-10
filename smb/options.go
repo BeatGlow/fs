@@ -82,7 +82,8 @@ type Options struct {
 	// credentials provider if the server refuses it or, without
 	// AllowUnsigned, if the server accepts it (an anonymous session is
 	// unsigned). The name "guest" with an empty password asks for the
-	// server's guest account, which also needs AllowUnsigned. Query
+	// server's guest account, which also needs AllowUnsigned; so does any
+	// login with an empty password. Query
 	// parameter: user.
 	User string `url:"user"`
 

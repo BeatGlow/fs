@@ -29,7 +29,7 @@ var ErrServerChanged = errors.New("smb: the server changed since the first conne
 // anonymously only, so that a spoofed server gets no NTLM response. A
 // refusal matches ErrServerChanged.
 func (l *login) reloginChanged(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
-	s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, share)
+	s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, false, share)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: anonymous login refused: %w", ErrServerChanged, l.final(err, share, true))
 	}

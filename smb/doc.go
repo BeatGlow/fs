@@ -22,7 +22,8 @@
 // matches [ErrAuth]. For a server that only offers guest access, set
 // [Options].AllowUnsigned (?unsigned=true, [WithAllowUnsigned]); the user
 // "guest" with an empty password, which asks for the server's guest
-// account, needs it too. With it, anonymous access works as before:
+// account, needs it too, and so does any login with an empty password,
+// since its keys derive from values on the wire and prove nothing. With it, anonymous access works as before:
 // when the server refuses, or answers that a share does not exist (some
 // NAS servers do that for users who may not enter it), the provider is
 // asked. With a user name in the URL the provider is asked straight away.

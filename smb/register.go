@@ -136,7 +136,8 @@ func splitPath(p string) (share, root string, err error) {
 // session (which some NAS servers answer for users who may not enter it).
 // A password in the URL is a static fallback for when no provider is
 // given; avoid it. The user "guest" with an empty password asks for the
-// guest account and needs AllowUnsigned. Logins that fail for good give an
+// guest account and needs AllowUnsigned, as does any login with an empty
+// password. Logins that fail for good give an
 // error that matches [ErrAuth]. User sessions are always signed. The saved
 // credentials are sent again only a few times per ten minutes (see
 // [ErrReloginLimit]).

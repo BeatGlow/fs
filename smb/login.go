@@ -104,7 +104,7 @@ func (m *sentMech) Continue(in []byte) ([]byte, error) {
 // addr is the "ip:port" of conn's server, for credential requests.
 func (l *login) connect(ctx context.Context, conn *session.Conn, addr, share string) (*session.Session, *session.Tree, error) {
 	if l.o.User == "" {
-		s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, share)
+		s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, false, share)
 		if err == nil {
 			return s, t, nil
 		}
@@ -142,7 +142,7 @@ func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (
 		if !guest {
 			mech.charge = l.allowRelogin
 		}
-		s, t, err := l.try(ctx, conn, mech, guest, share)
+		s, t, err := l.try(ctx, conn, mech, guest, c.Password == "", share)
 		if err != nil {
 			if errors.Is(err, ErrReloginLimit) {
 				return nil, nil, err
@@ -154,7 +154,7 @@ func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (
 		}
 		return s, t, nil
 	}
-	s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, share)
+	s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, false, share)
 	if err != nil {
 		return nil, nil, l.final(err, share, true)
 	}
@@ -231,7 +231,7 @@ func (l *login) users(ctx context.Context, conn *session.Conn, addr, share strin
 		if charged && !guest {
 			mech.charge = l.allowRelogin
 		}
-		s, t, err := l.try(ctx, conn, mech, guest, share)
+		s, t, err := l.try(ctx, conn, mech, guest, c.Password == "", share)
 		answered = answered || mech.answered.Load()
 		if err == nil {
 			l.accepted.Store(&c)
@@ -298,8 +298,11 @@ func (l *login) spn() string {
 
 // try runs one SESSION_SETUP and TREE_CONNECT. A session whose tree
 // connect fails is logged off. weak marks anonymous and guest logins,
-// for which a missing share may only mean "not for you".
-func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechanism, weak bool, share string) (*session.Session, *session.Tree, error) {
+// for which a missing share may only mean "not for you". empty marks a
+// login with an empty password: its NTLMv2 keys derive from values that
+// are on the wire, so whatever the server signs proves nothing, and the
+// session counts as unsigned (see [session.Session.Weak]).
+func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechanism, weak, empty bool, share string) (*session.Session, *session.Tree, error) {
 	s, err := conn.SessionSetup(ctx, mech)
 	if err != nil {
 		// With RequireSigning the session layer reports a guest or null
@@ -320,6 +323,9 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 	if !weak && !s.Signed() {
 		_ = s.Logoff(ctx)
 		return nil, nil, &loginError{stage: "login", err: errInsecureGuest}
+	}
+	if empty {
+		s.Weak = true
 	}
 	if weakSession(s) {
 		weak = true

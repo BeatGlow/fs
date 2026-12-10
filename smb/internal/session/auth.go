@@ -45,6 +45,12 @@ type Session struct {
 	// the server set SMB2_SESSION_FLAG_ENCRYPT_DATA or the configuration
 	// requires encryption. Trees can also be encrypted on their own.
 	Encrypted bool
+
+	// Weak is set by the caller for a session whose keys the server's
+	// signature cannot vouch for, such as a login with an empty password
+	// (the keys derive from public values). The session layer never sets
+	// or reads it.
+	Weak bool
 }
 
 // IsGuest reports whether the server mapped the session to its guest
