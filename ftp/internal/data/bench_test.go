@@ -2,8 +2,10 @@ package data
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"net"
 	"strconv"
 	"testing"
 	"testing/fstest"
@@ -13,7 +15,7 @@ import (
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
-const benchSize = 8 << 20
+const benchSize = 32 << 20
 
 func benchTree() fstest.MapFS {
 	return fstest.MapFS{
@@ -31,7 +33,22 @@ var benchModes = []struct {
 	{name: "tls", srv: ftptest.Options{TLS: ftptest.TLSExplicit}, mode: ctrl.TLSExplicit},
 }
 
-// BenchmarkTransferRead retrieves an 8 MiB file with the caller's buffer
+// resetDial connects like the default dialer but closes with a reset, so
+// a benchmark that opens thousands of data connections does not run out of
+// ephemeral ports in TIME_WAIT.
+func resetDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	var d net.Dialer
+	c, err := d.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.SetLinger(0)
+	}
+	return c, nil
+}
+
+// BenchmarkTransferRead retrieves a 32 MiB file with the caller's buffer
 // of each size.
 func BenchmarkTransferRead(b *testing.B) {
 	for _, m := range benchModes {
@@ -40,7 +57,7 @@ func BenchmarkTransferRead(b *testing.B) {
 			b.Run(m.name+"/buf="+strconv.Itoa(size>>10)+"K", func(b *testing.B) {
 				c := login(b, srv, m.mode)
 				ctx := b.Context()
-				cfg := &Config{Timeout: 5 * time.Second}
+				cfg := &Config{Timeout: 5 * time.Second, Dialer: resetDial}
 				var st State
 				p := make([]byte, size)
 				b.SetBytes(benchSize)
@@ -76,7 +93,7 @@ func BenchmarkOpen(b *testing.B) {
 			srv := ftptest.NewServer(b, benchTree(), &m.srv)
 			c := login(b, srv, m.mode)
 			ctx := b.Context()
-			cfg := &Config{Timeout: 5 * time.Second}
+			cfg := &Config{Timeout: 5 * time.Second, Dialer: resetDial}
 			var st State
 			p := make([]byte, 512)
 			b.ReportAllocs()
