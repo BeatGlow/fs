@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
@@ -23,10 +28,20 @@ const maxAttempts = 3
 // guestUser is the user name that asks for the server's guest account.
 const guestUser = "guest"
 
+// maxRelogins is how many reconnects of one FS may send the saved
+// credentials within reloginWindow. Each one hands a server, which a
+// spoofer can be, a fresh NTLMv2 response to crack or relay, and a spoofer
+// can force as many reconnects as it likes by dropping the connection.
+const (
+	maxRelogins   = 3
+	reloginWindow = 10 * time.Minute
+)
+
 // login runs the authentication policy for one share:
 // anonymous first when the URL names no user, the credentials provider
 // when the server refuses, at most maxAttempts tries, and the credentials
-// that worked kept for the life of the FS.
+// that worked kept for the life of the FS. An unsigned session (anonymous,
+// guest) is refused unless Options.AllowUnsigned says otherwise.
 type login struct {
 	o    *Options
 	u    *url.URL // the URL being opened, for credential requests
@@ -36,10 +51,47 @@ type login struct {
 	// accepted are the credentials of the current session, once a user
 	// login succeeded. A reconnect logs in with them again.
 	accepted atomic.Pointer[ntlm.Credentials]
+
+	// mu guards relogins, the times of the recent reconnects that sent
+	// the saved credentials.
+	mu       sync.Mutex
+	relogins []time.Time
+}
+
+// allowRelogin records a reconnect that sends the saved credentials and
+// reports whether it stays within maxRelogins per reloginWindow.
+func (l *login) allowRelogin() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	l.relogins = slices.DeleteFunc(l.relogins, func(t time.Time) bool { return now.Sub(t) >= reloginWindow })
+	if len(l.relogins) >= maxRelogins {
+		return false
+	}
+	l.relogins = append(l.relogins, now)
+	return true
+}
+
+// sentMech wraps an NTLM mechanism and notes when it produced the token
+// that carries the response to the server's challenge: from then on a
+// server holds something that can be cracked or relayed.
+type sentMech struct {
+	spnego.Mechanism
+	answered atomic.Bool
+}
+
+func (m *sentMech) Continue(in []byte) ([]byte, error) {
+	out, err := m.Mechanism.Continue(in)
+	if err == nil && len(out) > 0 {
+		m.answered.Store(true)
+	}
+	return out, err
 }
 
 // connect logs in on conn and connects to share.
-func (l *login) connect(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
+//
+// addr is the "ip:port" of conn's server, for credential requests.
+func (l *login) connect(ctx context.Context, conn *session.Conn, addr, share string) (*session.Session, *session.Tree, error) {
 	if l.o.User == "" {
 		s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, share)
 		if err == nil {
@@ -51,20 +103,33 @@ func (l *login) connect(ctx context.Context, conn *session.Conn, share string) (
 		if l.o.creds == nil {
 			return nil, nil, l.final(err, share, true)
 		}
-		return l.users(ctx, conn, share, err)
+		return l.users(ctx, conn, addr, share, err)
 	}
-	return l.users(ctx, conn, share, nil)
+	return l.users(ctx, conn, addr, share, nil)
 }
 
 // relogin logs in on conn after a reconnect, as the FS was logged in
 // before: with the credentials that were accepted, or anonymously when
 // none were. It never asks the credentials provider, so a lost connection
 // cannot turn into a password prompt, and a refusal is final.
+//
+// A reconnect that sends the credentials is limited: at most maxRelogins
+// per reloginWindow, and one that loses the connection after the response
+// went out is not tried again (errReloginLost). The server's GUID is not
+// authenticated, so a spoofer that copies it and drops connections would
+// otherwise collect a fresh NTLMv2 response each time.
 func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
 	if c := l.accepted.Load(); c != nil {
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
-		s, t, err := l.try(ctx, conn, ntlm.NewClient(*c, l.o.ClientName, l.spn()), guest, share)
+		mech := &sentMech{Mechanism: ntlm.NewClient(*c, l.o.ClientName, l.spn())}
+		if !guest && !l.allowRelogin() {
+			return nil, nil, fmt.Errorf("%w: more than %d re-logins within %v; open the FS again", ErrAuth, maxRelogins, reloginWindow)
+		}
+		s, t, err := l.try(ctx, conn, mech, guest, share)
 		if err != nil {
+			if !guest && mech.answered.Load() && connectionLost(err) {
+				return nil, nil, fmt.Errorf("%w: %w", errReloginLost, err)
+			}
 			return nil, nil, l.final(err, share, false)
 		}
 		return s, t, nil
@@ -76,23 +141,37 @@ func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (
 	return s, t, nil
 }
 
+// errReloginLost reports a reconnect that lost the connection after it
+// sent the saved credentials' response. It is permanent: trying again
+// would hand the response to whoever caused the loss once more.
+var errReloginLost = errors.New("smb: connection lost while logging in again; open the FS again")
+
+// connectionLost reports whether err is a failure of the connection (it
+// ended, broke or timed out) rather than an answer of the server.
+func connectionLost(err error) bool {
+	var ne net.Error
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, session.ErrClosed) ||
+		errors.Is(err, session.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, net.ErrClosed) || errors.As(err, &ne)
+}
+
 // upgrade replaces a refused anonymous or guest session: it logs in with
 // credentials from the provider on conn and connects to share. refused
 // is the error of the weak session. Without a provider, or when the URL
 // named a user (whose login is already in use), it returns refused
 // converted as connect would.
-func (l *login) upgrade(ctx context.Context, conn *session.Conn, share string, refused error) (*session.Session, *session.Tree, error) {
+func (l *login) upgrade(ctx context.Context, conn *session.Conn, addr, share string, refused error) (*session.Session, *session.Tree, error) {
 	if l.o.creds == nil || l.o.User != "" || !retryable(refused, true) {
 		return nil, nil, l.final(refused, share, l.o.creds == nil)
 	}
-	return l.users(ctx, conn, share, refused)
+	return l.users(ctx, conn, addr, share, refused)
 }
 
 // users runs the credentials loop for share. lastErr is the refusal that
 // led here, if any.
-func (l *login) users(ctx context.Context, conn *session.Conn, share string, lastErr error) (*session.Session, *session.Tree, error) {
+func (l *login) users(ctx context.Context, conn *session.Conn, addr, share string, lastErr error) (*session.Session, *session.Tree, error) {
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		c, err := l.credentials(ctx, attempt)
+		c, err := l.credentials(ctx, addr, attempt)
 		if errors.Is(err, fs.ErrNoCredentials) {
 			break
 		}
@@ -122,8 +201,9 @@ func (l *login) users(ctx context.Context, conn *session.Conn, share string, las
 
 // credentials returns the credentials for one attempt: from the provider
 // when there is one, otherwise from the URL and options (first attempt
-// only).
-func (l *login) credentials(ctx context.Context, attempt int) (ntlm.Credentials, error) {
+// only). addr is the address of the server being logged in to. The
+// request leaves Name and Source empty; package discover fills them.
+func (l *login) credentials(ctx context.Context, addr string, attempt int) (ntlm.Credentials, error) {
 	c := ntlm.Credentials{User: l.o.User, Domain: l.o.Domain, Password: l.o.password}
 	if l.o.creds == nil {
 		switch {
@@ -135,7 +215,7 @@ func (l *login) credentials(ctx context.Context, attempt int) (ntlm.Credentials,
 		return c, nil
 	}
 	ru := fs.RequestURL(l.u)
-	got, err := l.o.creds.Credentials(ctx, fs.CredentialRequest{URL: ru, Attempt: attempt})
+	got, err := l.o.creds.Credentials(ctx, fs.CredentialRequest{URL: ru, Attempt: attempt, Addr: addr})
 	if err != nil {
 		return c, err
 	}
@@ -172,14 +252,21 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 	// that maps it to guest (Samba's "map to guest = bad password") would
 	// otherwise hand out an unsigned session for the wrong account, which
 	// is what Windows calls an insecure guest logon. The guest flag of an
-	// unsigned response can be forged, so refusing here, and asking the
-	// provider again, is all an attacker can get from it.
+	// unsigned response can be forged, so the refusal is final: asking the
+	// provider again would only let a spoofer burn password attempts.
 	if !weak && !s.Signed() {
 		_ = s.Logoff(ctx)
 		return nil, nil, &loginError{stage: "login", err: errInsecureGuest}
 	}
-	if s.IsGuest() || s.IsAnonymous() || !s.Signed() {
+	if weakSession(s) {
 		weak = true
+		// Anonymous, guest and unsigned sessions have no integrity: a
+		// spoofed server can serve them. Without AllowUnsigned they count
+		// as refused, so that the credentials provider is asked next.
+		if !l.o.AllowUnsigned {
+			_ = s.Logoff(ctx)
+			return nil, nil, &loginError{stage: "login", err: ErrUnsigned}
+		}
 	}
 	t, err := s.TreeConnect(ctx, l.host, share)
 	if err != nil {
@@ -190,8 +277,9 @@ func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechani
 }
 
 // errInsecureGuest reports a user login that the server turned into a
-// guest or unsigned session.
-var errInsecureGuest = fmt.Errorf("%w: the server gave a guest session instead of the user", ErrAuth)
+// guest or unsigned session. It is final and does not say the password was
+// wrong: the answer is unsigned and can come from anyone on the path.
+var errInsecureGuest = fmt.Errorf("%w: the server gave a guest session instead of logging in the user (a spoofed server, or one that maps failed logins to guest, does this)", ErrAuth)
 
 // loginError records where a login failed.
 type loginError struct {
@@ -212,7 +300,7 @@ func (e *loginError) Unwrap() error { return e.err }
 // that cannot encrypt (a 2.x dialect, no shared cipher) will not encrypt
 // with other credentials either.
 func retryable(err error, weak bool) bool {
-	if errors.Is(err, session.ErrSigningUnavailable) || errors.Is(err, errInsecureGuest) {
+	if errors.Is(err, session.ErrSigningUnavailable) || errors.Is(err, ErrUnsigned) {
 		return true
 	}
 	if weak && (errors.Is(err, session.ErrEncryptionUnavailable) || errors.Is(err, session.ErrEncryptionRequired)) {
@@ -236,6 +324,9 @@ func retryable(err error, weak bool) bool {
 // names the share and matches io/fs.ErrNotExist for a share that does not
 // exist, one that matches ErrAuth for a refusal, and err itself otherwise.
 func (l *login) final(err error, share string, anonymous bool) error {
+	if errors.Is(err, ErrUnsigned) {
+		return fmt.Errorf("%w (share %q)", ErrUnsigned, share)
+	}
 	var se *session.StatusError
 	if errors.As(err, &se) && se.Status == wire.StatusBadNetworkName {
 		hint := ""

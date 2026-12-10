@@ -43,7 +43,7 @@ func hostServer(t *testing.T, mod func(*smbtest.Options)) *smbtest.Server {
 // dialHost opens the server without a share.
 func dialHost(t *testing.T, srv *smbtest.Server, query string, opts ...fs.OpenOption) *FS {
 	t.Helper()
-	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/"+query, opts...)
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/"+query, append(opts, WithAllowUnsigned())...)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestHostListRefused(t *testing.T) {
 			if tt.answers != nil {
 				opts = append(opts, fs.WithCredentials(rec))
 			}
-			f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/", opts...)
+			f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/", append(opts, WithAllowUnsigned())...)
 			if tt.dialErr != nil {
 				if !errors.Is(err, tt.dialErr) {
 					t.Fatalf("Dial = %v, want %v", err, tt.dialErr)

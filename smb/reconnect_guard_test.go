@@ -5,7 +5,6 @@ import (
 	"errors"
 	gofs "io/fs"
 	"net"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -24,7 +23,7 @@ func TestReconnectPinsAddress(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	_, port, _ := net.SplitHostPort(srv.Addr())
-	f, err := Dial(t.Context(), "smb://localhost:"+port+"/share")
+	f, err := Dial(t.Context(), "smb://localhost:"+port+"/share", WithAllowUnsigned())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +61,7 @@ func TestReconnectCustomDialerNotPinned(t *testing.T) {
 		var d net.Dialer
 		return d.DialContext(ctx, network, srv.Addr())
 	}
-	f, err := Dial(t.Context(), "smb://nas.example:445/share", WithDialer(dialer))
+	f, err := Dial(t.Context(), "smb://nas.example:445/share", WithDialer(dialer), WithAllowUnsigned())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +79,8 @@ func TestReconnectCustomDialerNotPinned(t *testing.T) {
 
 // TestReconnectServerChanged reconnects to a second server. When its GUID
 // or dialect differ from the first one's, the saved credentials must not
-// be sent: the client logs in anonymously or fails with ErrServerChanged.
+// be sent, and a signed FS must not fall back to an anonymous session: the
+// client fails with ErrServerChanged before any login.
 func TestReconnectServerChanged(t *testing.T) {
 	t.Parallel()
 	other := [16]byte{0xEE, 1, 2, 3}
@@ -89,20 +89,28 @@ func TestReconnectServerChanged(t *testing.T) {
 		host    bool
 		second  smbtest.Options
 		wantErr error
-		anon    bool // the new session is anonymous
+		noLogin bool // the second server gets no SESSION_SETUP and no TREE_CONNECT
 	}{
 		{"same server", false, smbtest.Options{}, nil, false},
-		{"new GUID, user share", false, smbtest.Options{ServerGUID: other}, ErrServerChanged, false},
-		{"new dialect, user share", false, smbtest.Options{Dialects: []uint16{smbtest.Dialect302}}, ErrServerChanged, false},
-		{"new GUID, open share", false, smbtest.Options{ServerGUID: other, ShareUsers: map[string][]string{}}, nil, true},
-		{"host mode, new GUID, user share", true, smbtest.Options{ServerGUID: other}, ErrServerChanged, false},
+		{"new GUID, user share", false, smbtest.Options{ServerGUID: other}, ErrServerChanged, true},
+		{"new dialect, user share", false, smbtest.Options{Dialects: []uint16{smbtest.Dialect302}}, ErrServerChanged, true},
+		// A signed FS is never served anonymously after a reconnect.
+		{"new GUID, open share", false, smbtest.Options{ServerGUID: other, ShareUsers: map[string][]string{}}, ErrServerChanged, true},
+		{"new GUID, open share, guest server", false, smbtest.Options{ServerGUID: other, ShareUsers: map[string][]string{}, MapToGuest: true}, ErrServerChanged, true},
+		{"host mode, new GUID, user share", true, smbtest.Options{ServerGUID: other}, ErrServerChanged, true},
+		{"host mode, new GUID, open share", true, smbtest.Options{ServerGUID: other, ShareUsers: map[string][]string{}}, ErrServerChanged, true},
+		// The GUID is not authenticated, so the same GUID proves nothing:
+		// a relogin that no longer gives a signed session still fails.
+		{"same GUID, the user is now a guest", false, smbtest.Options{Users: map[string]string{"bob": "x"}, MapToGuest: true, ShareUsers: map[string][]string{}}, ErrServerChanged, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			start := func(o smbtest.Options) *smbtest.Server {
 				o.Shares = map[string]gofs.FS{"share": testTree()}
-				o.Users = map[string]string{"alice": "pw"}
+				if o.Users == nil {
+					o.Users = map[string]string{"alice": "pw"}
+				}
 				if o.ShareUsers == nil {
 					o.ShareUsers = map[string][]string{"share": {"alice"}}
 				}
@@ -157,18 +165,16 @@ func TestReconnectServerChanged(t *testing.T) {
 				t.Errorf("provider asked %d times, want 1", n)
 			}
 			for _, r := range b.Requests() {
-				if r.Command == smbtest.CommandSessionSetup && strings.Contains(strings.ToLower(string(r.Raw)), "a\x00l\x00i\x00c\x00e\x00") {
-					if tt.name != "same server" {
-						t.Error("the second server got a login as alice")
-					}
+				if tt.noLogin && (r.Command == smbtest.CommandSessionSetup || r.Command == smbtest.CommandTreeConnect) {
+					t.Errorf("the second server got command %d; no login may be sent to a server that changed", r.Command)
 				}
 			}
 			if tt.wantErr == nil {
 				f.c.mu.Lock()
-				anon := f.c.cur.sess.IsAnonymous()
+				weak := f.c.cur.weak
 				f.c.mu.Unlock()
-				if anon != tt.anon {
-					t.Errorf("anonymous session %v, want %v", anon, tt.anon)
+				if weak {
+					t.Error("the session after the reconnect is unsigned")
 				}
 			}
 		})

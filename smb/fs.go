@@ -51,6 +51,7 @@ type core struct {
 	addr         string
 	urlShare     string // the URL's share; "" in host mode
 	dialer       func(ctx context.Context, network, addr string) (net.Conn, error)
+	signed       atomic.Bool // some link of this FS had a signed user session
 	dialTimeout  time.Duration
 	retryTimeout time.Duration // <= 0: no reconnects
 	keepAliveIv  time.Duration // <= 0: no keepalive
@@ -71,8 +72,8 @@ type core struct {
 	host   bool
 	hidden bool
 
-	upMu  sync.Mutex // serialises session upgrades
-	mu    sync.Mutex // guards the fields below and those of cur marked so
+	upSem chan struct{} // serialises session upgrades, ctx-aware
+	mu    sync.Mutex    // guards the fields below and those of cur marked so
 	cur   *link
 	gen   uint64
 	tick  uint64           // host mode: share use clock, for evictShare
@@ -126,7 +127,7 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 		},
 		dialTimeout: o.DialTimeout, retryTimeout: o.RetryTimeout, keepAliveIv: o.KeepAlive,
 		maxReadFile: o.MaxReadFile, readAhead: o.ReadAhead,
-		slots: make(chan struct{}, o.MaxOpenFiles), dialSem: make(chan struct{}, 1), done: make(chan struct{}),
+		slots: make(chan struct{}, o.MaxOpenFiles), dialSem: make(chan struct{}, 1), upSem: make(chan struct{}, 1), done: make(chan struct{}),
 		host: share == "", hidden: o.HiddenShares,
 	}
 	c.closeCtx, c.closeCancel = context.WithCancel(context.Background())

@@ -64,7 +64,7 @@ func dialFake(t *testing.T, opts smbtest.Options, tree gofs.FS) (*FS, *smbtest.S
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share")
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share", WithAllowUnsigned())
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestSymlinkConfinement(t *testing.T) {
 	tree["music/private"] = &fstest.MapFile{Data: []byte("../hello.txt"), Mode: gofs.ModeSymlink}
 	tree["music/stream"] = &fstest.MapFile{Data: []byte("song.mp3:secret"), Mode: gofs.ModeSymlink}
 	f, srv := dialFake(t, smbtest.Options{}, tree)
-	m, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share/music")
+	m, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share/music", WithAllowUnsigned())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +500,7 @@ func TestDial(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.url, func(t *testing.T) {
 			t.Parallel()
-			f, err := Dial(t.Context(), tt.url)
+			f, err := Dial(t.Context(), tt.url, WithAllowUnsigned())
 			if err == nil {
 				_ = f.Close()
 				t.Fatalf("Dial(%q) succeeded", tt.url)
@@ -513,7 +513,7 @@ func TestDial(t *testing.T) {
 			}
 		})
 	}
-	f, err := fs.Open(t.Context(), "smb://"+open.Addr()+"/share/dir")
+	f, err := fs.Open(t.Context(), "smb://"+open.Addr()+"/share/dir", WithAllowUnsigned())
 	if err != nil {
 		t.Fatalf("fs.Open: %v", err)
 	}

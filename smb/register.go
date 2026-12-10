@@ -119,14 +119,18 @@ func splitPath(p string) (share, root string, err error) {
 // paths below a share still work. With a share in the URL, IPC$ is never
 // used.
 //
-// Without a user name the client logs in anonymously first. When the
-// server refuses (or answers that the share does not exist, which some NAS
-// servers do for users who may not enter it), it asks the credentials
-// provider from [pfs.WithCredentials], up to three times. A password in
-// the URL is a static fallback for when no provider is given; avoid it.
-// The user "guest" with an empty password asks for the guest account.
-// Logins that fail for good give an error that matches [ErrAuth]. User
-// sessions are always signed.
+// Without a user name the client tries an anonymous login first. An
+// anonymous or guest session is unsigned, so it is refused unless
+// [Options].AllowUnsigned is set (?unsigned=true): then the client asks the
+// credentials provider from [pfs.WithCredentials], up to three times, and
+// without a provider fails with [ErrUnsigned]. With AllowUnsigned, the
+// provider is asked when the server refuses the anonymous login, or answers
+// that the share does not exist (which some NAS servers do for users who
+// may not enter it). A password in the URL is a static fallback for when no
+// provider is given; avoid it. The user "guest" with an empty password
+// asks for the guest account and needs AllowUnsigned. Logins that fail for
+// good give an error that matches [ErrAuth]. User sessions are always
+// signed.
 //
 // Dial uses the query parameters and options as [pfs.Open] does: the url
 // tags of [Options] first, then opts in the order given. opts mix this

@@ -113,15 +113,20 @@ func TestLoginMatrix(t *testing.T) {
 		guest    bool
 		anon     bool
 	}{
-		{name: "anonymous", path: "/share", anon: true},
+		{name: "anonymous", path: "/share?unsigned=true", anon: true},
+		{name: "anonymous is refused by default", path: "/share", want: ErrUnsigned},
+		{name: "anonymous is refused by default, unsigned error is an auth error", path: "/share", want: ErrAuth},
+		{name: "anonymous accepted unsigned goes to the provider", path: "/share", answers: []fs.Credentials{alice}, attempts: []int{1}},
+		{name: "unsigned as an option", path: "/share", opts: []fs.OpenOption{WithAllowUnsigned()}, anon: true},
+		{name: "unsigned and sign contradict", path: "/share?unsigned=true&sign=true", want: gofs.ErrInvalid},
 		{name: "anonymous refused, provider asked", server: deny, path: "/share", answers: []fs.Credentials{alice}, attempts: []int{1}},
 		{name: "share refuses anonymous", path: "/private", answers: []fs.Credentials{alice}, attempts: []int{1}},
-		{name: "share refuses anonymous, no provider", path: "/private", want: ErrAuth},
-		{name: "hidden share, no provider", server: hide, path: "/private", want: gofs.ErrNotExist},
+		{name: "share refuses anonymous, no provider", path: "/private?unsigned=true", want: ErrAuth},
+		{name: "hidden share, no provider", server: hide, path: "/private?unsigned=true", want: gofs.ErrNotExist},
 		{name: "hidden share asks the provider", server: hide, path: "/private", answers: []fs.Credentials{alice}, attempts: []int{1}},
 		{name: "missing share with a user", path: "/nope", user: "alice:" + alicePassword, want: gofs.ErrNotExist},
 		{name: "missing share names it", path: "/nope", user: "alice:" + alicePassword, want: errors.New(`share "nope" not found`)},
-		{name: "missing share anonymous", path: "/nope", want: gofs.ErrNotExist},
+		{name: "missing share anonymous", path: "/nope?unsigned=true", want: gofs.ErrNotExist},
 		{name: "url user asks the provider first", user: "alice", path: "/share", answers: []fs.Credentials{{Password: alicePassword}}, attempts: []int{1}},
 		{name: "url password", user: "alice:" + alicePassword, path: "/private"},
 		{name: "url password wrong", user: "alice:nope", path: "/private", want: ErrAuth},
@@ -132,8 +137,14 @@ func TestLoginMatrix(t *testing.T) {
 		{name: "provider gives up", path: "/private", provErr: fs.ErrNoCredentials, want: ErrAuth, attempts: []int{1}},
 		{name: "provider fails", path: "/private", provErr: errors.New("keychain locked"), want: errors.New("keychain locked"), attempts: []int{1}},
 		{name: "provider gives no user", path: "/private", answers: []fs.Credentials{{Password: "x"}}, want: ErrAuth, attempts: []int{1}},
-		{name: "guest", server: mapGuest, user: "guest", path: "/share", guest: true},
+		{name: "guest", server: mapGuest, user: "guest", path: "/share?unsigned=true", guest: true},
+		{name: "guest is refused by default", server: mapGuest, user: "guest", path: "/share", want: ErrUnsigned},
+		{name: "guest asks the provider by default", server: mapGuest, user: "guest", path: "/share", answers: []fs.Credentials{{Username: "alice", Password: alicePassword}}, attempts: []int{1}},
 		{name: "user mapped to guest is refused", server: mapGuest, user: "carol:pw", path: "/share", want: ErrAuth},
+		{name: "user mapped to guest is refused even when unsigned is allowed", server: mapGuest, user: "carol:pw", path: "/share?unsigned=true", want: errInsecureGuest},
+		// A guest answer to a user login can be forged, so it is final and
+		// the provider is asked once: it does not mean a wrong password.
+		{name: "user mapped to guest asks the provider once", server: mapGuest, path: "/share", answers: []fs.Credentials{{Username: "carol", Password: "pw"}, alice}, want: errInsecureGuest, attempts: []int{1}},
 		{name: "require signing refuses anonymous", path: "/share?sign=true", want: ErrAuth},
 		{name: "require signing refuses guest", server: mapGuest, user: "guest", path: "/share?sign=true", want: ErrAuth},
 		{name: "require signing with a user", path: "/share?sign=true", answers: []fs.Credentials{alice}, attempts: []int{1}},
@@ -155,8 +166,8 @@ func TestLoginMatrix(t *testing.T) {
 		{name: "request-mic, server omits its mechListMIC", server: requestMIC(omitMIC), user: "alice:" + alicePassword, path: "/private", want: spnego.ErrMissingMIC},
 		{name: "request-mic, server omits its final token", server: requestMIC(noFinalToken), user: "alice:" + alicePassword, path: "/private", want: spnego.ErrMissingMIC},
 		{name: "request-mic, final token on 3.0.2", server: requestMIC(nil), user: "alice:" + alicePassword, path: "/private?vers=3.0.2"},
-		{name: "request-mic, user mapped to guest", server: requestMIC(mapGuest), path: "/private", answers: []fs.Credentials{{Username: "carol", Password: "pw"}, alice}, attempts: []int{1, 2}},
-		{name: "request-mic, guest without a final token", server: requestMIC(func(o *smbtest.Options) { o.MapToGuest, o.OmitFinalToken = true, true }), user: "guest", path: "/share", guest: true},
+		{name: "request-mic, user mapped to guest", server: requestMIC(mapGuest), path: "/private", answers: []fs.Credentials{{Username: "carol", Password: "pw"}, alice}, want: errInsecureGuest, attempts: []int{1}},
+		{name: "request-mic, guest without a final token", server: requestMIC(func(o *smbtest.Options) { o.MapToGuest, o.OmitFinalToken = true, true }), user: "guest", path: "/share?unsigned=true", guest: true},
 		{name: "target name of another server", server: wantTarget("cifs/other"), user: "alice:" + alicePassword, path: "/private", want: ErrAuth},
 	}
 	for _, tt := range tests {
@@ -180,6 +191,12 @@ func TestLoginMatrix(t *testing.T) {
 			}
 			if rec != nil {
 				for _, q := range rec.reqs {
+					if q.Addr != srv.Addr() {
+						t.Errorf("credential request Addr = %q, want %q", q.Addr, srv.Addr())
+					}
+					if q.Name != "" || q.Source != "" {
+						t.Errorf("credential request names %q from %q; the discover package sets those", q.Name, q.Source)
+					}
 					if _, ok := q.URL.User.Password(); ok {
 						t.Errorf("credential request URL %v carries a password", q.URL)
 					}
@@ -350,7 +367,7 @@ func TestCallTimeout(t *testing.T) {
 		}
 		return &stallConn{Conn: c, stalled: &stalled, done: make(chan struct{})}, nil
 	})
-	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share?timeout=200ms", dial)
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share?timeout=200ms", dial, WithAllowUnsigned())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,14 +401,14 @@ func TestEncryptedLogin(t *testing.T) {
 		{name: "server encrypts the session", server: encryptAll, path: "/private", answers: []fs.Credentials{alice}, sessEnc: true, attempts: 1},
 		// EncryptData applies to sessions with keys only, so an anonymous
 		// session stays in the clear (MS-SMB2 section 3.3.5.5.3 step 10).
-		{name: "anonymous on an encrypting server", server: encryptAll, path: "/share", answers: []fs.Credentials{alice}, plain: true},
+		{name: "anonymous on an encrypting server", server: encryptAll, path: "/share?unsigned=true", answers: []fs.Credentials{alice}, plain: true},
 		{name: "encrypted share", server: encryptPrivate, path: "/private?encrypt=off", answers: []fs.Credentials{alice}, treeEnc: true, attempts: 1},
 		{name: "encrypts by default", path: "/private", answers: []fs.Credentials{alice}, sessEnc: true, attempts: 1},
 		{name: "encrypt=off", path: "/private?encrypt=off", answers: []fs.Credentials{alice}, attempts: 1},
 		{name: "encrypt=off obeys the server", server: encryptAll, path: "/private?encrypt=off", answers: []fs.Credentials{alice}, sessEnc: true, attempts: 1},
 		{name: "2.1 stays in the clear by default", path: "/private?vers=2.1", answers: []fs.Credentials{alice}, plain: true, attempts: 1},
 		{name: "client requires encryption", path: "/share?encrypt=on", answers: []fs.Credentials{alice}, sessEnc: true, attempts: 1},
-		{name: "encrypt=on refuses anonymous without a provider", path: "/share?encrypt=on", want: ErrAuth},
+		{name: "encrypt=on refuses anonymous without a provider", path: "/share?encrypt=on&unsigned=true", want: ErrAuth},
 		{name: "encrypt=on refuses 2.1", path: "/share?encrypt=on&vers=2.1", answers: []fs.Credentials{alice}, want: session.ErrEncryptionUnavailable, attempts: 1},
 		{name: "encrypt=on refuses guest", server: mapGuest, path: "/share?encrypt=on", answers: []fs.Credentials{{Username: "guest"}}, want: ErrAuth, attempts: 3},
 	}

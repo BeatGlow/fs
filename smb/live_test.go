@@ -149,7 +149,8 @@ func TestLiveGuestRead(t *testing.T) {
 			defer cancel()
 			clean := url.URL{Scheme: "smb", Host: u.Host, Path: u.Path}
 			start := time.Now()
-			f, err := Dial(ctx, clean.String())
+			// Guest access is unsigned, which Dial refuses unless told otherwise.
+			f, err := Dial(ctx, clean.String(), WithAllowUnsigned())
 			if errors.Is(err, ErrAuth) || errors.Is(err, gofs.ErrNotExist) {
 				t.Skipf("%s: anonymous access refused: %v", addr, err)
 			}
@@ -386,7 +387,7 @@ func liveListShares(t *testing.T, rawURL, label string, opts ...fs.OpenOption) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	start := time.Now()
-	f, err := Dial(ctx, rawURL, opts...)
+	f, err := Dial(ctx, rawURL, append(opts[:len(opts):len(opts)], WithAllowUnsigned())...)
 	if err != nil && len(opts) == 0 && errors.Is(err, ErrAuth) {
 		// Without credentials a server that refuses anonymous access is
 		// right to; report it, but it is no failure of the client.
@@ -443,7 +444,7 @@ func TestLiveLongRead(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), d+2*time.Minute)
 	defer cancel()
-	f, err := Dial(ctx, u.String(), opts...)
+	f, err := Dial(ctx, u.String(), append(opts[:len(opts):len(opts)], WithAllowUnsigned())...)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

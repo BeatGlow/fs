@@ -17,6 +17,14 @@ var (
 	// the share for the credentials given (or for an anonymous login).
 	ErrAuth = errors.New("smb: authentication failed")
 
+	// ErrUnsigned reports that the server gave an anonymous, guest or
+	// otherwise unsigned session and [Options].AllowUnsigned is not set.
+	// Such a session cannot be told from one of a spoofed server, which
+	// can serve tampered files. It wraps [ErrAuth]. Pass unsigned=true
+	// (or [WithAllowUnsigned]) for a server that only offers guest access,
+	// or credentials for one that signs.
+	ErrUnsigned = fmt.Errorf("%w: the server offers only an unsigned (anonymous or guest) session; pass unsigned=true to accept one, or credentials", ErrAuth)
+
 	// ErrProtocol matches errors caused by a server that breaks the
 	// protocol.
 	ErrProtocol = session.ErrProtocol

@@ -251,9 +251,22 @@ func shareError(name string, err error) error {
 // which then serves every share connected later. Concurrent upgrades ask
 // the provider once: a caller that finds the session already replaced
 // uses the new one.
+//
+// The wait for another upgrade, including its prompt, and the login itself
+// fall under DialTimeout and end when ctx or the FS ends.
 func (c *core) upgrade(ctx context.Context, k *link, failed *session.Session, share string, refused error) (*session.Tree, error) {
-	c.upMu.Lock()
-	defer c.upMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, c.dialTimeout)
+	defer cancel()
+	stop := context.AfterFunc(c.closeCtx, cancel)
+	defer stop()
+	select {
+	case c.upSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.done:
+		return nil, gofs.ErrClosed
+	}
+	defer func() { <-c.upSem }()
 	c.mu.Lock()
 	cur := k.sess
 	c.mu.Unlock()
@@ -264,7 +277,7 @@ func (c *core) upgrade(ctx context.Context, k *link, failed *session.Session, sh
 		}
 		return t, nil
 	}
-	s, t, err := c.l.upgrade(ctx, k.conn, share, refused)
+	s, t, err := c.l.upgrade(ctx, k.conn, k.remote, share, refused)
 	if err != nil {
 		return nil, err
 	}
@@ -272,6 +285,9 @@ func (c *core) upgrade(ctx context.Context, k *link, failed *session.Session, sh
 	k.sess, k.weak = s, weakSession(s)
 	k.sessions = append(k.sessions, s)
 	c.mu.Unlock()
+	if !weakSession(s) {
+		c.signed.Store(true)
+	}
 	return t, nil
 }
 

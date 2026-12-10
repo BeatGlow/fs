@@ -108,7 +108,7 @@ func dialPublic(t *testing.T) *FS {
 	skipGuestWhenEncrypted(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	f, err := Dial(ctx, "smb://"+testAddr(t)+"/public")
+	f, err := Dial(ctx, "smb://"+testAddr(t)+"/public?unsigned=true")
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -185,9 +185,14 @@ func TestIntegrationGuestRead(t *testing.T) {
 
 func TestIntegrationPrivateRefusesAnonymous(t *testing.T) {
 	t.Parallel()
-	_, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private")
+	_, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private?unsigned=true")
 	if !errors.Is(err, ErrAuth) {
 		t.Errorf("Dial(private) = %v, want ErrAuth", err)
+	}
+	// By default the anonymous session itself is refused as unsigned.
+	_, err = Dial(t.Context(), "smb://"+testAddr(t)+"/public")
+	if !errors.Is(err, ErrUnsigned) {
+		t.Errorf("Dial(public) = %v, want ErrUnsigned", err)
 	}
 }
 
@@ -233,10 +238,11 @@ func TestIntegrationLogin(t *testing.T) {
 		{name: "anonymous refused, then provider", url: "/private", creds: &countingCreds{c: alice}, attempts: []int{1}},
 		// Samba answers ACCESS_DENIED here; the NAS-style BAD_NETWORK_NAME
 		// is covered against the fake server.
-		{name: "nas-like share anonymous", url: "/music", want: ErrAuth},
+		{name: "nas-like share anonymous", url: "/music?unsigned=true", want: ErrAuth},
 		{name: "nas-like share with provider", url: "/music", creds: &countingCreds{c: alice}, attempts: []int{1}},
 		{name: "missing share with user", url: "//alice:alice@" + addr + "/nope", want: gofs.ErrNotExist},
-		{name: "guest", url: "//guest@" + addr + "/public", guest: true},
+		{name: "guest", url: "//guest@" + addr + "/public?unsigned=true", guest: true},
+		{name: "guest needs unsigned", url: "//guest@" + addr + "/public", want: ErrUnsigned},
 		{name: "require signing anonymous", url: "/public?sign=true", want: ErrAuth},
 		{name: "require signing user", url: "/private?sign=true", creds: &countingCreds{c: alice}, attempts: []int{1}},
 	}
@@ -412,7 +418,7 @@ func TestIntegrationConcurrentReaders(t *testing.T) {
 		url  string
 		opts []fs.OpenOption
 	}{
-		{name: "guest", url: "/public?rsize=262144"},
+		{name: "guest", url: "/public?rsize=262144&unsigned=true"},
 		{name: "user", url: "/private", opts: []fs.OpenOption{alice}},
 	}
 	for _, tt := range tests {
@@ -520,6 +526,8 @@ func TestIntegrationShares(t *testing.T) {
 			var opts []fs.OpenOption
 			if tt.creds != nil {
 				opts = append(opts, fs.WithCredentials(tt.creds))
+			} else {
+				opts = append(opts, WithAllowUnsigned())
 			}
 			f, err := Dial(t.Context(), "smb://"+addr+"/"+tt.query, opts...)
 			if err != nil {
@@ -557,7 +565,7 @@ func TestIntegrationShares(t *testing.T) {
 		t.Parallel()
 		skipGuestWhenEncrypted(t)
 		creds := &countingCreds{c: alice}
-		f, err := Dial(t.Context(), "smb://"+addr+"/", fs.WithCredentials(creds))
+		f, err := Dial(t.Context(), "smb://"+addr+"/", fs.WithCredentials(creds), WithAllowUnsigned())
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -151,7 +151,7 @@ func TestReconnectLogin(t *testing.T) {
 			if host {
 				u = "smb://" + srv.Addr() + "/"
 			}
-			f, err := Dial(t.Context(), u, creds)
+			f, err := Dial(t.Context(), u, creds, WithAllowUnsigned())
 			if err != nil {
 				t.Fatal(err)
 			}

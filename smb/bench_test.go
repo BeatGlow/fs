@@ -24,7 +24,7 @@ func benchFS(b *testing.B, query string) *FS {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = srv.Close() })
-	f, err := Dial(b.Context(), "smb://"+srv.Addr()+"/share"+query)
+	f, err := Dial(b.Context(), "smb://"+srv.Addr()+"/share"+query, WithAllowUnsigned())
 	if err != nil {
 		b.Fatal(err)
 	}

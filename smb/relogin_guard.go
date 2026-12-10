@@ -9,16 +9,24 @@ import (
 	"github.com/BeatGlow/fs/smb/internal/session"
 )
 
-// ErrServerChanged reports a reconnect to a server whose identity (its
-// GUID or dialect) differs from the one the FS first connected to, where
-// an anonymous login was refused. The client does not send the saved
-// credentials to such a server: it may be another machine that took over
-// the name or address. Open the FS again to log in afresh.
+// ErrServerChanged reports a reconnect that the client refuses because
+// the server may not be the one the FS first reached: its GUID or dialect
+// differ, or the login that was signed before is no longer. It is
+// permanent: open the FS again to log in afresh.
+//
+// The guard has limits. The server GUID is not authenticated, and pinning
+// the IP address does not stop ARP spoofing, so an attacker who copies the
+// GUID looks like the same server. What the guard stops is the saved
+// credentials going to a server that differs, and a signed FS being
+// served anonymously after a reconnect: once any session of the FS was
+// signed, every later one must be, and a changed server is refused
+// before any login is sent. Only an FS that was always unsigned
+// ([Options].AllowUnsigned) logs in anonymously to a changed server.
 var ErrServerChanged = errors.New("smb: the server changed since the first connection")
 
 // reloginChanged logs in on conn after a reconnect to a server that is
-// not the one the FS first reached: anonymously only, whatever was
-// accepted before, so that a spoofed server gets no NTLM response. A
+// not the one the FS first reached, for an FS that was never signed:
+// anonymously only, so that a spoofed server gets no NTLM response. A
 // refusal matches ErrServerChanged.
 func (l *login) reloginChanged(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
 	s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, share)

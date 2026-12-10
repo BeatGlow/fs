@@ -30,7 +30,7 @@ func dialOpts(t *testing.T, sopts smbtest.Options, tree gofs.FS, query string, o
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share"+query, opts...)
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share"+query, append(opts, WithAllowUnsigned())...)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

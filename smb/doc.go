@@ -11,22 +11,30 @@
 // # Logging in
 //
 // Without a user name in the URL the client tries an anonymous login
-// first, so no password goes to a server that does not ask for one. When
-// the server refuses, it asks the credentials provider from
-// fs.WithCredentials, at most three times. Some NAS servers answer that a
-// share does not exist when the user may not enter it, so for an
-// anonymous login that answer also leads to the provider. With a user
-// name in the URL the provider is asked straight away. A password in the
-// URL is used only without a provider and logs a warning. The user
-// "guest" with an empty password asks for the server's guest account.
-// The credentials that worked are kept in memory for the life of the FS.
+// first, which sends no secret. An anonymous session is unsigned, so a
+// spoofed server (one that answered mDNS or DNS for the name first) can
+// accept it and serve tampered files, and the client cannot tell. The
+// client therefore refuses every unsigned session by default: guest and
+// anonymous sessions, and any session a server maps a user to without a
+// signing key. An anonymous login that succeeds counts as refused. The
+// client then asks the credentials provider from fs.WithCredentials, at
+// most three times, and without a provider fails with [ErrUnsigned], which
+// matches [ErrAuth]. For a server that only offers guest access, set
+// [Options].AllowUnsigned (?unsigned=true, [WithAllowUnsigned]); the user
+// "guest" with an empty password, which asks for the server's guest
+// account, needs it too. With it, anonymous access works as before:
+// when the server refuses, or answers that a share does not exist (some
+// NAS servers do that for users who may not enter it), the provider is
+// asked. With a user name in the URL the provider is asked straight away.
+// A password in the URL is used only without a provider and logs a
+// warning. The credentials that worked are kept in memory for the life of
+// the FS. [Options].RequireSigning (?sign=true) additionally announces
+// that the client requires signing; it contradicts AllowUnsigned.
 //
-// The anonymous attempt has a cost on an untrusted network: a spoofed
-// server (one that answered mDNS or DNS for the name first) can accept it
-// and serve its own files, and the client cannot tell. When the real
-// server needs a password, set [Options].RequireSigning (?sign=true): it
-// refuses anonymous and guest sessions, so only a server that knows the
-// password can complete the login.
+// A user login that the server answers with a guest session fails for
+// good with an error that matches [ErrAuth] but does not say the password
+// was wrong. The guest flag of an unsigned answer can be forged, so the
+// provider is not asked again after it.
 //
 // The credentials provider runs inside the login, so it shares the
 // [Options].DialTimeout budget (?dialtimeout=, default 15s) with the TCP
@@ -40,9 +48,25 @@
 // with a bad signature closes the connection. On 3.0 and 3.0.2 the client
 // checks the negotiation afterwards (FSCTL_VALIDATE_NEGOTIATE_INFO); on
 // 3.1.1 the preauthentication hash covers it. Guest and anonymous sessions
-// cannot be signed: the client logs a warning, and [Options].RequireSigning
-// refuses them. A user login that the server turns into a guest session
-// fails, since that session would belong to someone else and be unsigned.
+// cannot be signed: they need [Options].AllowUnsigned, and the client
+// logs a warning for them. A user login that the server turns into a
+// guest session fails, since that session would belong to someone else and
+// be unsigned.
+//
+// # Hostile networks
+//
+// On a network where others can spoof names or addresses (ARP, DNS, mDNS),
+// a user login can still reach the wrong machine. The NTLMv2 response that
+// the client sends to a spoofed host can be cracked offline to recover the
+// password, or relayed to the real server, which then signs in as the
+// user for the attacker. The client cannot prevent a relay: it cannot
+// tell the machine on the other end from the one it meant. What it does is
+// hand the provider the address it is connected to
+// ([github.com/BeatGlow/fs.CredentialRequest].Addr), so a provider can
+// refuse credentials for an address it does not know. The real defence is
+// on the server: require signing (Samba: "server signing = mandatory"),
+// offer SMB 3.1.1, which authenticates the negotiation, and turn on
+// encryption, which also protects the data.
 //
 // # Encryption
 //
@@ -115,12 +139,23 @@
 // next operation dials again, logs in with the credentials that worked
 // before without asking the provider again, and runs once more. With the
 // default dialer a redial goes to the IP address the first dial reached,
-// so a spoofed name lookup cannot redirect it. If the server's GUID or
-// dialect differ from the first connection's, the client logs a warning
-// and logs in anonymously only: the saved credentials never go to a
-// server that may be another machine. If that login or a share refuses,
-// the call fails with [ErrServerChanged]; open the FS again to log in
-// afresh. Redials
+// so a spoofed name lookup cannot redirect it. That does not stop ARP
+// spoofing, and the server GUID the client compares is not authenticated
+// either, so a spoofer can copy it. What the checks stop is narrower.
+// Once any session of the FS was signed, every later one must be: a
+// server whose GUID or dialect differ fails the call with
+// [ErrServerChanged] before any login is sent, and so does a relogin that
+// gives an unsigned session. Only an FS that was never signed (it was
+// opened with [Options].AllowUnsigned) logs in anonymously to a changed
+// server, with a warning, and never sends saved credentials there. Open
+// the FS again after [ErrServerChanged].
+//
+// A spoofer that copies the GUID and keeps dropping the connection
+// could harvest an NTLMv2 response per reconnect. So a reconnect that
+// loses the connection after sending the response is not tried again, and
+// at most three reconnects per FS send the saved credentials in any ten
+// minutes; beyond that the call fails with [ErrAuth] and the FS must be
+// opened again. Redials
 // back off from 100ms to 2s and give up after [Options].RetryTimeout
 // (?retrytimeout=, default 1m; negative turns reconnecting off). Two calls
 // in a row that time out drop the connection, so the next call dials

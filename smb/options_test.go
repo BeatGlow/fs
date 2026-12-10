@@ -37,6 +37,7 @@ func TestDecodeURLParameters(t *testing.T) {
 		{name: "repeated parameter", query: "timeout=1s&timeout=2s", err: "timeout"},
 		{name: "bad duration", query: "timeout=soon", err: "timeout"},
 		{name: "bad bool", query: "sign=maybe", err: "sign"},
+		{name: "unsigned", query: "unsigned=true", want: Options{AllowUnsigned: true}},
 		{name: "encrypt on", query: "encrypt=on", want: Options{Encryption: EncryptOn}},
 		{name: "encrypt auto", query: "encrypt=auto", want: Options{Encryption: EncryptAuto}},
 		{name: "bad encryption mode", query: "encrypt=true", err: "encrypt"},
@@ -80,8 +81,11 @@ func TestWithOptions(t *testing.T) {
 	o := apply(
 		WithUser("u", "D"), WithDialects("2.1"), WithRequireSigning(), WithEncryption(EncryptOn), WithClientName("C"),
 		WithTimeouts(time.Second, 2*time.Second, 3*time.Second, -1), WithDirBuffer(4096), WithMaxReadFile(7), WithDialer(dl),
-		WithConnLimits(3, 4), WithReadSize(1<<17), WithReadAhead(5), WithHiddenShares(), WithMaxEntries(9),
+		WithConnLimits(3, 4), WithReadSize(1<<17), WithReadAhead(5), WithHiddenShares(), WithMaxEntries(9), WithAllowUnsigned(),
 	)
+	if !o.AllowUnsigned {
+		t.Error("WithAllowUnsigned did not set AllowUnsigned")
+	}
 	if o.MaxInFlight != 3 || o.MaxOpenFiles != 4 || o.ReadSize != 1<<17 || o.ReadAhead != 5 || !o.HiddenShares ||
 		o.MaxEntries != 9 || o.RetryTimeout != 3*time.Second || o.KeepAlive != -1 {
 		t.Errorf("limits = %+v", o)
@@ -110,6 +114,13 @@ func TestOptionAppliesOnlyToSMB(t *testing.T) {
 	var nilOpt Option
 	if _, err := fs.NewOpenConfig("nfs", nilOpt); err != nil {
 		t.Fatalf("nil option: %v", err)
+	}
+}
+
+func TestResolvedSigningConflict(t *testing.T) {
+	t.Parallel()
+	if _, err := (&Options{RequireSigning: true, AllowUnsigned: true}).resolved(); !errors.Is(err, fs.ErrInvalid) {
+		t.Errorf("RequireSigning with AllowUnsigned: err = %v, want ErrInvalid", err)
 	}
 }
 

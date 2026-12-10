@@ -77,12 +77,13 @@ const (
 type Options struct {
 	// User is the login name. The user part of the URL is the starting
 	// value (smb://DOMAIN;user@host/share), so a query parameter or
-	// [WithUser] replaces it. When it is empty the client logs in
-	// anonymously first and asks the credentials provider only if the
-	// server refuses; a spoofed server can accept that login, so set
-	// RequireSigning when the real server needs a password. The name
-	// "guest" with an empty password asks for the server's guest account.
-	// Query parameter: user.
+	// [WithUser] replaces it. When it is empty the client tries an
+	// anonymous login first, which sends no secret, and asks the
+	// credentials provider if the server refuses it or, without
+	// AllowUnsigned, if the server accepts it (an anonymous session is
+	// unsigned). The name "guest" with an empty password asks for the
+	// server's guest account, which also needs AllowUnsigned. Query
+	// parameter: user.
 	User string `url:"user"`
 
 	// Domain is the account domain or workgroup. The DOMAIN; prefix of the
@@ -96,13 +97,22 @@ type Options struct {
 	// or repeated).
 	Dialects []string `url:"vers"`
 
-	// RequireSigning fails the dial unless the session is signed, which
-	// rules out guest and anonymous access. User logins are always signed;
-	// this also makes the client announce that it requires signing. It is
-	// the defence against a spoofed server that accepts the anonymous
-	// login tried first when the URL names no user. Default false. Query
-	// parameter: sign.
+	// RequireSigning also makes the client announce that it requires
+	// signing in SESSION_SETUP. Since sessions must be signed unless
+	// AllowUnsigned is set, it adds only that announcement; it conflicts
+	// with AllowUnsigned. Default false. Query parameter: sign.
 	RequireSigning bool `url:"sign"`
+
+	// AllowUnsigned lets the client use anonymous and guest sessions, and
+	// any session the server does not sign. They cannot be told from a
+	// spoofed server's, which can serve tampered files, so they are
+	// refused by default: an anonymous login that succeeds counts as
+	// refused and the credentials provider is asked, and without one
+	// Dial fails with [ErrUnsigned]. Set it for servers that only offer
+	// guest access. An FS opened with it may log in again anonymously
+	// after a reconnect to another server (see [ErrServerChanged]).
+	// Default false. Query parameter: unsigned.
+	AllowUnsigned bool `url:"unsigned"`
 
 	// Encryption says when requests are encrypted. The default,
 	// [EncryptAuto], encrypts whenever the connection can. [EncryptOn]
@@ -234,6 +244,11 @@ func WithDialects(dialects ...string) Option {
 // WithRequireSigning sets Options.RequireSigning (URL parameter sign).
 func WithRequireSigning() Option {
 	return func(o *Options) { o.RequireSigning = true }
+}
+
+// WithAllowUnsigned sets Options.AllowUnsigned (URL parameter unsigned).
+func WithAllowUnsigned() Option {
+	return func(o *Options) { o.AllowUnsigned = true }
 }
 
 // WithHiddenShares sets Options.HiddenShares (URL parameter hidden).
@@ -384,6 +399,9 @@ func (o *Options) resolved() (Options, error) {
 	}
 	if len(r.ClientName) > maxClientName || strings.ContainsAny(r.ClientName, `\/:*?"<>|. `) {
 		return r, fmt.Errorf("%w: ClientName %q is not a NetBIOS name of at most %d characters", errInvalidOption, r.ClientName, maxClientName)
+	}
+	if r.RequireSigning && r.AllowUnsigned {
+		return r, fmt.Errorf("%w: RequireSigning and AllowUnsigned contradict each other", errInvalidOption)
 	}
 	if strings.ContainsAny(r.User+r.Domain, "\x00") {
 		return r, fmt.Errorf("%w: NUL in user or domain", errInvalidOption)

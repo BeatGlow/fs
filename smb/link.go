@@ -54,9 +54,13 @@ type link struct {
 	shares   map[string]*shareConn // host mode, by lower-case name
 
 	// changed marks a link to a server whose identity differs from the
-	// first link's (see core.dialLink). Its session is anonymous, and no
-	// credentials are sent on it.
+	// first link's (see core.dialLink). Only an FS that was never signed
+	// gets one; its session is anonymous, and no credentials are sent on
+	// it.
 	changed bool
+
+	// remote is the "ip:port" of the server, for credential requests.
+	remote string
 }
 
 // dead reports whether the link's connection has failed or been closed.
@@ -80,11 +84,15 @@ func weakSession(s *session.Session) bool {
 // runs the full login policy; later ones log in again as before (see
 // login.relogin).
 //
-// A reconnect must not hand the saved credentials to another machine. With
-// the default dialer, every redial goes to the IP address the first dial
-// reached, so a spoofed mDNS or DNS answer after a forced disconnect cannot
-// redirect it. And when the server's GUID or dialect differ from the first
-// link's, the redial logs in anonymously only (see login.reloginChanged).
+// A reconnect must not hand the saved credentials to another machine, nor
+// serve an FS that was signed from an unsigned session. With the default
+// dialer, every redial goes to the IP address the first dial reached, so a
+// spoofed mDNS or DNS answer after a forced disconnect cannot redirect it
+// (ARP spoofing can). When the server's GUID or dialect differ from the
+// first link's, the redial fails with ErrServerChanged before any login if
+// a signed session existed, and logs in anonymously only otherwise (see
+// login.reloginChanged). A relogin that gives an unsigned session fails
+// the same way.
 func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 	ctx, cancel := context.WithTimeout(ctx, c.dialTimeout)
 	defer cancel()
@@ -117,8 +125,20 @@ func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 	if c.host {
 		connectTo = ipcShare
 	}
-	login := c.l.connect
+	remote := addr
+	if ra := nc.RemoteAddr(); ra != nil {
+		remote = ra.String()
+	}
+	login := func(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
+		return c.l.connect(ctx, conn, remote, share)
+	}
 	switch {
+	case changed && c.signed.Load():
+		// A signed FS never falls back to an anonymous session, and a
+		// server that differs gets no login at all.
+		c.log.Warn(ctx, "smb server changed since the first connection; refusing to log in",
+			slog.String(logx.KeyHost, addr), slog.String(logx.KeyVersion, n.Dialect.String()))
+		return nil, errChangedSigned
 	case changed:
 		c.log.Warn(ctx, "smb server changed since the first connection; logging in anonymously only",
 			slog.String(logx.KeyHost, addr), slog.String(logx.KeyVersion, n.Dialect.String()))
@@ -128,9 +148,16 @@ func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 	}
 	sess, tree, err := login(ctx, conn, connectTo)
 	if err != nil {
+		if !first && c.signed.Load() && errors.Is(err, errInsecureGuest) {
+			err = fmt.Errorf("%w: the server now answers the login with a guest session: %w", ErrServerChanged, err)
+		}
 		return nil, convertLogin(err)
 	}
-	k := &link{conn: conn, sess: sess, weak: weakSession(sess), sessions: []*session.Session{sess}, changed: changed}
+	if !first && c.signed.Load() && weakSession(sess) {
+		_ = sess.Logoff(ctx)
+		return nil, errChangedWeak
+	}
+	k := &link{conn: conn, sess: sess, weak: weakSession(sess), sessions: []*session.Session{sess}, changed: changed, remote: remote}
 	if c.host {
 		k.ipc, k.shares = tree, make(map[string]*shareConn)
 	} else {
@@ -142,6 +169,9 @@ func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 	if !stop() {
 		return nil, ctx.Err()
 	}
+	if !k.weak {
+		c.signed.Store(true)
+	}
 	if first {
 		c.serverGUID, c.dialect = n.ServerGUID, n.Dialect
 		if ta, ok := nc.RemoteAddr().(*net.TCPAddr); ok && c.pin {
@@ -150,6 +180,11 @@ func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 	}
 	return k, nil
 }
+
+var (
+	errChangedSigned = fmt.Errorf("%w: the FS was signed before and the server's GUID or dialect differ now; no login was sent, open the FS again", ErrServerChanged)
+	errChangedWeak   = fmt.Errorf("%w: the FS was signed before and the server now gives an unsigned session; open the FS again", ErrServerChanged)
+)
 
 // install makes k the current link and starts its keepalive. It fails
 // when the FS was closed meanwhile.
@@ -255,7 +290,7 @@ func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 // permanent reports whether a failed redial cannot succeed by retrying: the
 // login or the share was refused, or the server broke the protocol.
 func permanent(err error) bool {
-	return errors.Is(err, ErrAuth) || errors.Is(err, gofs.ErrNotExist) || errors.Is(err, ErrServerChanged) ||
+	return errors.Is(err, ErrAuth) || errors.Is(err, gofs.ErrNotExist) || errors.Is(err, ErrServerChanged) || errors.Is(err, errReloginLost) ||
 		errors.Is(err, session.ErrProtocol) || errors.Is(err, session.ErrDowngrade)
 }
 
