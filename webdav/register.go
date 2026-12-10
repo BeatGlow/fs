@@ -6,6 +6,7 @@ import (
 	"net/url"
 
 	pfs "personal/fs"
+	"personal/fs/internal/httpx"
 	"personal/fs/internal/logx"
 	"personal/fs/internal/urlopt"
 )
@@ -42,6 +43,9 @@ func openKind(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, kind string)
 	// Credentials and the logger come from the fs options, after the Option
 	// values, which cannot touch them.
 	o.creds = cfg.Credentials
+	o.reqURL = pfs.RequestURL(u)
+	o.reqURL.RawQuery = ""
+	o.trust, o.roots = httpx.NewTrust(cfg, o.reqURL, "")
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "webdav", logx.KeyHost, u.Host)
 	return dialOptions(ctx, u.String(), o)
 }

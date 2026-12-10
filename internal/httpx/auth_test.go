@@ -54,12 +54,12 @@ func TestBasicOverTLSPreemptive(t *testing.T) {
 	var calls atomic.Int32
 	prov := fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 		calls.Add(1)
-		if req.Kind != "webdav" || req.Realm != "files" || req.Attempt != 1 || req.Username != "hint" || req.Host == "" {
+		if req.URL == nil || req.URL.Scheme != "webdavs" || req.Name != "nas" || req.Realm != "files" || req.Attempt != 1 || req.URL.User.Username() != "hint" || func() bool { _, ok := req.URL.User.Password(); return ok }() || req.URL.Host == "" {
 			t.Errorf("request = %+v", req)
 		}
 		return fs.Credentials{Username: "u", Password: "p"}, nil
 	})
-	c := newTestClient(t, Config{TLSConfig: tlsFor(srv), Auth: &Auth{Kind: "webdav", Credentials: prov}})
+	c := newTestClient(t, Config{TLSConfig: tlsFor(srv), Auth: &Auth{URL: &url.URL{Scheme: "webdavs", Host: "nas.example", User: url.UserPassword("hint", "pw")}, Name: "nas", Credentials: prov}})
 	url := strings.Replace(srv.URL, "https://", "https://hint@", 1)
 	for i := 0; i < 3; i++ {
 		status, body, err := do(t, c, newReq(t, "GET", url+"/a", ""))
@@ -472,7 +472,7 @@ func TestAuthKeyedPerOrigin(t *testing.T) {
 	b := basicServer(t, false, &ch2)
 	var hosts []string
 	prov := fs.CredentialsFunc(func(_ context.Context, r fs.CredentialRequest) (fs.Credentials, error) {
-		hosts = append(hosts, r.Host)
+		hosts = append(hosts, r.URL.Host)
 		return fs.Credentials{Username: "u", Password: "p"}, nil
 	})
 	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
