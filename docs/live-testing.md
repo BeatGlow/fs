@@ -256,7 +256,6 @@ control connection, which it can't do once that connection is encrypted. With
 - Active mode was not tried: the client is behind NAT.
 - On ftp.nluug.nl, `/pub/debian` links to `os/Linux/distr/debian`, which links to
   `/var/www/debian.nluug.nl/debian/`. The server answers `CWD` on either path with
-  `550 Failed to change directory.`, for lftp and curl as well. The server follows
-  links inside its tree (`/pub/FreeBSD`, `arco-debian` into `/site`) but, as a safety
-  measure, not out of it, so no FTP client can reach these files. Before this run
+  `550 Failed to change directory.`, for lftp and curl as well, while `CWD` through
+  other links (`/pub/FreeBSD`, `arco-debian`) succeeds. Why is not settled. Before this run
   the client reported the SIZE reply it tried next; it now reports the CWD reply.
