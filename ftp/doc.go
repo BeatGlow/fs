@@ -20,7 +20,10 @@
 //
 // ftp:// upgrades with AUTH TLS (RFC 4217) when the server lists it, and
 // otherwise stays in plain text; tls=explicit makes TLS mandatory, and
-// tls=none turns it off. ftps:// is implicit TLS on port 990. TLS 1.2 is
+// tls=none turns it off. When the upgrade fails on an anonymous login, the
+// file system warns and goes on in plain text: public mirrors with a
+// certificate for another name, or a firewall that blocks TLS data
+// connections, are common. A login with a password fails instead. ftps:// is implicit TLS on port 990. TLS 1.2 is
 // the minimum (RFC 8996), certificates are verified against the system
 // roots or fs.WithRootCAs, with fs.TrustFingerprints pins and the
 // credentials helper's trust provider for certificates that fail, as in the

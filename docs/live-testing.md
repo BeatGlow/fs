@@ -239,13 +239,17 @@ round trip for EPSV, REST and RETR each, plus the data connection.
 |---|---|---|
 | ftp.gwdg.de (vsftpd) | works, data resumes the session | works over TLS |
 | ftp.funet.fi, ftp.lysator.liu.se (Pure-FTPd) | `ErrNoTLS` (AUTH refused) | works in plain text |
-| ftp.ch.debian.org (ProFTPD), ftp.tw.debian.org (Pure-FTPd) | certificate is for another name | fails the same way |
-| ftp.uni-bayreuth.de (ProFTPD) | logs in; data connections time out | fails the same way |
+| ftp.ch.debian.org (ProFTPD), ftp.tw.debian.org (Pure-FTPd) | certificate is for another name | works in plain text, with a warning |
+| ftp.uni-bayreuth.de (ProFTPD) | logs in; data connections time out | works in plain text, with a warning, after one data timeout |
 
 The last row is a firewall that opens passive ports by reading the PASV reply on the
-control connection, which it can't do once that connection is encrypted. With
-`tls=none` the server works. In the two rows that fail in the default mode, a plain
-`ftp://` URL needs `tls=none` to work at all.
+control connection, which it can't do once that connection is encrypted.
+
+At first the default mode failed on the last two rows, so a plain `ftp://` URL needed
+`tls=none`. Now, when TLS fails on an anonymous login, the default mode logs a warning
+and goes on in plain text. An anonymous login sends no password and reads public
+data, and an attacker on the path can already remove AUTH from FEAT. A login with a
+password still fails, and so does `tls=explicit`.
 
 ### Other observations
 

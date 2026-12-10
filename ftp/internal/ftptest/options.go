@@ -85,6 +85,11 @@ type Options struct {
 	// NoActive refuses PORT and EPRT.
 	NoActive bool
 
+	// BlockProtectedData makes passive data connections fail under PROT P,
+	// like a firewall that opens passive ports by reading PASV replies and
+	// can't once the control connection is encrypted.
+	BlockProtectedData bool
+
 	// PASVAddr is the address reported in PASV replies. The zero value
 	// reports 127.0.0.1.
 	PASVAddr netip.Addr

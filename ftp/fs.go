@@ -69,6 +69,7 @@ type core struct {
 	once   sync.Once
 
 	noREST atomic.Bool // the server refused REST
+	plain  atomic.Bool // TLS failed in the default mode on an anonymous login
 
 	credMu   sync.Mutex
 	pass     string
@@ -240,6 +241,10 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	switch o.TLS {
 	case TLSNone:
 		mode = ctrl.TLSNone
+	case TLSPrefer:
+		if c.plain.Load() {
+			mode = ctrl.TLSNone
+		}
 	case TLSExplicit, TLSRequired:
 		mode = ctrl.TLSExplicit
 	case TLSImplicit:
@@ -259,6 +264,9 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 		Log:         c.log,
 	})
 	if err != nil {
+		if mode == ctrl.TLSPrefer && c.fallBack(ctx, err) {
+			return c.login(ctx, attempt)
+		}
 		return nil, err
 	}
 	cn := &conn{Conn: cc}
@@ -474,6 +482,11 @@ func (c *core) get(ctx context.Context) (*conn, error) {
 	gctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout+c.opts.DialTimeout)
 	defer cancel()
 	cn, err := c.pool.Get(gctx)
+	for err == nil && c.plain.Load() && cn.Protected() {
+		// Logged in over TLS before the switch to plain text.
+		c.pool.Discard(cn)
+		cn, err = c.pool.Get(gctx)
+	}
 	if err != nil {
 		if errors.Is(err, pool.ErrClosed) || c.closed.Load() {
 			return nil, fs.ErrClosed
@@ -490,6 +503,31 @@ func (c *core) get(ctx context.Context) (*conn, error) {
 // pass (a lost connection, a transient reply), call runs it again on
 // another connection, up to maxRetries times and RetryTimeout in all, so fn
 // must be safe to repeat.
+// fallBack reports whether err, a TLS failure in the default mode, lets
+// the file system go on in plain text: only for anonymous logins, whose
+// data is public and which send no password. Later logins skip TLS.
+func (c *core) fallBack(ctx context.Context, err error) bool {
+	if !c.anon || c.opts.TLS != TLSPrefer ||
+		!errors.Is(err, ctrl.ErrHandshake) && !errors.Is(err, data.ErrDial) && !errors.Is(err, data.ErrReuse) {
+		return false
+	}
+	if !c.plain.Swap(true) {
+		c.log.Warn(ctx, "ftp TLS failed; going on in plain text for this anonymous login", slog.Any(logx.KeyErr, err))
+	}
+	return true
+}
+
+// open starts a transfer on cn. A TLS data connection that fails in the
+// default mode on an anonymous login switches the file system to plain
+// text; the error is retryable, and the retry logs in again without TLS.
+func (c *core) open(ctx context.Context, cn *conn, r data.Request) (*data.Transfer, error) {
+	tr, err := data.Open(ctx, cn.Conn, &c.data, &cn.st, r)
+	if err != nil && cn.Protected() && c.fallBack(ctx, err) {
+		cn.MarkBroken()
+	}
+	return tr, err
+}
+
 func (c *core) call(ctx context.Context, fn func(ctx context.Context, cn *conn) error) error {
 	start := time.Now()
 	for attempt := 1; ; attempt++ {
@@ -716,7 +754,7 @@ func (c *core) listDir(ctx context.Context, cn *conn, dir string) ([]list.Entry,
 
 // fetch runs a transfer and returns its data, at most MaxListBytes.
 func (c *core) fetch(ctx context.Context, cn *conn, r data.Request) ([]byte, error) {
-	tr, err := data.Open(ctx, cn.Conn, &c.data, &cn.st, r)
+	tr, err := c.open(ctx, cn, r)
 	if err != nil {
 		return nil, err
 	}
@@ -918,7 +956,7 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	defer done()
 	var out []byte
 	err = f.c.call(ctx, func(ctx context.Context, cn *conn) error {
-		tr, err := data.Open(ctx, cn.Conn, &f.c.data, &cn.st, data.Request{Cmd: "RETR", Arg: f.join(name)})
+		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.join(name)})
 		if err != nil {
 			return err
 		}

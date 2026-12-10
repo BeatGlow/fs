@@ -112,7 +112,7 @@ func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
 	}
 	var b []byte
 	err := f.c.call(ctx, func(ctx context.Context, cn *conn) error {
-		tr, err := data.Open(ctx, cn.Conn, &f.c.data, &cn.st, data.Request{Cmd: "RETR", Arg: f.real})
+		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.real})
 		if err != nil {
 			return err
 		}
@@ -237,7 +237,7 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 		if err != nil {
 			return nil, err
 		}
-		tr, err := data.Open(ctx, cn.Conn, &f.c.data, &cn.st, data.Request{Cmd: "RETR", Arg: f.real, Offset: rest})
+		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.real, Offset: rest})
 		if err == nil {
 			s := &stream{cn: cn, tr: tr, off: rest, last: time.Now()}
 			f.track(true)

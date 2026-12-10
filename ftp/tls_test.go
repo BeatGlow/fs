@@ -1,10 +1,15 @@
 package ftp
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	pfs "github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
@@ -76,13 +81,9 @@ func TestTLSVerification(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), &ftptest.Options{TLS: ftptest.TLSExplicit})
 	u := urlFor(srv, "ftp", "/", "tls=explicit")
-	// No trust in the self-signed certificate: the handshake fails, and
-	// there is no fallback to plain text.
+	// No trust in the self-signed certificate: the handshake fails.
 	if _, err := Dial(context.Background(), u); err == nil {
 		t.Fatal("Dial with an untrusted certificate succeeded")
-	}
-	if _, err := Dial(context.Background(), urlFor(srv, "ftp", "/", "")); err == nil {
-		t.Fatal("Dial (prefer) with an untrusted certificate fell back to plain text")
 	}
 	// fs.WithRootCAs trusts it.
 	f, err := Dial(context.Background(), u, pfs.WithRootCAs(srv.RootCAs))
@@ -103,6 +104,76 @@ func TestTLSVerification(t *testing.T) {
 	_ = f.Close()
 	if asked == 0 {
 		t.Error("the trust provider was not asked")
+	}
+}
+
+// TestPlainFallback: in the default mode an anonymous login goes on in
+// plain text when TLS fails, on the control connection (a certificate that
+// doesn't verify) or on data connections (a firewall that blocks them).
+// A password login, and tls=explicit, never do.
+func TestPlainFallback(t *testing.T) {
+	t.Parallel()
+	users := map[string]string{"alice": "secret"}
+	tests := []struct {
+		name    string
+		opts    ftptest.Options
+		user    bool
+		q       string
+		trusted bool
+		wantErr bool
+	}{
+		{name: "anonymous, bad certificate", opts: ftptest.Options{TLS: ftptest.TLSExplicit}},
+		{name: "anonymous, blocked TLS data", opts: ftptest.Options{TLS: ftptest.TLSExplicit, BlockProtectedData: true}, trusted: true},
+		{name: "password, bad certificate", opts: ftptest.Options{TLS: ftptest.TLSExplicit, Users: users}, user: true, wantErr: true},
+		{name: "password, blocked TLS data", opts: ftptest.Options{TLS: ftptest.TLSExplicit, Users: users, BlockProtectedData: true},
+			user: true, trusted: true, wantErr: true},
+		{name: "explicit, bad certificate", opts: ftptest.Options{TLS: ftptest.TLSExplicit}, q: "tls=explicit", wantErr: true},
+		{name: "explicit, blocked TLS data", opts: ftptest.Options{TLS: ftptest.TLSExplicit, BlockProtectedData: true},
+			q: "tls=explicit", trusted: true, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := start(t, testTree(), &tc.opts)
+			u := urlFor(srv, "ftp", "/", tc.q)
+			if tc.user {
+				u = userURL(srv, "alice", "secret", tc.q)
+			}
+			var log bytes.Buffer
+			var mu sync.Mutex
+			opts := []pfs.OpenOption{
+				WithTimeouts(0, 0, 0, 2*time.Second),
+				pfs.WithLogger(slog.New(slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil))),
+			}
+			if tc.trusted {
+				opts = append(opts, pfs.WithRootCAs(srv.RootCAs))
+			}
+			f, err := Dial(context.Background(), u, opts...)
+			if err == nil {
+				defer func() { _ = f.Close() }()
+				var got []byte
+				if got, err = f.ReadFile("hello.txt"); err == nil && string(got) != "hello, world\n" {
+					t.Errorf("ReadFile = %q", got)
+				}
+			}
+			if tc.wantErr {
+				if err == nil {
+					t.Error("fell back to plain text")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("no fallback: %v", err)
+			}
+			if _, err := f.ReadFile("music/a.flac"); err != nil {
+				t.Errorf("second read: %v", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if n := strings.Count(log.String(), "going on in plain text"); n != 1 {
+				t.Errorf("%d fallback warnings, want 1:\n%s", n, log.String())
+			}
+		})
 	}
 }
 

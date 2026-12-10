@@ -573,6 +573,9 @@ func (ss *session) listen() error {
 		return err
 	}
 	ss.pasv = ln
+	if ss.prot && ss.s.opts.BlockProtectedData {
+		_ = ln.Close() // the port is announced, and refuses connections
+	}
 	return nil
 }
 

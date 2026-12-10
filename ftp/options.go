@@ -72,10 +72,12 @@ const (
 	TLSNone
 
 	// TLSPrefer upgrades with AUTH TLS (RFC 4217) when the server lists it
-	// in FEAT, and stays in plain text when it does not. A failed upgrade
-	// is an error; it never falls back to plain text. It can't stop an
-	// attacker who removes AUTH from the FEAT reply: use TLSExplicit for
-	// that.
+	// in FEAT, and stays in plain text when it does not or refuses AUTH.
+	// When TLS then fails (a certificate that doesn't verify, or TLS data
+	// connections that can't be made), an anonymous login goes on in plain
+	// text with a warning, and later logins skip TLS; a password login
+	// fails. It can't stop an attacker who removes AUTH from the FEAT
+	// reply: use TLSExplicit for that.
 	TLSPrefer
 
 	// TLSExplicit always sends AUTH TLS and fails if the server refuses.

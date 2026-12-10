@@ -50,6 +50,10 @@ var (
 	// ErrNoTLS matches a server that refused AUTH TLS or PROT P when TLS
 	// was required.
 	ErrNoTLS = errors.New("ftp: server does not support TLS")
+
+	// ErrHandshake matches a TLS handshake on the control connection that
+	// failed, for example on a certificate for another name.
+	ErrHandshake = errors.New("ftp: TLS handshake")
 )
 
 // ReplyError is a negative or unexpected reply to a command.
@@ -262,7 +266,7 @@ func (c *Conn) handshake(ctx context.Context) error {
 	defer cancel()
 	if err := tc.HandshakeContext(hctx); err != nil {
 		c.broken = true
-		return fmt.Errorf("ftp: TLS handshake: %w", err)
+		return fmt.Errorf("%w: %w", ErrHandshake, err)
 	}
 	c.nc = tc
 	c.br = bufio.NewReaderSize(tc, MaxLineLength)
