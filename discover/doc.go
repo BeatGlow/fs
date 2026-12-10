@@ -11,7 +11,10 @@
 // Discovery is read-only. It sends queries and listens; it never answers
 // queries, registers names or opens listening TCP ports. Everything it hears
 // is untrusted network input: it only shapes the URL and display name of a
-// server and never becomes a credential or a trust decision.
+// server and never becomes a credential or a trust decision. Servers open without
+// credentials unless [WithDiscoveredCredentials] is given. A server's URL is
+// fixed by the first announcement that created it; later announcements, from
+// any machine, cannot redirect it.
 //
 // Servers of a kind that no package has registered with fs.Register are
 // listed, report Supported false, and fail every file operation with an error

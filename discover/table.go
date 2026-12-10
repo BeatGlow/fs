@@ -128,19 +128,19 @@ func (t *table) notify() {
 	t.changed = make(chan struct{})
 }
 
-// openOptions returns the options for opening a server of kind: the
-// credentials and logger discover was given, then OpenOptions that apply to
-// that kind.
-func (t *table) openOptions(kind string) []fs.OpenOption {
+// openOptions returns the options for opening s: the logger discover was
+// given, the credentials provider when Options.DiscoveredCredentials is set
+// (wrapped so each request names s), then OpenOptions that apply to its kind.
+func (t *table) openOptions(s *Server) []fs.OpenOption {
 	var out []fs.OpenOption
-	if t.cfg.Credentials != nil {
-		out = append(out, fs.WithCredentials(t.cfg.Credentials))
+	if t.cfg.Credentials != nil && t.opts.DiscoveredCredentials {
+		out = append(out, fs.WithCredentials(s.provider(t.cfg.Credentials)))
 	}
 	if t.cfg.Logger != nil {
 		out = append(out, fs.WithLogger(t.cfg.Logger))
 	}
 	for _, o := range t.opts.OpenOptions {
-		if _, err := fs.NewOpenConfig(kind, o); err == nil {
+		if _, err := fs.NewOpenConfig(s.kind, o); err == nil {
 			out = append(out, o)
 		}
 	}
@@ -327,13 +327,12 @@ func cleanUser(u string) string {
 }
 
 // identities returns the keys by which two observations of the same kind
-// are recognised as one host: the first label of the host name and each
-// address.
+// are recognised as one host: the full host name and each address. The first
+// label alone is not enough: any machine can announce "nas.evil.local".
 func identities(a registry.Announcement) []string {
 	var out []string
 	if a.Host != "" {
-		label, _, _ := strings.Cut(strings.ToLower(a.Host), ".")
-		out = append(out, "n:"+label)
+		out = append(out, "n:"+strings.ToLower(a.Host))
 	}
 	for _, ap := range a.Addrs {
 		out = append(out, "a:"+ap.Addr().WithZone("").Unmap().String())
@@ -471,7 +470,7 @@ func (t *table) newServer(o *observation) *Server {
 	for i := 2; t.entries[entry] != nil; i++ {
 		entry = entryName(name, a.Kind) + " (" + strconv.Itoa(i) + ")"
 	}
-	s := &Server{tbl: t, kind: a.Kind, entry: entry, obs: map[obsKey]*observation{}}
+	s := &Server{tbl: t, kind: a.Kind, entry: entry, origin: Source(o.key.src), obs: map[obsKey]*observation{}}
 	s.info.FirstSeen = time.Now()
 	t.servers = append(t.servers, s)
 	t.entries[entry] = s
@@ -547,12 +546,49 @@ func (t *table) refresh(s *Server) {
 	} else {
 		next.ID = serverID(next)
 	}
+	if s.pin == nil {
+		s.pin = &urlPin{host: next.Host, port: next.Port, path: next.Path, user: next.User, domain: next.Domain}
+		if next.Host == "" && len(next.Addrs) > 0 {
+			s.pin.addr = next.Addrs[0]
+			for _, ap := range next.Addrs {
+				if next.Port == 0 || ap.Port() == next.Port {
+					s.pin.addr = ap
+					break
+				}
+			}
+		}
+	}
+	s.pin.apply(&next)
 	if s.url != nil && next.equalContent(s.info) {
 		return
 	}
 	next.Version++
 	s.info, s.url = next, buildURL(next)
 	t.notify()
+}
+
+// urlPin holds the fields of a server's URL as its first observation set
+// them. Later observations, which any machine on the network can send, must
+// not redirect the URL of a server the application already knows, so refresh
+// puts these back over whatever it merged.
+type urlPin struct {
+	host, path, user, domain string
+	port                     uint16
+	addr                     netip.AddrPort // the address the URL uses when host is empty
+}
+
+// apply overwrites the URL fields of next with the pinned ones. The domain
+// is part of the URL only with a user name; without one it stays a hint that
+// later observations may fill in.
+func (p *urlPin) apply(next *ServerInfo) {
+	next.Host, next.Port, next.Path, next.User = p.host, p.port, p.path, p.user
+	if p.user != "" {
+		next.Domain = p.domain
+	}
+	if p.addr.IsValid() {
+		next.Addrs = slices.DeleteFunc(next.Addrs, func(ap netip.AddrPort) bool { return ap == p.addr })
+		next.Addrs = slices.Insert(next.Addrs, 0, p.addr)
+	}
 }
 
 // serverID names a server by kind, host identity and path.

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
@@ -82,13 +83,15 @@ func TestMergeAcrossSources(t *testing.T) {
 			t.Fatalf("%d servers, want 1 merged: %v", len(servers), names(t, nb))
 		}
 		info := servers[0].Info()
-		if info.Name != "Family NAS" || info.Host != "nas.local" || info.Domain != "HOME" || info.Model != "Xserve" || info.Port != 445 {
+		if info.Name != "Family NAS" || info.Host != "NAS" || info.Domain != "HOME" || info.Model != "Xserve" || info.Port != 445 {
 			t.Errorf("merged info = %+v", info)
 		}
 		if !slices.Equal(info.Sources, []Source{MDNS, NetBIOS}) {
 			t.Errorf("sources = %v", info.Sources)
 		}
-		if got, want := servers[0].URL().String(), "smb://nas.local/"; got != want {
+		// The URL stays as the first announcement made it: a later
+		// announcement from another source must not redirect it.
+		if got, want := servers[0].URL().String(), "smb://NAS/"; got != want {
 			t.Errorf("URL = %q, want %q", got, want)
 		}
 		if info.Version < 2 {
@@ -309,7 +312,7 @@ func TestInheritedCredentialsAndLogger(t *testing.T) {
 		m := newFakeBackend(registry.MDNS)
 		prov := fs.StaticCredentials(fs.Credentials{Username: "u", Password: "p"})
 		lg := slog.New(slog.NewTextHandler(io.Discard, nil))
-		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov), fs.WithLogger(lg))
+		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov), WithDiscoveredCredentials(), fs.WithLogger(lg))
 		m.send(ann(registry.MDNS, "x", "Cred", "cred.local", "192.168.1.30:1"))
 		synctest.Wait()
 		if _, err := fs.ReadFile(nb, "Cred (disctest)/hello.txt"); err != nil {
@@ -320,6 +323,91 @@ func TestInheritedCredentialsAndLogger(t *testing.T) {
 		}
 		if l, _ := fakeLog.Load().(*slog.Logger); l != lg {
 			t.Error("the server did not inherit the logger")
+		}
+	})
+}
+
+// loginHost is a fake server that refuses anonymous access: its opener asks
+// the credentials provider.
+const loginHost = "login.local"
+
+func TestNoCredentialsWithoutOptIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		var calls atomic.Int32
+		prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			calls.Add(1)
+			return fs.Credentials{Username: "u", Password: "p"}, nil
+		})
+		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov))
+		m.send(ann(registry.MDNS, "x", "Rogue", loginHost, "192.168.1.66:1"))
+		synctest.Wait()
+		_ = gofs.WalkDir(nb, ".", func(string, gofs.DirEntry, error) error { return nil })
+		if n := calls.Load(); n != 0 {
+			t.Errorf("provider called %d times by a neighbourhood walk, want 0", n)
+		}
+	})
+}
+
+func TestCredentialRequestNamesDiscoveredServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newFakeBackend(registry.MDNS)
+		var got fs.CredentialRequest
+		prov := fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
+			got = req
+			return fs.Credentials{Username: "u", Password: "p"}, nil
+		})
+		nb := browse(t, []*fakeBackend{m}, fs.WithCredentials(prov), WithDiscoveredCredentials())
+		m.send(ann(registry.MDNS, "x", "Rogue", loginHost, "192.168.1.66:1"))
+		synctest.Wait()
+		if _, err := fs.ReadFile(nb, "Rogue (disctest)/hello.txt"); err != nil {
+			t.Fatal(err)
+		}
+		if got.Source != "mdns" || got.Name != "Rogue" || got.URL == nil || got.URL.Hostname() != loginHost {
+			t.Errorf("request = %+v", got)
+		}
+	})
+}
+
+func TestAnnouncementCannotRedirectKnownServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, n := newFakeBackend(registry.MDNS), newFakeBackend(registry.NetBIOS)
+		nb := browse(t, []*fakeBackend{m, n})
+		nbA := ann(registry.NetBIOS, "NAS@192.168.1.20", "NAS", "NAS", "192.168.1.20:445")
+		n.send(nbA)
+		synctest.Wait()
+		evil := ann(registry.MDNS, "nas._smb._tcp.local.", "NAS", "nas.evil.local", "192.168.1.66:445")
+		evil.Attrs = map[string]string{"u": "admin"}
+		evil.User = "admin"
+		m.send(evil)
+		synctest.Wait()
+		servers, _ := nb.b.tbl.snapshot()
+		if len(servers) != 2 {
+			t.Fatalf("%d servers, want the trusted one and the rogue one apart", len(servers))
+		}
+		if got, want := servers[0].URL().String(), "disctest://NAS:445/"; got != want {
+			t.Errorf("trusted URL = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestSharedAddressCannotChangeURL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, n := newFakeBackend(registry.MDNS), newFakeBackend(registry.NetBIOS)
+		nb := browse(t, []*fakeBackend{m, n})
+		n.send(ann(registry.NetBIOS, "NAS@192.168.1.20", "NAS", "NAS", "192.168.1.20:445"))
+		synctest.Wait()
+		// Same address, so it merges, but it must not set the user or host.
+		o := ann(registry.MDNS, "x", "NAS", "other.local", "192.168.1.20:445")
+		o.User = "admin"
+		m.send(o)
+		synctest.Wait()
+		servers, _ := nb.b.tbl.snapshot()
+		if len(servers) != 1 {
+			t.Fatalf("%d servers, want 1", len(servers))
+		}
+		if got, want := servers[0].URL().String(), "disctest://NAS:445/"; got != want {
+			t.Errorf("URL = %q, want %q", got, want)
 		}
 	})
 }

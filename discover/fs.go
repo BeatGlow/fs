@@ -47,8 +47,10 @@ var (
 )
 
 // Open starts a live browser and returns the neighbourhood. ctx bounds only
-// the start; browsing continues until Close. fs.WithCredentials and
-// fs.WithLogger apply to discovery and are inherited by the servers; the
+// the start; browsing continues until Close. fs.WithLogger is inherited by
+// the servers; fs.WithCredentials reaches them only with
+// WithDiscoveredCredentials, and then every request carries the advertised
+// name and the announcing source. The
 // options of this package choose sources, kinds and limits, and
 // WithOpenOptions passes options on to each server's fs.Open.
 //

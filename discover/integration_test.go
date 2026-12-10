@@ -51,6 +51,11 @@ func TestDiscoverCompose(t *testing.T) {
 	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
 	opts := []fs.OpenOption{
 		fs.WithCredentials(helper),
+		// Discovered servers get no credentials unless asked.
+		discover.WithDiscoveredCredentials(),
+		// TODO: the Samba guest share is unsigned, which smb refuses by
+		// default. Once package smb has WithAllowUnsigned, pass it here:
+		// discover.WithOpenOptions(sftp.WithKnownHosts(knownHosts), smb.WithAllowUnsigned()),
 		discover.WithOpenOptions(sftp.WithKnownHosts(knownHosts)),
 	}
 

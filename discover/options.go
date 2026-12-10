@@ -79,8 +79,23 @@ type Options struct {
 	// others expire. Default 1024; limit 65536.
 	MaxServers int
 
+	// DiscoveredCredentials passes the fs.WithCredentials provider given
+	// to discover on to the servers it finds. Default false: discovered
+	// servers open without a provider, so they get no credentials and a
+	// server that insists on a login fails.
+	//
+	// Any machine on the network can announce a server, so enabling this
+	// hands the provider to hosts nobody has vetted. Every request the
+	// provider then sees carries CredentialRequest.Name (the advertised
+	// name) and CredentialRequest.Source ("mdns", "netbios", "wsd" or
+	// "ssdp"; the mechanism that announced the server). A provider must
+	// check Source and Addr, and answer only for servers it already
+	// trusts, never with a blanket secret.
+	DiscoveredCredentials bool
+
 	// OpenOptions are passed to fs.Open for every server, after the
-	// credentials and logger discover inherited. An option meant for
+	// logger (and, with DiscoveredCredentials, the credentials) discover
+	// inherited. An option meant for
 	// another kind than the server's is left out for that server, so
 	// WithOpenOptions(nfs.WithReadAhead(8)) affects only NFS servers.
 	OpenOptions []fs.OpenOption
@@ -176,6 +191,13 @@ func WithTTLLimits(minTTL, maxTTL time.Duration) Option {
 // WithMaxServers sets Options.MaxServers.
 func WithMaxServers(n int) Option {
 	return func(o *Options) { o.MaxServers = n }
+}
+
+// WithDiscoveredCredentials sets Options.DiscoveredCredentials: the
+// fs.WithCredentials provider also serves the discovered servers. The
+// provider must check CredentialRequest.Source and Addr before it answers.
+func WithDiscoveredCredentials() Option {
+	return func(o *Options) { o.DiscoveredCredentials = true }
 }
 
 // WithOpenOptions appends to Options.OpenOptions.

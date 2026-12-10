@@ -78,13 +78,21 @@ func (f fakeFS) Close() error {
 }
 
 func init() {
-	fs.Register(testKind, func(_ context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
+	fs.Register(testKind, func(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 		key := u.String()
 		fakeMu.Lock()
 		fakeOpens[key]++
 		fakeMu.Unlock()
 		if u.Hostname() == "broken.local" {
 			return nil, fs.ErrPermission
+		}
+		if u.Hostname() == loginHost {
+			if cfg.Credentials == nil {
+				return nil, fs.ErrPermission
+			}
+			if _, err := cfg.Credentials.Credentials(ctx, fs.CredentialRequest{URL: u, Attempt: 1}); err != nil {
+				return nil, err
+			}
 		}
 		fakeCreds.Store(&cfg.Credentials)
 		fakeLog.Store(cfg.Logger)

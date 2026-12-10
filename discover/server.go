@@ -158,7 +158,7 @@ func hostOfAddr(a netip.Addr) string {
 
 // Server is a discovered service. It is a file system of its own kind: its
 // methods connect on first use through fs.Open with the options discover
-// was given, and cache the connection. A Server of a kind that no package
+// was given (credentials only with WithDiscoveredCredentials), and cache the connection. A Server of a kind that no package
 // has registered reports Supported false and fails every file operation with
 // an error wrapping errors.ErrUnsupported.
 //
@@ -173,6 +173,11 @@ type Server struct {
 	info ServerInfo
 	url  *url.URL
 	obs  map[obsKey]*observation
+	pin  *urlPin // URL fields fixed by the first observation
+
+	// origin is the source whose observation created the server and so set
+	// its URL.
+	origin Source
 
 	omu     sync.Mutex
 	fsys    fs.FS
@@ -198,6 +203,9 @@ func (s *Server) Info() ServerInfo {
 }
 
 // URL returns the URL fs.Open is given to connect. It never has a password.
+// Once a server has a URL, later announcements do not change its host, port,
+// path, user name or the address it uses; a conflicting announcement becomes
+// a server of its own.
 func (s *Server) URL() *url.URL {
 	s.tbl.mu.RLock()
 	defer s.tbl.mu.RUnlock()
@@ -292,9 +300,20 @@ func (s *Server) fs(ctx context.Context, op, name string) (fs.FS, error) {
 	}
 }
 
+// provider wraps p so that every request names this server: Name is the
+// advertised name and Source the mechanism that announced it.
+func (s *Server) provider(p fs.CredentialsProvider) fs.CredentialsProvider {
+	name := s.Info().Name
+	source := string(s.origin)
+	return fs.CredentialsFunc(func(ctx context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
+		req.Name, req.Source = name, source
+		return p.Credentials(ctx, req)
+	})
+}
+
 // connect opens the file system for the server's URL.
 func (s *Server) connect(ctx context.Context) (fs.FS, error) {
-	return fs.Open(ctx, s.URL().String(), s.tbl.openOptions(s.kind)...)
+	return fs.Open(ctx, s.URL().String(), s.tbl.openOptions(s)...)
 }
 
 // OpenContext opens the named file, connecting first if needed.
