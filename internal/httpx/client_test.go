@@ -612,6 +612,87 @@ func TestStallTimeout(t *testing.T) {
 	})
 }
 
+// dripBody makes chunk bytes available every delay, n times, then io.EOF.
+// Reads return buffered bytes at once; a read waiting for the next chunk
+// ends with the request context.
+type dripBody struct {
+	ctx   context.Context
+	delay time.Duration
+	chunk int
+	n     int
+	ready int
+}
+
+func (b *dripBody) Read(p []byte) (int, error) {
+	if b.ready == 0 {
+		if b.n == 0 {
+			return 0, io.EOF
+		}
+		select {
+		case <-time.After(b.delay):
+		case <-b.ctx.Done():
+			return 0, b.ctx.Err()
+		}
+		b.n--
+		b.ready = b.chunk
+	}
+	k := min(len(p), b.ready)
+	b.ready -= k
+	return k, nil
+}
+func (b *dripBody) Close() error { return nil }
+
+func TestStallMinimumRate(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		chunk     int
+		n         int
+		wantErr   error
+		wantBytes int
+		wantTime  time.Duration
+	}{
+		{
+			// One byte every 9s never waits 10s for a single read, but the
+			// window of 10s read time ends with 2 bytes.
+			name: "one byte per read is a stall", chunk: 1, n: 1000,
+			wantErr: ErrStalled, wantBytes: 1, wantTime: 10 * time.Second,
+		},
+		{
+			// 64 KiB every 9s clears each window before it ends.
+			name: "slow but steady body completes", chunk: stallMinBytes, n: 5,
+			wantErr: nil, wantBytes: 5 * stallMinBytes, wantTime: 45 * time.Second,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c := newTestClient(t, Config{StallTimeout: 10 * time.Second, Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+					body := &dripBody{ctx: r.Context(), delay: 9 * time.Second, chunk: tt.chunk, n: tt.n}
+					return &http.Response{StatusCode: 200, Header: http.Header{}, Body: body, Request: r}, nil
+				})})
+				resp, err := c.Do(context.Background(), newReq(t, "GET", "http://example.test/", ""))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = resp.Body.Close() }()
+				start := time.Now()
+				b, err := io.ReadAll(resp.Body)
+				if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+					t.Errorf("err = %v, want %v", err, tt.wantErr)
+				}
+				if len(b) != tt.wantBytes {
+					t.Errorf("read %d bytes, want %d", len(b), tt.wantBytes)
+				}
+				if d := time.Since(start); d != tt.wantTime {
+					t.Errorf("took %v, want %v", d, tt.wantTime)
+				}
+			})
+		})
+	}
+}
+
 func TestStallTimerOnlyDuringRead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

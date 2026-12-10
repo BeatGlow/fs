@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -51,5 +52,33 @@ func TestLevelFiltering(t *testing.T) {
 	}
 	if lg.Enabled(context.Background(), slog.LevelDebug) {
 		t.Error("Enabled(Debug) = true at Warn level")
+	}
+}
+
+func TestURL(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{in: "https://nas.local/music/", want: "https://nas.local/music/"},
+		{in: "https://bob:secret@nas.local/music/", want: "https://nas.local/music/"}, //nolint:gosec // test URL, not a credential
+		{in: "https://cdn.example/a.flac?X-Amz-Signature=abc&X-Amz-Credential=k", want: "https://cdn.example/a.flac"},
+		{in: "http://h/?access_token=t", want: "http://h/"},
+		{in: "http://h/x?", want: "http://h/x"},
+		{in: "http://h/x#frag", want: "http://h/x"},
+		{in: "http://h/a%20b/", want: "http://h/a%20b/"},
+	}
+	for _, tt := range tests {
+		u, err := url.Parse(tt.in)
+		if err != nil {
+			t.Fatalf("url.Parse(%q): %v", tt.in, err)
+		}
+		if got := URL(u); got != tt.want {
+			t.Errorf("URL(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+	if got := URL(nil); got != "" {
+		t.Errorf("URL(nil) = %q, want empty", got)
 	}
 }

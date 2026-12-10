@@ -60,10 +60,11 @@ type Config struct {
 	// ResponseHeaderTimeout bounds the wait for response headers. Default 30s.
 	ResponseHeaderTimeout time.Duration
 
-	// StallTimeout fails a response body read that receives no bytes for
-	// this long, with ErrStalled. The timer runs only while a Read is
-	// waiting, so a body the caller isn't reading doesn't time out.
-	// Default 30s; negative disables it.
+	// StallTimeout fails a response body, with ErrStalled, that delivers
+	// fewer than 64 KiB in this much read time: a server that stops sending,
+	// or one that sends a byte at a time. Only time spent inside Read
+	// counts, so a body the caller isn't reading doesn't time out. Default
+	// 30s; negative disables it.
 	StallTimeout time.Duration
 
 	// RetryTimeout is the total budget for retries of one request. Default
@@ -266,7 +267,7 @@ func (c *Client) run(ctx context.Context, req *http.Request, hasBody bool) (*htt
 		}
 		_ = resp.Body.Close()
 		if hops >= c.maxRedirects {
-			return nil, fmt.Errorf("%w: more than %d redirects from %s", ErrRedirect, max(c.maxRedirects, 0), u.Redacted())
+			return nil, fmt.Errorf("%w: more than %d redirects from %s", ErrRedirect, max(c.maxRedirects, 0), logx.URL(u))
 		}
 		if err := c.checkRedirect(u, next); err != nil {
 			return nil, err
@@ -276,7 +277,7 @@ func (c *Client) run(ctx context.Context, req *http.Request, hasBody bool) (*htt
 			hdr.Del("Authorization")
 		}
 		if c.log.Enabled(ctx, slog.LevelDebug) {
-			c.log.Debug(ctx, "httpx: redirect", slog.Int(logx.KeyStatus, status), slog.String("from", u.Redacted()), slog.String("to", next.Redacted()))
+			c.log.Debug(ctx, "httpx: redirect", slog.Int(logx.KeyStatus, status), slog.String("from", logx.URL(u)), slog.String("to", logx.URL(next)))
 		}
 		if status == http.StatusSeeOther {
 			// RFC 9110 §15.4.4: a 303 turns the follow-up into GET, except
@@ -320,12 +321,12 @@ func (c *Client) checkRedirect(from, to *url.URL) error {
 		return fmt.Errorf("%w: scheme %q", ErrRedirect, to.Scheme)
 	}
 	if from.Scheme == "https" && to.Scheme == "http" {
-		return fmt.Errorf("%w: downgrade from https to http (%s)", ErrRedirect, from.Redacted())
+		return fmt.Errorf("%w: downgrade from https to http (%s)", ErrRedirect, logx.URL(from))
 	}
 	if sameOrigin(from, to) || sameHostUpgrade(from, to) || c.crossOrigin {
 		return nil
 	}
-	return fmt.Errorf("%w: cross-origin target %s", ErrRedirect, to.Redacted())
+	return fmt.Errorf("%w: cross-origin target %s", ErrRedirect, logx.URL(to))
 }
 
 func stripUser(u *url.URL) *url.URL {
@@ -444,7 +445,7 @@ func (c *Client) send(st *sendState) (*http.Response, error) {
 		resp, err := c.rt.RoundTrip(r)
 		if err != nil {
 			if st.ctx.Err() != nil {
-				return nil, fmt.Errorf("%s %s: %w", st.method, st.u.Redacted(), context.Cause(st.ctx))
+				return nil, fmt.Errorf("%s %s: %w", st.method, logx.URL(st.u), context.Cause(st.ctx))
 			}
 			if c.retryableError(st, err, tries) {
 				if werr := c.backoff(st, tries, 0, err.Error()); werr != nil {
@@ -453,17 +454,17 @@ func (c *Client) send(st *sendState) (*http.Response, error) {
 				tries++
 				continue
 			}
-			return nil, fmt.Errorf("%s %s: %w", st.method, st.u.Redacted(), err)
+			return nil, fmt.Errorf("%s %s: %w", st.method, logx.URL(st.u), err)
 		}
 		if resp.StatusCode == http.StatusUnauthorized && authOn {
 			if authRounds >= maxAuthRound {
 				_ = resp.Body.Close()
-				return nil, fmt.Errorf("%w: %s %s", ErrAuthFailed, st.method, st.u.Redacted())
+				return nil, fmt.Errorf("%w: %s %s", ErrAuthFailed, st.method, logx.URL(st.u))
 			}
 			next, aerr := c.auth.respond(st.ctx, origin, r, st.hint, resp.Header, used)
 			_ = resp.Body.Close()
 			if aerr != nil {
-				return nil, fmt.Errorf("%s %s: %w", st.method, st.u.Redacted(), aerr)
+				return nil, fmt.Errorf("%s %s: %w", st.method, logx.URL(st.u), aerr)
 			}
 			forced = next
 			authRounds++
@@ -555,7 +556,7 @@ func (c *Client) backoff(st *sendState, tries int, delay time.Duration, why stri
 		}
 	}
 	if c.log.Enabled(st.ctx, slog.LevelDebug) {
-		c.log.Debug(st.ctx, "httpx: retry", slog.String("url", st.u.Redacted()), slog.Duration("after", delay), slog.String("why", why), slog.Int(logx.KeyAttempt, tries+1))
+		c.log.Debug(st.ctx, "httpx: retry", slog.String(logx.KeyURL, logx.URL(st.u)), slog.Duration("after", delay), slog.String("why", why), slog.Int(logx.KeyAttempt, tries+1))
 	}
 	t := time.NewTimer(delay)
 	defer t.Stop()
@@ -563,37 +564,56 @@ func (c *Client) backoff(st *sendState, tries int, delay time.Duration, why stri
 	case <-t.C:
 		return nil
 	case <-st.ctx.Done():
-		return fmt.Errorf("%s %s: %w", st.method, st.u.Redacted(), context.Cause(st.ctx))
+		return fmt.Errorf("%s %s: %w", st.method, logx.URL(st.u), context.Cause(st.ctx))
 	}
 }
 
-// stallBody fails reads that wait longer than d for data, by cancelling the
-// request. The timer runs only during a Read.
+// stallMinBytes is how much a response body must deliver per StallTimeout of
+// read time. 64 KiB per 30s (the default) is about 2 KiB/s, far below what
+// any home network delivers, but it stops a server that sends one byte just
+// before each timeout from holding a read open for days.
+const stallMinBytes = 64 << 10
+
+// stallBody fails a body that delivers fewer than stallMinBytes in d of read
+// time, by cancelling the request. Only time spent inside Read counts, so a
+// body the caller isn't reading (a paused player) never stalls.
 type stallBody struct {
 	rc      io.ReadCloser
 	cancel  context.CancelFunc
 	d       time.Duration
 	stalled atomic.Bool
-	timer   *time.Timer // one timer, re-armed for each Read
+	timer   *time.Timer   // one timer, re-armed for each Read
+	spent   time.Duration // read time in the current window
+	got     int           // bytes received in the current window
 }
 
 func (s *stallBody) Read(p []byte) (int, error) {
-	if s.d > 0 {
-		if s.timer == nil {
-			s.timer = time.AfterFunc(s.d, func() {
-				s.stalled.Store(true)
-				s.cancel()
-			})
-		} else {
-			s.timer.Reset(s.d)
-		}
+	if s.d <= 0 {
+		return s.rc.Read(p)
 	}
+	left := s.d - s.spent
+	if left <= 0 {
+		s.stalled.Store(true)
+		s.cancel()
+		return 0, fmt.Errorf("%w: under %d bytes in %v", ErrStalled, stallMinBytes, s.d)
+	}
+	if s.timer == nil {
+		s.timer = time.AfterFunc(left, func() {
+			s.stalled.Store(true)
+			s.cancel()
+		})
+	} else {
+		s.timer.Reset(left)
+	}
+	start := time.Now()
 	n, err := s.rc.Read(p)
-	if s.timer != nil {
-		s.timer.Stop()
+	s.timer.Stop()
+	s.spent += time.Since(start)
+	if s.got += n; s.got >= stallMinBytes {
+		s.spent, s.got = 0, 0
 	}
 	if err != nil && s.stalled.Load() && !errors.Is(err, io.EOF) {
-		err = fmt.Errorf("%w for %v: %w", ErrStalled, s.d, err)
+		err = fmt.Errorf("%w: under %d bytes in %v: %w", ErrStalled, stallMinBytes, s.d, err)
 	}
 	return n, err
 }

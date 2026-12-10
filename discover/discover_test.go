@@ -702,3 +702,34 @@ func TestInfoSnapshotsAreIndependent(t *testing.T) {
 		}
 	})
 }
+
+func TestValidHost(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{in: "nas.local.", want: "nas.local"},
+		{in: "NAS", want: "NAS"},
+		{in: "nas2", want: "nas2"},
+		{in: "media-server.home.arpa", want: "media-server.home.arpa"},
+		{in: "", want: ""},
+		{in: "bad host", want: ""},
+		{in: "a..b", want: ""},
+		{in: "localhost", want: ""},
+		{in: "LOCALHOST.", want: ""},
+		{in: "x.localhost", want: ""},
+		{in: "127.0.0.1", want: ""},
+		{in: "169.254.169.254", want: ""},
+		{in: "2130706433", want: ""},
+		{in: "127.1", want: ""},
+		{in: "0x7f.1", want: ""},
+		{in: "0x7F000001", want: ""},
+		{in: "10.0.0.010", want: ""},
+	}
+	for _, tt := range tests {
+		if got := validHost(tt.in); got != tt.want {
+			t.Errorf("validHost(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

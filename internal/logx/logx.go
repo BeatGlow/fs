@@ -16,6 +16,7 @@ package logx
 import (
 	"context"
 	"log/slog"
+	"net/url"
 )
 
 // Standard attribute keys.
@@ -80,4 +81,18 @@ func (lg Logger) log(ctx context.Context, level slog.Level, msg string, attrs []
 		return
 	}
 	lg.l.LogAttrs(ctx, level, msg, attrs...)
+}
+
+// URL returns u for a log message or an error string: without userinfo,
+// query and fragment, which can carry passwords, tokens and signatures (a
+// presigned redirect target, ?access_token=). A nil u gives "".
+func URL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	c := *u
+	c.User = nil
+	c.RawQuery, c.ForceQuery = "", false
+	c.Fragment, c.RawFragment = "", ""
+	return c.String()
 }

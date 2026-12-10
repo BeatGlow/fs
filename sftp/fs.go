@@ -34,6 +34,10 @@ const (
 	lstatFanout = 32
 	// readFileChunk is the size of one ReadAt of ReadFile.
 	readFileChunk = 4 << 20
+
+	// readFilePrealloc caps the buffer ReadFile allocates before any data
+	// arrives, since the file size it is based on comes from the server.
+	readFilePrealloc = 16 << 20
 	// closeTimeout bounds the CLOSE of a handle.
 	closeTimeout = 5 * time.Second
 )
@@ -420,7 +424,10 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer done()
-	buf := make([]byte, 0, min(file.info.size+1, limit))
+	// The size is the server's claim: allocate at most readFilePrealloc up
+	// front and let the buffer grow with the data that arrives. size+1
+	// would overflow for a size of MaxInt64.
+	buf := make([]byte, 0, min(file.info.size, limit, readFilePrealloc-1)+1)
 	for {
 		if len(buf) == cap(buf) {
 			if int64(len(buf)) > limit {

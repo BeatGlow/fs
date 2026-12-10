@@ -126,8 +126,10 @@ type Options struct {
 	// request is sent. Default 30s. Query parameter: headertimeout.
 	ResponseHeaderTimeout time.Duration `url:"headertimeout"`
 
-	// StallTimeout fails a body read that receives no bytes for this long.
-	// Default 30s. Query parameter: stalltimeout.
+	// StallTimeout fails a body read when the body has delivered fewer than
+	// 64 KiB in this much read time (time the caller spends waiting inside
+	// Read; a paused reader never times out). Default 30s. Query parameter:
+	// stalltimeout.
 	StallTimeout time.Duration `url:"stalltimeout"`
 
 	// RetryTimeout is how long an idempotent request may keep being retried
