@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	gofs "io/fs"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/spnego"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
 )
 
@@ -86,7 +90,7 @@ func TestReloginBounded(t *testing.T) {
 			if !errors.Is(err, errReloginLost) {
 				t.Errorf("Stat %d = %v, want a lost relogin", i, err)
 			}
-		case !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), "open the FS again"):
+		case !errors.Is(err, ErrReloginLimit) || !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), "open the FS again"):
 			t.Errorf("Stat %d = %v, want ErrAuth telling to open the FS again", i, err)
 		}
 	}
@@ -238,5 +242,133 @@ func TestUpgradeBounded(t *testing.T) {
 	}
 	if n := asked.Load(); n != 1 {
 		t.Errorf("provider asked %d times, want 1", n)
+	}
+}
+
+// fakeMech is a spnego.Mechanism whose Continue returns a fixed token.
+type fakeMech struct {
+	spnego.Mechanism
+	out []byte
+}
+
+func (m fakeMech) Continue([]byte) ([]byte, error) { return m.out, nil }
+
+// TestSentMechCharge checks that the relogin budget is charged once, when
+// the response is produced, and that a refused charge drops the response.
+func TestSentMechCharge(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		out          []byte
+		allow        bool
+		calls        int
+		wantCharges  int
+		wantErr      error
+		wantAnswered bool
+	}{
+		{name: "no response, no charge", out: nil, allow: true, calls: 1, wantCharges: 0},
+		{name: "response charges once", out: []byte{1}, allow: true, calls: 3, wantCharges: 1, wantAnswered: true},
+		{name: "refused charge drops the response", out: []byte{1}, allow: false, calls: 1, wantCharges: 1, wantErr: ErrReloginLimit},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			charges := 0
+			m := &sentMech{Mechanism: fakeMech{out: tt.out}, charge: func() bool { charges++; return tt.allow }}
+			var err error
+			for range tt.calls {
+				var out []byte
+				out, err = m.Continue(nil)
+				if err != nil && out != nil {
+					t.Errorf("Continue returned a token with its error")
+				}
+			}
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+			if charges != tt.wantCharges {
+				t.Errorf("charges = %d, want %d", charges, tt.wantCharges)
+			}
+			if m.answered.Load() != tt.wantAnswered {
+				t.Errorf("answered = %v, want %v", m.answered.Load(), tt.wantAnswered)
+			}
+		})
+	}
+}
+
+// TestLostAfterAnswer checks what counts as a relogin lost after the
+// response went out: the caller's own cancellation does not.
+func TestLostAfterAnswer(t *testing.T) {
+	t.Parallel()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		err      error
+		answered bool
+		want     bool
+	}{
+		{name: "eof after the response", ctx: context.Background(), err: io.EOF, answered: true, want: true},
+		{name: "eof before the response", ctx: context.Background(), err: io.EOF, want: false},
+		{name: "server refusal", ctx: context.Background(), err: ErrAuth, answered: true, want: false},
+		{name: "caller cancelled", ctx: cancelled, err: context.Canceled, answered: true, want: false},
+		{name: "deadline", ctx: context.Background(), err: context.DeadlineExceeded, answered: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := lostAfterAnswer(tt.ctx, tt.err, tt.answered); got != tt.want {
+				t.Errorf("lostAfterAnswer = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestUpgradeRefusalBounded checks that a server that refuses every
+// upgrade of a host-mode FS gets at most maxRelogins credential requests,
+// whether the shares are opened one after another or at once.
+func TestUpgradeRefusalBounded(t *testing.T) {
+	t.Parallel()
+	for _, concurrent := range []bool{false, true} {
+		name := "sequential"
+		if concurrent {
+			name = "concurrent"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const shares = 5
+			shs, users := map[string]gofs.FS{}, map[string][]string{}
+			for i := range shares {
+				n := fmt.Sprintf("priv%d", i)
+				shs[n], users[n] = plainTree(), []string{"alice"}
+			}
+			srv := authServer(t, func(o *smbtest.Options) { o.Shares, o.ShareUsers = shs, users })
+			rec := &recorder{answers: []fs.Credentials{{Username: "alice", Password: "wrong-password"}}}
+			f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?unsigned=true", fs.WithCredentials(rec))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = f.Close() }()
+			errs := make([]error, shares)
+			var wg sync.WaitGroup
+			for i := range shares {
+				open := func() { _, errs[i] = f.ReadFile(fmt.Sprintf("priv%d/hello.txt", i)) }
+				if concurrent {
+					wg.Go(open)
+				} else {
+					open()
+				}
+			}
+			wg.Wait()
+			for i, err := range errs {
+				if !errors.Is(err, ErrAuth) {
+					t.Errorf("share %d: %v, want ErrAuth", i, err)
+				}
+			}
+			if n := len(rec.attempts()); n > maxRelogins {
+				t.Errorf("provider asked %d times, want at most %d", n, maxRelogins)
+			}
+		})
 	}
 }

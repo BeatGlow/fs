@@ -25,6 +25,13 @@ var (
 	// or credentials for one that signs.
 	ErrUnsigned = fmt.Errorf("%w: the server offers only an unsigned (anonymous or guest) session; pass unsigned=true to accept one, or credentials", ErrAuth)
 
+	// ErrReloginLimit reports that the FS sent the saved credentials to the
+	// server as often as it may within a time window (after reconnects, or
+	// after refused upgrades to a user login), and will not send them
+	// again. It wraps [ErrAuth], but the password was not judged wrong.
+	// Open the FS again to start over.
+	ErrReloginLimit = fmt.Errorf("%w: too many reconnects or logins; open the FS again", ErrAuth)
+
 	// ErrProtocol matches errors caused by a server that breaks the
 	// protocol.
 	ErrProtocol = session.ErrProtocol

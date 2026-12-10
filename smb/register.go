@@ -120,17 +120,20 @@ func splitPath(p string) (share, root string, err error) {
 // used.
 //
 // Without a user name the client tries an anonymous login first. An
-// anonymous or guest session is unsigned, so it is refused unless
-// [Options].AllowUnsigned is set (?unsigned=true): then the client asks the
-// credentials provider from [pfs.WithCredentials], up to three times, and
-// without a provider fails with [ErrUnsigned]. With AllowUnsigned, the
-// provider is asked when the server refuses the anonymous login, or answers
-// that the share does not exist (which some NAS servers do for users who
-// may not enter it). A password in the URL is a static fallback for when no
-// provider is given; avoid it. The user "guest" with an empty password
-// asks for the guest account and needs AllowUnsigned. Logins that fail for
-// good give an error that matches [ErrAuth]. User sessions are always
-// signed.
+// anonymous or guest session is unsigned, so the client does not keep one
+// unless [Options].AllowUnsigned is set (?unsigned=true). Whenever the
+// server refuses the anonymous login, or the session is unsigned and not
+// allowed, the client asks the credentials provider from
+// [pfs.WithCredentials], up to three times, and without a provider fails
+// (with [ErrUnsigned] for an unsigned session). With AllowUnsigned, the
+// provider is also asked when the share does not exist for the anonymous
+// session (which some NAS servers answer for users who may not enter it).
+// A password in the URL is a static fallback for when no provider is
+// given; avoid it. The user "guest" with an empty password asks for the
+// guest account and needs AllowUnsigned. Logins that fail for good give an
+// error that matches [ErrAuth]. User sessions are always signed. The saved
+// credentials are sent again only a few times per ten minutes (see
+// [ErrReloginLimit]).
 //
 // Dial uses the query parameters and options as [pfs.Open] does: the url
 // tags of [Options] first, then opts in the order given. opts mix this

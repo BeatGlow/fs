@@ -72,12 +72,14 @@ type core struct {
 	host   bool
 	hidden bool
 
-	upSem chan struct{} // serialises session upgrades, ctx-aware
-	mu    sync.Mutex    // guards the fields below and those of cur marked so
-	cur   *link
-	gen   uint64
-	tick  uint64           // host mode: share use clock, for evictShare
-	known map[string]Share // host mode: the last share list
+	upSem   chan struct{} // serialises session upgrades, ctx-aware
+	mu      sync.Mutex    // guards the fields below and those of cur marked so
+	cur     *link
+	gen     uint64
+	tick    uint64           // host mode: share use clock, for evictShare
+	upErr   error            // host mode: the last upgrade refused for good
+	upErrAt time.Time        // and when
+	known   map[string]Share // host mode: the last share list
 }
 
 // FS is a read-only file system on one SMB share. It implements

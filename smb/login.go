@@ -52,6 +52,9 @@ type login struct {
 	// login succeeded. A reconnect logs in with them again.
 	accepted atomic.Pointer[ntlm.Credentials]
 
+	// upgraded is set when the first upgrade starts.
+	upgraded atomic.Bool
+
 	// mu guards relogins, the times of the recent reconnects that sent
 	// the saved credentials.
 	mu       sync.Mutex
@@ -75,14 +78,22 @@ func (l *login) allowRelogin() bool {
 // sentMech wraps an NTLM mechanism and notes when it produced the token
 // that carries the response to the server's challenge: from then on a
 // server holds something that can be cracked or relayed.
+//
+// charge, when set, is called once when the response is produced, before
+// it can be sent. If it returns false the response is dropped and
+// Continue fails with ErrReloginLimit, so nothing leaves the client.
 type sentMech struct {
 	spnego.Mechanism
+	charge   func() bool
 	answered atomic.Bool
 }
 
 func (m *sentMech) Continue(in []byte) ([]byte, error) {
 	out, err := m.Mechanism.Continue(in)
-	if err == nil && len(out) > 0 {
+	if err == nil && len(out) > 0 && !m.answered.Load() {
+		if m.charge != nil && !m.charge() {
+			return nil, ErrReloginLimit
+		}
 		m.answered.Store(true)
 	}
 	return out, err
@@ -121,13 +132,18 @@ func (l *login) connect(ctx context.Context, conn *session.Conn, addr, share str
 func (l *login) relogin(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
 	if c := l.accepted.Load(); c != nil {
 		guest := strings.EqualFold(c.User, guestUser) && c.Password == ""
+		// The budget is charged when the response is produced, so a
+		// connection that fails before the challenge costs nothing.
 		mech := &sentMech{Mechanism: ntlm.NewClient(*c, l.o.ClientName, l.spn())}
-		if !guest && !l.allowRelogin() {
-			return nil, nil, fmt.Errorf("%w: more than %d re-logins within %v; open the FS again", ErrAuth, maxRelogins, reloginWindow)
+		if !guest {
+			mech.charge = l.allowRelogin
 		}
 		s, t, err := l.try(ctx, conn, mech, guest, share)
 		if err != nil {
-			if !guest && mech.answered.Load() && connectionLost(err) {
+			if errors.Is(err, ErrReloginLimit) {
+				return nil, nil, err
+			}
+			if !guest && lostAfterAnswer(ctx, err, mech.answered.Load()) {
 				return nil, nil, fmt.Errorf("%w: %w", errReloginLost, err)
 			}
 			return nil, nil, l.final(err, share, false)
@@ -155,14 +171,28 @@ func connectionLost(err error) bool {
 		errors.Is(err, net.ErrClosed) || errors.As(err, &ne)
 }
 
+// lostAfterAnswer reports whether err is a lost connection after the
+// response went out. The caller giving up (its ctx is cancelled) is not a
+// lost connection: the cancellation is the caller's, not the server's.
+func lostAfterAnswer(ctx context.Context, err error, answered bool) bool {
+	return answered && connectionLost(err) && !errors.Is(ctx.Err(), context.Canceled)
+}
+
 // upgrade replaces a refused anonymous or guest session: it logs in with
 // credentials from the provider on conn and connects to share. refused
 // is the error of the weak session. Without a provider, or when the URL
 // named a user (whose login is already in use), it returns refused
 // converted as connect would.
+//
+// The first upgrade of an FS is free; each later one counts against the
+// budget of relogins, so that a server that refuses every login cannot
+// make the client send credentials again and again (see core.upgrade).
 func (l *login) upgrade(ctx context.Context, conn *session.Conn, addr, share string, refused error) (*session.Session, *session.Tree, error) {
 	if l.o.creds == nil || l.o.User != "" || !retryable(refused, true) {
 		return nil, nil, l.final(refused, share, l.o.creds == nil)
+	}
+	if l.upgraded.Swap(true) && !l.allowRelogin() {
+		return nil, nil, ErrReloginLimit
 	}
 	return l.users(ctx, conn, addr, share, refused)
 }
@@ -246,6 +276,13 @@ func (l *login) spn() string {
 func (l *login) try(ctx context.Context, conn *session.Conn, mech spnego.Mechanism, weak bool, share string) (*session.Session, *session.Tree, error) {
 	s, err := conn.SessionSetup(ctx, mech)
 	if err != nil {
+		// With RequireSigning the session layer reports a guest or null
+		// answer as ErrSigningUnavailable. A user login can only get that
+		// when the (unsigned, so forgeable) answer turned it into a guest
+		// session: the same final refusal as below, not a wrong password.
+		if !weak && errors.Is(err, session.ErrSigningUnavailable) {
+			return nil, nil, &loginError{stage: "login", err: errInsecureGuest}
+		}
 		return nil, nil, &loginError{stage: "login", err: err}
 	}
 	// A login with a user name must give a signed user session. A server

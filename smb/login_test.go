@@ -145,6 +145,10 @@ func TestLoginMatrix(t *testing.T) {
 		// A guest answer to a user login can be forged, so it is final and
 		// the provider is asked once: it does not mean a wrong password.
 		{name: "user mapped to guest asks the provider once", server: mapGuest, path: "/share", answers: []fs.Credentials{{Username: "carol", Password: "pw"}, alice}, want: errInsecureGuest, attempts: []int{1}},
+		// With RequireSigning the session layer reports the forged guest
+		// answer as an error of its own; it is just as final.
+		{name: "require signing, user mapped to guest", server: mapGuest, user: "carol:pw", path: "/share?sign=true", want: errInsecureGuest},
+		{name: "require signing, user mapped to guest asks the provider once", server: mapGuest, path: "/share?sign=true", answers: []fs.Credentials{{Username: "carol", Password: "pw"}, alice}, want: errInsecureGuest, attempts: []int{1}},
 		{name: "require signing refuses anonymous", path: "/share?sign=true", want: ErrAuth},
 		{name: "require signing refuses guest", server: mapGuest, user: "guest", path: "/share?sign=true", want: ErrAuth},
 		{name: "require signing with a user", path: "/share?sign=true", answers: []fs.Credentials{alice}, attempts: []int{1}},
