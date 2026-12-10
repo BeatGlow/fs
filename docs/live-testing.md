@@ -190,6 +190,17 @@ its shares, and the run took 73 s.
 | dragon (macOS) | `smb://dragon.local/` | Anonymous login refused, `STATUS_LOGON_FAILURE`, as expected without credentials |
 | nas (TrueNAS) | `smb://nas.local/timemachine` | Anonymous `TREE_CONNECT` refused, as expected without credentials |
 
+After both fixes below, and with space freed on Volumio, a second run gave:
+
+| Server | URL from `discover` | Result |
+|---|---|---|
+| VOLUMIO | `smb://volumio.local/` | Guest session; `Internal Storage`, `NAS` and `USB` in 5.2 s, all with the remark "Volumio Internal Music Folder". `Internal Storage` lists 1 entry. The 5 s is probably Samba starting its RPC service on demand |
+| dragon | `smb://dragon.local/` | Anonymous login refused, as before |
+| nas | `smb://nas.local/` | The host URL now. Anonymous `TREE_CONNECT` on `IPC$` refused, as expected without credentials |
+
+The live test now logs a server that refuses a run without credentials instead
+of failing.
+
 **Volumio's share list.** Volumio's Samba log shows `samba-dcerpcd` starting on demand
 at the moment of the request. `rpcd_classic` then failed to set up its endpoints
 because `registry.tdb` could not grow ("expansion failed"). `df` on Volumio showed
@@ -249,6 +260,5 @@ file's own content, not something the client changes.
 - A SHA-256 comparison against a copy held outside the NAS.
 - UPnP against MiniDLNA with a real music library, and a server without range support.
 - SMB against Volumio (guest) and the macOS host, with the user given to `discover`.
-- Volumio's share list once its root file system has free space again.
 - SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
 - Whether the 33 directories SMB can't list are the group 3001 ones.

@@ -387,6 +387,12 @@ func liveListShares(t *testing.T, rawURL, label string, opts ...fs.OpenOption) {
 	defer cancel()
 	start := time.Now()
 	f, err := Dial(ctx, rawURL, opts...)
+	if err != nil && len(opts) == 0 && errors.Is(err, ErrAuth) {
+		// Without credentials a server that refuses anonymous access is
+		// right to; report it, but it is no failure of the client.
+		t.Logf("%s %s: needs credentials: %v", rawURL, label, err)
+		return
+	}
 	if err != nil {
 		t.Errorf("%s %s: dial: %v", rawURL, label, err)
 		return
