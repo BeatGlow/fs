@@ -180,7 +180,7 @@ func newTransport(cfg Config) *http.Transport {
 	if tlsCfg.MinVersion == 0 {
 		tlsCfg.MinVersion = tls.VersionTLS12
 	}
-	cfg.Trust.install(tlsCfg)
+	cfg.Trust.Install(tlsCfg)
 	proxy := cfg.Proxy
 	if proxy == nil {
 		proxy = http.ProxyFromEnvironment
