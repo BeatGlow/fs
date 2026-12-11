@@ -157,6 +157,11 @@ type Server struct {
 	// after half the body, unless the request ends first.
 	ArtStall time.Duration
 
+	// MediaStall, when positive, makes a media GET answer with
+	// Content-Length, send half the body, flush, and pause for this long
+	// (unless the request ends first) before the rest. Ranges are ignored.
+	MediaStall time.Duration
+
 	// Delay is slept before every control response.
 	Delay time.Duration
 
@@ -637,6 +642,7 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	n := s.media[r.URL.Path]
 	noRanges, badRange, noLen, rejectHead := s.NoRanges, s.BadContentRange, s.NoContentLength, s.RejectHead
+	stall := s.MediaStall
 	var content []byte
 	var typ string
 	if n != nil {
@@ -656,6 +662,24 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", typ)
 	switch {
+	case stall > 0:
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		if r.Method == http.MethodHead {
+			return
+		}
+		half := len(content) / 2
+		_, _ = w.Write(content[:half])
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		t := time.NewTimer(stall)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write(content[half:])
 	case noLen:
 		if r.Method == http.MethodHead {
 			return

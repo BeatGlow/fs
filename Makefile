@@ -413,6 +413,41 @@ ftp-scenarios: ftp-up ftp-variants-up
 	$(MAKE) ftp-variants-down ftp-down; \
 	exit $$exit_code
 
+# MiniDLNA for the upnp package on 127.0.0.1:20200 (container fs-minidlna), with
+# the generated library of test/integration/minidlna. The rescan test copies a
+# file into the container with docker exec.
+UPNP_TEST_ENV = UPNP_TEST_MINIDLNA_URL=http://127.0.0.1:20200/rootDesc.xml \
+	UPNP_TEST_MINIDLNA_CONTAINER=fs-minidlna
+
+.PHONY: upnp-up
+upnp-up:
+	docker build -t beatglow/fs-minidlna:latest test/integration/minidlna
+	docker rm -f fs-minidlna >/dev/null 2>&1 || true
+	docker run -d --name fs-minidlna -p 127.0.0.1:20200:8200/tcp beatglow/fs-minidlna:latest
+	@echo "Waiting for MiniDLNA to be ready..."
+	@for i in {1..60}; do \
+		if curl -sf http://127.0.0.1:20200/rootDesc.xml >/dev/null 2>&1; then \
+			echo "MiniDLNA is ready (the tests wait for the library scan)!"; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for MiniDLNA"; \
+	docker logs fs-minidlna; \
+	exit 1
+
+.PHONY: upnp-down
+upnp-down:
+	docker stop fs-minidlna 2>/dev/null || true
+	docker rm fs-minidlna 2>/dev/null || true
+
+.PHONY: upnp-integration
+upnp-integration: upnp-up
+	@exit_code=0; \
+	$(UPNP_TEST_ENV) go test -tags integration -count=1 ./upnp/... || exit_code=$$?; \
+	$(MAKE) upnp-down; \
+	exit $$exit_code
+
 # Samba for the smb package on 127.0.0.1:14450: public (guest), private
 # (alice/alice), music (only alice can enter) and secure (alice, encrypted
 # only) shares, and a second user bob/bob. SMB_MAX_PROTOCOL lowers server max

@@ -439,3 +439,15 @@ of the two containers) and `SFTP_TEST_THROUGHPUT=1`.
   for both, with and without the delay.
 
 `make sftp-scenarios-up` and `make sftp-scenarios-down` manage the two extra containers alone.
+
+## UPnP / DLNA (MiniDLNA)
+
+MiniDLNA serves a small generated music library on 127.0.0.1:20200 (container `fs-minidlna`). `test/integration/minidlna/gen-media.sh` writes four tiny MP3s at build time: album "Dupes" with two tracks titled "Intro", one titled "AC/DC Medley" and one titled "Unique". Tests wait for MiniDLNA to scan the library.
+
+```bash
+make upnp-up
+UPNP_TEST_MINIDLNA_URL=http://127.0.0.1:20200/rootDesc.xml UPNP_TEST_MINIDLNA_CONTAINER=fs-minidlna go test -tags integration -count=1 ./upnp/...
+make upnp-down
+```
+
+`make upnp-integration` does all three. The rescan test copies a track into the container with `docker exec` and waits for `SystemUpdateID` to change. Without `UPNP_TEST_MINIDLNA_CONTAINER` it is skipped. Jellyfin is not covered: its image is large and needs a first-run wizard.
