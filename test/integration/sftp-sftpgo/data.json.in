@@ -1,0 +1,26 @@
+{
+  "users": [
+    {
+      "id": 1,
+      "status": 1,
+      "username": "test",
+      "password": "test",
+      "public_keys": ["@PUBKEY@"],
+      "home_dir": "/srv/sftpgo/export",
+      "uid": 0,
+      "gid": 0,
+      "max_sessions": 0,
+      "quota_size": 0,
+      "quota_files": 0,
+      "permissions": {
+        "/": ["list", "download"]
+      },
+      "filesystem": {
+        "provider": 0
+      }
+    }
+  ],
+  "folders": [],
+  "groups": [],
+  "admins": []
+}

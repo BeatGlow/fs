@@ -329,6 +329,65 @@ sftp-integration: sftp-up sftp-scenarios-up
 	SFTP_TEST_THROUGHPUT=1 \
 	go test -tags integration -count=1 ./sftp/... || exit_code=$$?; \
 	$(MAKE) sftp-scenarios-down sftp-down; \
+
+# Non-OpenSSH SFTP servers: ProFTPD with mod_sftp on 20025 and SFTPGo on 20026.
+# Both use user test / password test, the key of the OpenSSH fixture and the
+# shared test tree. Each server's host keys go to its own known_hosts_dir.
+# Not part of integration-all.
+.PHONY: sftp-compat-up
+sftp-compat-up:
+	docker build -f test/integration/sftp-proftpd/Dockerfile -t beatglow/fs-sftp-proftpd:latest test/integration
+	docker build -f test/integration/sftp-sftpgo/Dockerfile -t beatglow/fs-sftp-sftpgo:latest test/integration
+	docker rm -f fs-sftp-proftpd fs-sftp-sftpgo >/dev/null 2>&1 || true
+	docker run -d --name fs-sftp-proftpd -p 127.0.0.1:20025:2222/tcp beatglow/fs-sftp-proftpd:latest
+	docker run -d --name fs-sftp-sftpgo -p 127.0.0.1:20026:2022/tcp beatglow/fs-sftp-sftpgo:latest
+	@echo "Waiting for the SFTP servers to be ready..."
+	@for spec in proftpd:20025 sftpgo:20026; do \
+		name=$${spec%%:*}; port=$${spec#*:}; \
+		ready=0; \
+		for i in $$(seq 1 60); do \
+			if ssh-keyscan -p $$port 127.0.0.1 2>/dev/null | grep -q .; then \
+				mkdir -p test/integration/sftp-$$name/known_hosts_dir; \
+				ssh-keyscan -p $$port 127.0.0.1 > test/integration/sftp-$$name/known_hosts_dir/known_hosts 2>/dev/null; \
+				echo "$$name is ready!"; \
+				ready=1; \
+				break; \
+			fi; \
+			sleep 1; \
+		done; \
+		if [ $$ready -ne 1 ]; then \
+			echo "Timeout waiting for $$name"; \
+			docker logs fs-sftp-$$name; \
+			exit 1; \
+		fi; \
+	done
+
+.PHONY: sftp-compat-down
+sftp-compat-down:
+	docker stop fs-sftp-proftpd fs-sftp-sftpgo 2>/dev/null || true
+	docker rm fs-sftp-proftpd fs-sftp-sftpgo 2>/dev/null || true
+	rm -rf test/integration/sftp-proftpd/known_hosts_dir test/integration/sftp-sftpgo/known_hosts_dir
+
+# Runs the SFTP integration tests once against each non-OpenSSH server and
+# stops the servers afterwards. Not part of integration-all.
+.PHONY: integration-sftp-compat
+integration-sftp-compat:
+	@exit_code=0; \
+	$(MAKE) sftp-compat-up || exit_code=$$?; \
+	if [ $$exit_code -eq 0 ]; then \
+		for spec in proftpd:20025:/home/test/export sftpgo:20026:/; do \
+			name=$${spec%%:*}; rest=$${spec#*:}; port=$${rest%%:*}; root=$${rest#*:}; \
+			echo "== SFTP server $$name on port $$port"; \
+			SFTP_TEST_ADDR=127.0.0.1:$$port \
+			SFTP_TEST_USER=test \
+			SFTP_TEST_PASSWORD=test \
+			SFTP_TEST_KEY=$(CURDIR)/test/integration/sftp/keys/test_ed25519 \
+			SFTP_TEST_KNOWN_HOSTS=$(CURDIR)/test/integration/sftp-$$name/known_hosts_dir/known_hosts \
+			SFTP_TEST_ROOT=$$root \
+			go test -tags integration -count=1 -run '^TestIntegration' ./sftp/ || exit_code=$$?; \
+		done; \
+	fi; \
+	$(MAKE) sftp-compat-down; \
 	exit $$exit_code
 
 .PHONY: ftp-up

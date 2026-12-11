@@ -19,8 +19,10 @@ docs/smb/ms/*.pdf
 # The Open Group C706 (DCE 1.1 RPC), same rule
 docs/smb/opengroup/*.pdf
 
-# SFTP integration known_hosts written by make sftp-up
+# SFTP integration known_hosts written by make sftp-up and sftp-compat-up
 test/integration/sftp/known_hosts_dir/
+test/integration/sftp-proftpd/known_hosts_dir/
+test/integration/sftp-sftpgo/known_hosts_dir/
 
 # FTP integration server certificates copied out by make ftp-up
 test/integration/ftp-certs/

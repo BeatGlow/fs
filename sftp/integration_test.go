@@ -40,6 +40,9 @@ import (
 //	SFTP_TEST_KEY          private key file the user accepts
 //	SFTP_TEST_KNOWN_HOSTS  known_hosts file with the server's host key
 //	SFTP_TEST_ROOT         directory on the server that holds the test tree
+//
+// make integration-sftp-compat runs the same tests against ProFTPD
+// (test/integration/sftp-proftpd) and SFTPGo (test/integration/sftp-sftpgo).
 const bigSize = 5 << 20
 
 type env struct {
@@ -264,22 +267,36 @@ func TestIntegrationSymlinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawLink, sawEscape bool
+	var sawLink bool
 	for _, e := range es {
-		switch e.Name() {
-		case "link":
+		if e.Name() == "link" {
 			sawLink = e.Type()&gofs.ModeSymlink != 0
-		case "escape":
-			sawEscape = e.Type()&gofs.ModeSymlink != 0
 		}
 	}
-	if !sawLink || !sawEscape {
-		t.Fatalf("symlinks not listed as such: link=%v escape=%v", sawLink, sawEscape)
+	if !sawLink {
+		t.Fatal("link is not listed as a symlink")
 	}
-	// The link inside the root works; the one that leaves it is refused.
 	if got, err := f.ReadFile("link"); err != nil || string(got) != "hello, world\n" {
 		t.Fatalf("link: %q, %v", got, err)
 	}
+}
+
+func TestIntegrationSymlinkEscape(t *testing.T) {
+	f := dialKey(t, "")
+	es, err := f.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawEscape bool
+	for _, e := range es {
+		if e.Name() == "escape" {
+			sawEscape = e.Type()&gofs.ModeSymlink != 0
+		}
+	}
+	if !sawEscape {
+		t.Fatal("escape is not listed as a symlink")
+	}
+	// A link that leaves the root is refused.
 	for name, op := range map[string]func() error{
 		"ReadFile": func() error { _, err := f.ReadFile("escape"); return err },
 		"Stat":     func() error { _, err := f.Stat("escape"); return err },

@@ -291,6 +291,45 @@ Env vars for `go test -tags integration`: `SFTP_TEST_ADDR=127.0.0.1:20022`, `SFT
 `SFTP_TEST_KNOWN_HOSTS=<abs path to known_hosts>`, `SFTP_TEST_ROOT=/home/test/export`.
 `make integration-all` sets them.
 
+## SFTP compatibility servers (ProFTPD, SFTPGo)
+
+`make integration-sftp-compat` checks the SFTP client against two servers that are not OpenSSH. It
+builds both images, starts them, runs `go test -tags integration -run '^TestIntegration' ./sftp/`
+once per server, stops them and returns the last failing exit code. `make sftp-compat-up` and
+`make sftp-compat-down` manage the servers on their own. They are not part of
+`make integration-all`. Both servers are black boxes: the SFTP client is clean-room (see
+`AGENTS.md`), and only their configuration documentation was used.
+
+| Server | Container | Address | Root | Directory |
+|---|---|---|---|---|
+| ProFTPD with `mod_sftp` | `fs-sftp-proftpd` | `127.0.0.1:20025` | `/home/test/export` | `test/integration/sftp-proftpd` |
+| SFTPGo | `fs-sftp-sftpgo` | `127.0.0.1:20026` | `/` (the user's home directory is the root of the namespace) | `test/integration/sftp-sftpgo` |
+
+Both accept user `test` with password `test` and the key `test/integration/sftp/keys/test_ed25519`,
+and both serve the shared test tree read-only. Each image is built with `test/integration` as the
+build context so that it reuses `sftp/testtree.sh` and the key of the OpenSSH fixture:
+
+```bash
+docker build -f test/integration/sftp-proftpd/Dockerfile test/integration
+```
+
+- **ProFTPD** (Debian bookworm packages `proftpd-basic` and `proftpd-mod-crypto`) runs only
+  `mod_sftp` on container port 2222, with RSA and ECDSA host keys. Accounts are the system
+  accounts, without PAM. Write commands are denied with `<Limit WRITE>`. There is no chroot.
+- **SFTPGo** (`drakkan/sftpgo:v2.6.6`) has its FTP, WebDAV and HTTP bindings turned off and
+  serves SFTP on container port 2022. The user comes from a JSON file that SFTPGo loads at start
+  (`SFTPGO_LOADDATA_FROM`), with the permissions `list` and `download` only.
+
+`make integration-sftp-compat` sets the usual `SFTP_TEST_*` variables for each server, with its own
+`SFTP_TEST_KNOWN_HOSTS` file (`known_hosts_dir/known_hosts` in the server's directory, git-ignored,
+removed by `sftp-compat-down`).
+
+Neither fixture had been run when it was added. A test that fails because a server behaves
+differently from OpenSSH, rather than because of a client bug, should get a skip that names the
+server and what it does.
+
+The test key is for these containers only. Never authorize it anywhere else.
+
 ## SMB (Samba)
 
 `make smb-up` builds `test/integration/samba` (Debian bookworm, Samba 4.17) and publishes it on
