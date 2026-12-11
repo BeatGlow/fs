@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BeatGlow/fs/internal/defaults"
+	"github.com/BeatGlow/fs/internal/httpx/memnet"
 )
 
 func newTestClient(t *testing.T, cfg Config) *Client {
@@ -28,6 +29,20 @@ func newTestClient(t *testing.T, cfg Config) *Client {
 	}
 	t.Cleanup(c.CloseIdleConnections)
 	return c
+}
+
+// memServer serves h on an in-memory listener and returns its URL and a
+// transport that dials it, for a test inside a [synctest] bubble: the bubble's
+// clock can then advance while a request is in flight.
+func memServer(t *testing.T, h http.Handler) (string, http.RoundTripper) {
+	t.Helper()
+	ln := memnet.NewListener()
+	srv := httptest.NewUnstartedServer(h)
+	_ = srv.Listener.Close()
+	srv.Listener = ln
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv.URL, ln.Transport()
 }
 
 func newReq(t *testing.T, method, url, body string) *http.Request {
@@ -526,36 +541,46 @@ func TestMaxInFlight(t *testing.T) {
 
 func TestMaxInFlightContext(t *testing.T) {
 	t.Parallel()
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { <-release }))
-	defer srv.Close()
-	defer close(release)
-	c := newTestClient(t, Config{MaxInFlight: 1})
-	go func() { _, _ = c.Do(context.Background(), newReq(t, "GET", srv.URL, "")) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(c.sem) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	if _, err := c.Do(ctx, newReq(t, "GET", srv.URL, "")); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("err = %v, want deadline exceeded", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		url, rt := memServer(t, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { <-release }))
+		defer close(release)
+		c := newTestClient(t, Config{MaxInFlight: 1, Transport: rt})
+		go func() { _, _ = c.Do(context.Background(), newReq(t, "GET", url, "")) }()
+		synctest.Wait() // the first request holds the only slot
+		if len(c.sem) != 1 {
+			t.Fatalf("%d slots taken, want 1", len(c.sem))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		if _, err := c.Do(ctx, newReq(t, "GET", url, "")); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v, want deadline exceeded", err)
+		}
+		if d := time.Since(start); d != 30*time.Millisecond {
+			t.Errorf("Do returned after %v, want 30ms", d)
+		}
+	})
 }
 
 func TestContextCancelDuringBackoff(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Retry-After", "30")
-		w.WriteHeader(503)
-	}))
-	defer srv.Close()
-	c := newTestClient(t, Config{})
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if _, err := c.Do(ctx, newReq(t, "GET", srv.URL, "")); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("err = %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		url, rt := memServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(503)
+		}))
+		c := newTestClient(t, Config{Transport: rt})
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		if _, err := c.Do(ctx, newReq(t, "GET", url, "")); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v", err)
+		}
+		if d := time.Since(start); d != 50*time.Millisecond {
+			t.Errorf("Do returned after %v, want 50ms: the backoff was not interrupted", d)
+		}
+	})
 }
 
 func TestTransportError(t *testing.T) {

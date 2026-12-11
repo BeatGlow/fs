@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -565,8 +566,15 @@ func TestBearerRefusedOverPlainHTTP(t *testing.T) {
 // it answers status.
 func challengeServer(t *testing.T, status int, realm func(n int) string) *httptest.Server {
 	t.Helper()
+	srv := httptest.NewServer(challengeHandler(status, realm))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// challengeHandler is the handler of [challengeServer].
+func challengeHandler(status int, realm func(n int) string) http.Handler {
 	var n atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		k := int(n.Add(1))
 		if r.Header.Get("Authorization") == "" || status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Basic realm=%q", realm(k)))
@@ -574,9 +582,7 @@ func challengeServer(t *testing.T, status int, realm func(n int) string) *httpte
 			return
 		}
 		w.WriteHeader(status)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+	})
 }
 
 // TestAuthWaiterHonoursContext is the L1 regression: while one request sits in
@@ -584,53 +590,55 @@ func challengeServer(t *testing.T, status int, realm func(n int) string) *httpte
 // its own context error instead of waiting for the provider.
 func TestAuthWaiterHonoursContext(t *testing.T) {
 	t.Parallel()
-	srv := challengeServer(t, http.StatusOK, func(int) string { return "files" })
-	entered, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	prov := fs.CredentialsFunc(func(ctx context.Context, _ fs.CredentialRequest) (fs.Credentials, error) {
-		once.Do(func() { close(entered) })
+	synctest.Test(t, func(t *testing.T) {
+		url, rt := memServer(t, challengeHandler(http.StatusOK, func(int) string { return "files" }))
+		entered, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		prov := fs.CredentialsFunc(func(ctx context.Context, _ fs.CredentialRequest) (fs.Credentials, error) {
+			once.Do(func() { close(entered) })
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return fs.Credentials{Username: "u", Password: "p"}, nil
+		})
+		c := newTestClient(t, Config{Transport: rt, Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
+
+		first := make(chan error, 1)
+		go func() {
+			resp, err := c.Do(context.Background(), newReq(t, "GET", url+"/a", ""))
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			first <- err
+		}()
+		<-entered
+		defer func() {
+			close(release)
+			if err := <-first; err != nil {
+				t.Errorf("first request: %v", err)
+			}
+		}()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		second := make(chan error, 1)
+		go func() {
+			resp, err := c.Do(ctx, newReq(t, "GET", url+"/b", ""))
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			second <- err
+		}()
 		select {
-		case <-release:
-		case <-ctx.Done():
+		case err := <-second:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("second request: %v, want context.DeadlineExceeded", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("second request still waiting for the slow provider after its context expired")
 		}
-		return fs.Credentials{Username: "u", Password: "p"}, nil
 	})
-	c := newTestClient(t, Config{Auth: &Auth{Credentials: prov, AllowInsecureAuth: true}})
-
-	first := make(chan error, 1)
-	go func() {
-		resp, err := c.Do(context.Background(), newReq(t, "GET", srv.URL+"/a", ""))
-		if resp != nil {
-			_ = resp.Body.Close()
-		}
-		first <- err
-	}()
-	<-entered
-	defer func() {
-		close(release)
-		if err := <-first; err != nil {
-			t.Errorf("first request: %v", err)
-		}
-	}()
-
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	second := make(chan error, 1)
-	go func() {
-		resp, err := c.Do(ctx, newReq(t, "GET", srv.URL+"/b", ""))
-		if resp != nil {
-			_ = resp.Body.Close()
-		}
-		second <- err
-	}()
-	select {
-	case err := <-second:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("second request: %v, want context.DeadlineExceeded", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("second request still waiting for the slow provider after its context expired")
-	}
 }
 
 // TestAuthApplyDoesNotWaitForProvider: the mutex is free while a callback
