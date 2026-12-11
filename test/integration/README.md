@@ -343,3 +343,28 @@ The windows are in `SMB_MIN_VARIANTS`: 3.1.1 only, 3.0 to 3.0.2, and 2.1 to 3.1.
 `TestIntegrationMinProtocol*` in `smb/minprotocol_integration_test.go`. They skip unless
 `SMB_TEST_ADDR` and `SMB_TEST_MIN_DIALECT` are set; `SMB_TEST_MAX_DIALECT` defaults to 3.1.1.
 `make smb-min-up SMB_MIN_PROTOCOL=SMB3_00 SMB_MAX_PROTOCOL=SMB3_02` starts one server by hand.
+
+### FTP variants and scenarios (`make ftp-scenarios`)
+
+`make ftp-variants-up` builds three more vsftpd images from `test/integration/vsftpd-variants` (the stock
+image with another `vsftpd.conf`) and starts them on 127.0.0.1:
+
+| Container | Control port | Passive ports | Config |
+|---|---|---|---|
+| `fs-vsftpd-noreuse` | 20221 | 21300-21309 | `require_ssl_reuse=NO` |
+| `fs-vsftpd-pasvaddr` | 20222 | 21310-21319 | `pasv_address=10.255.255.1`, a NAT address the host cannot reach |
+| `fs-vsftpd-restart` | 20223 | 21320-21329 | `max_per_ip=4`; the only container the tests restart |
+
+`make ftp-scenarios` runs `ftp-up` and `ftp-variants-up`, then `go test -tags integration ./ftp/...` with
+the stock variables and these:
+
+| Variable | Meaning |
+|---|---|
+| `FTP_TEST_VSFTPD_NOREUSE`, `FTP_TEST_VSFTPD_PASVADDR`, `FTP_TEST_VSFTPD_RESTART` | `host:port` of each variant |
+| `FTP_TEST_RESTART_CONTAINER` | container `TestIntegrationRestartMidRead` restarts |
+| `FTP_TEST_VARIANTS_CA` | the three certificates, copied to `test/integration/ftp-certs/vsftpd-*.crt` |
+
+The scenarios are in `ftp/variants_integration_test.go`: explicit TLS without session reuse, the client's
+handling of a wrong PASV address (control host by default, `ErrForeign` with `pasvaddr=server`), a
+restart in the middle of a read (`ErrTruncated`, then resume with REST), and 50 readers at `MaxConns=4`
+against a server that refuses a fifth session. `ftp-scenarios` removes every container it started on exit.

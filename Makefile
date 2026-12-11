@@ -212,6 +212,59 @@ ftp-integration: ftp-up
 	$(MAKE) ftp-down; \
 	exit $$exit_code
 
+# vsftpd variants for make ftp-scenarios: fs-vsftpd-noreuse (20221, passive 21300-21309), fs-vsftpd-pasvaddr
+# (20222, 21310-21319), fs-vsftpd-restart (20223, 21320-21329).
+
+.PHONY: ftp-variants-up
+ftp-variants-up:
+	docker build -t beatglow/fs-vsftpd:latest test/integration/vsftpd
+	docker build -t beatglow/fs-vsftpd-noreuse:latest --build-arg CONF=noreuse.conf test/integration/vsftpd-variants
+	docker build -t beatglow/fs-vsftpd-pasvaddr:latest --build-arg CONF=pasvaddr.conf test/integration/vsftpd-variants
+	docker build -t beatglow/fs-vsftpd-restart:latest --build-arg CONF=restart.conf test/integration/vsftpd-variants
+	docker rm -f fs-vsftpd-noreuse fs-vsftpd-pasvaddr fs-vsftpd-restart >/dev/null 2>&1 || true
+	docker run -d --name fs-vsftpd-noreuse -p 127.0.0.1:20221:21 \
+		-p 127.0.0.1:21300-21309:21300-21309 beatglow/fs-vsftpd-noreuse:latest
+	docker run -d --name fs-vsftpd-pasvaddr -p 127.0.0.1:20222:21 \
+		-p 127.0.0.1:21310-21319:21310-21319 beatglow/fs-vsftpd-pasvaddr:latest
+	docker run -d --name fs-vsftpd-restart -p 127.0.0.1:20223:21 \
+		-p 127.0.0.1:21320-21329:21320-21329 beatglow/fs-vsftpd-restart:latest
+	@echo "Waiting for the FTP variant servers to be ready..."
+	@for i in {1..60}; do \
+		if curl -sf ftp://127.0.0.1:20221/hello.txt >/dev/null 2>&1 && \
+			curl -sf ftp://127.0.0.1:20222/hello.txt >/dev/null 2>&1 && \
+			curl -sf ftp://127.0.0.1:20223/hello.txt >/dev/null 2>&1; then \
+			echo "FTP variant servers are ready!"; \
+			mkdir -p test/integration/ftp-certs; \
+			docker cp fs-vsftpd-noreuse:/etc/ssl/certs/ftp.crt test/integration/ftp-certs/vsftpd-noreuse.crt; \
+			docker cp fs-vsftpd-pasvaddr:/etc/ssl/certs/ftp.crt test/integration/ftp-certs/vsftpd-pasvaddr.crt; \
+			docker cp fs-vsftpd-restart:/etc/ssl/certs/ftp.crt test/integration/ftp-certs/vsftpd-restart.crt; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for the FTP variant servers"; \
+	docker logs fs-vsftpd-noreuse; docker logs fs-vsftpd-pasvaddr; docker logs fs-vsftpd-restart; \
+	exit 1
+
+.PHONY: ftp-variants-down
+ftp-variants-down:
+	docker rm -f fs-vsftpd-noreuse fs-vsftpd-pasvaddr fs-vsftpd-restart 2>/dev/null || true
+	rm -f test/integration/ftp-certs/vsftpd-noreuse.crt test/integration/ftp-certs/vsftpd-pasvaddr.crt \
+		test/integration/ftp-certs/vsftpd-restart.crt
+
+FTP_VARIANTS_ENV = FTP_TEST_VSFTPD_NOREUSE=127.0.0.1:20221 FTP_TEST_VSFTPD_PASVADDR=127.0.0.1:20222 \
+	FTP_TEST_VSFTPD_RESTART=127.0.0.1:20223 FTP_TEST_RESTART_CONTAINER=fs-vsftpd-restart \
+	FTP_TEST_VARIANTS_CA=$(CURDIR)/test/integration/ftp-certs/vsftpd-noreuse.crt:$(CURDIR)/test/integration/ftp-certs/vsftpd-pasvaddr.crt:$(CURDIR)/test/integration/ftp-certs/vsftpd-restart.crt
+
+# The stock servers and the variants. The restart scenario restarts only
+# fs-vsftpd-restart, which no other test uses.
+.PHONY: ftp-scenarios
+ftp-scenarios: ftp-up ftp-variants-up
+	@exit_code=0; \
+	$(FTP_TEST_ENV) $(FTP_VARIANTS_ENV) go test -tags integration -count=1 ./ftp/... || exit_code=$$?; \
+	$(MAKE) ftp-variants-down ftp-down; \
+	exit $$exit_code
+
 # Samba for the smb package on 127.0.0.1:14450: public (guest), private
 # (alice/alice), music (only alice can enter) and secure (alice, encrypted
 # only) shares, and a second user bob/bob. SMB_MAX_PROTOCOL lowers server max
