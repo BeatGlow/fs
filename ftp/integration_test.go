@@ -347,11 +347,16 @@ func TestIntegrationManyReaders(t *testing.T) {
 						t.Errorf("reader %d: Open: %v", i, err)
 						return
 					}
-					defer func() { _ = file.Close() }()
 					p := make([]byte, len(want))
 					off := int64(i) * 100_000
 					if n, err := file.(io.ReaderAt).ReadAt(p, off); err != nil || n != len(p) || !bytes.Equal(p, want) {
 						t.Errorf("reader %d: ReadAt(%d) = %d, %v", i, off, n, err)
+					}
+					// Close before the next read: an open file holds one of the
+					// 4 connections, so 4 readers holding big.bin while each
+					// waited for a second one would deadlock.
+					if err := file.Close(); err != nil {
+						t.Errorf("reader %d: Close: %v", i, err)
 					}
 					if got, err := f.ReadFile("big.bin.sha256"); err != nil || len(strings.TrimSpace(string(got))) != 64 {
 						t.Errorf("reader %d: ReadFile(big.bin.sha256) = %q, %v", i, got, err)
