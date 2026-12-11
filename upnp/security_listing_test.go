@@ -99,6 +99,106 @@ func manyKids(n int) *upnptest.Node {
 	return root
 }
 
+// TestMaxListingSize lists a container of fat objects on a server that pages
+// for ever. The count limit is far away; the byte limit must stop it.
+func TestMaxListingSize(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		opts    []fs.OpenOption
+		wantErr bool
+	}{
+		{"default", nil, false},
+		{"small", []fs.OpenOption{WithMaxListingSize(10 << 10)}, true},
+		{"large enough", []fs.OpenOption{WithMaxListingSize(1 << 20)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := manyKids(50)
+			for _, c := range root.Children {
+				c.Title += strings.Repeat("x", 1000)
+			}
+			s := newServer(t, root)
+			s.PageCap, s.ZeroTotal = 5, true
+			f := dialT(t, s, tc.opts...)
+			ents, err := f.ReadDir(".")
+			if !tc.wantErr {
+				if err != nil || len(ents) != 50 {
+					t.Fatalf("ReadDir = %d entries, %v", len(ents), err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrLimit) {
+				t.Fatalf("ReadDir error = %v, want one matching ErrLimit", err)
+			}
+			if n := s.Browses(); n >= 10 {
+				t.Errorf("%d Browse calls; the listing should stop near the limit", n)
+			}
+		})
+	}
+}
+
+// TestMaxListingSizeOption checks the option's validation and default.
+func TestMaxListingSizeOption(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		in      int64
+		want    int64
+		wantErr bool
+	}{
+		{"default", 0, DefaultMaxListingSize, false},
+		{"set", 1, 1, false},
+		{"negative", -1, 0, true},
+		{"too large", maxMaxListingSize + 1, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			o := Options{MaxListingSize: tc.in}
+			r, err := o.resolved()
+			if (err != nil) != tc.wantErr || err != nil && !errors.Is(err, gofs.ErrInvalid) {
+				t.Fatalf("resolved error = %v, want error %v", err, tc.wantErr)
+			}
+			if err == nil && r.MaxListingSize != tc.want {
+				t.Errorf("MaxListingSize = %d, want %d", r.MaxListingSize, tc.want)
+			}
+		})
+	}
+}
+
+// TestCacheByteBudget puts listings into a cache that keeps 200 bytes.
+func TestCacheByteBudget(t *testing.T) {
+	t.Parallel()
+	c := newListingCache(1000, 100) // budget 2 x 100 bytes
+	put := func(id string, n int64) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.putLocked(id, &listing{bytes: n})
+		if c.bytes > c.maxBytes {
+			t.Errorf("after %s: %d bytes cached, budget %d", id, c.bytes, c.maxBytes)
+		}
+	}
+	has := func(id string) bool { _, _, ok := c.get(id); return ok }
+	put("a", 80)
+	put("b", 80)
+	put("c", 80) // evicts a, the least recently used
+	if has("a") || !has("b") || !has("c") {
+		t.Errorf("after c: a=%v b=%v c=%v, want only b and c", has("a"), has("b"), has("c"))
+	}
+	put("d", 150) // needs both b and c out
+	if has("b") || has("c") || !has("d") {
+		t.Errorf("after d: b=%v c=%v d=%v, want only d", has("b"), has("c"), has("d"))
+	}
+	put("e", 300) // over the budget on its own: not cached, nothing evicted
+	if has("e") || !has("d") {
+		t.Errorf("after e: e=%v d=%v, want only d", has("e"), has("d"))
+	}
+	put("d", 10) // replacing a listing releases its bytes
+	if c.bytes != 10 {
+		t.Errorf("bytes = %d after replacing d, want 10", c.bytes)
+	}
+}
+
 // TestListTimeout runs a server that answers every page in time and never
 // says where the list ends. The listing must stop at ListTimeout, not after
 // all the pages.

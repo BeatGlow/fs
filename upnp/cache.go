@@ -10,14 +10,16 @@ import (
 const maxCachedListings = 1024
 
 // listingCache keeps recent container listings, bounded by the number of
-// listings and the total number of entries, evicting the least recently
-// used. Fetches of the same container share one request.
+// listings, the total number of entries and the total bytes of DIDL-Lite
+// they came from, evicting the least recently used. Fetches of the same container share one request.
 type listingCache struct {
 	maxEntries int
+	maxBytes   int64
 
 	mu      sync.Mutex
 	m       map[string]*listing
 	total   int
+	bytes   int64
 	clock   uint64
 	flights map[string]*flight
 }
@@ -28,9 +30,13 @@ type flight struct {
 	err  error
 }
 
-func newListingCache(maxChildren int) *listingCache {
+// newListingCache returns a cache for listings of at most maxChildren
+// entries and maxListing bytes each; it keeps four times the entries and
+// twice the bytes of one such listing.
+func newListingCache(maxChildren int, maxListing int64) *listingCache {
 	return &listingCache{
 		maxEntries: max(4*maxChildren, 1),
+		maxBytes:   max(2*maxListing, 1),
 		m:          map[string]*listing{},
 		flights:    map[string]*flight{},
 	}
@@ -94,12 +100,13 @@ func (c *listingCache) do(ctx context.Context, base context.Context, id string, 
 func (c *listingCache) putLocked(id string, l *listing) {
 	if old, ok := c.m[id]; ok {
 		c.total -= len(old.entries)
+		c.bytes -= old.bytes
 		delete(c.m, id)
 	}
-	if len(l.entries) > c.maxEntries {
+	if len(l.entries) > c.maxEntries || l.bytes > c.maxBytes {
 		return
 	}
-	for len(c.m) > 0 && (len(c.m) >= maxCachedListings || c.total+len(l.entries) > c.maxEntries) {
+	for len(c.m) > 0 && (len(c.m) >= maxCachedListings || c.total+len(l.entries) > c.maxEntries || c.bytes+l.bytes > c.maxBytes) {
 		var oldest string
 		var at uint64
 		first := true
@@ -109,10 +116,12 @@ func (c *listingCache) putLocked(id string, l *listing) {
 			}
 		}
 		c.total -= len(c.m[oldest].entries)
+		c.bytes -= c.m[oldest].bytes
 		delete(c.m, oldest)
 	}
 	c.clock++
 	l.used = c.clock
 	c.m[id] = l
 	c.total += len(l.entries)
+	c.bytes += l.bytes
 }

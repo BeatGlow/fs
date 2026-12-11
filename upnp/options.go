@@ -19,6 +19,7 @@ const (
 	DefaultMaxResponseSize = 8 << 20
 	DefaultMaxDIDLSize     = 4 << 20
 	DefaultMaxChildren     = defaults.MaxEntries
+	DefaultMaxListingSize  = 64 << 20 // 640 bytes for each of the default 100000 children; a real library is far below
 	DefaultMaxDepth        = 64
 	DefaultMaxConns        = 4
 	DefaultDialTimeout     = 5 * time.Second  // shorter than defaults.DialTimeout: media servers are on the LAN
@@ -34,6 +35,7 @@ const (
 const (
 	maxPageSize        = 5000
 	maxMaxResponseSize = 64 << 20
+	maxMaxListingSize  = 1 << 30
 	maxMaxConns        = 64
 )
 
@@ -68,6 +70,15 @@ type Options struct {
 	// fails to list with an error matching [ErrLimit]. Default 100000.
 	// Query parameter: maxchildren.
 	MaxChildren int `url:"maxchildren"`
+
+	// MaxListingSize bounds the DIDL-Lite text one container listing may
+	// receive, all its pages together, in bytes, at most 1 GiB. MaxChildren
+	// bounds the count of entries; this bounds their weight, so a server
+	// cannot send a few huge objects per page for ever. A listing over it
+	// fails with an error matching [ErrLimit]. It may be smaller than
+	// MaxDIDLSize. The listing cache holds at most twice this much. Default
+	// 64 MiB. Query parameter: maxlisting.
+	MaxListingSize int64 `url:"maxlisting"`
 
 	// MaxDepth bounds the number of components of a path. Default 64.
 	// Query parameter: maxdepth.
@@ -182,6 +193,9 @@ func WithLimits(maxResponse, maxDIDL int64, maxChildren, maxDepth int) Option {
 	}
 }
 
+// WithMaxListingSize sets Options.MaxListingSize (URL parameter maxlisting).
+func WithMaxListingSize(n int64) Option { return func(o *Options) { o.MaxListingSize = n } }
+
 // WithMaxConns sets Options.MaxConns (URL parameter conns).
 func WithMaxConns(n int) Option { return func(o *Options) { o.MaxConns = n } }
 
@@ -281,6 +295,7 @@ func (o *Options) resolved() (Options, error) {
 	}{
 		{"MaxResponseSize", &r.MaxResponseSize, DefaultMaxResponseSize, maxMaxResponseSize},
 		{"MaxDIDLSize", &r.MaxDIDLSize, DefaultMaxDIDLSize, 0},
+		{"MaxListingSize", &r.MaxListingSize, DefaultMaxListingSize, maxMaxListingSize},
 		{"MaxReadFile", &r.MaxReadFile, DefaultMaxReadFile, 0},
 	} {
 		if *n.v < 0 {

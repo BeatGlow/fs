@@ -41,6 +41,10 @@ const (
 // repeats the previous one.
 var ErrPaging = errors.New("upnp: server returned the same Browse page twice")
 
+// errTooManyObjects is the error of a Browse result with more objects than
+// BrowseArgs.MaxObjects, as opposed to another limit of the DIDL-Lite reader.
+var errTooManyObjects = fmt.Errorf("%w: too many objects", xmlx.ErrLimit)
+
 // Client calls the ContentDirectory service of one device.
 type Client struct {
 	// HTTP sends the requests.
@@ -66,6 +70,9 @@ type Page struct {
 	TotalMatches   int
 	UpdateID       uint32
 	HasUpdateID    bool
+
+	// Bytes is the length of the Result document received.
+	Bytes int
 }
 
 // BrowseArgs are the in arguments of Browse.
@@ -103,10 +110,20 @@ func (c *Client) Browse(ctx context.Context, a BrowseArgs) (*Page, error) {
 		p.UpdateID, p.HasUpdateID = uint32(v), true
 	}
 	result := out["Result"]
+	p.Bytes = len(result)
 	if strings.TrimSpace(result) == "" {
 		return p, nil
 	}
-	err = didl.Decode([]byte(result), didl.Limits{MaxObjects: a.MaxObjects}, func(o *didl.Object) error {
+	// The reader's own count would fire without saying it was this one; the
+	// callback sees the first object over the limit and says so.
+	lim := didl.Limits{MaxObjects: a.MaxObjects}
+	if a.MaxObjects > 0 {
+		lim.MaxObjects = a.MaxObjects + 1
+	}
+	err = didl.Decode([]byte(result), lim, func(o *didl.Object) error {
+		if a.MaxObjects > 0 && len(p.Objects) >= a.MaxObjects {
+			return errTooManyObjects
+		}
 		p.Objects = append(p.Objects, o)
 		return nil
 	})
@@ -135,6 +152,10 @@ type ListArgs struct {
 	SortCriteria string
 	PageSize     int
 	MaxChildren  int
+
+	// MaxBytes bounds the Result documents of all pages together, in bytes.
+	// Zero means no bound.
+	MaxBytes int64
 }
 
 // Listing is the full child list of a container.
@@ -142,6 +163,9 @@ type Listing struct {
 	Objects     []*didl.Object
 	UpdateID    uint32 // SystemUpdateID at the time of the first page
 	HasUpdateID bool
+
+	// Bytes is the length of the Result documents of all pages together.
+	Bytes int64
 }
 
 // List returns all children of a container, paging with StartingIndex.
@@ -150,8 +174,9 @@ type Listing struct {
 // §5.5.8.2), so a short page does not end the listing; an empty page or
 // reaching a known TotalMatches does. A server that ignores RequestedCount and
 // sends everything at once is fine. A page whose first object repeats the
-// previous page's first object ends with [ErrPaging], and more than
-// MaxChildren objects with an error matching [xmlx.ErrLimit].
+// previous page's first object ends with [ErrPaging]. More than MaxChildren
+// objects, or Result documents longer than MaxBytes in all, end with an error
+// matching [xmlx.ErrLimit].
 func (c *Client) List(ctx context.Context, a ListArgs) (*Listing, error) {
 	l := &Listing{}
 	start := 0
@@ -169,8 +194,11 @@ func (c *Client) List(ctx context.Context, a ListArgs) (*Listing, error) {
 			MaxObjects:     a.MaxChildren - len(l.Objects) + 1,
 		})
 		if err != nil {
-			if errors.Is(err, xmlx.ErrLimit) && len(l.Objects) > 0 {
+			if errors.Is(err, errTooManyObjects) {
 				return nil, fmt.Errorf("upnp: container %q: %w: more than %d children", a.ObjectID, xmlx.ErrLimit, a.MaxChildren)
+			}
+			if errors.Is(err, xmlx.ErrLimit) {
+				return nil, fmt.Errorf("upnp: container %q: %w", a.ObjectID, err)
 			}
 			return nil, err
 		}
@@ -179,6 +207,10 @@ func (c *Client) List(ctx context.Context, a ListArgs) (*Listing, error) {
 			if p.TotalMatches > a.MaxChildren {
 				return nil, fmt.Errorf("upnp: container %q: %w: %d children, limit %d", a.ObjectID, xmlx.ErrLimit, p.TotalMatches, a.MaxChildren)
 			}
+		}
+		l.Bytes += int64(p.Bytes)
+		if a.MaxBytes > 0 && l.Bytes > a.MaxBytes {
+			return nil, fmt.Errorf("upnp: container %q: %w: listing is more than %d bytes", a.ObjectID, xmlx.ErrLimit, a.MaxBytes)
 		}
 		if len(p.Objects) == 0 {
 			return l, nil

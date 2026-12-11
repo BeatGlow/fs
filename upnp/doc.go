@@ -63,7 +63,11 @@
 // cache. One listing, all its pages together, may take at most
 // Options.ListTimeout (default 5 minutes), so a server that never ends the list
 // cannot keep a call busy; the call then fails with an error matching
-// [context.DeadlineExceeded]. Browse asks for the properties the package uses; if the server
+// [context.DeadlineExceeded]. A listing may also receive at most
+// Options.MaxListingSize bytes of DIDL-Lite (default 64 MiB), on top of the
+// MaxChildren count; over it, the call fails with an error matching
+// [ErrLimit]. The cache holds at most twice that many bytes of listings.
+// Browse asks for the properties the package uses; if the server
 // rejects that list with fault 402, 501, 600, 601 or 720, the client retries
 // once with "*" and keeps using it (Options.FilterAll starts there).
 //

@@ -145,7 +145,7 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 	if err != nil {
 		return nil, fmt.Errorf("upnp: %w", err)
 	}
-	c := &core{client: client, opts: o, log: o.log, cache: newListingCache(o.MaxChildren)}
+	c := &core{client: client, opts: o, log: o.log, cache: newListingCache(o.MaxChildren, o.MaxListingSize)}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.filterAll.Store(o.FilterAll)
 	if o.AllowCrossHost {
@@ -515,6 +515,7 @@ func drain(b io.ReadCloser) {
 type listing struct {
 	entries  []*fileInfo // sorted by name
 	byName   map[string]*fileInfo
+	bytes    int64 // DIDL-Lite text received for it
 	updateID uint32
 	hasID    bool
 	fetched  time.Time
@@ -556,6 +557,7 @@ func (c *core) fetchListing(ctx context.Context, id string) (*listing, error) {
 			SortCriteria: c.sort,
 			PageSize:     c.opts.PageSize,
 			MaxChildren:  c.opts.MaxChildren,
+			MaxBytes:     c.opts.MaxListingSize,
 		})
 		return err
 	})
@@ -566,7 +568,7 @@ func (c *core) fetchListing(ctx context.Context, id string) (*listing, error) {
 		}
 		return nil, err
 	}
-	l := &listing{byName: make(map[string]*fileInfo, len(raw.Objects)), updateID: raw.UpdateID, hasID: raw.HasUpdateID, fetched: time.Now()}
+	l := &listing{byName: make(map[string]*fileInfo, len(raw.Objects)), bytes: raw.Bytes, updateID: raw.UpdateID, hasID: raw.HasUpdateID, fetched: time.Now()}
 	seen := make(map[string]bool, len(raw.Objects))
 	for _, o := range raw.Objects {
 		if o.ID == "" || o.ID == id || seen[o.ID] {

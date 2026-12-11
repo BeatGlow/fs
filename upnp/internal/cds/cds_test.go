@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -74,6 +75,51 @@ func TestList(t *testing.T) {
 			}
 			if got := s.Browses(); got != tc.wantBrowses {
 				t.Errorf("%d Browse calls, want %d", got, tc.wantBrowses)
+			}
+		})
+	}
+}
+
+func TestListLimits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		max      int
+		maxBytes int64
+		maxDIDL  int
+		wantMsg  string // wanted in the error text
+		wantErr  bool
+	}{
+		{"within both", 100, 1 << 20, 1 << 20, "", false},
+		{"bytes over", 100, 1000, 1 << 20, "more than 1000 bytes", true},
+		{"children over", 5, 1 << 20, 1 << 20, "more than 5 children", true},
+		{"document over on a later page", 100, 1 << 20, 1200, "longer than 1200 bytes", true}, // another limit, not a child count
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := tree(10)
+			root.Children[9].Title = strings.Repeat("x", 3000) // only the last page is long
+			s := upnptest.New(root)
+			defer s.Close()
+			s.ZeroTotal = true
+			s.PageCap = 2
+			c := client(t, s)
+			c.MaxDIDL = tc.maxDIDL
+			l, err := c.List(t.Context(), ListArgs{ObjectID: "0", Filter: "*", PageSize: 2, MaxChildren: tc.max, MaxBytes: tc.maxBytes})
+			if !tc.wantErr {
+				if err != nil || len(l.Objects) != 10 || l.Bytes <= 0 {
+					t.Fatalf("List = %v objects, %d bytes, %v", l, l.Bytes, err)
+				}
+				return
+			}
+			if !errors.Is(err, xmlx.ErrLimit) {
+				t.Fatalf("err = %v, want xmlx.ErrLimit", err)
+			}
+			if !strings.Contains(err.Error(), tc.wantMsg) {
+				t.Errorf("err = %q, want it to contain %q", err, tc.wantMsg)
+			}
+			if tc.wantMsg != "more than 5 children" && strings.Contains(err.Error(), "children") {
+				t.Errorf("err = %q blames the child count", err)
 			}
 		})
 	}
