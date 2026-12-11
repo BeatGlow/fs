@@ -36,8 +36,14 @@ type Config struct {
 	Network Network
 
 	// Interfaces names the interfaces to use. Default: every interface that
-	// is up, multicast-capable and not loopback.
+	// is up, multicast-capable, not loopback and not virtual (see
+	// VirtualInterfaces).
 	Interfaces []string
+
+	// VirtualInterfaces includes interfaces that look virtual (point-to-point
+	// links, VPN tunnels, container and VM bridges). Interfaces named in
+	// Interfaces are used either way. Default false: they are skipped.
+	VirtualInterfaces bool
 
 	// Kinds limits browsing to these file system kinds. Default: all.
 	Kinds []string
@@ -147,6 +153,10 @@ type session struct {
 	wg      sync.WaitGroup
 	nextQ   time.Time
 	qDelay  time.Duration
+
+	// skipLogged holds the virtual interfaces already logged as skipped, so
+	// the periodic refresh logs each one once.
+	skipLogged map[string]bool
 }
 
 // Run browses until ctx is done. See [registry.Backend].
@@ -337,6 +347,24 @@ const maxRecordsPerPacket = 128
 
 func isListening(ls *linkState) bool { return ls.link.Listening() }
 
+// logSkipped logs, once per interface, each virtual interface that selection
+// leaves out only because it is virtual.
+func (s *session) logSkipped(all []Interface) {
+	if len(s.cfg.Interfaces) > 0 || s.cfg.VirtualInterfaces {
+		return
+	}
+	for _, ifc := range selectInterfaces(all, nil, true) {
+		if !netx.IsVirtual(ifc.Name, ifc.Flags) || s.skipLogged[ifc.Name] {
+			continue
+		}
+		if s.skipLogged == nil {
+			s.skipLogged = map[string]bool{}
+		}
+		s.skipLogged[ifc.Name] = true
+		s.cfg.Logger.Debug(s.ctx, "mdns: skipping virtual interface", slog.String(logx.KeyInterface, ifc.Name))
+	}
+}
+
 // refreshLinks opens links for interfaces that appeared and closes those
 // that went away.
 func (s *session) refreshLinks() error {
@@ -345,7 +373,8 @@ func (s *session) refreshLinks() error {
 		return err
 	}
 	want := map[linkKey]Interface{}
-	for _, ifc := range selectInterfaces(all, s.cfg.Interfaces) {
+	s.logSkipped(all)
+	for _, ifc := range selectInterfaces(all, s.cfg.Interfaces, s.cfg.VirtualInterfaces) {
 		for _, v6 := range []bool{false, true} {
 			if (v6 && s.cfg.NoIPv6) || (!v6 && s.cfg.NoIPv4) || !hasFamily(ifc, v6) {
 				continue

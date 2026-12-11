@@ -8,9 +8,10 @@ import (
 func init() {
 	registerBackend(registry.NetBIOS, func(c backendConfig) registry.Backend {
 		b, err := netbios.New(netbios.Options{
-			SearchInterval: c.ScanInterval,
-			Interfaces:     c.Interfaces,
-			Log:            c.Logger,
+			SearchInterval:    c.ScanInterval,
+			Interfaces:        c.Interfaces,
+			VirtualInterfaces: c.VirtualInterfaces,
+			Log:               c.Logger,
 		})
 		return orFailed(registry.NetBIOS, b, err)
 	})

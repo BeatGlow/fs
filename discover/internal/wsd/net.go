@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 
 	"github.com/BeatGlow/fs/discover/internal/netx"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 const wsdPort = 3702
@@ -31,7 +33,10 @@ func (b *Backend) systemEndpoints(ctx context.Context) ([]Endpoint, error) {
 	if err != nil {
 		return nil, fmt.Errorf("wsd: list interfaces: %w", err)
 	}
-	ifs := netx.Select(all, b.o.Interfaces, net.FlagMulticast)
+	ifs := netx.Select(all, b.o.Interfaces, net.FlagMulticast, b.o.VirtualInterfaces)
+	for _, in := range netx.Skipped(all, b.o.Interfaces, net.FlagMulticast, b.o.VirtualInterfaces) {
+		b.o.Log.Debug(ctx, "wsd: skipping virtual interface", slog.String(logx.KeyInterface, in.Ifi.Name))
+	}
 	var eps []Endpoint
 	var errs []error
 	for _, in := range ifs {

@@ -15,6 +15,10 @@ type backendConfig struct {
 	Interfaces []string
 	Kinds      []string
 
+	// VirtualInterfaces includes virtual interfaces in the default
+	// selection.
+	VirtualInterfaces bool
+
 	// ScanInterval is the longest delay between repeated queries.
 	ScanInterval time.Duration
 
@@ -60,12 +64,23 @@ func registeredSources() []Source {
 	return out
 }
 
+// backendConfig returns what o tells a backend, with lg as its logger.
+func (o Options) backendConfig(lg logx.Logger) backendConfig {
+	return backendConfig{
+		Interfaces:        o.Interfaces,
+		VirtualInterfaces: o.VirtualInterfaces,
+		Kinds:             o.Kinds,
+		ScanInterval:      o.ScanInterval,
+		Logger:            lg,
+	}
+}
+
 // newBackends creates the backends for o, or returns o's injected ones.
 func newBackends(o Options, lg logx.Logger) []registry.Backend {
 	if len(o.backends) > 0 {
 		return o.backends
 	}
-	bc := backendConfig{Interfaces: o.Interfaces, Kinds: o.Kinds, ScanInterval: o.ScanInterval, Logger: lg}
+	bc := o.backendConfig(lg)
 	factoriesMu.RLock()
 	defer factoriesMu.RUnlock()
 	out := make([]registry.Backend, 0, len(o.Sources))

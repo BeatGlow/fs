@@ -1,12 +1,16 @@
 package wsd
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/BeatGlow/fs/discover/internal/netx"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // loopbackIface returns the system loopback interface dressed as a usable
@@ -63,5 +67,31 @@ func TestSystemEndpointsNoUsableInterface(t *testing.T) {
 	}
 	if err := b.Run(t.Context(), nil); err == nil {
 		t.Error("Run with no interfaces returned nil")
+	}
+}
+
+func TestSystemEndpointsSkipsVirtual(t *testing.T) {
+	old := listInterfaces
+	listInterfaces = func() ([]netx.Iface, error) {
+		in := netx.Iface{
+			Ifi:      &net.Interface{Index: 9, Name: "utun3", Flags: net.FlagUp | net.FlagMulticast | net.FlagPointToPoint},
+			Prefixes: []netip.Prefix{netip.MustParsePrefix("10.8.0.2/24")},
+		}
+		return []netx.Iface{in}, nil
+	}
+	t.Cleanup(func() { listInterfaces = old })
+
+	var buf bytes.Buffer
+	lg := logx.New(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	b, err := New(Options{Log: lg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps, err := b.systemEndpoints(context.Background())
+	if err != nil || len(eps) != 0 {
+		t.Errorf("systemEndpoints = %v, %v, want no endpoints", eps, err)
+	}
+	if got := buf.String(); !strings.Contains(got, "skipping virtual interface") || !strings.Contains(got, "interface=utun3") {
+		t.Errorf("log = %q, want the skipped interface", got)
 	}
 }

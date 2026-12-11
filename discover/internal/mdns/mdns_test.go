@@ -1,8 +1,10 @@
 package mdns
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/BeatGlow/fs/discover/internal/registry"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // run starts a backend on fn in the current synctest bubble and returns the
@@ -606,23 +609,28 @@ func TestSelectInterfaces(t *testing.T) {
 		{Name: "down", Flags: net.FlagMulticast},
 		{Name: "nomc", Flags: net.FlagUp},
 		{Name: "en1", Flags: up},
+		{Name: "utun3", Flags: up | net.FlagPointToPoint},
+		{Name: "docker0", Flags: up},
 	}
 	tests := []struct {
-		name  string
-		names []string
-		want  []string
+		name    string
+		names   []string
+		virtual bool
+		want    []string
 	}{
-		{"default", nil, []string{"en0", "en1"}},
-		{"named", []string{"en1"}, []string{"en1"}},
-		{"named loopback allowed", []string{"lo0"}, []string{"lo0"}},
-		{"named but down", []string{"down"}, nil},
-		{"unknown", []string{"zz"}, nil},
+		{"default", nil, false, []string{"en0", "en1"}},
+		{"virtual included", nil, true, []string{"en0", "en1", "utun3", "docker0"}},
+		{"named virtual", []string{"docker0"}, false, []string{"docker0"}},
+		{"named", []string{"en1"}, false, []string{"en1"}},
+		{"named loopback allowed", []string{"lo0"}, false, []string{"lo0"}},
+		{"named but down", []string{"down"}, false, nil},
+		{"unknown", []string{"zz"}, false, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var got []string
-			for _, i := range selectInterfaces(all, tt.names) {
+			for _, i := range selectInterfaces(all, tt.names, tt.virtual) {
 				got = append(got, i.Name)
 			}
 			if !slices.Equal(got, tt.want) {
@@ -723,6 +731,35 @@ func TestSRVTargetOutsideLocal(t *testing.T) {
 				}
 				_ = stop()
 			})
+		})
+	}
+}
+
+func TestLogSkippedVirtual(t *testing.T) {
+	t.Parallel()
+	up := net.FlagUp | net.FlagMulticast
+	all := []Interface{{Name: "en0", Flags: up}, {Name: "utun3", Flags: up | net.FlagPointToPoint}}
+	tests := []struct {
+		name  string
+		cfg   Config
+		lines int
+	}{
+		{"default", Config{}, 1},
+		{"virtual included", Config{VirtualInterfaces: true}, 0},
+		{"named", Config{Interfaces: []string{"utun3"}}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			tt.cfg.Logger = logx.New(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			s := &session{cfg: tt.cfg, ctx: context.Background()}
+			s.logSkipped(all)
+			s.logSkipped(all) // a refresh does not log it again
+			got := strings.Count(buf.String(), "skipping virtual interface")
+			if got != tt.lines || (tt.lines > 0 && !strings.Contains(buf.String(), "interface=utun3")) {
+				t.Errorf("log = %q, want %d line(s)", buf.String(), tt.lines)
+			}
 		})
 	}
 }

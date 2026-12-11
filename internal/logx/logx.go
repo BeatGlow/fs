@@ -17,6 +17,8 @@ const (
 	KeyVersion = "version" // protocol version, e.g. "4.2"
 	KeyStatus  = "status"  // HTTP status code
 	KeyURL     = "url"     // URL with userinfo, query and fragment removed
+
+	KeyInterface = "interface" // network interface name, e.g. "en0"
 )
 
 // Logger is a nil-safe logger. A nil Logger (the zero value) logs nothing.

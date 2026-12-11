@@ -104,9 +104,50 @@ func TestSelect(t *testing.T) {
 		{nil, 0, []string{"en0", "nomc0", "en1"}},
 	}
 	for _, tt := range tests {
-		if got := names(Select(all, tt.names, tt.need)); !slices.Equal(got, tt.want) {
+		if got := names(Select(all, tt.names, tt.need, false)); !slices.Equal(got, tt.want) {
 			t.Errorf("Select(%v, %v) = %v, want %v", tt.names, tt.need, got, tt.want)
 		}
+	}
+}
+
+func TestSelectVirtual(t *testing.T) {
+	t.Parallel()
+	mc := net.FlagUp | net.FlagMulticast
+	all := []Iface{
+		fakeIface("en0", mc),
+		fakeIface("utun3", mc|net.FlagPointToPoint),
+		fakeIface("docker0", mc),
+		fakeIface("lo0", mc|net.FlagLoopback),
+	}
+	tests := []struct {
+		name    string
+		names   []string
+		virtual bool
+		want    []string
+		skipped []string
+	}{
+		{"skipped by default", nil, false, []string{"en0"}, []string{"utun3", "docker0"}},
+		{"included on request", nil, true, []string{"en0", "utun3", "docker0"}, nil},
+		{"named virtual always used", []string{"docker0"}, false, []string{"docker0"}, nil},
+		{"named physical only", []string{"en0"}, false, []string{"en0"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got, skipped []string
+			for _, in := range Select(all, tt.names, net.FlagMulticast, tt.virtual) {
+				got = append(got, in.Ifi.Name)
+			}
+			for _, in := range Skipped(all, tt.names, net.FlagMulticast, tt.virtual) {
+				skipped = append(skipped, in.Ifi.Name)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Select = %v, want %v", got, tt.want)
+			}
+			if !slices.Equal(skipped, tt.skipped) {
+				t.Errorf("Skipped = %v, want %v", skipped, tt.skipped)
+			}
+		})
 	}
 }
 

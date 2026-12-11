@@ -60,9 +60,16 @@ type Options struct {
 	Kinds []string
 
 	// Interfaces names the network interfaces to use, for example "en0".
-	// Default: every interface that is up, multicast-capable and not
-	// loopback.
+	// Default: every interface that is up, multicast-capable, not loopback
+	// and not virtual (see VirtualInterfaces).
 	Interfaces []string
+
+	// VirtualInterfaces includes the interfaces that look virtual:
+	// point-to-point links, VPN tunnels, and container and VM bridges. By
+	// default they are skipped, so queries stay off a VPN and don't find
+	// containers. Interfaces named in Interfaces are always used. Default
+	// false.
+	VirtualInterfaces bool
 
 	// ScanInterval is the longest delay between the queries a backend
 	// repeats while it cannot listen for announcements. Default 30s;
@@ -225,6 +232,11 @@ func WithKinds(kinds ...string) Option {
 // WithInterfaces sets Options.Interfaces.
 func WithInterfaces(names ...string) Option {
 	return func(o *Options) { o.Interfaces = slices.Clone(names) }
+}
+
+// WithVirtualInterfaces sets Options.VirtualInterfaces to true.
+func WithVirtualInterfaces() Option {
+	return func(o *Options) { o.VirtualInterfaces = true }
 }
 
 // WithScanInterval sets Options.ScanInterval.

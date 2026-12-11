@@ -140,7 +140,7 @@ func TestSysIPv6Open(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	for _, ifc := range selectInterfaces(ifs, nil) {
+	for _, ifc := range selectInterfaces(ifs, nil, false) {
 		if !hasFamily(ifc, true) {
 			continue
 		}

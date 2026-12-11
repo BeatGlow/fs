@@ -32,8 +32,14 @@ type Options struct {
 	SearchInterval time.Duration
 
 	// Interfaces limits the system sockets to the named interfaces. Default:
-	// every interface that is up, multicast-capable and not loopback.
+	// every interface that is up, multicast-capable, not loopback and not
+	// virtual (see VirtualInterfaces).
 	Interfaces []string
+
+	// VirtualInterfaces includes interfaces that look virtual (point-to-point
+	// links, VPN tunnels, container and VM bridges). Interfaces named in
+	// Interfaces are used either way. Default false: they are skipped.
+	VirtualInterfaces bool
 
 	// NoIPv4 turns off IPv4 sockets. Default false.
 	NoIPv4 bool

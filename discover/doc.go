@@ -17,6 +17,13 @@
 // fixed by the first announcement that created it; later announcements, from
 // any machine, cannot redirect it.
 //
+// By default discovery uses the interfaces that are up, multicast-capable
+// (broadcast-capable for NetBIOS) and not loopback, and skips those that look
+// virtual: point-to-point links, VPN tunnels, and container and VM bridges.
+// Queries then stay off a VPN and don't find containers. The judgement rests on
+// interface names and flags, so it is a heuristic. [WithVirtualInterfaces]
+// includes them, and [WithInterfaces] always uses the interfaces it names.
+//
 // On Windows the package builds, but binding a UDP port that other programs
 // share (SO_REUSEPORT) is refused. The mDNS, SSDP and WS-Discovery backends
 // then cannot listen for announcements on their well-known ports, and rely on

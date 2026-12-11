@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/BeatGlow/fs/discover/internal/netx"
 )
 
 // ErrNoInterface is returned by Run when no usable network interface could be
@@ -83,9 +85,10 @@ type Network interface {
 }
 
 // selectInterfaces returns the interfaces to use. With names, those named
-// (loopback allowed, so tests and single-host setups work); without, every
-// interface that is up, multicast-capable and not loopback.
-func selectInterfaces(all []Interface, names []string) []Interface {
+// (loopback and virtual allowed, so tests and single-host setups work);
+// without, every interface that is up, multicast-capable and not loopback,
+// and not virtual (see [netx.IsVirtual]) unless virtual is true.
+func selectInterfaces(all []Interface, names []string, virtual bool) []Interface {
 	var out []Interface
 	for _, ifc := range all {
 		if ifc.Flags&net.FlagUp == 0 {
@@ -95,7 +98,8 @@ func selectInterfaces(all []Interface, names []string) []Interface {
 			if !slices.Contains(names, ifc.Name) {
 				continue
 			}
-		} else if ifc.Flags&net.FlagMulticast == 0 || ifc.Flags&net.FlagLoopback != 0 {
+		} else if ifc.Flags&net.FlagMulticast == 0 || ifc.Flags&net.FlagLoopback != 0 ||
+			(!virtual && netx.IsVirtual(ifc.Name, ifc.Flags)) {
 			continue
 		}
 		out = append(out, ifc)

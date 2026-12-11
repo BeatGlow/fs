@@ -42,18 +42,40 @@ func Interfaces() ([]Iface, error) {
 
 // Select returns the interfaces that are up, not loopback and have every flag
 // in need ([net.FlagMulticast] or [net.FlagBroadcast]), restricted to names
-// when names is not empty.
-func Select(all []Iface, names []string, need net.Flags) []Iface {
+// when names is not empty. The named interfaces are used whatever they are,
+// virtual ones included. Without names, virtual interfaces (see [IsVirtual])
+// are skipped unless virtual is true.
+func Select(all []Iface, names []string, need net.Flags, virtual bool) []Iface {
 	var out []Iface
 	for _, in := range all {
 		f := in.Ifi.Flags
 		if f&net.FlagUp == 0 || f&need != need || f&net.FlagLoopback != 0 {
 			continue
 		}
-		if len(names) > 0 && !slices.Contains(names, in.Ifi.Name) {
+		if len(names) > 0 {
+			if !slices.Contains(names, in.Ifi.Name) {
+				continue
+			}
+		} else if !virtual && IsVirtual(in.Ifi.Name, f) {
 			continue
 		}
 		out = append(out, in)
+	}
+	return out
+}
+
+// Skipped returns the interfaces that Select drops only because they are
+// virtual: the ones a call with virtual true would add to a call with
+// virtual false. It is empty when names is not empty or virtual is true.
+func Skipped(all []Iface, names []string, need net.Flags, virtual bool) []Iface {
+	if len(names) > 0 || virtual {
+		return nil
+	}
+	var out []Iface
+	for _, in := range Select(all, nil, need, true) {
+		if IsVirtual(in.Ifi.Name, in.Ifi.Flags) {
+			out = append(out, in)
+		}
 	}
 	return out
 }

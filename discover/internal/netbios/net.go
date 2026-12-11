@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 
 	"github.com/BeatGlow/fs/discover/internal/netx"
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 // listInterfaces reads the system's interfaces; tests replace it.
@@ -34,14 +36,17 @@ func pickNet(in netx.Iface) (netip.Prefix, bool) {
 
 // systemEndpoints opens one socket per IPv4 interface, bound to the
 // interface address and an ephemeral port.
-func (b *Backend) systemEndpoints(_ context.Context) ([]Endpoint, error) {
+func (b *Backend) systemEndpoints(ctx context.Context) ([]Endpoint, error) {
 	all, err := listInterfaces()
 	if err != nil {
 		return nil, fmt.Errorf("netbios: list interfaces: %w", err)
 	}
+	for _, in := range netx.Skipped(all, b.o.Interfaces, net.FlagBroadcast, b.o.VirtualInterfaces) {
+		b.o.Log.Debug(ctx, "netbios: skipping virtual interface", slog.String(logx.KeyInterface, in.Ifi.Name))
+	}
 	var eps []Endpoint
 	var errs []error
-	for _, in := range netx.Select(all, b.o.Interfaces, net.FlagBroadcast) {
+	for _, in := range netx.Select(all, b.o.Interfaces, net.FlagBroadcast, b.o.VirtualInterfaces) {
 		p, ok := pickNet(in)
 		if !ok {
 			continue
