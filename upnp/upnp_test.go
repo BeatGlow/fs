@@ -12,9 +12,11 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/httpx/memnet"
 	"github.com/BeatGlow/fs/upnp/internal/upnptest"
 )
 
@@ -61,6 +63,17 @@ func dialT(t *testing.T, s *upnptest.Server, opts ...fs.OpenOption) *FS {
 	}
 	t.Cleanup(func() { _ = f.Close() })
 	return f
+}
+
+// dialMem starts a server on an in-memory listener and dials it through a
+// transport, for a test inside a [synctest] bubble: the bubble's clock can then
+// advance while a request is in flight.
+func dialMem(t *testing.T, root *upnptest.Node, opts ...fs.OpenOption) (*upnptest.Server, *FS) {
+	t.Helper()
+	ln := memnet.NewListener()
+	s := upnptest.NewOn(root, ln)
+	t.Cleanup(s.Close)
+	return s, dialT(t, s, append([]fs.OpenOption{WithTransport(ln.Transport())}, opts...)...)
 }
 
 const album = "Music/Artist/Album"
@@ -661,28 +674,46 @@ func TestContextCancel(t *testing.T) {
 	if _, err := f.StatContext(ctx, "Music"); !errors.Is(err, context.Canceled) {
 		t.Errorf("StatContext with a done ctx = %v", err)
 	}
-	s.Lock()
-	s.Delay = time.Second
-	s.Unlock()
-	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := f.ReadDirContext(ctx, "Photos"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("ReadDirContext past its deadline = %v", err)
-	}
+}
+
+// TestContextDeadline runs in a bubble, so the 20ms deadline is exact and the
+// server's one second delay costs no real time.
+func TestContextDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s, f := dialMem(t, library())
+		s.Lock()
+		s.Delay = time.Second
+		s.Unlock()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		if _, err := f.ReadDirContext(ctx, "Photos"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("ReadDirContext past its deadline = %v", err)
+		}
+		if d := time.Since(start); d != 20*time.Millisecond {
+			t.Errorf("ReadDirContext returned after %v, want 20ms", d)
+		}
+	})
 }
 
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
-	s := newServer(t, library())
-	// The call timeout also bounds the description fetch in Dial, so it
-	// leaves room for a slow CI runner; Delay is far past it.
-	f := dialT(t, s, WithTimeouts(0, 500*time.Millisecond, 0))
-	s.Lock()
-	s.Delay = 10 * time.Second
-	s.Unlock()
-	if _, err := f.ReadDir("Photos"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("ReadDir with a slow server = %v, want DeadlineExceeded", err)
-	}
+	// In a bubble the call timeout takes no real time, so it can be exact and
+	// the description fetch in Dial cannot run into it.
+	synctest.Test(t, func(t *testing.T) {
+		s, f := dialMem(t, library(), WithTimeouts(0, 500*time.Millisecond, 0))
+		s.Lock()
+		s.Delay = 10 * time.Second
+		s.Unlock()
+		start := time.Now()
+		if _, err := f.ReadDir("Photos"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("ReadDir with a slow server = %v, want DeadlineExceeded", err)
+		}
+		if d := time.Since(start); d != 500*time.Millisecond {
+			t.Errorf("ReadDir returned after %v, want the 500ms call timeout", d)
+		}
+	})
 }
 
 func TestConcurrent(t *testing.T) {

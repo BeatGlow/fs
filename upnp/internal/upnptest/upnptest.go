@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path"
@@ -139,7 +140,12 @@ type Server struct {
 
 // New starts a server for the tree under root, which must be a container.
 // IDs left empty become "0" for the root and sequence numbers otherwise.
-func New(root *Node) *Server {
+func New(root *Node) *Server { return NewOn(root, nil) }
+
+// NewOn is like [New] but serves on ln instead of a loopback socket when ln is
+// not nil. A test that runs inside a [testing/synctest] bubble passes an
+// in-memory listener.
+func NewOn(root *Node, ln net.Listener) *Server {
 	s := &Server{
 		UDN:         "uuid:00000000-1111-2222-3333-444444444444",
 		DescPath:    "/rootDesc.xml",
@@ -188,7 +194,14 @@ func New(root *Node) *Server {
 	}
 	walk(root)
 	s.SystemUpdateID.Store(1)
-	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+	if ln == nil {
+		s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+		return s
+	}
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
+	_ = s.Listener.Close()
+	s.Listener = ln
+	s.Start()
 	return s
 }
 
