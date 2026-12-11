@@ -29,7 +29,7 @@ func TestOptionsDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Join(o.Versions, ",") != "4.2,4.1,4.0" || o.DialTimeout != DefaultDialTimeout || o.CallTimeout != DefaultCallTimeout ||
+		if strings.Join(o.Versions, ",") != "4.2,4.1,4.0,3" || o.MountPort != 0 || o.DialTimeout != DefaultDialTimeout || o.CallTimeout != DefaultCallTimeout ||
 			o.RetryTimeout != DefaultRetryTimeout || o.MaxOpenFiles != DefaultMaxOpenFiles || o.MaxInFlight != DefaultMaxInFlight ||
 			o.MaxReadSize != DefaultMaxReadSize || o.MaxRecordSize <= o.MaxReadSize {
 			t.Errorf("defaults = %+v", o)
@@ -81,6 +81,10 @@ func TestOptionsInvalid(t *testing.T) {
 		{"huge read", Options{MaxReadSize: math.MaxInt / 2, MaxRecordSize: math.MaxInt}, "4 GiB"},
 		{"read exceeds record", Options{MaxReadSize: 1 << 20, MaxRecordSize: 1 << 20}, "no room"},
 		{"unknown version", Options{Versions: []string{"4.3"}}, "unknown version"},
+		{"unknown version 3.0", Options{Versions: []string{"3.0"}}, "unknown version"},
+		{"duplicate 3", Options{Versions: []string{"3", "3"}}, "twice"},
+		{"negative mount port", Options{MountPort: -1}, "MountPort"},
+		{"mount port too large", Options{MountPort: 65536}, "MountPort"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,13 +222,14 @@ func TestOptionsURLRoundTrip(t *testing.T) {
 		MaxRecordSize:  1 << 20,
 		MaxReadFile:    1 << 24,
 		ReadAhead:      -1,
+		MountPort:      20048,
 		PrivilegedPort: true,
 	}
 	q, err := urlopt.Encode(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"vers", "uid", "gid", "gids", "anonymous", "dialtimeout", "timeout", "retrytimeout", "maxopen", "maxinflight", "rsize", "maxrecord", "maxreadfile", "readahead", "privilegedport"} {
+	for _, key := range []string{"vers", "uid", "gid", "gids", "anonymous", "dialtimeout", "timeout", "retrytimeout", "maxopen", "maxinflight", "rsize", "maxrecord", "maxreadfile", "readahead", "mountport", "privilegedport"} {
 		if !q.Has(key) {
 			t.Errorf("parameter %q missing from the encoded query %v", key, q)
 		}
@@ -237,8 +242,8 @@ func TestOptionsURLRoundTrip(t *testing.T) {
 		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
 	}
 	keys, err := urlopt.Keys(&Options{})
-	if err != nil || len(keys) != 15 {
-		t.Errorf("Options has %d URL parameters (%v), want 15", len(keys), err)
+	if err != nil || len(keys) != 16 {
+		t.Errorf("Options has %d URL parameters (%v), want 16", len(keys), err)
 	}
 }
 
@@ -330,6 +335,62 @@ func TestOpenConfigWithAddress(t *testing.T) {
 			defer fsys.Close() //nolint:errcheck // test
 			if got.Addr != tt.want {
 				t.Errorf("dial address = %q, want %q", got.Addr, tt.want)
+			}
+		})
+	}
+}
+
+func TestOptionsVersionThreeAndMountPort(t *testing.T) {
+	t.Parallel()
+	o, err := (&Options{Versions: []string{"3", "4.0"}, MountPort: 65535}).resolved()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(o.Versions, ",") != "3,4.0" || o.MountPort != 65535 {
+		t.Errorf("resolved = %v, %d", o.Versions, o.MountPort)
+	}
+	if got := o.config("h:2049", "/e").MountPort; got != 65535 {
+		t.Errorf("config MountPort = %d, want 65535", got)
+	}
+	if got := (&Options{}).config("h:2049", "/e").MountPort; got != 0 {
+		t.Errorf("default config MountPort = %d, want 0", got)
+	}
+}
+
+func TestOptionsMountPortFromURL(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		query   string
+		want    int
+		wantErr bool
+	}{
+		{"set", "vers=3&mountport=20048", 20048, false},
+		{"absent", "vers=3", 0, false},
+		{"not a number", "mountport=abc", 0, true},
+		{"negative", "mountport=-1", 0, true},
+		{"over 65535", "mountport=70000", 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			q, err := url.ParseQuery(tt.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var o Options
+			if err := urlopt.Decode(&o, q); err != nil {
+				if !tt.wantErr {
+					t.Fatal(err)
+				}
+				return
+			}
+			_, err = o.resolved()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("resolved error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && o.MountPort != tt.want {
+				t.Errorf("MountPort = %d, want %d", o.MountPort, tt.want)
 			}
 		})
 	}

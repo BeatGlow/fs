@@ -22,6 +22,8 @@ func TestWithOptionsSetFields(t *testing.T) {
 		want Options
 	}{
 		{"versions", WithVersions("4.1", "4.0"), Options{Versions: []string{"4.1", "4.0"}}},
+		{"versions with 3", WithVersions("3"), Options{Versions: []string{"3"}}},
+		{"mount port", WithMountPort(20048), Options{MountPort: 20048}},
 		{"identity", WithIdentity(1, 2, 3, 4), Options{UID: 1, GID: 2, GIDs: []uint32{3, 4}}},
 		{"identity without groups", WithIdentity(1, 2), Options{UID: 1, GID: 2}},
 		{"anonymous", WithAnonymous(), Options{Anonymous: true}},
@@ -44,7 +46,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 				got.DialTimeout != tt.want.DialTimeout || got.CallTimeout != tt.want.CallTimeout || got.RetryTimeout != tt.want.RetryTimeout ||
 				got.MaxOpenFiles != tt.want.MaxOpenFiles || got.MaxInFlight != tt.want.MaxInFlight ||
 				got.MaxReadSize != tt.want.MaxReadSize || got.MaxReadFile != tt.want.MaxReadFile || got.MaxRecordSize != tt.want.MaxRecordSize ||
-				got.ReadAhead != tt.want.ReadAhead || (got.Dialer == nil) != (tt.want.Dialer == nil) {
+				got.ReadAhead != tt.want.ReadAhead || got.MountPort != tt.want.MountPort || (got.Dialer == nil) != (tt.want.Dialer == nil) {
 				t.Errorf("options = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -74,13 +76,15 @@ func capture(got *proto.Config) backendDialer {
 
 func TestOpenOptionPrecedence(t *testing.T) {
 	t.Parallel()
-	u := mustURL(t, "nfs://host/export?timeout=5s&maxopen=3&uid=7&gid=8&retrytimeout=20s")
+	u := mustURL(t, "nfs://host/export?timeout=5s&maxopen=3&uid=7&gid=8&retrytimeout=20s&mountport=1111")
 	var cfg fs.OpenConfig
 	for _, o := range []fs.OpenOption{
 		WithTimeouts(0, 9*time.Second, 0), // overrides the URL's timeout=5s only
 		WithIdentity(100, 101),            // overrides uid and gid from the URL
 		WithIdentity(200, 201, 5),         // the later option wins over the earlier
 		WithLimits(0, 4),                  // maxinflight only; maxopen=3 from the URL stays
+		WithMountPort(2222),               // overrides mountport=1111 from the URL
+		WithMountPort(3333),               // the later option wins
 	} {
 		o.ApplyOpen(&cfg)
 	}
@@ -98,6 +102,9 @@ func TestOpenOptionPrecedence(t *testing.T) {
 	}
 	if got.UID != 200 || got.GID != 201 || !slices.Equal(got.GIDs, []uint32{5}) {
 		t.Errorf("identity = %d/%d %v, want the last option's 200/201 [5]", got.UID, got.GID, got.GIDs)
+	}
+	if got.MountPort != 3333 {
+		t.Errorf("MountPort = %d, want the last option's 3333", got.MountPort)
 	}
 	if got.MaxInFlight != 4 || got.MaxOpenFiles != 3 {
 		t.Errorf("MaxInFlight = %d, MaxOpenFiles = %d, want 4 and the URL's 3", got.MaxInFlight, got.MaxOpenFiles)

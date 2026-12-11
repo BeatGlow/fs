@@ -16,6 +16,7 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
+	v3 "github.com/BeatGlow/fs/nfs/internal/v3"
 	v4 "github.com/BeatGlow/fs/nfs/internal/v4"
 )
 
@@ -100,7 +101,7 @@ var (
 // Dial connects to the NFS server named by rawURL and mounts its export. The
 // URL has the form accepted by [github.com/BeatGlow/fs.Open] (see the package
 // documentation): "nfs://host[:port]/export[?param=value...]". It tries the
-// versions of [WithVersions] (default 4.2, 4.1, 4.0) in order and uses the
+// versions of [WithVersions] (default 4.2, 4.1, 4.0, 3) in order and uses the
 // first one the server supports.
 //
 // opts mix the root package's options ([github.com/BeatGlow/fs.WithLogger],
@@ -146,7 +147,7 @@ func dialOptions(ctx context.Context, addr, export string, opts *Options) (*FS, 
 	export = path.Clean("/" + export)
 	dial := o.dialBackend
 	if dial == nil {
-		dial = v4.Dial
+		dial = dialVersion
 	}
 	cfg := o.config(hostport, export)
 	var unsupported []error
@@ -161,6 +162,14 @@ func dialOptions(ctx context.Context, addr, export string, opts *Options) (*FS, 
 		unsupported = append(unsupported, err)
 	}
 	return nil, fmt.Errorf("nfs: %s offers none of the versions %v: %w", hostport, o.Versions, errors.Join(unsupported...))
+}
+
+// dialVersion opens the backend for version: NFSv3 for "3", NFSv4 otherwise.
+func dialVersion(ctx context.Context, cfg proto.Config, version string) (proto.Backend, error) {
+	if version == "3" {
+		return v3.Dial(ctx, cfg, version)
+	}
+	return v4.Dial(ctx, cfg, version)
 }
 
 func withPort(addr string) (string, error) {

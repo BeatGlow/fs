@@ -4,7 +4,7 @@
 //
 // [Dial] connects to the server in an nfs:// URL and mounts its export; the
 // returned [*FS] serves [io/fs] paths relative to that export. The package
-// speaks NFSv4 and is registered with the [github.com/BeatGlow/fs] registry as
+// speaks NFSv4.2, 4.1, 4.0 and NFSv3 and is registered with the [github.com/BeatGlow/fs] registry as
 // "nfs", so [github.com/BeatGlow/fs.Open](ctx, "nfs://host/export/dir") works
 // after importing this package.
 //
@@ -34,8 +34,8 @@
 //
 // Every [Options] field with a url tag has a query parameter of that name:
 // vers, uid, gid, gids, anonymous, dialtimeout, timeout, retrytimeout,
-// maxopen, maxinflight, rsize, maxrecord, maxreadfile, readahead and
-// privilegedport. Durations use [time.ParseDuration] syntax. Unknown and
+// maxopen, maxinflight, rsize, maxrecord, maxreadfile, readahead, mountport
+// and privilegedport. Durations use [time.ParseDuration] syntax. Unknown and
 // repeated parameters are errors.
 //
 // The default port is 2049. The whole URL path is the export, so
@@ -47,16 +47,31 @@
 // # Versions
 //
 // The vers parameter (or [WithVersions]) lists the protocol versions to try,
-// most preferred first; the default is "4.2,4.1,4.0". [Dial] uses the first
+// most preferred first; the default is "4.2,4.1,4.0,3". [Dial] uses the first
 // one the server accepts. A server that rejects a minor version (a minor
 // version mismatch or an RPC program mismatch) makes Dial try the next
-// entry; any other failure is returned at once. NFSv3 is not built: "3" is
-// rejected, and the backend interface leaves room for it.
+// entry; any other failure is returned at once.
 //
 // NFSv4.1 and 4.2 run over a session with a bounded slot table of
 // [Options.MaxInFlight] slots and a lease renewed while the client is idle.
 // NFSv4.0 uses a client ID with RENEW instead. Security flavors are AUTH_NONE
 // ([Options.Anonymous]) and AUTH_SYS.
+//
+// # NFSv3
+//
+// NFSv3 needs two more services than NFSv4. The MOUNT protocol turns the
+// export path into a file handle, and the portmapper on port 111 tells the
+// client where MOUNT listens. [Options.MountPort] (URL parameter mountport)
+// names the MOUNT port and skips the portmapper, which suits servers behind
+// a firewall or a port mapping that publish only a fixed MOUNT port. The
+// NFS service itself is the port of the URL, 2049 by default. Security
+// flavors are AUTH_NONE and AUTH_SYS, as for NFSv4.
+//
+// NFSv3 has no change attribute, so the version of a file info and the
+// detection of a file that changed after it was opened use the ctime
+// instead. NFSv3 is stateless: there is no open state, no lease and
+// nothing to recover after a server restart. Owners and groups are decimal
+// IDs.
 //
 // # Reads and state
 //
@@ -102,13 +117,17 @@
 // when a path crosses into the export. [Options.PrivilegedPort] (URL
 // parameter privilegedport) dials from 1023 down to 600. macOS lets any
 // user bind those ports; Linux and the BSDs need root or
-// CAP_NET_BIND_SERVICE.
+// CAP_NET_BIND_SERVICE. NFSv3 also connects to MOUNT and the portmapper, and
+// a server that insists on privileged ports applies the same rule to
+// them; the option covers those connections too.
 //
 // # Layering
 //
 // Package nfs holds paths, symlink resolution, limits and the [io/fs]
 // semantics. It talks to a version-neutral Backend interface in
-// nfs/internal/proto. The only implementation is nfs/internal/v4, which uses
+// nfs/internal/proto. The implementations are nfs/internal/v3 for NFSv3, on top of
+// nfs/internal/nfs3 (the wire layer for NFS, MOUNT and the portmapper), and
+// nfs/internal/v4, which uses
 // nfs/internal/v4/session for NFSv4.1 and 4.2 sessions and
 // nfs/internal/nfs4 for the generated wire types and the COMPOUND builder.
 // nfs4 sits on internal/sunrpc (ONC RPC over TCP), which sits on

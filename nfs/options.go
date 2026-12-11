@@ -32,15 +32,15 @@ const (
 )
 
 // defaultVersions is the order in which [Dial] tries protocol versions.
-var defaultVersions = []string{"4.2", "4.1", "4.0"}
+var defaultVersions = []string{"4.2", "4.1", "4.0", "3"}
 
 // Options configures [Dial]. A nil *Options and the zero value both select
 // the defaults. Fields with a url tag can also be set from the query string
 // of an nfs:// URL passed to fs.Open; the others only from Go code.
 type Options struct {
 	// Versions lists the protocol versions to try, most preferred first.
-	// Valid entries are "4.2", "4.1" and "4.0", each at most once. Dial
-	// uses the first one the server supports. Default: 4.2, 4.1, 4.0.
+	// Valid entries are "4.2", "4.1", "4.0" and "3", each at most once. Dial
+	// uses the first one the server supports. Default: 4.2, 4.1, 4.0, 3.
 	// Query parameter: vers (comma-separated).
 	Versions []string `url:"vers"`
 
@@ -106,6 +106,12 @@ type Options struct {
 	// negative value disables read-ahead. At most 64. Query parameter:
 	// readahead.
 	ReadAhead int `url:"readahead"`
+
+	// MountPort is the TCP port of the MOUNT service, which NFSv3 needs to
+	// turn the export path into a file handle. Zero asks the portmapper on
+	// port 111 of the server. NFSv4 ignores it. Valid values are 0 and
+	// 1 to 65535. Default: 0. Query parameter: mountport.
+	MountPort int `url:"mountport"`
 
 	// PrivilegedPort makes the client connect from a source port below 1024,
 	// trying 1023 down to 600. Linux knfsd exports with the default "secure"
@@ -191,6 +197,9 @@ func (o *Options) resolved() (Options, error) {
 	if r.MaxReadSize > r.MaxRecordSize-4096 {
 		return r, fmt.Errorf("nfs: Options.MaxReadSize %d leaves no room in MaxRecordSize %d", r.MaxReadSize, r.MaxRecordSize)
 	}
+	if r.MountPort < 0 || r.MountPort > 65535 {
+		return r, fmt.Errorf("nfs: Options.MountPort %d is outside 0 to 65535", r.MountPort)
+	}
 	if r.PrivilegedPort {
 		if r.Dialer != nil {
 			return r, errors.New("nfs: Options.PrivilegedPort and Options.Dialer cannot both be set")
@@ -215,11 +224,9 @@ func checkVersions(vs []string) error {
 	seen := map[string]bool{}
 	for _, v := range vs {
 		switch v {
-		case "4.2", "4.1", "4.0":
-		case "3":
-			return errors.New(`nfs: version "3" is not supported yet`)
+		case "4.2", "4.1", "4.0", "3":
 		default:
-			return fmt.Errorf("nfs: unknown version %q (want 4.2, 4.1 or 4.0)", v)
+			return fmt.Errorf("nfs: unknown version %q (want 4.2, 4.1, 4.0 or 3)", v)
 		}
 		if seen[v] {
 			return fmt.Errorf("nfs: version %q listed twice", v)
@@ -259,6 +266,7 @@ func (o *Options) config(addr, export string) proto.Config {
 		MaxInFlight:   o.MaxInFlight,
 		MaxReadSize:   uint32(o.MaxReadSize),   //nolint:gosec // range checked in resolved
 		MaxRecordSize: uint32(o.MaxRecordSize), //nolint:gosec // range checked in resolved
+		MountPort:     uint16(o.MountPort),     //nolint:gosec // range checked in resolved
 		Dialer:        o.Dialer,
 		Logger:        o.log,
 	}
@@ -352,6 +360,10 @@ func WithReadAhead(n int) Option { return func(o *Options) { o.ReadAhead = n } }
 // WithPrivilegedPort sets [Options.PrivilegedPort]: connect from a source port
 // below 1024. URL parameter: privilegedport.
 func WithPrivilegedPort() Option { return func(o *Options) { o.PrivilegedPort = true } }
+
+// WithMountPort sets [Options.MountPort], the TCP port of the MOUNT service
+// that NFSv3 uses. Zero asks the portmapper. URL parameter: mountport.
+func WithMountPort(port int) Option { return func(o *Options) { o.MountPort = port } }
 
 // WithDialer sets [Options.Dialer], the function that connects to the
 // server. It has no URL parameter.

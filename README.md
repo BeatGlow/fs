@@ -178,7 +178,7 @@ decision.
 
 | Protocol | URL | Variants | Login | References |
 | --- | --- | --- | --- | --- |
-| NFS | `nfs://host/export` | 4.0, 4.1, 4.2 | AUTH_SYS, AUTH_NONE | [docs/nfs](docs/nfs/README.md) |
+| NFS | `nfs://host/export` | 3, 4.0, 4.1, 4.2 | AUTH_SYS, AUTH_NONE | [docs/nfs](docs/nfs/README.md) |
 | SFTP | `sftp://user@host/path` | 3 | ssh-agent and key files on request, password | [draft-ietf-secsh-filexfer-02](docs/sftp/drafts/draft-ietf-secsh-filexfer-02.txt) |
 | SMB | `smb://[DOMAIN;]user@host/share` | 2.0.2 to 3.1.1 | NTLMv2, guest, anonymous | [MS-SMB2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/) |
 | WebDAV | `webdav://`, `webdavs://` | | Basic, Digest, Bearer | [RFC 4918](docs/webdav/rfc4918.txt) |
@@ -198,7 +198,7 @@ covers signing, encryption, TLS and the other options.
 | [`fs/discover`](https://pkg.go.dev/github.com/BeatGlow/fs/discover) | Finds servers on the LAN and presents them as a file system. |
 | [`fs/ftp`](https://pkg.go.dev/github.com/BeatGlow/fs/ftp) | Reads FTP and FTPS servers. |
 | [`fs/http`](https://pkg.go.dev/github.com/BeatGlow/fs/http) | Reads directory listings served over HTTP and HTTPS. |
-| [`fs/nfs`](https://pkg.go.dev/github.com/BeatGlow/fs/nfs) | Reads NFSv4 exports. |
+| [`fs/nfs`](https://pkg.go.dev/github.com/BeatGlow/fs/nfs) | Reads NFSv3 and NFSv4 exports. |
 | [`fs/sftp`](https://pkg.go.dev/github.com/BeatGlow/fs/sftp) | Reads SFTP servers over SSH. |
 | [`fs/smb`](https://pkg.go.dev/github.com/BeatGlow/fs/smb) | Reads SMB 2 and 3 shares. |
 | [`fs/upnp`](https://pkg.go.dev/github.com/BeatGlow/fs/upnp) | Reads UPnP AV and DLNA media servers. |

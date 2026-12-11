@@ -44,8 +44,12 @@ func TestDialNegotiation(t *testing.T) {
 		{"explicit order wins", []string{"4.0", "4.2"}, []string{"4.0", "4.2"}, "4.0", ""},
 		{"nothing offered", []string{"4.1", "4.0"}, nil, "", "offers none of the versions"},
 		{"bad version", []string{"5"}, nil, "", `unknown version "5"`},
-		{"v3 reserved", []string{"3"}, nil, "", "not supported yet"},
+		{"every 4.x unsupported falls through to 3", nil, []string{"3"}, "3", ""},
+		{"explicit 3", []string{"3"}, []string{"3", "4.2"}, "3", ""},
+		{"3 first when asked", []string{"3", "4.2"}, []string{"3", "4.2"}, "3", ""},
+		{"unknown 3.1", []string{"3.1"}, nil, "", `unknown version "3.1"`},
 		{"duplicate", []string{"4.0", "4.0"}, nil, "", "twice"},
+		{"duplicate 3", []string{"3", "4.0", "3"}, nil, "", "twice"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -884,4 +888,22 @@ func TestContextCancelledByClose(t *testing.T) {
 		_ = fsys.Close()
 		<-done
 	})
+}
+
+func TestDefaultVersionOrderEndsWithV3(t *testing.T) {
+	t.Parallel()
+	var tried []string
+	f := newFake()
+	_, err := dialOptions(t.Context(), "host", "/export", &Options{
+		dialBackend: func(ctx context.Context, c proto.Config, v string) (proto.Backend, error) {
+			tried = append(tried, v)
+			return dialFake(f, "3")(ctx, c, v)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(tried, ","); got != "4.2,4.1,4.0,3" {
+		t.Errorf("versions tried = %s, want 4.2,4.1,4.0,3", got)
+	}
 }
