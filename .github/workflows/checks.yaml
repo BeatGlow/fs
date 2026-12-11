@@ -39,7 +39,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/golangci-lint
-          key: ${{ runner.os }}-${{ runner.arch }}-go-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml', '.forgejo/workflows/checks.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-go-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml', '.github/workflows/checks.yaml') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-go-
       - name: Install pre-commit, goimports and golangci-lint
         run: |
@@ -90,7 +90,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-${{ runner.arch }}-go-386-${{ hashFiles('go.mod', 'go.sum', '.forgejo/workflows/checks.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-go-386-${{ hashFiles('go.mod', 'go.sum', '.github/workflows/checks.yaml') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-go-386-
       - run: go vet ./...
       - run: go test -mod=readonly -count=1 ./...
@@ -114,7 +114,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-${{ runner.arch }}-go-race-${{ hashFiles('go.mod', 'go.sum', '.forgejo/workflows/checks.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-go-race-${{ hashFiles('go.mod', 'go.sum', '.github/workflows/checks.yaml') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-go-race-
       - run: go test -mod=readonly -race -count=1 ./...
 
