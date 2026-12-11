@@ -55,7 +55,9 @@ func TestDialHangingServer(t *testing.T) {
 			srv := newServer(t, nil)
 			srv.SetHang(tt.hang)
 			cfg := baseConfig(srv)
-			cfg.DialTimeout = 200 * time.Millisecond
+			// Long enough for the key exchange on a loaded race runner, so
+			// the deadline ends the hang and not the handshake.
+			cfg.DialTimeout = 3 * time.Second
 			var err error
 			took := within(t, "Dial", func() { _, err = Dial(context.Background(), cfg) })
 			if !errors.Is(err, context.DeadlineExceeded) {
