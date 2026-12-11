@@ -77,9 +77,9 @@ integration-up:
 	docker run -d --privileged --name fs-ganesha -p 127.0.0.1:20490:2049/tcp -p 127.0.0.1:20111:111/tcp -p 127.0.0.1:20048:20048/tcp -v fs-ganesha-export:/export beatglow/fs-nfs-ganesha:latest
 	@echo "Waiting for NFS-Ganesha to be ready..."
 	@for i in {1..60}; do \
-		if nc -z 127.0.0.1 20490 2>/dev/null; then \
+		if docker logs fs-ganesha 2>&1 | grep -q 'NFS SERVER INITIALIZED'; then \
 			echo "NFS-Ganesha is ready!"; \
-			sleep 6; \
+			sleep 2; \
 			exit 0; \
 		fi; \
 		sleep 1; \
