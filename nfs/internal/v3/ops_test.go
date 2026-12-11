@@ -2,6 +2,7 @@ package v3
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -708,5 +709,73 @@ func TestNFSStatusText(t *testing.T) {
 	var se *proto.StatusError
 	if !errors.As(err, &se) || se.Text != "NFS3ERR_STALE" || !strings.Contains(err.Error(), "NFS3ERR_STALE") {
 		t.Errorf("GetAttr(stale) = %v, want text NFS3ERR_STALE", err)
+	}
+}
+
+// TestReadAtPieces covers a ReadAt larger than one READ, which is split into
+// MaxRead pieces sent concurrently: the result stops at the first piece that
+// failed or reached the end of the file.
+func TestReadAtPieces(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		size    int
+		failAt  uint64 // a READ at or after this offset fails with ACCES; 0 never fails
+		cancel  bool
+		nilCtx  bool
+		wantN   int
+		wantEOF bool
+		wantErr error
+	}{
+		{name: "whole file", size: 100, wantN: 100, wantEOF: true},
+		{name: "past the end", size: 250, wantN: 100, wantEOF: true},
+		{name: "short of the end", size: 64, wantN: 64},
+		{name: "middle piece fails", size: 100, failAt: 48, wantN: 48, wantErr: fs.ErrPermission},
+		{name: "first piece fails", size: 100, failAt: 1, wantN: 0, wantErr: fs.ErrPermission},
+		{name: "cancelled", size: 100, cancel: true, wantErr: context.Canceled},
+		{name: "nil context", size: 100, nilCtx: true, wantN: 100, wantEOF: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fk := newFake(t)
+			s := fk.sample()
+			if tc.failAt > 0 {
+				read := fk.handlerFor(nfs3.NFS_PROGRAM, nfs3.NFSPROC3_READ)
+				fk.set(nfs3.NFS_PROGRAM, nfs3.NFSPROC3_READ, func(args []byte) reply {
+					a, err := nfs3.DecodeArgs[nfs3.READ3args](args)
+					if err == nil && uint64(a.Offset)+uint64(a.Count) > tc.failAt {
+						return fail(t, nfs3.NFSPROC3_READ, nfs3.NFS3ERR_ACCES)
+					}
+					return read(args)
+				})
+			}
+			c := dialClient(t, fk, func(cfg *proto.Config) { cfg.MaxReadSize = 16 })
+			f, err := c.Open(t.Context(), s.big.fh)
+			if err != nil {
+				t.Fatalf("Open() = %v", err)
+			}
+			ctx := t.Context()
+			if tc.cancel {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			if tc.nilCtx {
+				ctx = nil
+			}
+			p := make([]byte, tc.size)
+			n, eof, err := f.ReadAt(ctx, p, 0)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) || n > tc.wantN {
+					t.Fatalf("ReadAt() = %d, %v, want at most %d bytes and %v", n, err, tc.wantN, tc.wantErr)
+				}
+			} else if err != nil || n != tc.wantN || eof != tc.wantEOF {
+				t.Fatalf("ReadAt() = %d, %v, %v, want %d, %v", n, eof, err, tc.wantN, tc.wantEOF)
+			}
+			if !bytes.Equal(p[:n], s.big.data[:n]) {
+				t.Errorf("ReadAt() data = %q, want %q", p[:n], s.big.data[:n])
+			}
+		})
 	}
 }

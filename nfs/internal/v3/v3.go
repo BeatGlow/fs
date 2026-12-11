@@ -165,6 +165,14 @@ func (c *Client) Version() string { return version }
 // MaxRead implements [proto.Backend].
 func (c *Client) MaxRead() uint32 { return c.maxRead }
 
+// inFlight is how many READs one ReadAt may have outstanding.
+func (c *Client) inFlight() int {
+	if c.cfg.MaxInFlight > 0 {
+		return c.cfg.MaxInFlight
+	}
+	return sunrpc.DefaultMaxInFlight
+}
+
 // Root implements [proto.Backend].
 func (c *Client) Root(context.Context) (proto.Entry, error) { return c.root, nil }
 
