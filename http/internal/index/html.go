@@ -24,6 +24,7 @@ const (
 	FlavorNginx                  // <pre> with "02-Jan-2006 15:04" and bytes
 	FlavorApache                 // mod_autoindex table or <pre> with icons
 	FlavorLighttpd               // mod_dirlisting table with classes n, m, s, t
+	FlavorIIS                    // IIS directory browsing: <pre>, date and size before each link
 )
 
 func (f Flavor) String() string {
@@ -36,6 +37,8 @@ func (f Flavor) String() string {
 		return "apache"
 	case FlavorLighttpd:
 		return "lighttpd"
+	case FlavorIIS:
+		return "iis"
 	}
 	return "none"
 }
@@ -98,6 +101,7 @@ type htmlParser struct {
 	sawLight bool // <td class="n"> holding a link
 	sawPre   bool
 	sawTable bool
+	sawIIS   bool // a "[To Parent Directory]" link, or a line in IIS's form
 
 	inTDClassN bool // the current cell has class="n"
 
@@ -107,6 +111,11 @@ type htmlParser struct {
 	cur      Entry
 	tail     []byte
 	words    [][]byte // scratch for parseTail
+
+	// lead is the text of the current <pre> line before its link, where IIS
+	// puts the date and size; curLead is the lead of the current link.
+	lead    []byte
+	curLead []byte
 }
 
 func (p *htmlParser) run(z *html.Tokenizer) error {
@@ -199,6 +208,7 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 		p.regionDepth++
 		if string(tag) == "pre" {
 			p.inPre, p.sawPre = true, true
+			p.lead = p.lead[:0]
 		} else {
 			p.sawTable = true
 			if a.indexID {
@@ -207,6 +217,12 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 		}
 	case "tr":
 		p.flush()
+	case "br":
+		// IIS ends each line of its <pre> with <br> instead of a newline.
+		if p.inPre {
+			p.flush()
+			p.lead = p.lead[:0]
+		}
 	case "td", "th":
 		p.inTDClassN = readAttrs(z, hasAttr).classN
 	case "img":
@@ -233,6 +249,8 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 		p.cur, p.hasCur = Entry{Name: name, Dir: dir}, true
 		p.inAnchor = true
 		p.tail = p.tail[:0]
+		p.curLead = append(p.curLead[:0], p.lead...)
+		p.lead = p.lead[:0]
 	}
 }
 
@@ -273,7 +291,7 @@ func (p *htmlParser) textToken(z *html.Tokenizer) {
 		}
 		return
 	}
-	if !p.hasCur || p.inAnchor {
+	if p.inAnchor || (!p.hasCur && !p.inPre) {
 		return
 	}
 	// Raw is the text itself unless it holds a character reference, a
@@ -285,14 +303,40 @@ func (p *htmlParser) textToken(z *html.Tokenizer) {
 			break
 		}
 	}
+	if !p.hasCur {
+		// Text of a <pre> line before its link. IIS's first link,
+		// "[To Parent Directory]", is outside the directory, so its text
+		// arrives here too.
+		if !p.sawIIS && bytes.Contains(b, toParentDirectory) {
+			p.sawIIS = true
+			p.lead = p.lead[:0]
+			return
+		}
+		if i := bytes.LastIndexByte(b, '\n'); i >= 0 {
+			p.lead = p.lead[:0]
+			b = b[i+1:]
+		}
+		p.addLead(b)
+		return
+	}
 	if p.inPre {
 		if i := bytes.IndexByte(b, '\n'); i >= 0 {
 			p.addTail(b[:i])
 			p.flush()
+			p.addLead(b[i+1:])
 			return
 		}
 	}
 	p.addTail(b)
+}
+
+var toParentDirectory = []byte("[To Parent Directory]")
+
+func (p *htmlParser) addLead(b []byte) {
+	if len(p.lead) < maxTailBytes {
+		p.lead = append(p.lead, b...)
+		p.lead = append(p.lead, ' ')
+	}
 }
 
 func (p *htmlParser) addTail(b []byte) {
@@ -314,6 +358,14 @@ func (p *htmlParser) flush() {
 	var size int64
 	var exact bool
 	t, size, exact, ok = p.parseTail()
+	if !ok && len(p.curLead) > 0 {
+		var dir bool
+		t, size, exact, dir, ok = p.parseLead()
+		// IIS marks a directory "<dir>" even when its href has no
+		// trailing slash.
+		e.Dir = e.Dir || dir
+	}
+	p.curLead = p.curLead[:0]
 	if ok {
 		if !t.IsZero() {
 			e.ModTime, e.ModTimeKnown = t, true
@@ -356,6 +408,8 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 	switch {
 	case p.sawLight:
 		f = FlavorLighttpd
+	case p.sawIIS && p.sawPre:
+		f = FlavorIIS
 	case p.sawIndex || p.sawImg:
 		f = FlavorApache
 	case p.sawPre && !p.sawTable && (titled || len(c.out) > 0):
@@ -392,6 +446,55 @@ search:
 		}
 	}
 	return t, size, false, ok
+}
+
+// iisLayouts are the dates IIS writes before a link with its default
+// showFlags (short date) and with LongDate, both in the en-US locale.
+var iisLayouts = [...]struct {
+	layout string
+	words  int
+}{
+	{"1/2/2006 3:04 PM", 3},
+	{"Monday, January 2, 2006 3:04 PM", 6},
+}
+
+// parseLead reads the IIS form "12/11/2026  5:30 PM  12345" from the text
+// before a link; dir reports "<dir>" in place of the size. A line in this
+// form marks the page as IIS. Without a date the size alone is taken only on
+// a page already known to be IIS, since a number before a link means nothing
+// elsewhere.
+func (p *htmlParser) parseLead() (t time.Time, size int64, exact, dir, ok bool) {
+	words := splitWords(p.words[:0], p.curLead)
+	p.words = words[:0]
+	rest := words
+	for _, l := range iisLayouts {
+		if len(words) < l.words {
+			continue
+		}
+		s := string(bytes.Join(words[:l.words], []byte(" ")))
+		if tm, err := time.ParseInLocation(l.layout, s, p.loc); err == nil {
+			t, ok, rest = tm.UTC(), true, words[l.words:]
+			p.sawIIS = true
+			break
+		}
+	}
+	if !ok && !p.sawIIS {
+		return t, -1, false, false, false
+	}
+	if !ok && len(words) > 0 {
+		// A date in a form not read here: the size is still the last word.
+		rest = words[len(words)-1:]
+	}
+	if len(rest) != 1 {
+		return t, -1, false, false, ok
+	}
+	if string(rest[0]) == "<dir>" {
+		return t, -1, false, true, true
+	}
+	if n, err := strconv.ParseInt(string(rest[0]), 10, 64); err == nil && n >= 0 {
+		return t, n, true, false, true
+	}
+	return t, -1, false, false, ok
 }
 
 // splitWords splits b around white space as [strings.Fields] does, appending

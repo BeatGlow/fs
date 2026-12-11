@@ -38,9 +38,15 @@ The HTML Living Standard is too large to mirror and its license differs. Linked 
 | lighttpd | `mod_dirlisting` | HTML; JSON with `?json` since 1.4.72 | P2 | `autoindex/SOURCES.sha256` (URL and hash only) |
 | Caddy | `file_server browse` | HTML; JSON when the request sends `Accept: application/json` | P3 | <https://caddyserver.com/docs/caddyfile/directives/file_server> (link only, not fetched) |
 | nginx | `ngx_http_dav_module` | Not a listing format. Listed because nginx without `dav_ext` cannot do PROPFIND, so nginx is an autoindex server, not a WebDAV one | P3 | `autoindex/SOURCES.sha256` |
+| IIS | directory browsing (`directoryBrowse`) | HTML only: a `<pre>` whose lines end in `<br>`, with the date, time and size (or `<dir>`) before each link, in the server's locale | P3 | none; `real_iis.html` is a capture from a server, the other `iis*.html` follow its form |
 
-Other servers a user may meet (Python `http.server`, Go `http.FileServer`, IIS, S3 website
-endpoints, Apache `IndexOptions` variants) get the generic HTML fallback.
+IIS dates are read only in the en-US forms (`12/11/2026  5:30 PM`, and `Friday, December 11, 2026
+5:30 PM` with `LongDate`), because `11/12/2026` cannot be read safely. On a server in another
+locale, a subdirectory's page still gives sizes (its `[To Parent Directory]` link marks it as IIS),
+and the root's page gives names only.
+
+Other servers a user may meet (Python `http.server`, Go `http.FileServer`, S3 website endpoints,
+Apache `IndexOptions` variants) get the generic HTML fallback.
 
 ### What the vendor documentation says
 
