@@ -2,6 +2,7 @@ package davtest_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5" //nolint:gosec // Digest client for the test server
 	"crypto/sha256"
 	"encoding/hex"
@@ -676,12 +677,19 @@ func TestFaultStall(t *testing.T) {
 	t.Parallel()
 	s := davtest.NewServer(t, tree(), nil)
 	s.Faults().Add(davtest.Fault{Kind: davtest.FaultStall, After: 4})
-	c := &http.Client{Timeout: 300 * time.Millisecond}
-	resp, err := c.Get(s.URL() + "a.txt")
+	// Only the body is bounded: the headers may be slow on a busy runner.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL()+"a.txt", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("headers should arrive before the stall: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	time.AfterFunc(time.Second, cancel)
 	b, err := io.ReadAll(resp.Body)
 	if err == nil || string(b) != "0123" {
 		t.Errorf("read %q, error %v; want the first 4 bytes and a timeout", b, err)

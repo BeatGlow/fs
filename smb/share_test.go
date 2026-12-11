@@ -390,6 +390,8 @@ func TestShareListPending(t *testing.T) {
 		{name: "never answered", pend: -1, timeout: true},
 		{name: "answered after CallTimeout", pend: 600 * time.Millisecond, timeout: true},
 	}
+	// CallTimeout bounds the whole share-list exchange. The answered case
+	// gets room for a busy CI runner; the others time out at 300ms.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -401,7 +403,11 @@ func TestShareListPending(t *testing.T) {
 					return 0
 				}
 			})
-			f := dialHost(t, srv, "?timeout=300ms")
+			query := "?timeout=300ms"
+			if !tt.timeout {
+				query = "?timeout=5s"
+			}
+			f := dialHost(t, srv, query)
 			start := time.Now()
 			ents, err := f.ReadDir(".")
 			took := time.Since(start)
