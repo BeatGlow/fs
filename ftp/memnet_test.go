@@ -9,10 +9,11 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
+	"github.com/BeatGlow/fs/internal/memnet"
 )
 
 // memStart serves root in memory, for a test inside a synctest bubble: the
-// server and the client talk over [ftptest.MemNet], so that goroutines
+// server and the client talk over [memnet.Network], so that goroutines
 // waiting on them are durably blocked and the bubble's clock can advance.
 // The returned option sends the client's control and data connections
 // there; it goes to every Dial in the test.
@@ -22,7 +23,7 @@ func memStart(t testing.TB, root gofs.FS, o *ftptest.Options) (*ftptest.Server, 
 	if o != nil {
 		opts = *o
 	}
-	n := &ftptest.MemNet{}
+	n := &memnet.Network{}
 	opts.Net = n
 	return start(t, root, &opts), WithDialer(n.DialContext)
 }

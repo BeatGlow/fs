@@ -13,6 +13,7 @@ import (
 
 	"github.com/BeatGlow/fs/ftp/internal/ctrl"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
+	"github.com/BeatGlow/fs/internal/memnet"
 )
 
 // TestPathErrorWrapped: an error that merely contains a *PathError, as the
@@ -72,7 +73,7 @@ func TestDialWrappedPathError(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m := fstest.MapFS{"d/f": {Data: []byte("x"), Mode: 0o644, ModTime: modTime}}
-		n := &ftptest.MemNet{}
+		n := &memnet.Network{}
 		srv := start(t, m, &ftptest.Options{
 			Net: n,
 			Fault: func(cmd, _ string) *ftptest.Fault {

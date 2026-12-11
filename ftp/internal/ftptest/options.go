@@ -3,6 +3,8 @@ package ftptest
 import (
 	"net/netip"
 	"time"
+
+	"github.com/BeatGlow/fs/internal/memnet"
 )
 
 // Default credentials for a server that names users.
@@ -151,8 +153,8 @@ type Options struct {
 
 	// Net serves the control and passive data connections in memory instead
 	// of on 127.0.0.1, for a test inside a testing/synctest bubble. The
-	// client must dial through [MemNet.DialContext]. Nil uses TCP.
-	Net *MemNet
+	// client must dial through [memnet.Network.DialContext]. Nil uses TCP.
+	Net *memnet.Network
 
 	// Fault is called for every command, login included; a non-nil result is
 	// sent instead of the normal reply.

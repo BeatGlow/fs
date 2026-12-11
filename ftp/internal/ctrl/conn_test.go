@@ -17,6 +17,7 @@ import (
 
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/memnet"
 )
 
 // script is a scripted server: greeting is sent first, then each command
@@ -324,7 +325,7 @@ func TestCancelAndTimeout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				var n ftptest.MemNet
+				var n memnet.Network
 				cfg := cfgFor(serveScriptOn(t, n.Listen(), &script{greeting: "220 Hi\r\n", answer: ans}))
 				cfg.Dialer = n.DialContext
 				c, err := Dial(context.Background(), cfg)
@@ -345,7 +346,7 @@ func TestCancelAndTimeout(t *testing.T) {
 	t.Run("call timeout", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			var n ftptest.MemNet
+			var n memnet.Network
 			cfg := cfgFor(serveScriptOn(t, n.Listen(), &script{greeting: "220 Hi\r\n", answer: ans}))
 			cfg.Dialer = n.DialContext
 			c, err := Dial(context.Background(), cfg)

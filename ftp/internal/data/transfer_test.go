@@ -16,6 +16,7 @@ import (
 
 	"github.com/BeatGlow/fs/ftp/internal/ctrl"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
+	"github.com/BeatGlow/fs/internal/memnet"
 	"github.com/BeatGlow/fs/internal/portrange"
 )
 
@@ -272,7 +273,7 @@ func TestTruncated(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				// The "no final reply" case waits for the control reply that
 				// never comes; on the bubble's clock that costs no real time.
-				tc.srv.Net = &ftptest.MemNet{}
+				tc.srv.Net = &memnet.Network{}
 				srv := ftptest.NewServer(t, tree(), &tc.srv)
 				c := login(t, srv, ctrl.TLSNone)
 				cfg := Config{Timeout: 300 * time.Millisecond, Dialer: srv.Dialer()}
@@ -317,7 +318,7 @@ func TestReadCancel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 20 * time.Millisecond, Net: &ftptest.MemNet{}})
+				srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 20 * time.Millisecond, Net: &memnet.Network{}})
 				c := login(t, srv, ctrl.TLSNone)
 				cfg := Config{Timeout: 5 * time.Second, Dialer: srv.Dialer()}
 				var st State
@@ -345,7 +346,7 @@ func TestReadCancel(t *testing.T) {
 func TestReadContextChanges(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 5 * time.Millisecond, Net: &ftptest.MemNet{}})
+		srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 5 * time.Millisecond, Net: &memnet.Network{}})
 		c := login(t, srv, ctrl.TLSNone)
 		cfg := Config{Timeout: 5 * time.Second, Dialer: srv.Dialer()}
 		var st State

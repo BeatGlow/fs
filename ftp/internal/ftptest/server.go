@@ -959,7 +959,7 @@ func (s *Server) listen() (net.Listener, error) {
 }
 
 // deadlineListener is a listener whose Accept can time out, as a
-// [net.TCPListener] and a [MemNet] listener do.
+// [net.TCPListener] and a [memnet.Listener] do.
 type deadlineListener interface {
 	net.Listener
 	SetDeadline(t time.Time) error
