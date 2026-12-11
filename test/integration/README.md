@@ -1,6 +1,6 @@
 # Integration Tests
 
-This directory contains test servers for the Go WebDAV, HTTP directory-index, NFSv4, and SFTP clients. Each server exports the same deterministic file tree and listens on a fixed local port.
+This directory contains test servers for the Go WebDAV, HTTP directory-index, NFSv4, SFTP and FTP clients. Each server exports the same deterministic file tree and listens on a fixed local port.
 
 ## Quick start
 
@@ -103,6 +103,23 @@ The SFTP server on `127.0.0.1:20022` runs OpenSSH's built-in `internal-sftp` sub
 The test export is at `/home/test/export` on the server (or `/` if chrooted). No ChrootDirectory is configured to keep the setup simple.
 
 Image: `debian:bookworm-slim` with `openssh-server`, host keys and test user generated at build time.
+
+## vsftpd and pure-ftpd FTP servers (ports 20021, 20990, 20121)
+
+`make ftp-integration` builds both images, starts them, runs the `integration` tests of `./ftp/...` and stops them. `make ftp-up` and `make ftp-down` manage the servers on their own; `ftp-up` copies each server's self-signed certificate (valid for `127.0.0.1` and `localhost`) to `test/integration/ftp-certs/`.
+
+```bash
+make ftp-up
+FTP_TEST_VSFTPD=127.0.0.1:20021 FTP_TEST_VSFTPD_IMPLICIT=127.0.0.1:20990 FTP_TEST_PUREFTPD=127.0.0.1:20121 FTP_TEST_USER=test FTP_TEST_PASSWORD=test FTP_TEST_CA=$PWD/test/integration/ftp-certs/vsftpd.crt:$PWD/test/integration/ftp-certs/pureftpd.crt go test -tags integration -count=1 ./ftp/...
+make ftp-down
+```
+
+Both servers serve the shared test tree at their root, read-only, to anonymous users and to `test`/`test`, and allow 10 sessions per client address.
+
+- **vsftpd 3.0.3** (Debian bookworm) on 20021 offers plain FTP and AUTH TLS with `require_ssl_reuse`, and a second instance on 20990 speaks implicit TLS. Passive ports are 21100–21119. It has no MLSD or MLST, so the client lists with `LIST` and stats through the parent listing. A session whose data connection makes a full TLS 1.3 handshake instead of resuming the control session crashes (curl on macOS does this; our client resumes). The entrypoint keeps vsftpd off PID 1 so that one crash doesn't stop the container.
+- **pure-ftpd 1.0.50** (Debian bookworm) on 20121 offers plain FTP and AUTH TLS, with MLSD. Passive ports are 21200–21209. It needs the `DAC_READ_SEARCH` and `SYS_NICE` capabilities to start. While it aborts a transfer, it can drop a command that arrives right behind `ABOR`.
+
+Neither server knows its public address, so passive replies name the container's address, and the tests exercise the client's rule of connecting to the control connection's peer instead. Active mode is not tested here: the servers see Docker's gateway rather than 127.0.0.1, so they would refuse a `PORT` to the client's loopback address.
 
 ## Discovery (package `discover`)
 

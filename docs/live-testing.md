@@ -294,3 +294,84 @@ file's own content, not something the client changes.
 - SMB from `discover` with the user given, and a macOS share that holds music files.
 - SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
 - Whether the 33 directories SMB can't list are the group 3001 ones.
+
+## FTP against public mirrors
+
+Tested on 2026-12-10 from a home connection behind NAT, against 38 public anonymous
+FTP servers: Debian mirrors (`ftp.<cc>.debian.org` and university mirrors carrying
+Debian), plus the GNU, NetBSD, FreeBSD and Slackware archives and some large general
+mirrors. No other host was contacted. Nine did not accept connections on port 21
+(ftp.fau.de, ftp.at.debian.org, ftp.jp.debian.org, ftp.riken.jp, ftp.kaist.ac.kr,
+ftp.uni-stuttgart.de, ftp.heanet.ie, ftp.ussg.iu.edu and speedtest.tele2.net), which
+leaves 29 servers.
+
+`ftp/live_test.go` does the run. It is opt-in, behind the `live` build tag and a list
+of URLs, and is gentle: one connection at a time, up to four listings, a stat and
+three reads of at most 16 KiB from one file per server.
+
+```bash
+FTP_LIVE_URLS="ftp://ftp.de.debian.org/debian ftp://ftp.gnu.org/gnu" go test -tags live -run TestLive -v ./ftp/
+```
+
+Each run checks the listing, a stat that agrees with it, `ReadAt` at the start,
+middle and end (with `io.EOF` at the end), and a sequential `Read` that matches
+`ReadAt`. Links are followed with `Stat`. With `tls=none`, 27 of the 29 servers pass.
+
+| Server software | Servers | Listing | Result |
+|---|---|---|---|
+| vsftpd (3.0.5 where the greeting says) | ftp.nl, .fr, .se, .pl, .us.debian.org, ftp.halifax.rwth-aachen.de, ftp.acc.umu.se, ftp.sunet.se, ftp.icm.edu.pl, ftp.cc.uoc.gr, ftp.jaist.ac.jp, ftp.gnu.org, ftp.freebsd.org, ftp.slackware.com, ftp.mirrorservice.org, ftp.free.fr, ftp.osuosl.org, ftp.gwdg.de | LIST | pass |
+| ProFTPD | ftp.de, .cz, .ch.debian.org, ftp.belnet.be, ftp.uni-bayreuth.de | MLSD | pass |
+| Pure-FTPd | ftp.tw.debian.org, ftp.funet.fi, ftp.lysator.liu.se | MLSD | pass |
+| NetBSD-ftpd 20230930 | ftp.netbsd.org | MLSD (FEAT lists MLST only) | pass |
+| unknown | ftp.uk.debian.org | | fails: passive data ports time out, for curl too |
+| vsftpd | ftp.nluug.nl | LIST | fails: `/pub/debian` is a broken link |
+
+Logins took 0.2 to 3.4 s; the slow ones were across the world (Japan, Taiwan) or sent
+long multi-line greetings. Reading the first 4 KiB of a file took 50 to 800 ms, one
+round trip for EPSV, REST and RETR each, plus the data connection.
+
+### Fixed during the run
+
+- **Links as the root (fixed).** On many mirrors `/debian` is a link, for example
+  `debian -> pub/mirror/ftp.debian.org/debian` on ftp.cz.debian.org. Stat took the
+  parent listing's link entry as the answer, so the root was "not a directory".
+  Seven Debian mirrors failed this way. Stat now resolves a link with CWD, and SIZE
+  and MDTM, so it follows links as `io/fs` expects. ReadDir still reports links as
+  links.
+- **AUTH TLS listed, then refused (fixed).** Pure-FTPd on ftp.funet.fi and
+  ftp.lysator.liu.se lists `AUTH TLS` in FEAT and answers it with `500 This security
+  scheme is not implemented`. The default mode failed to log in. A refusal now counts
+  as no offer: the default mode goes on in plain text, and `tls=explicit` still fails
+  with `ErrNoTLS`.
+
+### TLS
+
+| Server | `tls=explicit` | Default (`prefer`) |
+|---|---|---|
+| ftp.gwdg.de (vsftpd) | works, data resumes the session | works over TLS |
+| ftp.funet.fi, ftp.lysator.liu.se (Pure-FTPd) | `ErrNoTLS` (AUTH refused) | works in plain text |
+| ftp.ch.debian.org (ProFTPD), ftp.tw.debian.org (Pure-FTPd) | certificate is for another name | works in plain text, with a warning |
+| ftp.uni-bayreuth.de (ProFTPD) | logs in; data connections time out | works in plain text, with a warning, after one data timeout |
+
+The last row is a firewall that opens passive ports by reading the PASV reply on the
+control connection, which it can't do once that connection is encrypted.
+
+At first the default mode failed on the last two rows, so a plain `ftp://` URL needed
+`tls=none`. Now, when TLS fails on an anonymous login, the default mode logs a warning
+and goes on in plain text. An anonymous login sends no password and reads public
+data, and an attacker on the path can already remove AUTH from FEAT. A login with a
+password still fails, and so does `tls=explicit`.
+
+### Other observations
+
+- Several Slackware, free.fr and OSUOSL trees are almost all links; walking them needs
+  Stat on each link.
+- No server sent a listing line the parsers rejected, and no name was dropped for
+  invalid UTF-8.
+- Active mode was not tried: the client is behind NAT.
+- On ftp.nluug.nl, `/pub/debian` links to `os/Linux/distr/debian`, which links to
+  `/var/www/debian.nluug.nl/debian/`. The server answers `CWD` on either path with
+  `550 Failed to change directory.`, for lftp and curl as well, and so does the
+  target itself. The link is broken; other links (`/pub/FreeBSD`, `arco-debian`) work.
+  Before this run
+  the client reported the SIZE reply it tried next; it now reports the CWD reply.

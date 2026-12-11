@@ -10,7 +10,7 @@ Guidance for AI agents and contributors working on `github.com/BeatGlow/fs`.
 
 These rules are enforced by the `pure-go` pre-commit hook (`scripts/check-pure-go.sh`) and the `depguard` linter in `.golangci.yml`.
 
-## Clean-room rule (NFS, SFTP and SMB clients)
+## Clean-room rule (NFS, SFTP, SMB and FTP clients)
 
 The NFSv4 client (`nfs/`, `internal/xdr`, `internal/xdrgen`, `internal/sunrpc`) is a clean-room
 implementation. Allowed references: `docs/nfs/**` (RFCs and extracted XDR),
@@ -30,6 +30,12 @@ specifications it indexes, the Go standard library, and the `golang.org/x/...` d
 search for or copy from other SMB, CIFS, NTLM, SPNEGO or DCE/RPC implementations (Samba source, smbclient,
 cifs-utils, go-smb2, Impacket, Wireshark dissectors, etc.). Running Samba as a black-box test server is
 allowed, and so are packet captures of our own client talking to it.
+
+The FTP client (`ftp/`, its `internal` packages, `internal/portrange`) is clean-room too. Allowed references:
+`docs/ftp/**`, the shared RFCs at the top of `docs/`, the Go standard library, and this repository's own code.
+Do **not** read, search for or copy from other FTP implementations (`jlaffaye/ftp`, curl's `ftp.c`, lftp,
+vsftpd, pure-ftpd, ProFTPD, etc.). Running vsftpd and pure-ftpd as black-box test servers, and lftp or curl as
+black-box reference clients, is allowed.
 
 ## Reference documents
 
@@ -98,6 +104,10 @@ follows the same conventions:
   limits or sizes, a zero argument leaves that field as it was (the URL's value, an earlier option's,
   or the default), so one call can set some fields and keep the rest. `WithIdentity` is exempt: 0 is
   root.
+- A list option (a comma-separated URL value) gets one `With*` per element form instead, and each
+  call appends to the list rather than replacing it. `ports=1234,5000-6000` is the same as
+  `ftp.WithPort(1234), ftp.WithPortRange(5000, 6000)`; the URL's elements come first, then the
+  options' in the order given.
 - Precedence: defaults, then URL query parameters, then `With*` options in the order given to
   `fs.Open`. Openers apply `cfg.ProtocolOptions(kind)` after `urlopt.Decode` and before `resolved()`.
   `fs.Open` rejects an option meant for another kind (`fs.ErrOptionKind`).

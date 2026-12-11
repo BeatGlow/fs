@@ -15,6 +15,7 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover"
+	_ "github.com/BeatGlow/fs/ftp"
 	_ "github.com/BeatGlow/fs/nfs"
 	"github.com/BeatGlow/fs/sftp"
 	"github.com/BeatGlow/fs/smb"
@@ -95,6 +96,7 @@ func TestDiscoverCompose(t *testing.T) {
 		{"webdav", "Test WebDAV", "webdav://dav.local/dav/", "dav.local", true},
 		{"sftp", "Test SFTP", "sftp://test@sftp.local/home/test/export", "sftp.local", true},
 		{"smb", "Test SMB", "smb://smb.local/", "smb.local", true},
+		{"ftp", "Test FTP", "ftp://ftp.local/", "ftp.local", true},
 		{"smb", "Fake SMB", "smb://fakesmb.local/", "fakesmb.local", true},
 	}
 	for _, c := range cases {
@@ -217,24 +219,24 @@ func TestDiscoverCompose(t *testing.T) {
 	defer nb.Close()
 	entries := map[string]string{}
 	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) && len(entries) < 3 {
+	for time.Now().Before(deadline) && len(entries) < 4 {
 		list, err := nb.ReadDir(".")
 		if err != nil {
 			t.Fatalf("ReadDir root: %v", err)
 		}
 		for _, e := range list {
-			for _, k := range []string{"nfs", "webdav", "sftp"} {
+			for _, k := range []string{"nfs", "webdav", "sftp", "ftp"} {
 				if strings.HasSuffix(e.Name(), " ("+k+")") {
 					entries[k] = e.Name()
 				}
 			}
 		}
-		if len(entries) < 3 {
+		if len(entries) < 4 {
 			time.Sleep(500 * time.Millisecond)
 		}
 	}
 
-	for _, k := range []string{"nfs", "webdav", "sftp"} {
+	for _, k := range []string{"nfs", "webdav", "sftp", "ftp"} {
 		t.Run("read/"+k, func(t *testing.T) {
 			e, ok := entries[k]
 			if !ok {

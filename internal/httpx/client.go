@@ -203,7 +203,7 @@ func transportWith(cfg Config, dial func(ctx context.Context, network, address s
 	if tlsCfg.MinVersion == 0 {
 		tlsCfg.MinVersion = tls.VersionTLS12
 	}
-	cfg.Trust.install(tlsCfg)
+	cfg.Trust.Install(tlsCfg)
 	proxy := cfg.Proxy
 	if proxy == nil {
 		proxy = http.ProxyFromEnvironment
