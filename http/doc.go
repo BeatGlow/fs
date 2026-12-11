@@ -45,8 +45,10 @@
 // File content comes from Range requests. The ETag, or else Last-Modified,
 // seen when the file was opened guards every later read, so a file that
 // changes mid-read fails with [ErrChanged] instead of returning a mix of
-// versions. A server that ignores Range can serve reads in the first
-// megabyte; beyond that reads fail with [ErrRangeUnsupported].
+// versions. A read cut off part-way through its body is retried once from
+// where it stopped, under the same guard; a file with no ETag or
+// Last-Modified is not retried. A server that ignores Range can serve reads in
+// the first megabyte; beyond that reads fail with [ErrRangeUnsupported].
 //
 // Redirects stay on the same origin and never downgrade https to http.
 // Listings are read under [Options.MaxListingBytes] and [Options.MaxEntries].

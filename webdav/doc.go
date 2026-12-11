@@ -20,7 +20,9 @@
 // Open does not download anything. The first read sends a GET with a Range
 // header, and every read carries If-Range with the validator seen at Open (a
 // strong ETag, else Last-Modified). If the file changed in between, reads
-// fail with an error that matches [ErrChanged] and [io/fs.ErrInvalid].
+// fail with an error that matches [ErrChanged] and [io/fs.ErrInvalid]. A read
+// whose body is cut off part-way is retried once from where it stopped, with
+// the same If-Range, so the two parts never come from different versions.
 //
 // # Incremental sync
 //
