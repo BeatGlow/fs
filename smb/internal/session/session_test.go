@@ -19,12 +19,12 @@ import (
 // dialFake starts a fake server with opts and returns a connection to it.
 func dialFake(t *testing.T, opts smbtest.Options, cfg Config) (*Conn, *smbtest.Server) {
 	t.Helper()
-	srv, err := smbtest.NewServer(opts)
+	srv, dial, err := smbtest.NewPipeServer(opts)
 	if err != nil {
-		t.Fatalf("NewServer: %v", err)
+		t.Fatalf("NewPipeServer: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	nc, err := net.Dial("tcp", srv.Addr())
+	nc, err := dial(t.Context(), "tcp", srv.Addr())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -171,21 +171,25 @@ func TestNegotiateRejects(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			c, _ := dialFake(t, tt.opts, tt.cfg)
-			_, err := c.Negotiate(t.Context())
-			if tt.status != 0 {
-				var se *StatusError
-				if !errors.As(err, &se) || se.Status != tt.status {
-					t.Fatalf("error = %v, want status %v", err, tt.status)
+			// In a bubble the wait for the connection to close below has
+			// a fake deadline, so a busy machine can't run it out.
+			synctest.Test(t, func(t *testing.T) {
+				c, _ := dialFake(t, tt.opts, tt.cfg)
+				_, err := c.Negotiate(t.Context())
+				if tt.status != 0 {
+					var se *StatusError
+					if !errors.As(err, &se) || se.Status != tt.status {
+						t.Fatalf("error = %v, want status %v", err, tt.status)
+					}
+				} else if !errors.Is(err, tt.want) {
+					t.Fatalf("error = %v, want %v", err, tt.want)
 				}
-			} else if !errors.Is(err, tt.want) {
-				t.Fatalf("error = %v, want %v", err, tt.want)
-			}
-			select {
-			case <-c.Done():
-			case <-time.After(5 * time.Second):
-				t.Fatal("connection still up after a failed negotiate")
-			}
+				select {
+				case <-c.Done():
+				case <-time.After(5 * time.Second):
+					t.Fatal("connection still up after a failed negotiate")
+				}
+			})
 		})
 	}
 }
