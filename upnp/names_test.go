@@ -209,7 +209,7 @@ func FuzzAssignNames(f *testing.F) {
 		if len(titles) > 1<<12 {
 			t.Skip()
 		}
-		if ext != "" && !(len(ext) >= 2 && len(ext) <= 6 && ext[0] == '.' && alnum(ext[1:])) {
+		if ext != "" && (len(ext) < 2 || len(ext) > 6 || ext[0] != '.' || !alnum(ext[1:])) {
 			ext = ".bin"
 		}
 		var ents []*fileInfo
