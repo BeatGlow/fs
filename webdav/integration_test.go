@@ -12,16 +12,27 @@ import (
 	"io"
 	gofs "io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/webdav"
 )
 
-const bigSize = 5 << 20
+const (
+	bigSize = 5 << 20
+
+	// readers is the number of concurrent readers in
+	// TestApacheConcurrentReaders.
+	readers = 200
+
+	sparseSize = 2 << 30
+	sparseTail = "END-OF-SPARSE-2G"
+)
 
 func serverURL(t *testing.T, env string) string {
 	t.Helper()
@@ -156,7 +167,8 @@ func TestApacheBigChecksum(t *testing.T) {
 func TestApacheConcurrentReaders(t *testing.T) {
 	f := dial(t, "WEBDAV_TEST_URL", nil)
 	var wg sync.WaitGroup
-	for i := 0; i < 50; i++ {
+	// Readers beyond MaxOpenFiles or MaxInFlight queue for a slot.
+	for i := 0; i < readers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -167,13 +179,127 @@ func TestApacheConcurrentReaders(t *testing.T) {
 			}
 			defer func() { _ = file.Close() }()
 			p := make([]byte, 4096)
-			off := int64(i * 50000)
+			off := int64(i * 25000)
 			if n, err := file.(io.ReaderAt).ReadAt(p, off); err != nil || !bytes.Equal(p[:n], bytes.Repeat([]byte("A"), n)) {
 				t.Errorf("reader %d: %v", i, err)
 			}
 		}()
 	}
 	wg.Wait()
+}
+
+// TestApacheLarge lists a directory of 100000 files with one PROPFIND.
+//
+// Apache answers about 450 bytes per entry (href, resourcetype, length, date
+// and etag, in the DAV: and lp1 forms), so the reply is about 45 MB. That is
+// over the default MaxResponseBytes of 32 MiB, and the collection itself is
+// response number 100001, over the default MaxEntries of 100000. The defaults
+// refuse this listing by design; the test raises both limits.
+func TestApacheLarge(t *testing.T) {
+	const n = 100000
+	f := dial(t, "WEBDAV_TEST_URL", nil,
+		webdav.WithListingLimits(256<<20, n+10, 0),
+		webdav.WithTimeouts(0, 0, 2*time.Minute, 0))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	ents, err := f.ReadDirContext(ctx, "large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != n {
+		t.Fatalf("large: %d entries, want %d", len(ents), n)
+	}
+	if first, last := ents[0].Name(), ents[n-1].Name(); first != "f000000" || last != "f099999" {
+		t.Errorf("first/last = %s %s", first, last)
+	}
+	for _, i := range []int{0, 1, 12345, n - 1} {
+		want := fmt.Sprintf("f%06d", i)
+		if ents[i].Name() != want || ents[i].IsDir() {
+			t.Errorf("entry %d = %s dir=%v, want %s", i, ents[i].Name(), ents[i].IsDir(), want)
+		}
+	}
+	if b, err := f.ReadFileContext(ctx, "large/f099999"); err != nil || string(b) != "f099999" {
+		t.Errorf("large/f099999 = %q %v", b, err)
+	}
+}
+
+// TestApacheNames checks names that need escaping in URLs and XML.
+func TestApacheNames(t *testing.T) {
+	f := dial(t, "WEBDAV_TEST_URL", nil)
+	ents, err := f.ReadDir("names")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range ents {
+		got = append(got, e.Name())
+	}
+	want := []string{"100%.txt", "a+b.txt", "c#d.txt", "sub %+# dir", "with space.txt", "ñandú 日本.txt"}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("names = %q, want %q", got, want)
+	}
+	for _, e := range ents {
+		if e.Name() == "sub %+# dir" && !e.IsDir() {
+			t.Errorf("%s is not a directory", e.Name())
+		}
+	}
+
+	files := []struct {
+		name, content string
+	}{
+		{"100%.txt", "percent\n"},
+		{"a+b.txt", "plus\n"},
+		{"c#d.txt", "hash\n"},
+		{"with space.txt", "space\n"},
+		{"ñandú 日本.txt", "non-ascii\n"},
+		{"sub %+# dir/inner.txt", "inner\n"},
+	}
+	for _, tc := range files {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := "names/" + tc.name
+			fi, err := f.Stat(p)
+			if err != nil || fi.IsDir() || fi.Size() != int64(len(tc.content)) {
+				t.Errorf("Stat = %v, %v", fi, err)
+			}
+			if b, err := f.ReadFile(p); err != nil || string(b) != tc.content {
+				t.Errorf("ReadFile = %q, %v", b, err)
+			}
+			file, err := f.Open(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = file.Close() }()
+			if b, err := io.ReadAll(file); err != nil || string(b) != tc.content {
+				t.Errorf("Open+Read = %q, %v", b, err)
+			}
+		})
+	}
+}
+
+// TestApacheSparse reads the ends of a 2 GiB sparse file. It never reads the
+// whole file.
+func TestApacheSparse(t *testing.T) {
+	f := dial(t, "WEBDAV_TEST_URL", nil)
+	file, err := f.Open("sparse2g.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	fi, err := file.Stat()
+	if err != nil || fi.Size() != sparseSize {
+		t.Fatalf("Stat = %v, %v", fi, err)
+	}
+	ra := file.(io.ReaderAt)
+	tail := make([]byte, len(sparseTail))
+	if n, err := ra.ReadAt(tail, sparseSize-int64(len(sparseTail))); n != len(tail) || (err != nil && !errors.Is(err, io.EOF)) || string(tail) != sparseTail {
+		t.Errorf("tail = %q, %d, %v", tail, n, err)
+	}
+	before := make([]byte, 8)
+	if n, err := ra.ReadAt(before, sparseSize-int64(len(sparseTail))-int64(len(before))); n != len(before) || err != nil || !bytes.Equal(before, make([]byte, len(before))) {
+		t.Errorf("before tail = %v, %d, %v", before, n, err)
+	}
 }
 
 func TestApacheAuth(t *testing.T) {
