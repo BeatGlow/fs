@@ -41,6 +41,11 @@ const (
 	// does not cost everyone the connection.
 	writeStallGrace = 2 * time.Second
 
+	// minServerRead is the smallest read cap taken from the server's
+	// limits; a smaller advertised value would make reads crawl and is
+	// ignored.
+	minServerRead = 4096
+
 	// closeTimeout bounds the CLOSE sent when a ctx has already ended.
 	closeTimeout = 5 * time.Second
 )
@@ -55,8 +60,8 @@ type Config struct {
 	MaxInFlight int
 
 	// MaxReadSize caps the bytes asked for in one READ. The server's
-	// limits@openssh.com value lowers it further, and without that extension
-	// it is at most [DefaultReadSize]. Default [wire.DefaultMaxRead].
+	// limits@openssh.com value lowers it further, unless that value is under
+	// 4 KiB, which is ignored. Without that extension it is at most [DefaultReadSize]. Default [wire.DefaultMaxRead].
 	MaxReadSize int
 
 	// MaxPacket rejects any incoming frame longer than this many bytes
@@ -421,8 +426,6 @@ func (c *Client) write(ctx context.Context, frame []byte) error {
 	if err := c.deadErr(); err != nil {
 		return err
 	}
-	// The select above picks at random between a free lock and a done ctx;
-	// nothing has gone out yet, so a done ctx stops here.
 	// The select above picks at random between a free lock and a done ctx;
 	// nothing has gone out yet, so a done ctx stops here.
 	if err := ctx.Err(); err != nil {

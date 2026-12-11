@@ -82,10 +82,10 @@ func (c *Client) Init(ctx context.Context) (*Info, error) {
 		case err == nil:
 			info.Limits = l
 			info.MaxOpenHandles = int(min(l.MaxOpenHandles, 1<<30)) //nolint:gosec // clamped
-			if l.MaxRead > 0 {
+			if l.MaxRead >= minServerRead {
 				readCap = int(min(uint64(readCap), l.MaxRead)) //nolint:gosec // readCap is positive
 			}
-			if l.MaxPacket > dataOverhead {
+			if l.MaxPacket >= minServerRead+dataOverhead {
 				readCap = int(min(uint64(readCap), l.MaxPacket-dataOverhead)) //nolint:gosec // readCap is positive
 			}
 		case errors.Is(err, ErrProtocol) || isStatus(err):

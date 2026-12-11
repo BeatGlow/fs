@@ -343,3 +343,41 @@ func TestWriteSuccessNeverKillsClient(t *testing.T) {
 		})
 	})
 }
+
+// A server that advertises a tiny read limit must not make reads crawl: values
+// under minServerRead are ignored, larger ones still lower the cap.
+func TestInitIgnoresTinyServerReadLimit(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		limits wire.ServerLimits
+		want   int
+	}{
+		{"max read 1", wire.ServerLimits{MaxRead: 1}, wire.DefaultMaxRead},
+		{"max packet tiny", wire.ServerLimits{MaxPacket: 20}, wire.DefaultMaxRead},
+		{"max read just below floor", wire.ServerLimits{MaxRead: minServerRead - 1}, wire.DefaultMaxRead},
+		{"max read at floor", wire.ServerLimits{MaxRead: minServerRead}, minServerRead},
+		{"max read 8k", wire.ServerLimits{MaxRead: 8192}, 8192},
+		{"max packet at floor", wire.ServerLimits{MaxPacket: minServerRead + dataOverhead}, minServerRead},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			conn := rawServerExt(t, func(req wire.Message, send func(wire.Message)) {
+				hdr := wire.Header{ID: req.(wire.IDer).RequestID()}
+				send(&wire.ExtendedReply{Header: hdr, Data: tc.limits.AppendTo(nil)})
+			})
+			c := New(conn, Config{})
+			t.Cleanup(func() { _ = c.Close() })
+			ctx, cancel := ctx5()
+			defer cancel()
+			info, err := c.Init(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.MaxRead != tc.want || c.MaxRead() != tc.want {
+				t.Fatalf("MaxRead = %d (client %d), want %d", info.MaxRead, c.MaxRead(), tc.want)
+			}
+		})
+	}
+}
