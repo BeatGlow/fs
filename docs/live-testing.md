@@ -284,8 +284,8 @@ file's own content, not something the client changes.
 Same hosts, branch `live-checks`. Only nas, dragon and volumio were contacted. SFTP
 logged in with the ssh-agent as `wijnand`, and SMB as `wijnand` with passwords from
 the login keychain. Volumio was opened as a guest. The SFTP URLs use the host name
-`nas`: `~/.ssh/known_hosts` on this Mac has an outdated key for `nas.local`, and the
-client refuses that name with `ErrHostKey`, as it should.
+`nas`: `~/.ssh/known_hosts` on this Mac had an outdated key for `nas.local` (removed
+after the run), and the client refused that name with `ErrHostKey`, as it should.
 
 ### Checksums over NFS, SFTP and SMB
 
