@@ -7,7 +7,7 @@ export_dir="${1:-.}"
 
 # A restarted container keeps its tree. Rewriting the files would change
 # their change attribute, which clients rightly notice.
-marker="/.testtree-done"
+marker="${TESTTREE_MARKER:-/.testtree-done}"
 if [ -e "$marker" ]; then
     return 0 2>/dev/null || exit 0
 fi
@@ -42,6 +42,14 @@ ln -sfn ../../etc/passwd "$export_dir/escape"
 mkdir -p "$export_dir/many"
 for i in {0..1499}; do
     printf "f%04d" "$i" > "$export_dir/many/f$(printf '%04d' "$i")"
+done
+
+# Create a directory with 10000 files for large listing tests. One process,
+# no fork per file: printf is a builtin and the redirection opens each file.
+mkdir -p "$export_dir/large"
+for ((i = 0; i < 10000; i++)); do
+    printf -v name "f%06d" "$i"
+    printf "%s" "$name" > "$export_dir/large/$name"
 done
 
 # Create file with unicode name

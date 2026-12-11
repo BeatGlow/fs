@@ -217,6 +217,47 @@ func TestIntegrationReadDirMany(t *testing.T) {
 	}
 }
 
+func TestIntegrationReadDirLarge(t *testing.T) {
+	const n = 10000
+	f := dialKey(t, "")
+	es, err := f.ReadDir("large")
+	if err != nil || len(es) != n {
+		t.Fatalf("ReadDir(large) = %d entries, %v", len(es), err)
+	}
+	for _, i := range []int{0, 1, n / 2, n - 1} {
+		if want := fmt.Sprintf("f%06d", i); es[i].Name() != want {
+			t.Fatalf("entry %d = %q, want %q (sorted listing)", i, es[i].Name(), want)
+		}
+	}
+	for _, name := range []string{"f000000", "f005000", "f009999"} {
+		if got, err := f.ReadFile("large/" + name); err != nil || string(got) != name {
+			t.Fatalf("ReadFile(large/%s) = %q, %v", name, got, err)
+		}
+	}
+	// The same listing through a directory handle, in pages.
+	d, err := f.Open("large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	seen := make(map[string]bool, n)
+	for {
+		page, err := d.(gofs.ReadDirFile).ReadDir(1000)
+		for _, e := range page {
+			seen[e.Name()] = true
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(seen) != n || !seen["f000000"] || !seen["f009999"] {
+		t.Fatalf("paged listing has %d distinct names, want %d including first and last", len(seen), n)
+	}
+}
+
 func TestIntegrationSymlinks(t *testing.T) {
 	f := dialKey(t, "")
 	es, err := f.ReadDir(".")
@@ -323,7 +364,7 @@ func TestIntegrationConcurrentReaders(t *testing.T) {
 	f := dialKey(t, "")
 	want := bigHash(t, f)
 	var wg sync.WaitGroup
-	for i := range 50 {
+	for i := range 200 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
