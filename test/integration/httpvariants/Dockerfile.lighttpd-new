@@ -1,0 +1,11 @@
+# lighttpd 1.4.85 from Alpine 3.23: the exact size in data-value, and ?json.
+# Dockerfile.lighttpd has Debian bookworm's 1.4.69, which rounds sizes.
+FROM alpine:3.23
+
+RUN apk add --no-cache lighttpd
+COPY mktree.sh /mktree.sh
+COPY lighttpd.conf /etc/lighttpd/lighttpd.conf
+RUN /mktree.sh /srv/www
+
+EXPOSE 80
+CMD ["lighttpd", "-D", "-f", "/etc/lighttpd/lighttpd.conf"]

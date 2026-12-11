@@ -75,8 +75,15 @@ var listingVariants = []listingVariant{
 	},
 	{
 		name: "lighttpd dir-listing", env: "HTTP_TEST_LIGHTTPD_URL", format: http.FormatHTML,
-		// "12.0B" style sizes.
+		// "12.0B" style sizes (1.4.69).
 		listedExact: func(string) bool { return false },
+	},
+	{
+		name: "lighttpd 1.4.85 dir-listing", env: "HTTP_TEST_LIGHTTPD_NEW_URL", format: http.FormatHTML,
+		// data-value has the byte count. The container runs in UTC, so the
+		// listing's times are Stat's.
+		listedExact: func(string) bool { return true },
+		fsTest:      true,
 	},
 }
 

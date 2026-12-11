@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Index of /pub/empty/</title>
+<style type="text/css">
+a, a:active {text-decoration: none; color: blue;}
+a:visited {color: #48468F;}
+a:hover, a:focus {text-decoration: underline; color: red;}
+body {background-color: #F5F5F5;}
+h2 {margin-bottom: 12px;}
+table {margin-left: 12px;}
+th, td { font: 90% monospace; text-align: left;}
+th { font-weight: bold; padding-right: 14px; padding-bottom: 3px;}
+td {padding-right: 14px;}
+td.s, th.s {text-align: right;}
+div.list { background-color: white; border-top: 1px solid #646464; border-bottom: 1px solid #646464; padding-top: 10px; padding-bottom: 14px;}
+div.foot { font: 90% monospace; color: #787878; padding-top: 4px;}
+@media (prefers-color-scheme: dark) {
+ a, a:active {color: #9E9EFF;}
+ a:visited {color: #D0ADF0;}
+ body, div.list {background-color: transparent;}
+ div.foot {color: #878787;}
+}
+</style>
+<meta name="color-scheme" content="light dark">
+</head>
+<body>
+<h2>Index of /pub/empty/</h2>
+<div class="list">
+<table summary="Directory Listing" cellpadding="0" cellspacing="0">
+<thead><tr><th class="n">Name</th><th class="m">Last Modified</th><th class="s">Size</th><th class="t">Type</th></tr></thead>
+<tbody>
+<tr class="d"><td class="n"><a href="../">..</a>/</td><td class="m" data-value="-1">&nbsp;</td><td class="s" data-value="-1">- &nbsp;</td><td class="t">Directory</td></tr>
+</tbody>
+</table>
+</div>
+<div class="foot">lighttpd/1.4.85</div>
+
+<script type="text/javascript">
+// <!--
+
+var name_column = 0;
+var date_column = 1;
+var size_column = 2;
+var type_column = 3;
+var prev_span = null;
+
+if (typeof(String.prototype.localeCompare) === 'undefined') {
+ String.prototype.localeCompare = function(str, locale, options) {
+   return ((this == str) ? 0 : ((this > str) ? 1 : -1));
+ };
+}
+
+if (typeof(String.prototype.toLocaleUpperCase) === 'undefined') {
+ String.prototype.toLocaleUpperCase = function() {
+  return this.toUpperCase();
+ };
+}
+
+function get_inner_text(el) {
+ if((typeof el == 'string')||(typeof el == 'undefined'))
+  return el;
+ if(el.dataset
+    && (typeof el.dataset.value === 'string'
+        || typeof el.dataset.value === 'number'))
+  return el.dataset.value;
+ return el.textContent;
+}
+
+var li_date_regex=/(\d{4})-(\w{3})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/;
+
+var li_mon = ['Jan','Feb','Mar','Apr','May','Jun',
+              'Jul','Aug','Sep','Oct','Nov','Dec'];
+
+function li_mon_num(mon) {
+ var i; for (i = 0; i < 12 && mon != li_mon[i]; ++i); return i;
+}
+
+function li_dates_to_dv(table) {
+ for (var j=1;j<table.rows.length;j++) {
+  var el = table.rows[j].cells[date_column];
+  if(el.dataset && typeof el.dataset.value != 'undefined') {
+   if (typeof el.dataset.value == 'number')
+    break;
+   if (el.dataset.value === "-1")
+    el.dataset.value = -1;
+  } else {
+   var d = li_date_regex.exec(get_inner_text(el));
+   el.dataset.value = (parseInt(d[1])*(1<<26))
+     + ( (li_mon_num(d[2])<<22)
+        |(parseInt(d[3])  <<17)
+        |(parseInt(d[4])  <<12)
+        |(parseInt(d[5])  << 6)
+        |(parseInt(d[6])) );
+  }
+ }
+}
+
+function sortfn_then_by_name(a,b,sort_column) {
+ if (sort_column == name_column || sort_column == type_column) {
+  var ad = (a.cells[type_column].innerHTML === 'Directory');
+  var bd = (b.cells[type_column].innerHTML === 'Directory');
+  if (ad != bd) return (ad ? -1 : 1);
+ }
+ var at = get_inner_text(a.cells[sort_column]);
+ var bt = get_inner_text(b.cells[sort_column]);
+ var cmp;
+ if (sort_column == size_column || sort_column == date_column) {
+  cmp = at-bt;
+ } else {
+  if (sort_column == name_column) {
+   if (at == '../') return -1;
+   if (bt == '../') return  1;
+  }
+  cmp = at.toLocaleUpperCase().localeCompare(bt.toLocaleUpperCase());
+  if (0 != cmp) return cmp;
+  cmp = at.localeCompare(bt);
+ }
+ if (0 != cmp || sort_column == name_column) return cmp;
+ return sortfn_then_by_name(a,b,name_column);
+}
+
+function resort(lnk) {
+ if (prev_span != null) prev_span.innerHTML = '';
+
+ var click_column = lnk.parentNode.cellIndex;
+ function sortfn(a,b) {
+  return sortfn_then_by_name(a,b,click_column);
+ }
+
+ var span = lnk.childNodes[1];
+ var table = lnk.parentNode.parentNode.parentNode.parentNode;
+ if (click_column == date_column) li_dates_to_dv(table);
+ var tbody = table.tBodies[0];
+ var rows = Array.from(tbody.rows);
+ rows.sort(sortfn);
+ if (span.getAttribute('sortdir')=='down') rows.reverse();
+ tbody.innerHTML = '';
+ var frag = document.createDocumentFragment();
+ rows.forEach(row => frag.appendChild(row));
+ tbody.appendChild(frag);
+ if (span.getAttribute('sortdir')=='down') {
+  span.innerHTML = '&uarr;';
+  span.setAttribute('sortdir','up');
+ } else {
+  span.innerHTML = '&darr;';
+  span.setAttribute('sortdir','down');
+ }
+ prev_span = span;
+}
+
+function init_sort(init_sort_column, descending) {
+ var tables = document.getElementsByTagName("table");
+ for (var i = 0, ilen = tables.length; i < ilen; ++i) {
+  var table = tables[i];
+  //var c = table.getAttribute("class")
+  //if (-1 != c.split(" ").indexOf("sort")) {
+   var row = table.rows[0].cells;
+   for (var j = 0, jlen = row.length; j < jlen; ++j) {
+    var n = row[j];
+    if (n.childNodes.length == 1 && n.childNodes[0].nodeType == 3) {
+     var link = document.createElement("a");
+     var title = n.childNodes[0].nodeValue.replace(/:$/, "");
+     link.appendChild(document.createTextNode(title));
+     link.setAttribute("href", "#");
+     link.setAttribute("class", "sortheader");
+     link.setAttribute("onclick", "resort(this);return false;");
+     var arrow = document.createElement("span");
+     arrow.setAttribute("class", "sortarrow");
+     arrow.appendChild(document.createTextNode(":"));
+     link.appendChild(arrow)
+     n.replaceChild(link, n.firstChild);
+    }
+   }
+   if (init_sort_column >= 0) {
+    var lnk = row[init_sort_column].firstChild;
+    if (descending) {
+     var span = lnk.childNodes[1];
+     span.setAttribute('sortdir','down');
+    }
+    resort(lnk);
+   }
+  //}
+ }
+}
+
+function init_sort_from_query() {
+  var urlParams = new URLSearchParams(location.search);
+  var c = -1;
+  var o = 0;
+  switch (urlParams.get('C')) {
+    case "N": c=0; break;
+    case "M": c=1; break;
+    case "S": c=2; break;
+    case "T":
+    case "D": c=3; break;
+  }
+  switch (urlParams.get('O')) {
+    case "A": o=0; break;
+    case "D": o=1; break;
+  }
+  init_sort(c,o);
+}
+init_sort_from_query();
+
+// -->
+</script>
+
+</body>
+</html>

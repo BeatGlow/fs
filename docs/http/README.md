@@ -35,7 +35,7 @@ The HTML Living Standard is too large to mirror and its license differs. Linked 
 |---|---|---|---|---|
 | nginx | `ngx_http_autoindex_module` | HTML (default), `xml`, `json`, `jsonp` (`autoindex_format`, since 1.7.9) | P1 (json), P2 (xml), P2 (html) | `autoindex/SOURCES.sha256` (URL and hash only) |
 | Apache httpd | `mod_autoindex` | HTML only (table or preformatted). No JSON | P2 | [`autoindex/apache-mod_autoindex.html`](autoindex/apache-mod_autoindex.html) |
-| lighttpd | `mod_dirlisting` | HTML; JSON with `?json` since 1.4.72 | P2 | `autoindex/SOURCES.sha256` (URL and hash only) |
+| lighttpd | `mod_dirlisting` | HTML; JSON with `?json` from 1.4.79 (1.4.74 sends `{[...]}`) | P2 | `autoindex/SOURCES.sha256` (URL and hash only) |
 | Caddy | `file_server browse` | HTML; JSON when the request sends `Accept: application/json` | P3 | <https://caddyserver.com/docs/caddyfile/directives/file_server> (link only, not fetched) |
 | nginx | `ngx_http_dav_module` | Not a listing format. Listed because nginx without `dav_ext` cannot do PROPFIND, so nginx is an autoindex server, not a WebDAV one | P3 | `autoindex/SOURCES.sha256` |
 | IIS | directory browsing (`directoryBrowse`) | HTML only: a `<pre>` whose lines end in `<br>`, with the date, time and size (or `<dir>`) before each link, in the server's locale | P3 | none; `real_iis.html` and `real_iis_files.html` are captures from servers, the other `iis*.html` follow its form |
@@ -66,7 +66,7 @@ directory, can still win.
   `callback` request argument, and an empty value gives plain JSON. `autoindex_exact_size`
   and `autoindex_localtime` apply to the HTML format only. The XML output can be post-processed by
   the xslt module.
-- **lighttpd:** `?json` produces JSON from 1.4.72. `dir-listing.hide-dotfiles`, `exclude`,
+- **lighttpd:** `?json` produces JSON from 1.4.79 (the vendor page says 1.4.72; 1.4.74's output is not valid JSON). `dir-listing.hide-dotfiles`, `exclude`,
   `show-readme`, `sort` (1.4.74), `cache` (1.4.60) and encoding options change what appears.
 - **Apache:** `IndexOptions` (FancyIndexing, HTMLTable, SuppressColumnSorting, NameWidth,
   SuppressLastModified, SuppressSize, ...) changes the page layout. Column sorting uses
@@ -84,8 +84,8 @@ before the parsers are finalized.
 | nginx XML | `<list>` of `<file mtime="..." size="...">name</file>`, `<directory mtime="...">name</directory>`, `<other>`. |
 | nginx HTML | `<pre>` block: `<a href="name">name</a>`, then mtime as `02-Jan-2006 15:04` and size in bytes, or rounded (`1.2K`) when `autoindex_exact_size off`. Long names are truncated in the link text, so use `href`. Directories end with `/` and have size `-`. |
 | Apache HTML | Table or `<pre>`: icon `alt` text (`[DIR]`), link, `Last modified` as `2006-01-02 15:04`, size as `1.2K` or bytes, description. |
-| lighttpd HTML | Table with cells `class="n"` (link), `"m"` (mtime), `"s"` (size, human units), `"t"` (type). |
-| lighttpd JSON | Object or array with names, sizes and mtimes. Capture before parsing. |
+| lighttpd HTML | `<table summary="Directory Listing">` with cells `class="n"` (link), `"m"` (mtime as `2006-Jan-02 15:04:05`, in the server's local zone), `"s"` (size as `0.1K` to `1.2G`, one decimal, so rounded: 1 byte shows as `0.1K`) and `"t"` (MIME type, or `Directory`). Since 1.4.79 the size cell also has `data-value="<bytes>"`, which the parser reads as the exact size. Only that table's rows are entries, so the header and readme around it add none. 1.4.74 ends every href with a slash, files too, so the type cell tells directories from files. Dot files are hidden unless `dir-listing.hide-dotfiles = "disable"`. Captured from 1.4.55 to 1.4.85. |
+| lighttpd JSON | `?json`: array of `name`, `type` (`file`, `dir`), `size` (4096 for a directory) and `mtime` (epoch seconds). 1.4.69 and earlier answer with the HTML page, 1.4.74 with `{[...]}`, which is not JSON, so the client falls back to HTML. From 1.4.79 the bytes 0x80 to 0x9F of a name are written as `\u00XX`, which splits UTF-8 characters such as `日本`; the parser puts them back together. |
 
 ## Licensing conclusion
 

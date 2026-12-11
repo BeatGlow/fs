@@ -36,6 +36,14 @@ services:
     ports:
       - "127.0.0.1:20088:80"
 
+  lighttpd-new:
+    container_name: fs-lighttpd-new
+    build:
+      context: .
+      dockerfile: Dockerfile.lighttpd-new
+    ports:
+      - "127.0.0.1:20095:80"
+
   # Caddy 1.0.5, built from source (a few minutes): only with --profile caddy1,
   # as make http-caddy1-integration does.
   caddy1:

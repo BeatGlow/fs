@@ -68,7 +68,7 @@ func ParseHTML(r io.Reader, dirPath string, loc *time.Location, lim Limits) ([]E
 	if loc == nil {
 		loc = time.UTC
 	}
-	p := &htmlParser{dirPath: dirPath, loc: loc, lim: lim, regions: make([]regionInfo, 1, 8)}
+	p := &htmlParser{dirPath: dirPath, loc: loc, lim: lim, regions: make([]regionInfo, 1, 8), dataSize: -1}
 	z := html.NewTokenizer(&limitReader{r: r, n: lim.MaxBytes})
 	z.SetMaxBuf(maxTokenBytes)
 	if err := p.run(z); err != nil {
@@ -78,8 +78,9 @@ func ParseHTML(r io.Reader, dirPath string, loc *time.Location, lim Limits) ([]E
 }
 
 type htmlRecord struct {
-	entry  Entry
-	region int
+	entry   Entry
+	region  int
+	listing bool // inside lighttpd's listing table
 }
 
 type htmlParser struct {
@@ -108,6 +109,13 @@ type htmlParser struct {
 	sawIIS   bool // a "[To Parent Directory]" link, or a line in IIS's form
 
 	inTDClassN bool // the current cell has class="n"
+
+	// lighttpd's listing table, <table summary="Directory Listing">. Only its
+	// rows are entries, so a header or readme page around it adds none.
+	inListing    bool
+	listingDepth int   // regionDepth of the listing table
+	sawListing   bool  // a listing table was seen, even an empty one
+	dataSize     int64 // data-value of the current row's size cell, -1 if none
 
 	// Current link.
 	inAnchor bool
@@ -161,16 +169,23 @@ type tagAttrs struct {
 	hasHref bool
 	indexID bool // id="indexlist"
 	classN  bool // class="n"
+	classS  bool // class="s"
 	altIcon bool // alt="[...]"
+	listing bool // summary="Directory Listing"
+
+	// dataValue is the value of data-value when it is a non-negative
+	// integer, else -1.
+	dataValue int64
 }
 
 // readAttrs reads the attributes of a start tag that the parser uses, without
 // building a map.
 func readAttrs(z *html.Tokenizer, has bool) (a tagAttrs) {
+	a.dataValue = -1
 	if !has {
 		return a
 	}
-	var seenID, seenClass, seenAlt bool
+	var seenID, seenClass, seenAlt, seenSummary, seenData bool
 	for {
 		k, v, more := z.TagAttr()
 		switch string(k) {
@@ -182,9 +197,20 @@ func readAttrs(z *html.Tokenizer, has bool) (a tagAttrs) {
 			if !seenID {
 				seenID, a.indexID = true, string(v) == "indexlist"
 			}
+		case "summary":
+			if !seenSummary {
+				seenSummary, a.listing = true, string(v) == "Directory Listing"
+			}
+		case "data-value":
+			if !seenData {
+				seenData = true
+				if n, ok := digits(v); ok && len(v) <= 18 {
+					a.dataValue = int64(n)
+				}
+			}
 		case "class":
 			if !seenClass {
-				seenClass, a.classN = true, string(v) == "n"
+				seenClass, a.classN, a.classS = true, string(v) == "n", string(v) == "s"
 			}
 		case "alt":
 			if !seenAlt {
@@ -220,6 +246,10 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 				p.sawIndex = true
 				p.mark()
 			}
+			if a.listing && !p.inListing {
+				p.inListing, p.sawListing, p.listingDepth = true, true, p.regionDepth
+				p.mark()
+			}
 		}
 	case "tr":
 		p.flush()
@@ -230,7 +260,12 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 			p.lead = p.lead[:0]
 		}
 	case "td", "th":
-		p.inTDClassN = readAttrs(z, hasAttr).classN
+		a := readAttrs(z, hasAttr)
+		p.inTDClassN = a.classN
+		// Since 1.4.79 lighttpd gives the exact size of a file in data-value.
+		if a.classS && a.dataValue >= 0 && p.hasCur && p.inListing {
+			p.dataSize = a.dataValue
+		}
 	case "img":
 		if readAttrs(z, hasAttr).altIcon {
 			p.sawImg = true
@@ -279,6 +314,9 @@ func (p *htmlParser) end(tag []byte) {
 		p.inTDClassN = false
 	case "pre", "table":
 		p.flush()
+		if p.inListing && string(tag) == "table" && p.regionDepth == p.listingDepth {
+			p.inListing = false
+		}
 		if p.regionDepth > 0 {
 			p.regionDepth--
 			if p.regionDepth == 0 {
@@ -368,6 +406,16 @@ func (p *htmlParser) flush() {
 	var size int64
 	var exact bool
 	t, size, exact, ok = p.parseTail()
+	listing := p.inListing
+	if listing {
+		// lighttpd 1.4.74 ends every href with a slash, files too, so the
+		// type cell says what the entry is.
+		e.Dir = p.tailEndsWithDirectory()
+		if p.dataSize >= 0 {
+			size, exact, ok = p.dataSize, true, true
+		}
+		p.dataSize = -1
+	}
 	if !ok && len(p.curLead) > 0 {
 		var dir bool
 		t, size, exact, dir, ok = p.parseLead()
@@ -391,14 +439,14 @@ func (p *htmlParser) flush() {
 		p.err = ErrTooManyEntries
 		return
 	}
-	p.records = append(p.records, htmlRecord{entry: e, region: p.region})
+	p.records = append(p.records, htmlRecord{entry: e, region: p.region, listing: listing})
 }
 
 // regionInfo describes a <pre> or <table> at depth zero.
 type regionInfo struct {
 	// marked reports a listing marker in the region: Apache's indexlist
-	// table, column-sort links or icons, a lighttpd name cell, or an IIS
-	// parent link or line.
+	// table, column-sort links or icons, a lighttpd listing table or name
+	// cell, or an IIS parent link or line.
 	marked bool
 	pre    bool // the region is a <pre>, not a <table>
 }
@@ -450,10 +498,14 @@ func (p *htmlParser) pickRegion() int {
 }
 
 func (p *htmlParser) finish() ([]Entry, Flavor, error) {
-	pick := p.pickRegion()
+	// With a lighttpd listing table only its rows count, wherever they are.
+	pick := 0
+	if !p.sawListing {
+		pick = p.pickRegion()
+	}
 	c := newCollector(p.lim, len(p.records))
 	for _, r := range p.records {
-		if pick != 0 && r.region != pick {
+		if pick != 0 && r.region != pick || p.sawListing && !r.listing {
 			continue
 		}
 		if err := c.add(r.entry); err != nil {
@@ -474,7 +526,7 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 	}
 	var f Flavor
 	switch {
-	case p.sawLight:
+	case p.sawLight || p.sawListing:
 		f = FlavorLighttpd
 	case p.sawIIS && p.sawPre:
 		f = FlavorIIS
@@ -488,6 +540,14 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 		return nil, FlavorNone, ErrNotListing
 	}
 	return c.out, f, nil
+}
+
+// tailEndsWithDirectory reports whether the text after the link ends in the
+// word "Directory", which lighttpd writes in the type cell of a directory.
+func (p *htmlParser) tailEndsWithDirectory() bool {
+	t := bytes.TrimRight(p.tail, " ")
+	t, ok := bytes.CutSuffix(t, []byte("Directory"))
+	return ok && (len(t) == 0 || t[len(t)-1] == ' ')
 }
 
 // parseTail finds a time and a size in the text that follows a link. ok is

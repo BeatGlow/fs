@@ -56,7 +56,7 @@ type Options struct {
 	// fail the read. Default 100000. Query parameter: maxentries.
 	MaxEntries int `url:"maxentries"`
 
-	// ProbeJSONQuery asks for "dir/?json" (lighttpd 1.4.72 and later) once
+	// ProbeJSONQuery asks for "dir/?json" (lighttpd 1.4.79 and later) once
 	// when a directory answers with HTML, and prefers that JSON. Default
 	// false. Query parameter: probejson.
 	ProbeJSONQuery bool `url:"probejson"`

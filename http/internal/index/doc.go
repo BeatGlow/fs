@@ -2,7 +2,7 @@
 // produce.
 //
 // No standard defines a listing, so the parsers are best-effort. [ParseJSON]
-// reads nginx "autoindex_format json" (and lenient lighttpd "?json"),
+// reads nginx "autoindex_format json" (and lighttpd "?json", repaired),
 // [ParseXML] reads nginx "autoindex_format xml", and [ParseHTML] reads Apache
 // mod_autoindex, nginx HTML, lighttpd mod_dirlisting and, as a fallback, any
 // page whose links point at children of the directory.
