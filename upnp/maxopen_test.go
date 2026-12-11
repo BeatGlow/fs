@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/BeatGlow/fs"
-	"github.com/BeatGlow/fs/internal/httpx/memnet"
+	"github.com/BeatGlow/fs/internal/memnet"
 	"github.com/BeatGlow/fs/upnp/internal/upnptest"
 )
 

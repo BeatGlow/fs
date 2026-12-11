@@ -19,7 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/BeatGlow/fs/internal/httpx/memnet"
+	"github.com/BeatGlow/fs/internal/memnet"
 	"github.com/BeatGlow/fs/webdav/internal/dav"
 	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )

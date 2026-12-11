@@ -11,7 +11,7 @@ import (
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 	"github.com/BeatGlow/fs/http/internal/idxtest"
-	"github.com/BeatGlow/fs/internal/httpx/memnet"
+	"github.com/BeatGlow/fs/internal/memnet"
 )
 
 // dialMemQuery is dialMem with a URL query and fs options.

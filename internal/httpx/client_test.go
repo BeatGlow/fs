@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/BeatGlow/fs/internal/defaults"
-	"github.com/BeatGlow/fs/internal/httpx/memnet"
+	"github.com/BeatGlow/fs/internal/memnet"
 )
 
 func newTestClient(t *testing.T, cfg Config) *Client {
