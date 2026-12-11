@@ -1,0 +1,16 @@
+# OpenLiteSpeed with directory listing on. The default is the release the
+# integration tests run against. The 1.8 line builds its listing with a PHP
+# script and writes a different page; --build-arg picks it to re-record
+# real_litespeed_1.8.html.
+ARG OLS_IMAGE=litespeedtech/openlitespeed:1.9.5-lsphp85
+FROM ${OLS_IMAGE}
+
+COPY mktree.sh mkodd.sh /
+# The image's one virtual host comes from this template. The grep fails the
+# build if a new image words the setting differently.
+RUN sed -i 's/^\( *autoIndex  *\)0$/\11/' /usr/local/lsws/conf/templates/docker.conf \
+    && grep -q '^ *autoIndex  *1$' /usr/local/lsws/conf/templates/docker.conf
+RUN /mktree.sh /var/www/vhosts/localhost/html/pub \
+    && /mkodd.sh /var/www/vhosts/localhost/html/odd
+
+EXPOSE 80

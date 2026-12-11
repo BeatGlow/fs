@@ -187,20 +187,21 @@ http-down:
 	docker rm fs-nginx 2>/dev/null || true
 
 # HTTP index-page variants: nginx with autoindex_exact_size off, Caddy,
-# Python http.server and two lighttpd versions, on 127.0.0.1:20085-20088
-# and 20095.
+# Python http.server, two lighttpd versions and OpenLiteSpeed, on 127.0.0.1:20082,
+# 20085-20088 and 20095.
 HTTP_VARIANTS_COMPOSE = docker compose -f test/integration/httpvariants/compose.yml
 HTTP_VARIANTS_ENV = HTTP_TEST_NGINX_INEXACT_URL=http://127.0.0.1:20085/pub/ \
 	HTTP_TEST_CADDY_URL=http://127.0.0.1:20086/ \
 	HTTP_TEST_PYTHON_URL=http://127.0.0.1:20087/ \
 	HTTP_TEST_LIGHTTPD_URL=http://127.0.0.1:20088/ \
-	HTTP_TEST_LIGHTTPD_NEW_URL=http://127.0.0.1:20095/
+	HTTP_TEST_LIGHTTPD_NEW_URL=http://127.0.0.1:20095/ \
+	HTTP_TEST_LITESPEED_URL=http://127.0.0.1:20082/pub/
 
 .PHONY: http-variants-up
 http-variants-up:
 	$(HTTP_VARIANTS_COMPOSE) up -d --build
 	@echo "Waiting for the HTTP variants..."
-	@for port in 20085/pub/ 20086/ 20087/ 20088/ 20095/; do \
+	@for port in 20082/pub/ 20085/pub/ 20086/ 20087/ 20088/ 20095/; do \
 		ok=; \
 		for i in {1..60}; do \
 			if curl -sf -o /dev/null http://127.0.0.1:$$port; then ok=1; break; fi; \

@@ -44,6 +44,14 @@ services:
     ports:
       - "127.0.0.1:20095:80"
 
+  litespeed:
+    container_name: fs-litespeed
+    build:
+      context: .
+      dockerfile: Dockerfile.litespeed
+    ports:
+      - "127.0.0.1:20082:80"
+
   # Caddy 1.0.5, built from source (a few minutes): only with --profile caddy1,
   # as make http-caddy1-integration does.
   caddy1:

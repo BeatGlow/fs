@@ -85,6 +85,12 @@ var listingVariants = []listingVariant{
 		listedExact: func(string) bool { return true },
 		fsTest:      true,
 	},
+	{
+		name: "openlitespeed autoindex", env: "HTTP_TEST_LITESPEED_URL", format: http.FormatHTML,
+		// 1.9 puts each file's length in the row's data-sort.
+		listedExact: func(string) bool { return true },
+		fsTest:      true,
+	},
 }
 
 func forEachVariant(t *testing.T, fn func(t *testing.T, v listingVariant)) {

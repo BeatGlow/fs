@@ -38,6 +38,7 @@ The HTML Living Standard is too large to mirror and its license differs. Linked 
 | lighttpd | `mod_dirlisting` | HTML; JSON with `?json` from 1.4.79 (1.4.74 sends `{[...]}`) | P2 | `autoindex/SOURCES.sha256` (URL and hash only) |
 | Caddy | `file_server browse` | HTML; JSON when the request sends `Accept: application/json` | P3 | <https://caddyserver.com/docs/caddyfile/directives/file_server> (link only, not fetched) |
 | nginx | `ngx_http_dav_module` | Not a listing format. Listed because nginx without `dav_ext` cannot do PROPFIND, so nginx is an autoindex server, not a WebDAV one | P3 | `autoindex/SOURCES.sha256` |
+| LiteSpeed, OpenLiteSpeed | autoindex (`autoIndex 1` in the virtual host's `index` block) | HTML only: a `<table id="table-content">` with name, time and size cells, each with a `data-sort` value. 1.9 builds it natively and marks rows `class="entry"`; 1.7 to 1.9.0 use a PHP script (`/_autoindex/default.php`) with absolute hrefs | P3 | none; `real_litespeed*.html` are captures from OpenLiteSpeed 1.9.5, 1.9.0 and 1.8.4 |
 | IIS | directory browsing (`directoryBrowse`) | HTML only: a `<pre>` whose lines end in `<br>`, with the date, time and size (or `<dir>`) before each link, in the server's locale | P3 | none; `real_iis.html` and `real_iis_files.html` are captures from servers, the other `iis*.html` follow its form |
 
 IIS writes dates in the server's locale. The parser reads the en-US forms (`12/11/2026  5:30 PM`,
@@ -48,6 +49,15 @@ when that gives a month over 12. A 24-hour line counts only on a page already kn
 its `[To Parent Directory]` link, its title `host - /path/`, or an earlier line) or before `<dir>`,
 because the same text follows links in other listings. Other date forms leave the time unknown and
 keep the name and size. An empty root, with no parent link and no lines, is recognized by its title.
+
+LiteSpeed's cell text is to the minute, in the server's zone, and its size is in rounded-up kilobytes
+(`4k`). The `data-sort` values hold more: the time in Unix seconds (a directory's is 50 years of 365
+days less than its time) and the size in bytes. 1.9.5 gives the file's length there, so the parser
+marks it exact. The PHP script's value is the disk space the file takes when that exceeds its length (a
+13-byte file reads as 4096), so rows without `class="entry"` are marked inexact and `Stat` asks the
+server. Both forms leave out dotfiles and special files, and the 1.9 page skips a name that is not valid
+UTF-8. The vendor's apt repository carries 1.9.5 for Debian 11 to 13 and Ubuntu 22.04 and 24.04, and
+1.9.0 for Ubuntu 20.04; neither distribution's own archive packages it.
 
 Other servers a user may meet (Python `http.server`, Go `http.FileServer`, S3 website endpoints,
 Apache `IndexOptions` variants) get the generic HTML fallback.

@@ -23,6 +23,7 @@ nginx_inexact_url="${HTTP_TEST_NGINX_INEXACT_URL-http://127.0.0.1:20085/pub/}"
 caddy_url="${HTTP_TEST_CADDY_URL-http://127.0.0.1:20086/}"
 python_url="${HTTP_TEST_PYTHON_URL-http://127.0.0.1:20087/}"
 lighttpd_url="${HTTP_TEST_LIGHTTPD_URL-http://127.0.0.1:20088/}"
+litespeed_url="${HTTP_TEST_LITESPEED_URL-http://127.0.0.1:20082/pub/}"
 
 # capture URL ACCEPT FILE writes the body of URL to testdata/FILE. An empty
 # URL skips it. The request is the one the client sends: identity encoding,
@@ -57,3 +58,5 @@ capture "$caddy_url" 'text/html' real_caddy.html
 capture "$caddy_url" 'application/json' real_caddy.json
 capture "$python_url" 'text/html' real_python.html
 capture "$lighttpd_url" 'text/html' real_lighttpd.html
+capture "$litespeed_url" 'text/html' real_litespeed.html
+capture "${litespeed_url:+${litespeed_url%pub/}odd/}" 'text/html' real_litespeed_odd.html

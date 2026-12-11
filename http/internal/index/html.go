@@ -19,12 +19,13 @@ type Flavor int
 
 // Recognized layouts.
 const (
-	FlavorNone     Flavor = iota // nothing recognized
-	FlavorGeneric                // only same-directory links
-	FlavorNginx                  // <pre> with "02-Jan-2006 15:04" and bytes
-	FlavorApache                 // mod_autoindex table or <pre> with icons
-	FlavorLighttpd               // mod_dirlisting table with classes n, m, s, t
-	FlavorIIS                    // IIS directory browsing: <pre>, date and size before each link
+	FlavorNone      Flavor = iota // nothing recognized
+	FlavorGeneric                 // only same-directory links
+	FlavorNginx                   // <pre> with "02-Jan-2006 15:04" and bytes
+	FlavorApache                  // mod_autoindex table or <pre> with icons
+	FlavorLighttpd                // mod_dirlisting table with classes n, m, s, t
+	FlavorIIS                     // IIS directory browsing: <pre>, date and size before each link
+	FlavorLiteSpeed               // LiteSpeed autoindex table with data-sort values
 )
 
 func (f Flavor) String() string {
@@ -39,6 +40,8 @@ func (f Flavor) String() string {
 		return "lighttpd"
 	case FlavorIIS:
 		return "iis"
+	case FlavorLiteSpeed:
+		return "litespeed"
 	}
 	return "none"
 }
@@ -118,6 +121,8 @@ type htmlParser struct {
 	sawListing   bool  // a listing table was seen, even an empty one
 	dataSize     int64 // data-value of the current row's size cell, -1 if none
 
+	ls liteSpeedPage
+
 	// Current link.
 	inAnchor bool
 	hasCur   bool
@@ -172,11 +177,13 @@ type tagAttrs struct {
 	classN  bool // class="n"
 	classS  bool // class="s"
 	altIcon bool // alt="[...]"
+	listID  bool // id="table-content"
 	listing bool // summary="Directory Listing"
 
 	// dataValue is the value of data-value when it is a non-negative
 	// integer, else -1.
 	dataValue int64
+	sort      sortValue // data-sort="123"
 }
 
 // readAttrs reads the attributes of a start tag that the parser uses, without
@@ -186,7 +193,7 @@ func readAttrs(z *html.Tokenizer, has bool) (a tagAttrs) {
 	if !has {
 		return a
 	}
-	var seenID, seenClass, seenAlt, seenSummary, seenData bool
+	var seenID, seenClass, seenAlt, seenSummary, seenData, seenSort bool
 	for {
 		k, v, more := z.TagAttr()
 		switch string(k) {
@@ -197,6 +204,7 @@ func readAttrs(z *html.Tokenizer, has bool) (a tagAttrs) {
 		case "id":
 			if !seenID {
 				seenID, a.indexID = true, string(v) == "indexlist"
+				a.listID = string(v) == "table-content"
 			}
 		case "summary":
 			if !seenSummary {
@@ -212,6 +220,10 @@ func readAttrs(z *html.Tokenizer, has bool) (a tagAttrs) {
 		case "class":
 			if !seenClass {
 				seenClass, a.classN, a.classS = true, string(v) == "n", string(v) == "s"
+			}
+		case "data-sort":
+			if !seenSort {
+				seenSort, a.sort = true, parseSortValue(v)
 			}
 		case "alt":
 			if !seenAlt {
@@ -234,6 +246,8 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 		// themes) and Apache without FancyIndexing list files in a <ul>.
 		p.flush()
 		p.openRegion(false)
+	case "link":
+		p.ls.link(readAttrs(z, hasAttr).href)
 	case "pre", "table":
 		a := readAttrs(z, hasAttr)
 		p.flush()
@@ -251,9 +265,15 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 				p.inListing, p.sawListing, p.listingDepth = true, true, p.regionDepth
 				p.mark()
 			}
+			if p.ls.table(a) {
+				p.mark()
+			}
 		}
 	case "tr":
 		p.flush()
+		if p.ls.listed {
+			p.ls.row(z.Raw())
+		}
 	case "br":
 		// IIS ends each line of its <pre> with <br> instead of a newline.
 		if p.inPre {
@@ -266,6 +286,9 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 		// Since 1.4.79 lighttpd gives the exact size of a file in data-value.
 		if a.classS && a.dataValue >= 0 && p.hasCur && p.inListing {
 			p.dataSize = a.dataValue
+		}
+		if p.ls.listed && string(tag) == "td" {
+			p.ls.cell(a)
 		}
 	case "img":
 		if readAttrs(z, hasAttr).altIcon {
@@ -433,6 +456,9 @@ func (p *htmlParser) flush() {
 			e.Size, e.SizeExact = size, exact
 		}
 	}
+	if p.ls.listed {
+		p.ls.apply(&e)
+	}
 	p.tail = p.tail[:0]
 	// Records are filtered by region and deduplicated only in finish, so a
 	// page of repeated links would otherwise grow this slice without bound.
@@ -538,6 +564,9 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 	}
 	var f Flavor
 	switch {
+	case p.ls.listed:
+		// First: the icons of LiteSpeed's 1.8 page have Apache's alt text.
+		f = FlavorLiteSpeed
 	case p.sawLight || p.sawListing:
 		f = FlavorLighttpd
 	case p.sawIIS && p.sawPre:

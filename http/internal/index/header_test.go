@@ -58,6 +58,9 @@ func TestParseHTML_HeaderAndReadme(t *testing.T) {
 		{"iis.html", "/folder/"},
 		{"iis_long.html", "/folder/"},
 		{"real_iis.html", "/"},
+		{"real_litespeed.html", "/pub/"},
+		{"real_litespeed_odd.html", "/odd/"},
+		{"real_litespeed_1.8.html", "/odd/"},
 		{"real_iis_files.html", "/ftp/"},
 		{"real_caddy.html", "/"},
 	}

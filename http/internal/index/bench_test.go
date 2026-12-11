@@ -84,7 +84,7 @@ func BenchmarkParseHTML(b *testing.B) {
 			})
 		})
 	}
-	for _, f := range []string{"nginx.html", "real_nginx.html", "apache_table.html", "apache_pre.html", "real_apache.html", "lighttpd.html", "real_lighttpd_1.4.69.html", "real_lighttpd_1.4.74.html", "real_lighttpd_1.4.85.html", "generic.html"} {
+	for _, f := range []string{"nginx.html", "real_nginx.html", "apache_table.html", "apache_pre.html", "real_apache.html", "lighttpd.html", "real_lighttpd_1.4.69.html", "real_lighttpd_1.4.74.html", "real_lighttpd_1.4.85.html", "generic.html", "real_litespeed.html", "real_litespeed_odd.html", "real_litespeed_1.8.html"} {
 		run("fixture-"+strings.TrimSuffix(f, ".html"), fixture(b, f), "/")
 	}
 	flavors := []struct {
