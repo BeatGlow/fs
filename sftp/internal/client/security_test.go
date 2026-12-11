@@ -279,3 +279,67 @@ func FuzzReadLoop(f *testing.F) {
 		}
 	})
 }
+
+// cancelOnWrite cancels a ctx from inside Write, then reports success.
+type cancelOnWrite struct {
+	net.Conn
+	cancel *atomic.Pointer[context.CancelFunc]
+}
+
+func (w cancelOnWrite) Write(b []byte) (int, error) {
+	(*w.cancel.Load())()
+	return len(b), nil
+}
+
+// A write that succeeds must not kill the client later, whether its ctx was
+// already done before the write or ended during it.
+func TestWriteSuccessNeverKillsClient(t *testing.T) {
+	t.Parallel()
+	t.Run("ctx done before the write", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			cc, sc := net.Pipe()
+			go func() { _, _ = io.Copy(io.Discard, sc) }()
+			c := New(cc, Config{})
+			defer func() { _ = c.Close(); _ = sc.Close() }()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			for range 2000 {
+				if err := c.write(ctx, []byte{0, 0, 0, 1, 1}); err == nil {
+					t.Fatal("write went out under a done ctx")
+				}
+			}
+			time.Sleep(2 * writeStallGrace)
+			synctest.Wait()
+			select {
+			case <-c.Done():
+				t.Fatalf("client killed: %v", c.Err())
+			default:
+			}
+		})
+	})
+	t.Run("ctx ends during the write", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			cc, sc := net.Pipe()
+			defer func() { _ = sc.Close() }()
+			var cur atomic.Pointer[context.CancelFunc]
+			c := New(cancelOnWrite{Conn: cc, cancel: &cur}, Config{})
+			defer func() { _ = c.Close() }()
+			for range 200 {
+				ctx, cancel := context.WithCancel(t.Context())
+				cur.Store(&cancel)
+				if err := c.write(ctx, []byte{0, 0, 0, 1, 1}); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+			}
+			time.Sleep(2 * writeStallGrace)
+			synctest.Wait()
+			select {
+			case <-c.Done():
+				t.Fatalf("client killed: %v", c.Err())
+			default:
+			}
+		})
+	})
+}

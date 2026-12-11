@@ -421,23 +421,41 @@ func (c *Client) write(ctx context.Context, frame []byte) error {
 	if err := c.deadErr(); err != nil {
 		return err
 	}
+	// The select above picks at random between a free lock and a done ctx;
+	// nothing has gone out yet, so a done ctx stops here.
+	// The select above picks at random between a free lock and a done ctx;
+	// nothing has gone out yet, so a done ctx stops here.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// A write blocks while the peer's window is closed. Once ctx has ended
 	// and the write is still stuck after writeStallGrace, part of the frame
 	// may be out, so the client dies; closing the connection unblocks the
-	// Write.
-	var timer *time.Timer
-	var tmu sync.Mutex
+	// Write. finished keeps both callbacks from acting once Write returned.
+	var (
+		tmu      sync.Mutex
+		timer    *time.Timer
+		finished bool
+	)
 	stop := context.AfterFunc(ctx, func() {
 		tmu.Lock()
 		defer tmu.Unlock()
+		if finished {
+			return
+		}
 		timer = time.AfterFunc(writeStallGrace, func() {
-			_ = c.fail(fmt.Errorf("sftp client: write stalled: %w", context.Cause(ctx)))
+			tmu.Lock()
+			defer tmu.Unlock()
+			if !finished {
+				_ = c.fail(fmt.Errorf("sftp client: write stalled: %w", context.Cause(ctx)))
+			}
 		})
 	})
 	defer func() {
 		stop()
 		tmu.Lock()
 		defer tmu.Unlock()
+		finished = true
 		if timer != nil {
 			timer.Stop()
 		}
