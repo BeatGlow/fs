@@ -314,6 +314,11 @@ func (ss *session) handle(cmd, arg string) bool {
 		}
 		ss.user = arg
 		ss.loggedIn = false
+		if o.LoginOnUSER {
+			ss.loggedIn = true
+			ss.reply("230 Logged in")
+			return true
+		}
 		ss.reply("331 Password please")
 		return true
 	case "PASS":

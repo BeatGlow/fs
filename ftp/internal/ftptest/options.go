@@ -53,6 +53,10 @@ type Options struct {
 	// only; non-empty allows only these users unless Anonymous is set.
 	Users map[string]string
 
+	// LoginOnUSER answers USER with 230 and logs in, without asking for a
+	// password, as a server that trusts the client's address does.
+	LoginOnUSER bool
+
 	// Anonymous allows anonymous logins also when Users is set.
 	Anonymous bool
 

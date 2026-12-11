@@ -344,14 +344,24 @@ func (c *core) firstLogin(ctx context.Context) (*conn, error) {
 		if err == nil {
 			return cn, nil
 		}
-		if c.anon || c.opts.creds == nil || !errors.Is(err, ErrAuth) || attempt >= maxLoginAttempts ||
-			errors.Is(err, fs.ErrNoCredentials) {
+		if !c.retryLogin(err, attempt) {
 			return nil, err
 		}
 		c.credMu.Lock()
 		c.passOK = false
 		c.credMu.Unlock()
 	}
+}
+
+// retryLogin reports whether a failed first login asks the credentials
+// provider again. Only a refusal by the server of a password the provider
+// gave qualifies: a provider error (no credentials included), the missing
+// ACCT support and a connection limit end the login, since another
+// password would not help and would only burn the user's attempts.
+func (c *core) retryLogin(err error, attempt int) bool {
+	var re *ctrl.ReplyError
+	return !c.anon && c.opts.creds != nil && attempt < maxLoginAttempts &&
+		errors.Is(err, ErrAuth) && errors.As(err, &re) && !isLimit(err)
 }
 
 // dial makes a new logged-in connection for the pool.
@@ -404,13 +414,12 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 		_ = cc.Close()
 		return nil, err
 	}
-	pass := o.AnonymousPassword
 	switch {
 	case !cc.Secure() && o.RequireTLS:
 		return fail(fmt.Errorf("%w: requiretls is set", ErrPlainLogin))
 	case !cc.Secure() && !c.anon && o.TLS != TLSNone:
 		// The server offered no TLS, refused it, or an attacker removed
-		// it. Decided before the credentials provider is asked, so that
+		// it. Decided before USER and the credentials provider, so that
 		// neither the user name nor the password leaves the client.
 		return fail(fmt.Errorf("%w: set tls=none to allow a plain-text password", ErrPlainLogin))
 	case !cc.Secure() && !c.anon:
@@ -425,15 +434,21 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 			c.log.Warn(ctx, "ftp anonymous login without TLS")
 		})
 	}
+	// The password is produced when the server asks for it (331), so the
+	// credentials provider is not asked of a server that logs in on USER,
+	// and never for an anonymous login.
+	asked := false
+	passFn := func(context.Context) (string, error) { return o.AnonymousPassword, nil }
 	if !c.anon {
-		if pass, err = c.password(dctx, attempt); err != nil {
-			return fail(err)
+		passFn = func(ctx context.Context) (string, error) {
+			asked = true
+			return c.password(ctx, attempt)
 		}
 	}
-	if err := cc.Login(dctx, c.user, pass); err != nil {
+	if err := cc.LoginFunc(dctx, c.user, passFn); err != nil {
 		return fail(err)
 	}
-	if !c.anon {
+	if asked {
 		c.credMu.Lock()
 		c.passOK = true
 		c.credMu.Unlock()

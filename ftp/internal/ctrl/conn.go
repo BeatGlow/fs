@@ -337,13 +337,25 @@ func (c *Conn) Broken() bool { return c.broken }
 
 // Login sends USER and PASS (RFC 959 §4.1.1). ACCT is not supported.
 func (c *Conn) Login(ctx context.Context, user, pass string) error {
+	return c.LoginFunc(ctx, user, func(context.Context) (string, error) { return pass, nil })
+}
+
+// LoginFunc is [Conn.Login] with a password that is produced only when the
+// server asks for it. USER goes out first; pass runs only on a 331 reply
+// (password required), and its error is returned as is, with nothing more
+// sent. A server that answers 230 to USER never causes a call.
+func (c *Conn) LoginFunc(ctx context.Context, user string, pass func(context.Context) (string, error)) error {
 	r, err := c.Cmd(ctx, "USER", user)
 	if err != nil {
 		return err
 	}
 	sentPass := r.Code == 331
 	if sentPass {
-		r, err = c.Cmd(ctx, "PASS", pass)
+		pw, err := pass(ctx)
+		if err != nil {
+			return err
+		}
+		r, err = c.Cmd(ctx, "PASS", pw)
 		if err != nil {
 			return err
 		}

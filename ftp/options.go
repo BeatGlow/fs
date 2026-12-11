@@ -270,8 +270,10 @@ type Options struct {
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// DialTimeout bounds the TCP connect, TLS handshake, greeting and login
-	// of one control connection. Default 15s. Query parameter:
-	// dialtimeout.
+	// of one control connection, the calls to the credentials provider
+	// included (it is asked only once the server wants a password): a
+	// provider that prompts a person must answer within it. Default 15s.
+	// Query parameter: dialtimeout.
 	DialTimeout time.Duration `url:"dialtimeout"`
 
 	// CallTimeout bounds each control command and its reply. Default 30s.
