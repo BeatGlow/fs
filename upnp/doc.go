@@ -60,7 +60,10 @@
 // Options.ListingTTL and reused after that while GetSystemUpdateID returns
 // the same value. [FS.SystemUpdateID] exposes that value for indexers. A zero
 // ListingTTL means the default of 30 seconds, and a negative one disables the
-// cache. Browse asks for the properties the package uses; if the server
+// cache. One listing, all its pages together, may take at most
+// Options.ListTimeout (default 5 minutes), so a server that never ends the list
+// cannot keep a call busy; the call then fails with an error matching
+// [context.DeadlineExceeded]. Browse asks for the properties the package uses; if the server
 // rejects that list with fault 402, 501, 600, 601 or 720, the client retries
 // once with "*" and keeps using it (Options.FilterAll starts there).
 //

@@ -1,11 +1,16 @@
 package upnp
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	gofs "io/fs"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -80,6 +85,74 @@ func TestControlURLHostPolicy(t *testing.T) {
 			}
 			if got := slices.Contains(rec.seen(), other); got != tc.wantOther {
 				t.Errorf("request to %s = %v, want %v (hosts %q)", other, got, tc.wantOther, rec.seen())
+			}
+		})
+	}
+}
+
+// manyKids returns a root with n small items.
+func manyKids(n int) *upnptest.Node {
+	root := &upnptest.Node{}
+	for i := range n {
+		root.Children = append(root.Children, &upnptest.Node{ID: fmt.Sprintf("k%04d", i), Title: fmt.Sprintf("t%04d", i), Content: []byte("x")})
+	}
+	return root
+}
+
+// TestListTimeout runs a server that answers every page in time and never
+// says where the list ends. The listing must stop at ListTimeout, not after
+// all the pages.
+func TestListTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			limit = time.Minute
+			delay = 10 * time.Second
+		)
+		s, f := dialMem(t, manyKids(100), WithListTimeout(limit))
+		s.Lock()
+		s.PageCap, s.ZeroTotal, s.Delay = 1, true, delay
+		s.Unlock()
+		start := time.Now()
+		_, err := f.ReadDir(".")
+		took := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ReadDir error = %v, want one matching context.DeadlineExceeded", err)
+		}
+		if msg := err.Error(); !strings.Contains(msg, `"0"`) || !strings.Contains(msg, limit.String()) {
+			t.Errorf("error %q names neither the container nor the limit", msg)
+		}
+		if took < limit || took > limit+delay {
+			t.Errorf("listing took %v, want about %v", took, limit)
+		}
+		if n := s.Browses(); n > int64(limit/delay)+1 {
+			t.Errorf("%d Browse calls, want at most %d", n, limit/delay+1)
+		}
+	})
+}
+
+// TestListTimeoutOption checks the option's validation and default.
+func TestListTimeoutOption(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		in      time.Duration
+		want    time.Duration
+		wantErr bool
+	}{
+		{"default", 0, DefaultListTimeout, false},
+		{"set", time.Second, time.Second, false},
+		{"negative", -1, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			o := Options{ListTimeout: tc.in}
+			r, err := o.resolved()
+			if (err != nil) != tc.wantErr || err != nil && !errors.Is(err, gofs.ErrInvalid) {
+				t.Fatalf("resolved error = %v, want error %v", err, tc.wantErr)
+			}
+			if err == nil && r.ListTimeout != tc.want {
+				t.Errorf("ListTimeout = %v, want %v", r.ListTimeout, tc.want)
 			}
 		})
 	}

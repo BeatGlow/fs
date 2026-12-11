@@ -544,6 +544,9 @@ func (c *core) list(ctx context.Context, id string) (*listing, error) {
 
 // fetchListing lists a container from the server and names its entries.
 func (c *core) fetchListing(ctx context.Context, id string) (*listing, error) {
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, c.opts.ListTimeout)
+	defer cancel()
 	var raw *cds.Listing
 	err := c.withFilter(ctx, func(ctx context.Context, filter string) error {
 		var err error
@@ -557,6 +560,10 @@ func (c *core) fetchListing(ctx context.Context, id string) (*listing, error) {
 		return err
 	})
 	if err != nil {
+		if ctx.Err() != nil && parent.Err() == nil {
+			// Our deadline, not the caller's or the FS's.
+			return nil, fmt.Errorf("upnp: listing container %q took longer than %v (listtimeout): %w", id, c.opts.ListTimeout, context.DeadlineExceeded)
+		}
 		return nil, err
 	}
 	l := &listing{byName: make(map[string]*fileInfo, len(raw.Objects)), updateID: raw.UpdateID, hasID: raw.HasUpdateID, fetched: time.Now()}

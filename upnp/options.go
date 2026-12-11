@@ -25,6 +25,7 @@ const (
 	DefaultCallTimeout     = 15 * time.Second // shorter than defaults.CallTimeout: SOAP calls are small
 	DefaultStallTimeout    = defaults.StallTimeout
 	DefaultListingTTL      = 30 * time.Second
+	DefaultListTimeout     = 5 * time.Minute // a listing is many calls; this ends a server that never stops paging
 	DefaultMaxReadFile     = defaults.MaxReadFile
 	DefaultUserAgent       = defaults.UserAgent + " UPnP/1.1"
 )
@@ -88,6 +89,13 @@ type Options struct {
 	// StallTimeout fails a media body read that delivers fewer than 64 KiB
 	// in this much read time. Default 30s. Query parameter: stalltimeout.
 	StallTimeout time.Duration `url:"stalltimeout"`
+
+	// ListTimeout bounds the time one container listing may take, all its
+	// Browse pages together. CallTimeout bounds each page; this bounds a
+	// server that answers every page in time but never ends the list. A
+	// listing that runs over fails with an error matching
+	// [context.DeadlineExceeded]. Default 5m. Query parameter: listtimeout.
+	ListTimeout time.Duration `url:"listtimeout"`
 
 	// ListingTTL is how long a container listing is reused without asking
 	// the server. After it, the listing is still reused if the server's
@@ -194,6 +202,9 @@ func WithTimeouts(dial, call, stall time.Duration) Option {
 	}
 }
 
+// WithListTimeout sets Options.ListTimeout (URL parameter listtimeout).
+func WithListTimeout(d time.Duration) Option { return func(o *Options) { o.ListTimeout = d } }
+
 // WithListingTTL sets Options.ListingTTL (URL parameter listingttl).
 func WithListingTTL(d time.Duration) Option { return func(o *Options) { o.ListingTTL = d } }
 
@@ -231,6 +242,7 @@ func (o *Options) resolved() (Options, error) {
 		{"DialTimeout", &r.DialTimeout, DefaultDialTimeout},
 		{"CallTimeout", &r.CallTimeout, DefaultCallTimeout},
 		{"StallTimeout", &r.StallTimeout, DefaultStallTimeout},
+		{"ListTimeout", &r.ListTimeout, DefaultListTimeout},
 	} {
 		if *d.v < 0 {
 			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, d.name)
