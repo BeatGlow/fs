@@ -157,6 +157,9 @@ every call made without a context a deadline of its own.
 
 ### Finding servers
 
+Discovery uses mDNS, SSDP, WS-Discovery and NetBIOS. It sends queries and
+listens, and never answers or announces anything itself.
+
 `discover.Scan` listens for a while and returns what it heard. `discover.Open`
 keeps browsing and presents the network as a file system with one directory per
 server:
@@ -182,7 +185,7 @@ decision.
 | SFTP | `sftp://user@host/path` | 3 | ssh-agent and key files on request, password | [draft-ietf-secsh-filexfer-02](docs/sftp/drafts/draft-ietf-secsh-filexfer-02.txt) |
 | SMB | `smb://[DOMAIN;]user@host/share` | 2.0.2 to 3.1.1 | NTLMv2, guest, anonymous | [MS-SMB2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/) |
 | WebDAV | `webdav://`, `webdavs://` | | Basic, Digest, Bearer | [RFC 4918](docs/webdav/rfc4918.txt) |
-| HTTP | `http://`, `https://` | nginx, Apache and lighttpd listings | Basic, Digest, Bearer | [RFC 9110](docs/rfc9110.txt) |
+| HTTP | `http://`, `https://` | nginx, Apache, lighttpd, Caddy, IIS and LiteSpeed listings | Basic, Digest, Bearer | [docs/http](docs/http/README.md) |
 | FTP | `ftp://`, `ftps://` | FTPS explicit or implicit | user, anonymous | [RFC 959](docs/ftp/core/rfc959.txt), [RFC 3659](docs/ftp/extensions/rfc3659.txt) |
 | UPnP | `upnp://host:port/?desc=/rootDesc.xml` | AV, DLNA | none | [docs/upnp](docs/upnp/README.md) |
 
