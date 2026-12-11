@@ -247,6 +247,18 @@ func TestPendingAndCancel(t *testing.T) {
 			},
 		},
 		{
+			name: "the extension counts from the interim",
+			serve: func(srv pipeServer, mid uint64) int64 {
+				// Past pendingFactor timeouts from the start, but within
+				// them from the interim.
+				time.Sleep(timeout * 9 / 10)
+				srv.reply(interim(mid, 7))
+				time.Sleep(pendingFactor*timeout - timeout/20)
+				srv.reply(respMsg(wire.Header{Command: wire.CmdEcho, MessageID: mid, Flags: wire.FlagAsyncCommand, AsyncID: 7, Credits: 1}, 4, 0, 0, 0))
+				return -1
+			},
+		},
+		{
 			name: "repeated interims do not extend the ceiling",
 			serve: func(srv pipeServer, mid uint64) int64 {
 				// Interims until just past the ceiling; then the
@@ -258,7 +270,8 @@ func TestPendingAndCancel(t *testing.T) {
 				return 7
 			},
 			wantErr: ErrTimeout,
-			within:  pendingFactor * timeout,
+			// The first interim came at 9/10 of the timeout.
+			within: timeout*9/10 + pendingFactor*timeout,
 		},
 		{
 			name: "no answer times out and cancels",

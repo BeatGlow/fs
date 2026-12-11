@@ -736,14 +736,13 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 const pendingFactor = 8
 
 // wait collects the responses to calls, sent with message ids mids. The
-// first interim response extends the deadline to pendingFactor times
-// CallTimeout from the start; later ones do not, so a server cannot hold a
-// request for ever. On timeout or when ctx ends, the calls still
-// unanswered are cancelled.
+// first interim response, which arrives within CallTimeout, moves the
+// deadline to pendingFactor times CallTimeout from its arrival; later ones
+// do not, so a server cannot hold a request for ever. On timeout or when
+// ctx ends, the calls still unanswered are cancelled.
 func (c *Conn) wait(ctx context.Context, calls []*call, mids []uint64) ([]*Response, error) {
 	var expired <-chan time.Time
 	var timer *time.Timer
-	start := time.Now()
 	if d := c.cfg.CallTimeout; d > 0 {
 		timer = time.NewTimer(d)
 		defer timer.Stop()
@@ -763,7 +762,7 @@ func (c *Conn) wait(ctx context.Context, calls []*call, mids []uint64) ([]*Respo
 			case <-cl.interim:
 				if timer != nil && !extended {
 					extended = true
-					timer.Reset(time.Until(start.Add(pendingFactor * c.cfg.CallTimeout)))
+					timer.Reset(pendingFactor * c.cfg.CallTimeout)
 				}
 			case <-expired:
 				c.giveUp(calls, mids, resps, i, true)
