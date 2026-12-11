@@ -9,11 +9,13 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	gofs "io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -315,6 +317,84 @@ func TestIntegrationConnectionLimit(t *testing.T) {
 			t.Logf("pool cap after the burst: %d", f.c.pool.Max())
 			if got := f.c.pool.Max(); got > 10 {
 				t.Errorf("pool cap = %d, want at most the server's 10", got)
+			}
+		})
+	}
+}
+
+// TestIntegrationManyReaders runs 50 readers on one file system with the
+// default of 4 connections, so most of them wait for a connection. Every
+// reader checks the bytes it got against big.bin.
+func TestIntegrationManyReaders(t *testing.T) {
+	e := loadEnv(t)
+	const readers = 50
+	for _, s := range []string{"FTP_TEST_VSFTPD", "FTP_TEST_PUREFTPD"} {
+		addr := os.Getenv(s)
+		if addr == "" {
+			continue
+		}
+		t.Run(s, func(t *testing.T) {
+			f := dialIntegration(t, e, "ftp://"+addr+"/?tls=none", WithReads(0, -1))
+			if got := f.c.opts.MaxConns; got != DefaultMaxConns {
+				t.Fatalf("MaxConns = %d, want the default %d", got, DefaultMaxConns)
+			}
+			want := bytes.Repeat([]byte{'A'}, 4096)
+			var wg sync.WaitGroup
+			for i := range readers {
+				wg.Go(func() {
+					file, err := f.Open("big.bin")
+					if err != nil {
+						t.Errorf("reader %d: Open: %v", i, err)
+						return
+					}
+					defer func() { _ = file.Close() }()
+					p := make([]byte, len(want))
+					off := int64(i) * 100_000
+					if n, err := file.(io.ReaderAt).ReadAt(p, off); err != nil || n != len(p) || !bytes.Equal(p, want) {
+						t.Errorf("reader %d: ReadAt(%d) = %d, %v", i, off, n, err)
+					}
+					if got, err := f.ReadFile("big.bin.sha256"); err != nil || len(strings.TrimSpace(string(got))) != 64 {
+						t.Errorf("reader %d: ReadFile(big.bin.sha256) = %q, %v", i, got, err)
+					}
+				})
+			}
+			wg.Wait()
+		})
+	}
+}
+
+// TestIntegrationLargeListing lists large/ (10000 files, f000000 to f009999)
+// by MLSD and by LIST and reads one of its files.
+func TestIntegrationLargeListing(t *testing.T) {
+	e := loadEnv(t)
+	const count = 10000
+	for _, v := range variants(t) {
+		if !strings.HasSuffix(v.name, "/anonymous") && !strings.HasSuffix(v.name, "/list") {
+			continue
+		}
+		t.Run(v.name, func(t *testing.T) {
+			f := dialIntegration(t, e, v.url(e))
+			ents, err := f.ReadDir("large")
+			if err != nil {
+				t.Fatalf("ReadDir(large): %v", err)
+			}
+			if len(ents) != count {
+				t.Fatalf("ReadDir(large) = %d entries, want %d", len(ents), count)
+			}
+			got := names(ents)
+			slices.Sort(got)
+			if got[0] != "f000000" || got[count-1] != "f009999" {
+				t.Errorf("first and last names = %q, %q; want f000000, f009999", got[0], got[count-1])
+			}
+			for i, n := range got {
+				if want := fmt.Sprintf("f%06d", i); n != want {
+					t.Fatalf("entry %d = %q, want %q", i, n, want)
+				}
+			}
+			for _, name := range []string{"f000000", "f004321", "f009999"} {
+				if b, err := f.ReadFile("large/" + name); err != nil || string(b) != name {
+					t.Errorf("ReadFile(large/%s) = %q, %v", name, b, err)
+				}
 			}
 		})
 	}
