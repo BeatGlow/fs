@@ -26,7 +26,7 @@ const (
 	DefaultRetryTimeout = defaults.RetryTimeout
 	DefaultKeepAlive    = defaults.KeepAlive
 	DefaultMaxReadFile  = defaults.MaxReadFile
-	DefaultMaxOpen      = defaults.MaxOpenFiles
+	DefaultMaxOpenFiles = defaults.MaxOpenFiles
 	DefaultMaxEntries   = defaults.MaxEntries
 	DefaultDirBuffer    = 64 << 10
 	DefaultMaxInFlight  = 32
@@ -375,7 +375,7 @@ func (o *Options) resolved() (Options, error) {
 		max      int
 	}{
 		{"MaxInFlight", &r.MaxInFlight, DefaultMaxInFlight, 1, maxInFlight},
-		{"MaxOpenFiles", &r.MaxOpenFiles, DefaultMaxOpen, 1, maxOpenFiles},
+		{"MaxOpenFiles", &r.MaxOpenFiles, DefaultMaxOpenFiles, 1, maxOpenFiles},
 		{"ReadSize", &r.ReadSize, DefaultReadSize, minReadSize, maxReadSize},
 		{"MaxEntries", &r.MaxEntries, DefaultMaxEntries, 1, maxEntries},
 	} {

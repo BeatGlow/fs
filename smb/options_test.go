@@ -132,7 +132,7 @@ func TestResolved(t *testing.T) {
 	}
 	if r.DialTimeout != DefaultDialTimeout || r.CallTimeout != DefaultCallTimeout || r.DirBuffer != DefaultDirBuffer ||
 		r.MaxReadFile != DefaultMaxReadFile || r.ClientName == "" || len(r.ClientName) > 15 ||
-		r.MaxInFlight != DefaultMaxInFlight || r.MaxOpenFiles != DefaultMaxOpen || r.ReadSize != DefaultReadSize || r.ReadAhead != DefaultReadAhead ||
+		r.MaxInFlight != DefaultMaxInFlight || r.MaxOpenFiles != DefaultMaxOpenFiles || r.ReadSize != DefaultReadSize || r.ReadAhead != DefaultReadAhead ||
 		r.RetryTimeout != DefaultRetryTimeout || r.KeepAlive != DefaultKeepAlive || r.MaxEntries != DefaultMaxEntries {
 		t.Errorf("defaults = %+v", r)
 	}
