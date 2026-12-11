@@ -24,6 +24,12 @@
 // whose body is cut off part-way is retried once from where it stopped, with
 // the same If-Range, so the two parts never come from different versions.
 //
+// Sequential reads are served from a read-ahead buffer of 256 KiB by default.
+// A server that ignores Range and answers 200 gets its body read and thrown
+// away up to the offset, which is allowed for offsets up to 1 MiB. A read
+// further in fails with an error that matches [errors.ErrUnsupported]. A
+// multistatus reply or a Changes call may hold 100000 entries by default.
+//
 // # Incremental sync
 //
 // [FS.Changes] asks a collection what changed since a sync token, using the
@@ -49,6 +55,10 @@
 // MD5, the client skips MD5 challenges: a server must offer a SHA-2 algorithm,
 // Basic or Bearer, or authentication fails as unsupported.
 //
+// Once a request that carried credentials gets any answer other than 401, the
+// client sends the same credentials, Basic included, with every later request
+// to that origin without waiting for a challenge.
+//
 // # Versions
 //
 // [github.com/BeatGlow/fs.IdentityInfo.Version] of a file is its ETag as the
@@ -66,6 +76,9 @@
 // The registered opener accepts
 //
 //	webdavs://host[:port]/path/?retrytimeout=30s&maxconns=4
+//
+// The schemes "http" and "https" are accepted too, as aliases of "webdav" and
+// "webdavs" when passed to [Dial].
 //
 // Each [Options] field with a url tag has a query parameter of that name.
 // Unknown and repeated parameters are errors. A password in the URL is used

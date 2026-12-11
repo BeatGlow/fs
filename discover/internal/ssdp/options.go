@@ -99,6 +99,11 @@ const (
 	maxTargetLen          = 256
 )
 
+// defaultTargets are the search targets when Options.Targets is empty. UPnP
+// Device Architecture has a device answer a search for any lower version of
+// its type, so a search for MediaServer:1 also finds MediaServer:3 and :4
+// devices, and a search for upnp:rootdevice is not needed (see the SSDP
+// search rules in the UPnP Device Architecture, docs/upnp/README.md).
 var defaultTargets = []string{
 	"urn:schemas-upnp-org:device:MediaServer:1",
 	"urn:schemas-upnp-org:device:MediaServer:2",
