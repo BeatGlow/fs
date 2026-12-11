@@ -92,8 +92,10 @@ below needs the maintainer's approval first.
 - **SMB 3.x crypto test vectors.** MS-SMB2 gives the inputs for key derivation,
   signing and encryption (§3.1.4.1 to §3.1.4.3) but no worked values; §4 has
   protocol walkthroughs only. Without an independent source, the KDF, CMAC
-  signing and CCM nonce layout are checked only against RFC vectors for the
-  primitives and against Samba.
+  signing and CCM nonce layout are checked against RFC vectors for the
+  primitives, against OpenSSL (KBKDF, HMAC, CMAC and GMAC), against the Python
+  `cryptography` package (CCM) and against Samba. Published message-level
+  test vectors are still missing.
 
 ## Reading the PDFs
 
@@ -115,7 +117,6 @@ Specifications Documentation* (reproduced at the start of each spec, and on the
 learn.microsoft.com landing pages). Relevant terms:
 
 - **Copyrights:** "you can make copies of it in order to develop implementations of the technologies described in this documentation and can distribute portions of it in your implementations that use these technologies or in your documentation as necessary to properly document the implementation." Schemas, IDLs and code samples may be distributed with or without modification.
-- **Patents:** no license is granted by the notice. Where a document is covered by the Microsoft Open Specifications Promise or the Community Promise, the Promise applies (we did not verify which of these specs are in scope of the Promise; check the Patent Map before shipping). Written licenses: iplg@microsoft.com.
 - **No trade secrets, trademarks not licensed.**
 
 **Conclusion:** the notice allows copying *to develop implementations* and

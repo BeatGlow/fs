@@ -52,9 +52,10 @@ func (c *Client) startSession(ctx context.Context) error {
 	return nil
 }
 
-// recoveryHooks are the points where V5 recovery plugs in. Today the
-// client holds no server state beyond the session itself (reads are
-// stateless), so the hooks only log.
+// recoveryHooks returns the session callbacks. Each one logs a warning. A
+// revoked state or a replaced client ID also advances the state epoch, so a
+// File opened under the old epoch opens again on its next read. A replaced
+// session keeps the epoch, and a failed recovery only logs.
 func (c *Client) recoveryHooks() session.Hooks {
 	log := func(msg string, attrs ...slog.Attr) {
 		c.cfg.Logger.Warn(context.Background(), msg, attrs...)

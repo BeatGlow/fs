@@ -13,7 +13,8 @@ type IdentityInfo interface {
 	FileID() string
 	// Version changes whenever the file's content or metadata changes
 	// (for example the NFSv4 change attribute or an HTTP ETag). It is
-	// empty when the file system has no such token.
+	// empty when the file system has no such token. Tokens are only
+	// comparable within one server.
 	Version() string
 }
 

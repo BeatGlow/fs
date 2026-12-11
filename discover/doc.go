@@ -17,6 +17,11 @@
 // fixed by the first announcement that created it; later announcements, from
 // any machine, cannot redirect it.
 //
+// On Windows the package builds, but binding a UDP port that other programs
+// share (SO_REUSEPORT) is refused. The mDNS, SSDP and WS-Discovery backends
+// then cannot listen for announcements on their well-known ports, and rely on
+// queries sent from an ephemeral port.
+//
 // Servers of a kind that no package has registered with [fs.Register] are
 // listed, report Supported false, and fail every file operation with an error
 // wrapping [errors.ErrUnsupported].

@@ -7,7 +7,7 @@
 // serves names relative to it. The package registers the kinds "webdav" (HTTP)
 // and "webdavs" (HTTPS), so after importing it
 // [github.com/BeatGlow/fs.Open](ctx, "webdavs://host/dav/music/") works. Only
-// OPTIONS, PROPFIND, HEAD and GET are ever sent.
+// OPTIONS, PROPFIND, REPORT (for sync-collection) and GET are ever sent.
 //
 // # Paths
 //
@@ -37,6 +37,21 @@
 // Tokens belong to one collection, and a change deeper in the tree does not
 // have to change the parent's token, so a full incremental scan makes one
 // call per directory.
+//
+// # Authentication
+//
+// A 401 challenge is answered with Bearer, Digest or Basic, in that order of
+// preference. Digest offers SHA-512/256, SHA-256 and MD5, and prefers them in
+// that order. MD5 is the algorithm of a challenge that names none, and a server
+// that offers only MD5 gets it. Go refuses MD5 under GODEBUG=fips140=only, so
+// in that mode Digest works only with a server that offers a SHA-2 algorithm;
+// otherwise use Basic or Bearer over https.
+//
+// # Versions
+//
+// [github.com/BeatGlow/fs.IdentityInfo.Version] of a file is its ETag as the
+// server sent it. ETags are only comparable within one server: two servers, or
+// one server reached under two names, can give the same file different tokens.
 //
 // # Errors
 //

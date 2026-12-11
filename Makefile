@@ -36,48 +36,20 @@ race:
 generate:
 	go generate ./...
 
+# FUZZ_TARGETS lists every fuzz function as "dir:Name", found in the test
+# files, so a new one is run without editing this file. Go runs one fuzz
+# target per invocation.
+FUZZTIME ?= 30s
+FUZZ_TARGETS := $(sort $(shell grep -rHo --include='*_test.go' '^func Fuzz[A-Za-z0-9_]*' . | sed -E 's|^(.*)/[^/:]*:func (Fuzz[A-Za-z0-9_]*)$$|\1:\2|'))
+
+define fuzz_one
+go test -run '^$$' -fuzz '^$(word 2,$(subst :, ,$(1)))$$' -fuzztime $(FUZZTIME) -parallel 2 $(word 1,$(subst :, ,$(1)))
+
+endef
+
 .PHONY: fuzz
 fuzz:
-	go test -run '^$$' -fuzz FuzzMountPath -fuzztime 30s -parallel 2 .
-	go test -run '^$$' -fuzz FuzzDecoder -fuzztime 30s -parallel 2 ./internal/xdr
-	go test -run '^$$' -fuzz FuzzParse -fuzztime 30s -parallel 2 ./internal/xdrgen
-	go test -run '^$$' -fuzz FuzzCompoundReply -fuzztime 30s -parallel 2 ./nfs/internal/nfs4
-	go test -run '^$$' -fuzz FuzzDecodeAttrs -fuzztime 30s -parallel 2 ./nfs/internal/nfs4
-	go test -run '^$$' -fuzz FuzzReplyDecode -fuzztime 30s -parallel 2 ./internal/sunrpc
-	go test -run '^$$' -fuzz FuzzDecode -fuzztime 30s -parallel 2 ./internal/urlopt
-	go test -run '^$$' -fuzz FuzzHeader -fuzztime 30s -parallel 2 ./smb/internal/wire
-	go test -run '^$$' -fuzz FuzzNegotiateResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
-	go test -run '^$$' -fuzz FuzzFrameReader -fuzztime 30s -parallel 2 ./smb/internal/session
-	go test -run '^$$' -fuzz FuzzCompound -fuzztime 30s -parallel 2 ./smb/internal/session
-	go test -run '^$$' -fuzz FuzzDirectoryInfo -fuzztime 30s -parallel 2 ./smb/internal/wire
-	go test -run '^$$' -fuzz FuzzResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
-	go test -run '^$$' -fuzz FuzzNegTokenResp -fuzztime 30s -parallel 2 ./internal/spnego
-	go test -run '^$$' -fuzz FuzzHintMechs -fuzztime 30s -parallel 2 ./internal/spnego
-	go test -run '^$$' -fuzz FuzzChallenge -fuzztime 30s -parallel 2 ./internal/ntlm
-	go test -run '^$$' -fuzz FuzzAVPairs -fuzztime 30s -parallel 2 ./internal/ntlm
-	go test -run '^$$' -fuzz FuzzIoctlResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
-	go test -run '^$$' -fuzz FuzzTransform -fuzztime 30s -parallel 2 ./smb/internal/wire
-	go test -run '^$$' -fuzz FuzzDecrypt -fuzztime 30s -parallel 2 ./smb/internal/smbcrypto
-	go test -run '^$$' -fuzz FuzzOpen -fuzztime 30s -parallel 2 ./internal/ccm
-	go test -run '^$$' -fuzz FuzzOpenURL -fuzztime 30s -parallel 2 ./smb
-	go test -run '^$$' -fuzz FuzzPDU -fuzztime 30s -parallel 2 ./internal/dcerpc
-	go test -run '^$$' -fuzz FuzzShareEnumResponse -fuzztime 30s -parallel 2 ./smb/internal/client
-	go test -run '^$$' -fuzz FuzzAuthTokens -fuzztime 30s -parallel 2 ./smb/internal/smbtest
-	go test -run '^$$' -fuzz FuzzFrame$$ -fuzztime 30s -parallel 2 ./smb/internal/smbtest
-	go test -run '^$$' -fuzz FuzzTransform -fuzztime 30s -parallel 2 ./smb/internal/smbtest
-	go test -run '^$$' -fuzz FuzzCCM -fuzztime 30s -parallel 2 ./smb/internal/smbtest
-	go test -run '^$$' -fuzz FuzzRPC -fuzztime 30s -parallel 2 ./smb/internal/smbtest
-	go test -run '^$$' -fuzz '^FuzzDIDL$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
-	go test -run '^$$' -fuzz '^FuzzDuration$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
-	go test -run '^$$' -fuzz '^FuzzProtocolInfo$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
-	go test -run '^$$' -fuzz '^FuzzDescription$$' -fuzztime 30s -parallel 2 ./upnp/internal/desc
-	go test -run '^$$' -fuzz '^FuzzSOAPResponse$$' -fuzztime 30s -parallel 2 ./upnp/internal/soap
-	go test -run '^$$' -fuzz '^FuzzParseReply$$' -fuzztime 30s -parallel 2 ./ftp/internal/ctrl
-	go test -run '^$$' -fuzz '^FuzzParsePASV$$' -fuzztime 30s -parallel 2 ./ftp/internal/data
-	go test -run '^$$' -fuzz '^FuzzParseMLSD$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
-	go test -run '^$$' -fuzz '^FuzzParseList$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
-	go test -run '^$$' -fuzz '^FuzzParseMLSDLine$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
-	go test -run '^$$' -fuzz '^FuzzParseFeatures$$' -fuzztime 30s -parallel 2 ./ftp/internal/ctrl
+	$(foreach t,$(FUZZ_TARGETS),$(call fuzz_one,$(t)))
 
 .PHONY: check
 check: fmt-check tidy-check pure-go vet lint race
