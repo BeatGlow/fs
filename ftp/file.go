@@ -166,26 +166,39 @@ func (fi *fileInfo) checkLength(got int64, eof bool) error {
 
 // checkEnd checks a transfer that ended cleanly at got bytes against the
 // size the server stated. Against an exact size it is checkLength. A size
-// fact may be approximate, so when got differs from it the file is asked
+// fact or a LIST size may be approximate, so when got differs from it the file is asked
 // for its SIZE on cn, which is idle now that the transfer's final reply is
 // in: if SIZE agrees with got the transfer is whole; if it names another
 // length the transfer was cut short (got less) or the file changed (got
-// more). A server that has no SIZE, or answers it with an error, cannot
-// contradict the data, which is then accepted.
+// more). A server that has no SIZE, or answers it with an error reply,
+// cannot contradict the data, which is then accepted. A SIZE that fails
+// because the connection fails leaves the mismatch unchecked, so the
+// transfer is reported as cut short.
 func (c *core) checkEnd(ctx context.Context, cn *conn, fi *fileInfo, p string, got int64) error {
-	switch fi.sizeClass() {
+	class := fi.sizeClass()
+	if class == sizeNone && fi.e.HasSize && fi.e.Type == list.TypeFile && fi.e.Approx {
+		class = sizeFact // a size from a LIST line is no better than a size fact
+	}
+	switch class {
 	case sizeExact:
 		return fi.checkLength(got, true)
 	case sizeFact:
-		if got == fi.e.Size || c.noSIZE.Load() || cn.Broken() {
+		if got == fi.e.Size || c.noSIZE.Load() {
 			return nil
+		}
+		if cn.Broken() {
+			return fmt.Errorf("%w: %d of %d bytes, SIZE not asked on a broken connection", data.ErrTruncated, got, fi.e.Size)
 		}
 		sctx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
 		defer cancel()
 		r, err := cn.Cmd(sctx, "SIZE", p)
 		switch {
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err()
 		case err != nil:
-			return ctx.Err() // a lost connection does not make the data wrong
+			// A lost connection cannot confirm the data, and a forged end of
+			// a TLS stream looks like a clean one.
+			return fmt.Errorf("%w: %d of %d bytes, SIZE failed: %w", data.ErrTruncated, got, fi.e.Size, err)
 		case isUnsupportedCode(r.Code):
 			c.refused(ctx, &c.noSIZE, "SIZE")
 			return nil
