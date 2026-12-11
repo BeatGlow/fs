@@ -210,7 +210,7 @@ func (l *login) upgrade(ctx context.Context, conn *session.Conn, addr, share str
 func (l *login) users(ctx context.Context, conn *session.Conn, addr, share string, lastErr error, charged bool) (*session.Session, *session.Tree, bool, error) {
 	sent, answered := false, false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		c, err := l.credentials(ctx, addr, attempt)
+		c, req, err := l.credentials(ctx, addr, attempt)
 		if errors.Is(err, fs.ErrNoCredentials) {
 			if !sent {
 				// Nothing was sent: the caller must not treat this as a
@@ -233,6 +233,7 @@ func (l *login) users(ctx context.Context, conn *session.Conn, addr, share strin
 		}
 		s, t, err := l.try(ctx, conn, mech, guest, c.Password == "", share)
 		answered = answered || mech.answered.Load()
+		l.report(ctx, req, err)
 		if err == nil {
 			l.accepted.Store(&c)
 			return s, t, answered, nil
@@ -255,25 +256,69 @@ func (l *login) users(ctx context.Context, conn *session.Conn, addr, share strin
 	return nil, nil, answered, l.final(lastErr, share, false)
 }
 
+// report tells the credentials provider, if it is a
+// [fs.CredentialObserver], how the server took the answer that try just
+// sent, once per answer. err is the result of try. It reports nothing
+// for answers that did not come from the provider (a password in the URL),
+// and nothing when the outcome says nothing about the password: a lost
+// connection, a timeout, a protocol error, or a session the client refused
+// itself (unsigned, guest, empty password under [EncryptOn]).
+func (l *login) report(ctx context.Context, req fs.CredentialRequest, err error) {
+	if l.o.creds == nil {
+		return
+	}
+	obs, ok := l.o.creds.(fs.CredentialObserver)
+	if !ok {
+		return
+	}
+	if accepted, known := loginOutcome(err); known {
+		obs.CredentialResult(ctx, req, accepted)
+	}
+}
+
+// loginOutcome classifies the error of try. known is false when the
+// server neither accepted nor refused the credentials. A failure at the
+// share stage means the session setup worked, so the server accepted the
+// credentials even though it refused the share.
+func loginOutcome(err error) (accepted, known bool) {
+	if err == nil {
+		return true, true
+	}
+	var le *loginError
+	if !errors.As(err, &le) {
+		return false, false
+	}
+	if le.stage == "share" {
+		return true, true
+	}
+	var se *session.StatusError
+	if errors.As(le.err, &se) && isAuthStatus(se.Status) {
+		return false, true
+	}
+	return false, false
+}
+
 // credentials returns the credentials for one attempt: from the provider
 // when there is one, otherwise from the URL and options (first attempt
-// only). addr is the address of the server being logged in to. The
-// request leaves Name and Source empty; package discover fills them.
-func (l *login) credentials(ctx context.Context, addr string, attempt int) (ntlm.Credentials, error) {
+// only), and the request the provider was asked, which is the zero value
+// without a provider. addr is the address of the server being logged in
+// to. The request leaves Name and Source empty; package discover fills
+// them.
+func (l *login) credentials(ctx context.Context, addr string, attempt int) (ntlm.Credentials, fs.CredentialRequest, error) {
 	c := ntlm.Credentials{User: l.o.User, Domain: l.o.Domain, Password: l.o.password}
 	if l.o.creds == nil {
 		switch {
 		case attempt > 1 || c.User == "":
-			return c, fs.ErrNoCredentials
+			return c, fs.CredentialRequest{}, fs.ErrNoCredentials
 		case !l.o.hasPassword && !strings.EqualFold(c.User, guestUser):
-			return c, fmt.Errorf("%w: no password for %q (pass fs.WithCredentials)", ErrAuth, c.User)
+			return c, fs.CredentialRequest{}, fmt.Errorf("%w: no password for %q (pass fs.WithCredentials)", ErrAuth, c.User)
 		}
-		return c, nil
+		return c, fs.CredentialRequest{}, nil
 	}
-	ru := fs.RequestURL(l.u)
-	got, err := l.o.creds.Credentials(ctx, fs.CredentialRequest{URL: ru, Attempt: attempt, Addr: addr})
+	req := fs.CredentialRequest{URL: fs.RequestURL(l.u), Attempt: attempt, Addr: addr}
+	got, err := l.o.creds.Credentials(ctx, req)
 	if err != nil {
-		return c, err
+		return c, req, err
 	}
 	if got.Username != "" {
 		c.User = got.Username
@@ -283,9 +328,9 @@ func (l *login) credentials(ctx context.Context, addr string, attempt int) (ntlm
 	}
 	c.Password = got.Password
 	if c.User == "" {
-		return c, fmt.Errorf("%w: the credentials provider gave no user name", ErrAuth)
+		return c, req, fmt.Errorf("%w: the credentials provider gave no user name", ErrAuth)
 	}
-	return c, nil
+	return c, req, nil
 }
 
 // spn returns the service principal name NTLM sends as MsvAvTargetName:

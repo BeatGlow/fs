@@ -8,6 +8,7 @@ import (
 	"net"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/errx"
 	"github.com/BeatGlow/fs/smb/internal/client"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -15,8 +16,9 @@ import (
 
 var (
 	// ErrAuth matches failed logins: the server refused the session or
-	// the share for the credentials given (or for an anonymous login).
-	ErrAuth = errors.New("smb: authentication failed")
+	// the share for the credentials given (or for an anonymous login). It
+	// also matches [github.com/BeatGlow/fs.ErrAuth].
+	ErrAuth = errx.New("smb: authentication failed", fs.ErrAuth)
 
 	// ErrUnsigned reports that the server gave an anonymous, guest or
 	// otherwise unsigned session and [Options].AllowUnsigned is not set.
@@ -42,7 +44,7 @@ var (
 	// operation fails with ErrConnLost, and the caller closes the FS and
 	// opens a new one. It does not match [io/fs.ErrClosed], which is only
 	// for an FS that was closed.
-	ErrConnLost = errors.New("smb: connection lost")
+	ErrConnLost = errx.New("smb: connection lost", errx.ErrConnLost)
 
 	// ErrProtocol matches errors caused by a server that breaks the
 	// protocol.
@@ -77,12 +79,16 @@ type Error struct {
 
 // Error implements error.
 func (e *Error) Error() string {
+	if wire.Status(e.Status) == wire.StatusPathNotCovered {
+		return fmt.Sprintf("smb %s: %v (the path crosses a DFS link, which is not supported)", e.Op, wire.Status(e.Status))
+	}
 	return fmt.Sprintf("smb %s: %v", e.Op, wire.Status(e.Status))
 }
 
 // Is maps statuses to the [io/fs] errors: the not-found family to
 // [io/fs.ErrNotExist], access and sharing violations to
-// [io/fs.ErrPermission], logon failures to [ErrAuth], invalid names to
+// [io/fs.ErrPermission], logon failures to [ErrAuth] and
+// [github.com/BeatGlow/fs.ErrAuth], invalid names to
 // [io/fs.ErrInvalid], and DFS redirections and STATUS_NOT_SUPPORTED to
 // [errors.ErrUnsupported]. [Dial] returns STATUS_NOT_SUPPORTED when the
 // server shares no dialect with the client.
@@ -103,7 +109,7 @@ func (e *Error) Is(target error) bool {
 		}
 	case gofs.ErrInvalid:
 		return s == wire.StatusObjectNameInvalid || s == wire.StatusObjectPathSyntaxBad || s == wire.StatusFileIsADirectory
-	case ErrAuth:
+	case ErrAuth, fs.ErrAuth:
 		return isAuthStatus(s)
 	case errors.ErrUnsupported:
 		return s == wire.StatusPathNotCovered || s == wire.StatusNotSupported

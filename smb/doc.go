@@ -39,6 +39,15 @@
 // was wrong. The guest flag of an unsigned answer can be forged, so the
 // provider is not asked again after it.
 //
+// [ErrAuth] matches [github.com/BeatGlow/fs.ErrAuth], [ErrServerChanged]
+// matches [github.com/BeatGlow/fs.ErrServerChanged], and [ErrConnLost] is
+// reported by [github.com/BeatGlow/fs.Classify] as unreachable. A provider
+// that implements [github.com/BeatGlow/fs.CredentialObserver] is told once
+// for each answer it gave whether the server accepted it (the session setup
+// worked) or refused it as a logon failure. It hears nothing about a
+// password from the URL, an answer the client never sent, or a login that
+// failed for another reason such as a lost connection.
+//
 // The credentials provider runs inside the login, so it shares the
 // [Options].DialTimeout budget (?dialtimeout=, default 15s) with the TCP
 // connect and the protocol exchanges, and the connection is dropped when
