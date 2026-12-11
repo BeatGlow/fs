@@ -1,5 +1,5 @@
-// Package httpx implements the HTTP transport that the http and webdav packages
-// share.
+// Package httpx implements the HTTP transport that the http, webdav and upnp
+// packages share.
 //
 // It wraps [net/http] with the policy those file systems need: redirects that
 // keep the method and body, retries with Retry-After, a limit on concurrent
