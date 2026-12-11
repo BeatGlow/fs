@@ -412,3 +412,30 @@ a second PROPFIND dialect. SabreDAV's file backend has no sync-collection report
 to return `ErrSyncUnsupported`.
 
 `make webdav-scenarios-up` and `make webdav-scenarios-down` start and remove the two containers on their own.
+
+<!-- Add to the SFTP section of test/integration/README.md. -->
+
+### SFTP scenarios
+
+`make sftp-integration` starts the `fs-sftp` container of `make sftp-up` and two more, runs
+`go test -tags integration ./sftp/...` and removes all three.
+
+| Container | Port | Image | Used for |
+|---|---|---|---|
+| `fs-sftp-restart` | 20023 | `beatglow/fs-sftp` | tests that restart sshd |
+| `fs-sftp-limits` | 20024 | `beatglow/fs-sftp-limits` | sshd that runs the external `sftp-server -l VERBOSE -P limits -R` |
+
+Variables, besides the `SFTP_TEST_*` ones of the main container: `SFTP_TEST_RESTART_ADDR`,
+`SFTP_TEST_RESTART_CONTAINER`, `SFTP_TEST_LIMITS_ADDR`, `SFTP_TEST_SCENARIO_KNOWN_HOSTS` (host keys
+of the two containers) and `SFTP_TEST_THROUGHPUT=1`.
+
+- `TestIntegrationRestartMidRead` restarts sshd after 2 MiB of `big.bin` and expects the read to
+  resume and give the right checksum, and later opens to work.
+- `TestIntegrationRestartChangedFile` replaces a file during the restart and expects `sftp.ErrChanged`.
+- `TestIntegrationLimitsRefused` reads `big.bin` from a server that refuses the `limits@openssh.com`
+  request, with several read sizes and window settings.
+- `TestIntegrationThroughput` copies `big.bin` with 32 requests in flight and with one, over a link
+  with an added 10 ms delay, and requires the pipelined copy to be at least twice as fast. It logs MB/s
+  for both, with and without the delay.
+
+`make sftp-scenarios-up` and `make sftp-scenarios-down` manage the two extra containers alone.

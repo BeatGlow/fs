@@ -261,6 +261,64 @@ sftp-down:
 	docker rm fs-sftp 2>/dev/null || true
 	rm -rf test/integration/sftp/known_hosts_dir
 
+# Two extra containers, never touched by the other targets:
+#   fs-sftp-restart  127.0.0.1:20023  same image as fs-sftp; the tests restart it
+#   fs-sftp-limits   127.0.0.1:20024  sshd with the external sftp-server -l VERBOSE -P limits
+# The limits image is built on beatglow/fs-sftp:latest, so that is rebuilt first.
+.PHONY: sftp-scenarios-up
+sftp-scenarios-up:
+	docker build -t beatglow/fs-sftp:latest test/integration/sftp
+	docker build -t beatglow/fs-sftp-limits:latest test/integration/sftp-limits
+	docker rm -f fs-sftp-restart fs-sftp-limits >/dev/null 2>&1 || true
+	docker run -d --name fs-sftp-restart -p 127.0.0.1:20023:22/tcp beatglow/fs-sftp:latest
+	docker run -d --name fs-sftp-limits -p 127.0.0.1:20024:22/tcp beatglow/fs-sftp-limits:latest
+	@echo "Waiting for the SFTP scenario servers to be ready..."
+	@mkdir -p test/integration/sftp/known_hosts_dir; \
+	: > test/integration/sftp/known_hosts_dir/scenarios_known_hosts; \
+	for port in 20023 20024; do \
+		ok=0; \
+		for i in $$(seq 1 60); do \
+			if ssh-keyscan -p $$port 127.0.0.1 > /dev/null 2>&1; then \
+				ssh-keyscan -p $$port 127.0.0.1 >> test/integration/sftp/known_hosts_dir/scenarios_known_hosts 2>/dev/null; \
+				ok=1; break; \
+			fi; \
+			sleep 1; \
+		done; \
+		if [ $$ok = 0 ]; then \
+			echo "Timeout waiting for the SFTP scenario server on port $$port"; \
+			docker logs fs-sftp-restart; docker logs fs-sftp-limits; \
+			exit 1; \
+		fi; \
+	done; \
+	echo "SFTP scenario servers are ready!"
+
+.PHONY: sftp-scenarios-down
+sftp-scenarios-down:
+	docker stop fs-sftp-restart fs-sftp-limits 2>/dev/null || true
+	docker rm fs-sftp-restart fs-sftp-limits 2>/dev/null || true
+	rm -f test/integration/sftp/known_hosts_dir/scenarios_known_hosts
+
+# The whole SFTP package with the scenarios: server restart mid-read, the
+# sftp-server limits case and the throughput smoke test (SFTP_TEST_THROUGHPUT=1).
+# Tears all three containers down when it ends, pass or fail.
+.PHONY: sftp-integration
+sftp-integration: sftp-up sftp-scenarios-up
+	@exit_code=0; \
+	SFTP_TEST_ADDR=127.0.0.1:20022 \
+	SFTP_TEST_USER=test \
+	SFTP_TEST_PASSWORD=test \
+	SFTP_TEST_KEY=$(CURDIR)/test/integration/sftp/keys/test_ed25519 \
+	SFTP_TEST_KNOWN_HOSTS=$(CURDIR)/test/integration/sftp/known_hosts_dir/known_hosts \
+	SFTP_TEST_ROOT=/home/test/export \
+	SFTP_TEST_RESTART_ADDR=127.0.0.1:20023 \
+	SFTP_TEST_RESTART_CONTAINER=fs-sftp-restart \
+	SFTP_TEST_LIMITS_ADDR=127.0.0.1:20024 \
+	SFTP_TEST_SCENARIO_KNOWN_HOSTS=$(CURDIR)/test/integration/sftp/known_hosts_dir/scenarios_known_hosts \
+	SFTP_TEST_THROUGHPUT=1 \
+	go test -tags integration -count=1 ./sftp/... || exit_code=$$?; \
+	$(MAKE) sftp-scenarios-down sftp-down; \
+	exit $$exit_code
+
 .PHONY: ftp-up
 ftp-up:
 	docker build -t beatglow/fs-vsftpd:latest test/integration/vsftpd

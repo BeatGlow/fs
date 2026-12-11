@@ -1,0 +1,26 @@
+# OpenSSH server for the sftp-server limits scenario. Same as the fs-sftp
+# image, except that the SFTP server is the external sftp-server with flags.
+
+Port 22
+PermitRootLogin no
+StrictModes yes
+MaxSessions 10
+
+PasswordAuthentication yes
+PubkeyAuthentication yes
+PermitEmptyPasswords no
+
+AllowAgentForwarding no
+AllowTcpForwarding no
+PermitTunnel no
+X11Forwarding no
+
+Subsystem sftp /usr/lib/openssh/sftp-server -l VERBOSE -P limits -R
+
+# ForceCommand replaces the subsystem command for this user, so it carries
+# the same flags. -l VERBOSE logs each request (to syslog, which this
+# container does not run); -P limits makes the server answer the
+# limits@openssh.com request with a failure, as an old or locked-down server
+# does; -R is read-only, as in the fs-sftp image.
+Match User test
+    ForceCommand /usr/lib/openssh/sftp-server -l VERBOSE -P limits -R
