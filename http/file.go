@@ -47,6 +47,7 @@ func (f *file) Close() error {
 	f.mu.Lock()
 	f.buf = nil
 	f.mu.Unlock()
+	f.fsys.slots.Release()
 	return nil
 }
 

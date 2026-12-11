@@ -32,6 +32,7 @@ const (
 	DefaultReadAheadBytes        = httpx.DefaultReadAheadBytes
 	DefaultMaxRedirects          = httpx.DefaultMaxRedirects
 	DefaultMaxReadFile           = defaults.MaxReadFile
+	DefaultMaxOpenFiles          = defaults.MaxOpenFiles
 	maxReadAheadBytes            = 64 << 20
 	DefaultUserAgent             = defaults.UserAgent
 )
@@ -148,6 +149,13 @@ type Options struct {
 	// MaxInFlight caps concurrent requests of this file system. Default
 	// 16. Query parameter: maxinflight.
 	MaxInFlight int `url:"maxinflight"`
+
+	// MaxOpenFiles bounds the regular files open at once. Open waits for
+	// a free slot until its context ends; Close of the file frees the
+	// slot. A directory holds none. An open file holds no connection
+	// between reads, so this is not MaxConnsPerHost. Default 64, at most
+	// 65536. Query parameter: maxopen.
+	MaxOpenFiles int `url:"maxopen"`
 
 	// MaxRangeBytes is the most bytes one Range request asks for. Larger
 	// reads are split. Default 8 MiB. Query parameter: maxrange.
@@ -296,6 +304,16 @@ func WithConnLimits(maxConnsPerHost, maxInFlight int) Option {
 	}
 }
 
+// WithMaxOpenFiles sets MaxOpenFiles, the regular files open at once. Zero
+// leaves the field as it was. URL parameter: maxopen.
+func WithMaxOpenFiles(n int) Option {
+	return func(o *Options) {
+		if n != 0 {
+			o.MaxOpenFiles = n
+		}
+	}
+}
+
 // WithMaxRangeBytes sets MaxRangeBytes, the most bytes one Range request asks
 // for. URL parameter: maxrange.
 func WithMaxRangeBytes(n int64) Option { return func(o *Options) { o.MaxRangeBytes = n } }
@@ -353,6 +371,7 @@ func (o *Options) resolved() (settings, error) {
 		{"StallTimeout", s.StallTimeout < 0},
 		{"MaxConnsPerHost", s.MaxConnsPerHost < 0},
 		{"MaxInFlight", s.MaxInFlight < 0},
+		{"MaxOpenFiles", s.MaxOpenFiles < 0},
 		{"MaxRangeBytes", s.MaxRangeBytes < 0},
 		{"MaxReadFile", s.MaxReadFile < 0},
 		{"MaxRedirects", s.MaxRedirects < 0},
@@ -373,6 +392,10 @@ func (o *Options) resolved() (settings, error) {
 	}
 	setInt(&s.MaxConnsPerHost, DefaultMaxConnsPerHost)
 	setInt(&s.MaxInFlight, DefaultMaxInFlight)
+	setInt(&s.MaxOpenFiles, DefaultMaxOpenFiles)
+	if s.MaxOpenFiles > maxMaxOpenFiles {
+		return s, fmt.Errorf("%w: MaxOpenFiles %d exceeds %d", errInvalidOption, s.MaxOpenFiles, maxMaxOpenFiles)
+	}
 	setInt64(&s.MaxRangeBytes, DefaultMaxRangeBytes)
 	setInt64(&s.MaxReadFile, DefaultMaxReadFile)
 	if s.ReadAheadBytes == 0 {
@@ -434,3 +457,6 @@ func setDur(p *time.Duration, def time.Duration) {
 		*p = def
 	}
 }
+
+// maxMaxOpenFiles is the largest accepted MaxOpenFiles.
+const maxMaxOpenFiles = 1 << 16

@@ -42,6 +42,8 @@ type root struct {
 	set    settings
 	log    logx.Logger
 	closed atomic.Bool
+	done   chan struct{} // closed with the FS, to wake Open calls waiting for a slot
+	slots  *httpx.Slots  // MaxOpenFiles
 }
 
 var (
@@ -117,7 +119,7 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	if err != nil {
 		return nil, fmt.Errorf("http: %w", err)
 	}
-	r := &root{c: c, set: set, log: set.log}
+	r := &root{c: c, set: set, log: set.log, done: make(chan struct{}), slots: httpx.NewSlots(set.MaxOpenFiles)}
 	l, err := r.fetchListing(ctx, &probe)
 	if err != nil {
 		r.c.CloseIdleConnections()
@@ -145,6 +147,7 @@ func (f *FS) Type() string { return "http" }
 // Later calls on the FS and its files fail with [fs.ErrClosed].
 func (f *FS) Close() error {
 	if f.owner && f.closed.CompareAndSwap(false, true) {
+		close(f.done)
 		f.c.CloseIdleConnections()
 	}
 	return nil
@@ -228,7 +231,9 @@ func (f *FS) Open(name string) (gofs.File, error) {
 }
 
 // OpenContext opens the named file or directory. A file is opened with one
-// HEAD request, which records its size and validators.
+// HEAD request, which records its size and validators. A regular file holds
+// an open slot (see [Options.MaxOpenFiles]) until it is closed; Open waits
+// for one until ctx ends.
 func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	info, err := f.StatContext(ctx, name)
 	if err != nil {
@@ -237,6 +242,9 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	fi := info.(*fileInfo)
 	if fi.IsDir() {
 		return &dir{fsys: f, name: name, info: fi}, nil
+	}
+	if err := f.slots.Acquire(ctx, f.done); err != nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
 	u := f.urlFor(name, false)
 	return &file{fsys: f, name: name, info: fi, rr: httpx.NewRangeReader(f.c, u, fi.size, validatorOf(fi))}, nil

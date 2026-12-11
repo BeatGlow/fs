@@ -31,6 +31,7 @@ func TestOptions_Resolved(t *testing.T) {
 		"RetryTimeout":          s.RetryTimeout == DefaultRetryTimeout,
 		"MaxConnsPerHost":       s.MaxConnsPerHost == DefaultMaxConnsPerHost,
 		"MaxInFlight":           s.MaxInFlight == DefaultMaxInFlight,
+		"MaxOpenFiles":          s.MaxOpenFiles == DefaultMaxOpenFiles,
 		"MaxRangeBytes":         s.MaxRangeBytes == DefaultMaxRangeBytes,
 		"ReadAheadBytes":        s.ReadAheadBytes == DefaultReadAheadBytes,
 		"MaxRedirects":          s.MaxRedirects == DefaultMaxRedirects,
@@ -70,6 +71,8 @@ func TestOptions_Invalid(t *testing.T) {
 		{"max entries", Options{MaxEntries: -5}},
 		{"dial timeout", Options{DialTimeout: -time.Second}},
 		{"max range", Options{MaxRangeBytes: -1}},
+		{"negative open files", Options{MaxOpenFiles: -1}},
+		{"too many open files", Options{MaxOpenFiles: 1<<16 + 1}},
 		{"redirects", Options{MaxRedirects: -1}},
 		{"zone", Options{HTMLTimeZone: "Not/AZone"}},
 		{"read ahead too large", Options{ReadAheadBytes: 1 << 40}},
@@ -121,7 +124,7 @@ func TestOptions_URLTags(t *testing.T) {
 	in := Options{
 		Format: FormatXML, MaxListingBytes: 1 << 20, MaxEntries: 10, ProbeJSONQuery: true, HTMLTimeZone: "UTC",
 		DialTimeout: time.Second, TLSHandshakeTimeout: 2 * time.Second, ResponseHeaderTimeout: 3 * time.Second,
-		StallTimeout: 4 * time.Second, RetryTimeout: 5 * time.Second, MaxConnsPerHost: 2, MaxInFlight: 3,
+		StallTimeout: 4 * time.Second, RetryTimeout: 5 * time.Second, MaxConnsPerHost: 2, MaxInFlight: 3, MaxOpenFiles: 11,
 		MaxRangeBytes: 4096, ReadAheadBytes: 8192, MaxRedirects: 1, UserAgent: "x", StatMissing: true, MaxReadFile: 1 << 20,
 	}
 	q, err := urlopt.Encode(in)
@@ -177,6 +180,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		}},
 		{"WithRetryTimeout", WithRetryTimeout(-1), func(o Options) bool { return o.RetryTimeout == -1 }},
 		{"WithConnLimits", WithConnLimits(3, 4), func(o Options) bool { return o.MaxConnsPerHost == 3 && o.MaxInFlight == 4 }},
+		{"WithMaxOpenFiles", WithMaxOpenFiles(12), func(o Options) bool { return o.MaxOpenFiles == 12 }},
 		{"WithMaxReadFile", WithMaxReadFile(6), func(o Options) bool { return o.MaxReadFile == 6 }},
 		{"WithMaxRangeBytes", WithMaxRangeBytes(5), func(o Options) bool { return o.MaxRangeBytes == 5 }},
 		{"WithReadAhead", WithReadAhead(-1), func(o Options) bool { return o.ReadAheadBytes == -1 }},
@@ -195,9 +199,9 @@ func TestWithOptionsSetFields(t *testing.T) {
 	}
 	t.Run("zero arguments keep earlier values", func(t *testing.T) {
 		t.Parallel()
-		o := Options{MaxEntries: 7, MaxListingBytes: 8, DialTimeout: time.Second, MaxInFlight: 9}
-		o.apply([]Option{WithListingLimits(0, 0), WithTimeouts(0, 0, 0, 0), WithConnLimits(0, 0), nil})
-		if o.MaxEntries != 7 || o.MaxListingBytes != 8 || o.DialTimeout != time.Second || o.MaxInFlight != 9 {
+		o := Options{MaxEntries: 7, MaxListingBytes: 8, DialTimeout: time.Second, MaxInFlight: 9, MaxOpenFiles: 10}
+		o.apply([]Option{WithListingLimits(0, 0), WithTimeouts(0, 0, 0, 0), WithConnLimits(0, 0), WithMaxOpenFiles(0), nil})
+		if o.MaxEntries != 7 || o.MaxListingBytes != 8 || o.DialTimeout != time.Second || o.MaxInFlight != 9 || o.MaxOpenFiles != 10 {
 			t.Errorf("zero arguments overwrote values: %+v", o)
 		}
 	})
