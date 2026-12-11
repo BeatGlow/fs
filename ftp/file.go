@@ -67,7 +67,7 @@ type File struct {
 
 	streamed atomic.Bool // a transfer has started; later ones check the file first
 
-	mu      sync.Mutex // guards pos and the listing
+	mu      lock // guards pos and the listing; held across a transfer
 	pos     int64
 	listed  bool
 	listing []fs.DirEntry
@@ -78,10 +78,35 @@ type File struct {
 	timer *time.Timer
 	live  int // streams started and not yet released, parked or in use
 
-	small     sync.Mutex // guards cache
+	small     lock // guards cache; held across the load
 	cache     []byte
 	cacheDone bool
 }
+
+// lock is a mutex whose wait ends with a context. The File's locks are held
+// across network I/O, and a caller with a deadline must not wait on another
+// caller's stalled transfer beyond it. Make one with [newLock].
+type lock chan struct{}
+
+func newLock() lock { return make(lock, 1) }
+
+// acquire takes the lock, or returns ctx.Err() when ctx ends first. A free
+// lock is taken even if ctx is done.
+func (l lock) acquire(ctx context.Context) error {
+	select {
+	case l <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case l <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l lock) release() { <-l }
 
 // PreferredReadSize is the read size that suits the file; package
 // [github.com/BeatGlow/fs] uses it as the [io.Copy] buffer size.
@@ -224,8 +249,10 @@ func (f *File) smallFile() bool {
 
 // loadSmall reads the whole file into memory once.
 func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
-	f.small.Lock()
-	defer f.small.Unlock()
+	if err := f.small.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer f.small.release()
 	if f.cacheDone {
 		return f.cache, nil
 	}
@@ -600,8 +627,10 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 		return 0, err
 	}
 	defer done()
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	if err := f.mu.acquire(ctx); err != nil {
+		return 0, f.fail("read", err)
+	}
+	defer f.mu.release()
 	n, err := f.readAt(ctx, p, f.pos, false)
 	f.pos += int64(n)
 	if errors.Is(err, io.EOF) && n > 0 {
@@ -644,13 +673,15 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	if f.dir {
 		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errIsDir)}
 	}
-	_, done, err := f.begin(ctx, "seek")
+	ctx, done, err := f.begin(ctx, "seek")
 	if err != nil {
 		return 0, err
 	}
-	done()
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	defer done()
+	if err := f.mu.acquire(ctx); err != nil {
+		return 0, f.fail("seek", err)
+	}
+	defer f.mu.release()
 	var base int64
 	switch whence {
 	case io.SeekStart:
@@ -692,8 +723,10 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 		return nil, err
 	}
 	defer done()
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	if err := f.mu.acquire(ctx); err != nil {
+		return nil, f.fail("readdir", err)
+	}
+	defer f.mu.release()
 	if !f.listed {
 		ents, err := f.c.readDir(ctx, f.real)
 		if err != nil {
@@ -718,12 +751,14 @@ func (f *File) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
 		return &gofs.PathError{Op: "close", Path: f.name, Err: gofs.ErrClosed}
 	}
-	f.mu.Lock()
+	// Close has no context; it waits for a transfer in flight like it did
+	// when these were mutexes.
+	_ = f.mu.acquire(context.Background())
 	f.listing = nil
-	f.mu.Unlock()
-	f.small.Lock()
+	f.mu.release()
+	_ = f.small.acquire(context.Background())
 	f.cache = nil
-	f.small.Unlock()
+	f.small.release()
 	f.dropStream(false)
 	return nil
 }

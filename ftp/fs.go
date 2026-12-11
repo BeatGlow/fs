@@ -1471,5 +1471,5 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &File{c: f.c, name: name, real: f.join(name), info: fi, dir: fi.IsDir()}, nil
+	return &File{c: f.c, name: name, real: f.join(name), info: fi, dir: fi.IsDir(), mu: newLock(), small: newLock()}, nil
 }
