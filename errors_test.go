@@ -133,7 +133,6 @@ func dialAndStat(ctx context.Context, rawURL string) error {
 	if err != nil {
 		return err
 	}
-	defer fsys.Close()
 	_, err = fsys.StatContext(ctx, ".")
-	return err
+	return errors.Join(err, fsys.Close())
 }
