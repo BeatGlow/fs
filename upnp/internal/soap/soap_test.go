@@ -103,6 +103,7 @@ func TestFaultDescriptionSanitised(t *testing.T) {
 	}{
 		{"newline and override", "a\nb\u202e", "ab"},
 		{"bidi and zero width", "a\u202eb\u200bc\u2066", "abc"},
+		{"line and paragraph separators", "a\u2028b\u2029c", "a b c"},
 		{"entity newline", "x&#10;y", "xy"},
 		{"plain", "No such object", "No such object"},
 		{"non-ASCII text kept", "Fehler: überlauf 日本", "Fehler: überlauf 日本"},

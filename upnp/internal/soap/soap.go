@@ -284,10 +284,14 @@ func readFault(x *xmlx.Reader) (*Fault, error) {
 
 // stripUnsafe drops control characters (including newlines and the ESC of
 // terminal escape sequences) and Unicode format characters such as the
-// right-to-left override. The server chose the text, and it ends up in error
+// right-to-left override. The line and paragraph separators (U+2028, U+2029)
+// become spaces. The server chose the text, and it ends up in error
 // messages that callers print.
 func stripUnsafe(s string) string {
 	return strings.Map(func(r rune) rune {
+		if r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
