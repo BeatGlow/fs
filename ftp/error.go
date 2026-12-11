@@ -15,7 +15,7 @@ import (
 // Sentinel errors, matched with [errors.Is].
 var (
 	// ErrAuth means the server refused the login, or the credentials
-	// provider gave up.
+	// provider gave up. It also matches [fs.ErrAuth].
 	ErrAuth = ctrl.ErrAuth
 
 	// ErrNoTLS means TLS was asked for and the server refused AUTH TLS,
@@ -85,7 +85,7 @@ func (e *Error) Is(target error) bool {
 		return (e.Code == 550 || e.Code == 450) && !permissionText(e.Msg)
 	case gofs.ErrPermission:
 		return e.Code == 530 || e.Code == 532 || (e.Code == 550 || e.Code == 450) && permissionText(e.Msg)
-	case ErrAuth:
+	case ErrAuth, fs.ErrAuth:
 		return e.Code == 530
 	case errors.ErrUnsupported:
 		return e.Code == 500 || e.Code == 502 || e.Code == 504
