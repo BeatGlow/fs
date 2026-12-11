@@ -162,6 +162,8 @@ func (f *File) handle(ctx context.Context, cn *session.Conn) (client.Handle, err
 		return "", err
 	case r.real != f.real:
 		return "", fmt.Errorf("%w: path now resolves elsewhere", ErrChanged)
+	case r.attrs.HasPerm() && !newInfo(baseName(f.name), r.attrs).mode.IsRegular():
+		return "", fmt.Errorf("%w: path is no longer a regular file", ErrChanged)
 	}
 	h, err := cn.Client.Open(ctx, f.real)
 	if err != nil {

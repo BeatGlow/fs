@@ -31,7 +31,8 @@ var (
 
 	// ErrChanged reports that a file changed on the server (its size or
 	// modification time) between Open and a read that needed a new server
-	// handle after a reconnect. It wraps [github.com/BeatGlow/fs.ErrChanged],
+	// handle after a reconnect. It is also returned when the path no longer
+	// resolves to the same place or is no longer a regular file. It wraps [github.com/BeatGlow/fs.ErrChanged],
 	// which matches [io/fs.ErrInvalid].
 	ErrChanged = fmt.Errorf("sftp: %w", fs.ErrChanged)
 

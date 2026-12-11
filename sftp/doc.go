@@ -34,8 +34,9 @@
 // entries for a settings screen. Fingerprints pinned with fs.TrustFingerprints
 // are accepted first. A file system pins the key accepted on the first
 // connect: a reconnect that sees a different key fails with [ErrHostKey]
-// without asking the trust provider or sending credentials. The URL parameter hostkey takes only "default" or
-// "strict", and no URL parameter names known_hosts or key files
+// without asking the trust provider or sending credentials. The URL
+// parameter hostkey takes only "default" or "strict", and no URL parameter
+// names known_hosts or key files
 // ([WithKnownHosts] and [WithKeyFiles] are Go only). Recording keys without
 // asking ([WithHostKeyPolicy] with [HostKeyAcceptNew]) and skipping the
 // check ([WithInsecureHostKey]) are possible only from Go code, never from

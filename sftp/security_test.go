@@ -19,6 +19,7 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
+	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // TestURLCannotWeakenHostKey checks that no query parameter picks the
@@ -344,5 +345,39 @@ func TestDialRejectsRelativeRoot(t *testing.T) {
 	_, err := Dial(context.Background(), "sftp://user:pass@"+addr+"/", WithInsecureHostKey(), WithAgent(AgentOff))
 	if !errors.Is(err, ErrProtocol) {
 		t.Fatalf("err = %v, want ErrProtocol", err)
+	}
+}
+
+func TestReopenChecksFileType(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		mode gofs.FileMode
+	}{
+		{"fifo", gofs.ModeNamedPipe | 0o644},
+		{"directory", gofs.ModeDir | 0o755},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sw := newSwapFS(fstest.MapFS{"x": {Data: []byte("data"), Mode: 0o644, ModTime: modTime}})
+			srv := start(t, sw, nil)
+			f := dialTo(t, srv, "/")
+			file, err := f.Open("x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = file.Close() }()
+			sw.set(fstest.MapFS{"x": {Mode: tt.mode, ModTime: modTime}})
+			srv.DropConnections()
+			opens := srv.Stats().Requests[wire.TypeOpen]
+			buf := make([]byte, 4)
+			if _, err := file.(io.ReaderAt).ReadAt(buf, 0); !errors.Is(err, ErrChanged) {
+				t.Fatalf("ReadAt = %v, want ErrChanged", err)
+			}
+			if got := srv.Stats().Requests[wire.TypeOpen]; got != opens {
+				t.Fatalf("OPEN sent after the type changed: %d -> %d", opens, got)
+			}
+		})
 	}
 }

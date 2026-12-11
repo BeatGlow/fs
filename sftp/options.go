@@ -97,8 +97,7 @@ var (
 	ErrAuth = session.ErrAuth
 )
 
-// Options configures [Dial]. A nil *Options-style zero value selects the
-// defaults. Fields with a url tag can also be set from the query string of
+// Options configures [Dial]. The zero value selects the defaults. Fields with a url tag can also be set from the query string of
 // an sftp:// URL passed to fs.Open; the others only from Go code. Settings
 // that choose local files or weaken host key checking (KeyFiles,
 // KnownHosts, the accept-new and insecure policies) have no url tag, so a
@@ -116,7 +115,7 @@ type Options struct {
 	// KeyFiles lists private key files to offer for public key
 	// authentication, after the ssh-agent keys. An encrypted key's
 	// passphrase comes from the credentials provider (the Password field,
-	// realm "key:<path>"). A file that cannot be read or decrypted is
+	// realm "key:<fingerprint>"). A file that cannot be read or decrypted is
 	// skipped and named in the error if authentication fails. Default: none.
 	// Go only: a URL must not choose which local files are read.
 	KeyFiles []string
@@ -213,8 +212,8 @@ type Options struct {
 	MaxReadFile int64 `url:"maxreadfile"`
 
 	// MaxEntries caps the entries read from one directory listing. More
-	// entries fail the listing. Default 100000. Query parameter:
-	// maxentries.
+	// entries fail the listing. Default 100000, at most 2147483647.
+	// Query parameter: maxentries.
 	MaxEntries int `url:"maxentries"`
 
 	// password is the static password from the URL userinfo, used when no
