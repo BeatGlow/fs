@@ -52,6 +52,14 @@ keep the name and size. An empty root, with no parent link and no lines, is reco
 Other servers a user may meet (Python `http.server`, Go `http.FileServer`, S3 website endpoints,
 Apache `IndexOptions` variants) get the generic HTML fallback.
 
+A header or readme the admin adds (Apache `HeaderName` and `ReadmeName`, lighttpd `show-header` and
+`show-readme`, nginx `add_before_body` and `add_after_body`, IIS and Caddy templates) is arbitrary
+HTML and may hold its own `<pre>` or `<table>` of links. The parser reads the block with a listing
+marker (Apache's `indexlist` table, sort links or icons, lighttpd's `class="n"` cells, IIS's parent
+link and lines), else the one with the most links that carry a time or size, else the one with the
+most links. A header that imitates a listing, with dates and sizes and more rows than the
+directory, can still win.
+
 ### What the vendor documentation says
 
 - **nginx:** `autoindex_format html | xml | json | jsonp`. For JSONP the callback name is the

@@ -59,14 +59,16 @@ const (
 // if nil). It returns the entries and the flavor it recognized, or
 // ErrNotListing when the page has no recognizable structure and no entries.
 //
-// Links are taken from the first <pre> or <table> that holds usable ones,
-// otherwise from the whole page. The href, never the link text, gives the name.
+// Links are taken from one <pre> or <table>, otherwise from the whole page. A
+// header or readme the server adds can hold its own, so the one chosen has a
+// listing marker, else the most links with a time or size, else the most
+// links. The href, never the link text, gives the name.
 func ParseHTML(r io.Reader, dirPath string, loc *time.Location, lim Limits) ([]Entry, Flavor, error) {
 	lim = lim.resolved()
 	if loc == nil {
 		loc = time.UTC
 	}
-	p := &htmlParser{dirPath: dirPath, loc: loc, lim: lim}
+	p := &htmlParser{dirPath: dirPath, loc: loc, lim: lim, regions: make([]regionInfo, 1, 8)}
 	z := html.NewTokenizer(&limitReader{r: r, n: lim.MaxBytes})
 	z.SetMaxBuf(maxTokenBytes)
 	if err := p.run(z); err != nil {
@@ -92,6 +94,8 @@ type htmlParser struct {
 	regionID    int
 	region      int // current region id, 0 outside
 	regionDepth int // nesting of pre/table inside the region
+	// regions[id] describes region id; index 0 is outside every region.
+	regions []regionInfo
 
 	inPre    bool
 	inTitle  bool
@@ -204,6 +208,7 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 		if p.region == 0 {
 			p.regionID++
 			p.region = p.regionID
+			p.regions = append(p.regions, regionInfo{pre: string(tag) == "pre"})
 		}
 		p.regionDepth++
 		if string(tag) == "pre" {
@@ -213,6 +218,7 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 			p.sawTable = true
 			if a.indexID {
 				p.sawIndex = true
+				p.mark()
 			}
 		}
 	case "tr":
@@ -228,6 +234,7 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 	case "img":
 		if readAttrs(z, hasAttr).altIcon {
 			p.sawImg = true
+			p.mark()
 		}
 	case "a":
 		a := readAttrs(z, hasAttr)
@@ -238,6 +245,7 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 		href := a.href
 		if strings.HasPrefix(href, "?C=") { // Apache column-sort link
 			p.sawIndex = true
+			p.mark()
 		}
 		name, dir, good := CleanHref(href, p.dirPath)
 		if !good || !validName(name, p.lim.MaxNameLen) {
@@ -245,6 +253,7 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 		}
 		if p.inTDClassN {
 			p.sawLight = true
+			p.mark()
 		}
 		p.cur, p.hasCur = Entry{Name: name, Dir: dir}, true
 		p.inAnchor = true
@@ -307,8 +316,9 @@ func (p *htmlParser) textToken(z *html.Tokenizer) {
 		// Text of a <pre> line before its link. IIS's first link,
 		// "[To Parent Directory]", is outside the directory, so its text
 		// arrives here too.
-		if !p.sawIIS && bytes.Contains(b, toParentDirectory) {
+		if !p.regions[p.region].marked && bytes.Contains(b, toParentDirectory) {
 			p.sawIIS = true
+			p.mark()
 			p.lead = p.lead[:0]
 			return
 		}
@@ -384,15 +394,63 @@ func (p *htmlParser) flush() {
 	p.records = append(p.records, htmlRecord{entry: e, region: p.region})
 }
 
-func (p *htmlParser) finish() ([]Entry, Flavor, error) {
-	// Choose the first region with a usable link, else everything.
-	pick := 0
+// regionInfo describes a <pre> or <table> at depth zero.
+type regionInfo struct {
+	// marked reports a listing marker in the region: Apache's indexlist
+	// table, column-sort links or icons, a lighttpd name cell, or an IIS
+	// parent link or line.
+	marked bool
+	pre    bool // the region is a <pre>, not a <table>
+}
+
+// mark records a listing marker in the current region.
+func (p *htmlParser) mark() {
+	if p.region != 0 {
+		p.regions[p.region].marked = true
+	}
+}
+
+// pickRegion chooses the region that holds the listing, or 0 for the whole
+// page when no region has a usable link. A server's own header or readme
+// (Apache HeaderName, lighttpd show-header, nginx add_before_body) can put
+// another <pre> or <table> of links before the listing, so the first region is
+// not enough. The listing is the region with a marker, then the one with the
+// most links that carry a time or size, then the one with the most links; an
+// earlier region wins a tie.
+func (p *htmlParser) pickRegion() int {
+	type score struct{ links, meta int }
+	scores := make([]score, len(p.regions))
 	for _, r := range p.records {
-		if r.region != 0 {
-			pick = r.region
-			break
+		if r.region == 0 {
+			continue
+		}
+		sc := &scores[r.region]
+		sc.links++
+		if r.entry.ModTimeKnown || r.entry.SizeExact || r.entry.Size > 0 {
+			sc.meta++
 		}
 	}
+	better := func(a, b int) bool {
+		switch {
+		case p.regions[a].marked != p.regions[b].marked:
+			return p.regions[a].marked
+		case scores[a].meta != scores[b].meta:
+			return scores[a].meta > scores[b].meta
+		default:
+			return scores[a].links > scores[b].links
+		}
+	}
+	pick := 0
+	for id := 1; id < len(scores); id++ {
+		if scores[id].links > 0 && (pick == 0 || better(id, pick)) {
+			pick = id
+		}
+	}
+	return pick
+}
+
+func (p *htmlParser) finish() ([]Entry, Flavor, error) {
+	pick := p.pickRegion()
 	c := newCollector(p.lim, len(p.records))
 	for _, r := range p.records {
 		if pick != 0 && r.region != pick {
@@ -408,6 +466,12 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 		p.sawIIS = true
 	}
 	titled := strings.HasPrefix(title, "Index of ") || strings.HasPrefix(title, "Directory listing for ")
+	// nginx lists in a <pre>; a page whose listing is a <pre> may still
+	// have a table in its header.
+	nginxLike := p.sawPre && !p.sawTable
+	if pick != 0 {
+		nginxLike = p.regions[pick].pre
+	}
 	var f Flavor
 	switch {
 	case p.sawLight:
@@ -416,7 +480,7 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 		f = FlavorIIS
 	case p.sawIndex || p.sawImg:
 		f = FlavorApache
-	case p.sawPre && !p.sawTable && (titled || len(c.out) > 0):
+	case nginxLike && (titled || len(c.out) > 0):
 		f = FlavorNginx
 	case len(c.out) > 0 || titled:
 		f = FlavorGeneric
@@ -487,6 +551,7 @@ func (p *htmlParser) parseLead() (t time.Time, size int64, exact, dir, ok bool) 
 	}
 	if ok {
 		p.sawIIS = true
+		p.mark()
 	} else {
 		if !p.knownIIS() || len(words) == 0 {
 			return t, -1, false, false, false
