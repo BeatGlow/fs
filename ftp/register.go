@@ -62,6 +62,9 @@ func (t tlsRoots) config(o Options, host string) *tls.Config {
 
 // openConfig is the code path of the registry opener and of [Dial].
 func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	host := u.Hostname()
 	if host == "" {
 		return nil, errNoHost
