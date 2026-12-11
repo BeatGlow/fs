@@ -163,7 +163,9 @@ Agents writing Go code in this repo must load and follow these skills:
 ## Workflow
 
 - The library is read-only: `FS` = `io/fs.FS` + `Type() string`. Do not add write operations.
-- Run `make check` (or `pre-commit run --all-files`) before committing: goimports, go vet, golangci-lint, go test, go test -race.
+- Run `make check` (or `pre-commit run --all-files`) before committing: goimports, `go mod tidy -diff`, go vet, golangci-lint, go test, go test -race.
+- `go.mod` and `go.sum` must be what `go mod tidy` writes. `make hooks` installs a pre-push hook that runs
+  `scripts/check-go-mod-tidy.sh`, and CI runs it too. After changing a dependency, run `go mod tidy` and commit both files.
 - Commit messages and PR descriptions carry no AI attribution: no `Co-Authored-By` trailer for an AI
   tool, no "Generated with ..." line. The `no-ai-attribution` commit-msg hook (`scripts/check-commit-msg.sh`)
   rejects them; `make hooks` installs it. Check a branch with `scripts/check-commit-msg.sh --range origin/main..HEAD`.

@@ -8,6 +8,10 @@ fmt:
 fmt-check:
 	scripts/goimports-check.sh
 
+.PHONY: tidy-check
+tidy-check:
+	scripts/check-go-mod-tidy.sh
+
 .PHONY: pure-go
 pure-go:
 	scripts/check-pure-go.sh
@@ -76,7 +80,7 @@ fuzz:
 	go test -run '^$$' -fuzz '^FuzzParseFeatures$$' -fuzztime 30s -parallel 2 ./ftp/internal/ctrl
 
 .PHONY: check
-check: fmt-check pure-go vet lint race
+check: fmt-check tidy-check pure-go vet lint race
 
 .PHONY: hooks
 hooks:
