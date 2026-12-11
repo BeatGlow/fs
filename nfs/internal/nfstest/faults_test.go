@@ -194,16 +194,19 @@ func TestFaultDelayReplies(t *testing.T) {
 	t.Parallel()
 	f := new(Faults)
 	e := newEnv(t, 0, testFS(), &Options{Faults: f})
-	f.DelayReplies(80 * time.Millisecond)
+	// The delay is far above what a loaded race runner takes for a plain
+	// reply, so the two cases cannot overlap.
+	const delay = 500 * time.Millisecond
+	f.DelayReplies(delay)
 	start := time.Now()
 	e.do(opPutRoot())
-	if d := time.Since(start); d < 80*time.Millisecond {
-		t.Errorf("reply after %v, want at least 80ms", d)
+	if d := time.Since(start); d < delay {
+		t.Errorf("reply after %v, want at least %v", d, delay)
 	}
 	f.DelayReplies(0)
 	start = time.Now()
 	e.do(opPutRoot())
-	if d := time.Since(start); d > 70*time.Millisecond {
+	if d := time.Since(start); d > delay*4/5 {
 		t.Errorf("reply after %v with the delay off", d)
 	}
 }
