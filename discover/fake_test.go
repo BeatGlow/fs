@@ -160,6 +160,24 @@ func fakeOpensOf(key string) int {
 	return fakeOpens[key]
 }
 
+// resetFake forgets what the fake opener counted for the URLs, now and when
+// t ends. The counters are package-level, so without it a second run of a
+// test (go test -count=2) starts from the first run's totals.
+func resetFake(t *testing.T, urls ...string) {
+	t.Helper()
+	forget := func() {
+		fakeMu.Lock()
+		defer fakeMu.Unlock()
+		for _, u := range urls {
+			delete(fakeOpens, u)
+			delete(fakeClosed, u)
+			delete(fakeAddrs, u)
+		}
+	}
+	forget()
+	t.Cleanup(forget)
+}
+
 func opens(u string) int {
 	fakeMu.Lock()
 	defer fakeMu.Unlock()

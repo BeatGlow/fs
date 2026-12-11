@@ -231,6 +231,7 @@ func TestLazyOpenThroughNeighbourhood(t *testing.T) {
 		synctest.Wait()
 		const entry = "Music (disctest)"
 		u := "disctest://nas.local:2049/"
+		resetFake(t, u)
 		info, err := nb.Stat(entry)
 		if err != nil {
 			t.Fatal(err)
@@ -461,6 +462,7 @@ func TestUnsupportedKind(t *testing.T) {
 
 func TestFailedConnectIsNotCached(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		resetFake(t, "disctest://broken.local:1/")
 		m := newFakeBackend(registry.MDNS)
 		nb := browse(t, []*fakeBackend{m})
 		m.send(ann(registry.MDNS, "x", "Broken", "broken.local", "192.168.1.50:1"))
@@ -483,6 +485,7 @@ func TestFailedConnectIsNotCached(t *testing.T) {
 
 func TestConcurrentFirstUseConnectsOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		resetFake(t, "disctest://busy.local:1/")
 		m := newFakeBackend(registry.MDNS)
 		nb := browse(t, []*fakeBackend{m})
 		m.send(ann(registry.MDNS, "x", "Busy", "busy.local", "192.168.1.60:1"))
@@ -883,6 +886,7 @@ func TestDeadFileSystemIsOpenedAgain(t *testing.T) {
 				synctest.Wait()
 				servers, _ := nb.b.tbl.snapshot()
 				s := servers[0]
+				resetFake(t, s.URL().String())
 				if _, err := s.ReadFile("hello.txt"); err == nil {
 					t.Fatal("the first read succeeded on a dead file system")
 				}
@@ -981,6 +985,7 @@ func TestFailedOpensBackOff(t *testing.T) {
 		synctest.Wait()
 		s := nb.b.tbl.lookup("Broken (disctest)")
 		const u = "disctest://refuse.local:7/"
+		resetFake(t, u)
 		for range 20 {
 			_, err := s.Stat("x")
 			if !errors.Is(err, fs.ErrPermission) {
@@ -1033,6 +1038,7 @@ func TestCancelledOpenAfterCredentialsCounts(t *testing.T) {
 		synctest.Wait()
 		s := nb.b.tbl.lookup("Stall (disctest)")
 		const u = "disctest://stall.local:1/"
+		resetFake(t, u)
 		for range maxFailedOpens {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			_, err := s.StatContext(ctx, "x")
@@ -1070,6 +1076,7 @@ func TestCancelledOpensDoNotBackOff(t *testing.T) {
 		synctest.Wait()
 		s := nb.b.tbl.lookup("Stall2 (disctest)")
 		const u = "disctest://stall2.local:1/"
+		resetFake(t, u)
 		for range maxFailedOpens + 2 {
 			ctx, cancel := context.WithCancel(context.Background())
 			time.AfterFunc(time.Second, cancel)
