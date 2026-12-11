@@ -152,7 +152,8 @@ type Options struct {
 	// is read but never created or written. A missing file is skipped. When
 	// the list is set from Go (WithKnownHosts), the first file is created if
 	// missing and receives new and changed keys, and the others are only
-	// read. A host is looked up as the URL spells it, in ASCII lowercase,
+	// read; a key listed in one of the others stays accepted after the user
+	// accepts a changed key, so remove it there to revoke it. A host is looked up as the URL spells it, in ASCII lowercase,
 	// and with or without one trailing dot, so a plain entry matches when
 	// written in one of those forms and a hashed entry when hashed from
 	// one. New entries are recorded lowercased without the dot. Go only: it
