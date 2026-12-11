@@ -27,7 +27,6 @@ func TestWithAddress(t *testing.T) {
 	}{
 		{name: "pinned address connects", scheme: "ftp", addr: loopback},
 		{name: "pinned address, mapped IPv6 form", scheme: "ftp", addr: netip.MustParseAddr("::ffff:127.0.0.1")},
-		{name: "unpinned name does not resolve", scheme: "ftp", wantErr: isDNSError},
 		{
 			name: "TLS verifies the URL host, not the address", opts: ftptest.Options{TLS: ftptest.TLSImplicit},
 			scheme: "ftps", addr: loopback, wantErr: isCertError,
@@ -75,9 +74,51 @@ func TestWithAddress(t *testing.T) {
 	}
 }
 
-func isDNSError(err error) bool {
-	var de *net.DNSError
-	return errors.As(err, &de)
+// TestWithAddressDials checks the address the control connection asks the
+// dialer for, so it needs no name resolution: the pinned address with the
+// URL's port, or the URL's host without a pin.
+func TestWithAddressDials(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		addr netip.Addr
+		want string
+	}{
+		{name: "pinned", addr: netip.MustParseAddr("192.0.2.7"), want: "192.0.2.7:2121"},
+		{name: "pinned IPv6", addr: netip.MustParseAddr("2001:db8::7"), want: "[2001:db8::7]:2121"},
+		{name: "not pinned", want: "ftp-test.invalid:2121"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			errRefused := errors.New("refused by the test dialer")
+			got := make(chan string, 1)
+			dial := func(_ context.Context, _, addr string) (net.Conn, error) {
+				select {
+				case got <- addr:
+				default:
+				}
+				return nil, errRefused
+			}
+			opts := []pfs.OpenOption{WithDialer(dial)}
+			if tc.addr.IsValid() {
+				opts = append(opts, pfs.WithAddress(tc.addr))
+			}
+			f, err := Dial(context.Background(), "ftp://ftp-test.invalid:2121/?retrytimeout=-1s", opts...)
+			if err == nil {
+				_ = f.Close()
+				t.Fatal("Dial succeeded through a dialer that refuses")
+			}
+			select {
+			case a := <-got:
+				if a != tc.want {
+					t.Errorf("dialed %q, want %q", a, tc.want)
+				}
+			default:
+				t.Fatalf("the dialer was not called; Dial error: %v", err)
+			}
+		})
+	}
 }
 
 func isCertError(err error) bool {
