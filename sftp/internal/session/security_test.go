@@ -2,6 +2,9 @@ package session
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"io"
 	"net"
@@ -666,5 +669,250 @@ func TestKnownHostsRecordsNormalizedHost(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(p); strings.Count(string(data), "\n") != 1 {
 		t.Fatalf("known_hosts = %q", data)
+	}
+}
+
+func newECDSAKey(t *testing.T) ssh.PublicKey {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := ssh.NewPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+// TestAppFileIsAuthoritativeAnySpelling seeds ~/.ssh/known_hosts with an old
+// key under an existing spelling, accepts a changed key (which the app file
+// records in the normalised spelling), and checks that the old key is then
+// refused and only the new key's algorithm is offered.
+func TestAppFileIsAuthoritativeAnySpelling(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		entry func(ssh.PublicKey) string
+		url   string
+		addr  string
+	}{
+		{"plain mixed case", func(k ssh.PublicKey) string { return knownhosts.Line([]string{"NAS.local"}, k) + "\n" }, "sftp://u@NAS.local", "NAS.local:22"},
+		{"hashed mixed case", func(k ssh.PublicKey) string { return legacyKeyLine("NAS.local:22", k) + "\n" }, "sftp://u@NAS.local", "NAS.local:22"},
+		{"plain trailing dot", func(k ssh.PublicKey) string { return knownhosts.Line([]string{"nas.local."}, k) + "\n" }, "sftp://u@nas.local.", "nas.local.:22"},
+		{"plain mixed case with port", func(k ssh.PublicKey) string { return knownhosts.Line([]string{"[NAS.local]:2222"}, k) + "\n" }, "sftp://u@NAS.local:2222", "NAS.local:2222"},
+		{"upper case IPv6", func(k ssh.PublicKey) string { return knownhosts.Line([]string{"FE80::1"}, k) + "\n" }, "sftp://u@[FE80::1]", "[FE80::1]:22"},
+		{"already normalised", func(k ssh.PublicKey) string { return knownhosts.Line([]string{"nas.local"}, k) + "\n" }, "sftp://u@nas.local", "nas.local:22"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home, app := useXDG(t)
+			old := newECDSAKey(t)
+			fresh, _ := newKey(t)
+			if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			sshFile := filepath.Join(home, ".ssh", "known_hosts")
+			if err := os.WriteFile(sshFile, []byte(tt.entry(old)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(tt.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sawChanged bool
+			accept := NewKnownHosts(nil, fs.TrustFunc(func(_ context.Context, r fs.TrustRequest) (bool, error) {
+				sawChanged = r.Changed
+				return true, nil
+			}))
+			if ok, err := accept.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: fresh.PublicKey().Marshal()}); !ok || err != nil {
+				t.Fatalf("accepting the changed key: ok=%v err=%v", ok, err)
+			}
+			if !sawChanged {
+				t.Fatal("the prompt was not told the key changed")
+			}
+			if _, err := os.Stat(app); err != nil {
+				t.Fatal(err)
+			}
+			strict := NewKnownHosts(nil, nil)
+			ok, err := strict.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: old.Marshal()})
+			var he *HostKeyError
+			if ok || !errors.As(err, &he) || !he.Changed {
+				t.Fatalf("old key: ok=%v err=%v, want a changed *HostKeyError", ok, err)
+			}
+			if ok, err := strict.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: fresh.PublicKey().Marshal()}); !ok || err != nil {
+				t.Fatalf("new key: ok=%v err=%v", ok, err)
+			}
+			algs := strict.HostKeyAlgorithms(tt.addr)
+			if len(algs) != 1 || algs[0] != ssh.KeyAlgoED25519 {
+				t.Fatalf("algorithms = %v, want only %s", algs, ssh.KeyAlgoED25519)
+			}
+		})
+	}
+}
+
+// TestAppFileIsAuthoritativeReverse has the app file list the new key under
+// the spelling an earlier version wrote, and ~/.ssh list the old key in the
+// normalised spelling.
+func TestAppFileIsAuthoritativeReverse(t *testing.T) {
+	home, app := useXDG(t)
+	old := newECDSAKey(t)
+	fresh, _ := newKey(t)
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), []byte(knownhosts.Line([]string{"nas.local"}, old)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(app), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app, []byte(legacyKeyLine("NAS.local:22", fresh.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u := &url.URL{Scheme: "sftp", Host: "NAS.local"}
+	strict := NewKnownHosts(nil, nil)
+	ok, err := strict.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: old.Marshal()})
+	var he *HostKeyError
+	if ok || !errors.As(err, &he) || !he.Changed {
+		t.Fatalf("old key: ok=%v err=%v, want a changed *HostKeyError", ok, err)
+	}
+	if ok, err := strict.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: fresh.PublicKey().Marshal()}); !ok || err != nil {
+		t.Fatalf("new key: ok=%v err=%v", ok, err)
+	}
+	if algs := strict.HostKeyAlgorithms("NAS.local:22"); len(algs) != 1 || algs[0] != ssh.KeyAlgoED25519 {
+		t.Fatalf("algorithms = %v", algs)
+	}
+}
+
+// TestRevokedInOpenSSHFileBeatsAppFile checks that @revoked is honoured from
+// ~/.ssh/known_hosts although the app file lists the key.
+func TestRevokedInOpenSSHFileBeatsAppFile(t *testing.T) {
+	home, app := useXDG(t)
+	key, _ := newKey(t)
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), []byte("@revoked "+knownhosts.Line([]string{"NAS.local"}, key.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(app), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app, []byte(keyLine("nas.local:22", key.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u := &url.URL{Scheme: "sftp", Host: "nas.local"}
+	ok, err := NewKnownHosts(nil, nil).Trust(context.Background(), fs.TrustRequest{URL: u, Raw: key.PublicKey().Marshal()})
+	var he *HostKeyError
+	if ok || !errors.As(err, &he) || !he.Revoked {
+		t.Fatalf("ok=%v err=%v, want a revoked *HostKeyError", ok, err)
+	}
+}
+
+// legacyKeyLine writes a hashed line the way an earlier version did, with the
+// host in the case the caller gave.
+func legacyKeyLine(addr string, key ssh.PublicKey) string {
+	return knownhosts.HashHostname(knownhosts.Normalize(addr)) + " " + strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(key)), "\n")
+}
+
+// TestKnownHostsExistingEntriesAnySpelling covers entries written by earlier
+// versions or by hand. A plain name matches as written or in lowercase and
+// ignores one trailing dot; a hashed entry matches the spelling it was hashed
+// from or its lowercase form.
+func TestKnownHostsExistingEntriesAnySpelling(t *testing.T) {
+	t.Parallel()
+	good, _ := newKey(t)
+	evil, _ := newKey(t)
+	for _, tt := range []struct {
+		name  string
+		entry func(key ssh.PublicKey, prefix string) string
+		urls  []string
+	}{
+		{"old hashed mixed case", func(k ssh.PublicKey, m string) string { return m + legacyKeyLine("NAS.local:22", k) }, []string{"sftp://u@NAS.local"}},
+		{"plaintext mixed case", func(k ssh.PublicKey, m string) string { return m + knownhosts.Line([]string{"NAS.local"}, k) }, []string{"sftp://u@NAS.local"}},
+		{"plaintext mixed case with port", func(k ssh.PublicKey, m string) string { return m + knownhosts.Line([]string{"[NAS.local]:2222"}, k) }, []string{"sftp://u@NAS.local:2222"}},
+		{"plaintext trailing dot", func(k ssh.PublicKey, m string) string { return m + knownhosts.Line([]string{"nas.local."}, k) }, []string{"sftp://u@nas.local.", "sftp://u@nas.local", "sftp://u@NAS.local"}},
+		{"upper case IPv6", func(k ssh.PublicKey, m string) string { return m + knownhosts.Line([]string{"FE80::1"}, k) }, []string{"sftp://u@[FE80::1]"}},
+		{"old hashed IPv6 with port", func(k ssh.PublicKey, m string) string { return m + legacyKeyLine("[FE80::1]:2222", k) }, []string{"sftp://u@[FE80::1]:2222"}},
+		{"lower case entry", func(k ssh.PublicKey, m string) string { return m + knownhosts.Line([]string{"nas.local"}, k) }, []string{"sftp://u@NAS.LOCAL.", "sftp://u@nas.local"}},
+	} {
+		for _, raw := range tt.urls {
+			t.Run(tt.name+" "+raw, func(t *testing.T) {
+				t.Parallel()
+				u, err := url.Parse(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				write := func(name, content string) string {
+					p := filepath.Join(t.TempDir(), name)
+					if err := os.WriteFile(p, []byte(content+"\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					return p
+				}
+				var sawUnchanged atomic.Bool
+				ask := fs.TrustFunc(func(_ context.Context, r fs.TrustRequest) (bool, error) {
+					if !r.Changed {
+						sawUnchanged.Store(true)
+					}
+					return !r.Changed, nil
+				})
+				p := write("kh", tt.entry(good.PublicKey(), ""))
+				k := NewKnownHosts([]string{p}, ask)
+				ok, err := k.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: evil.PublicKey().Marshal()})
+				var he *HostKeyError
+				if ok || !errors.As(err, &he) || !he.Changed {
+					t.Fatalf("foreign key: ok=%v err=%v, want a changed *HostKeyError", ok, err)
+				}
+				if sawUnchanged.Load() {
+					t.Fatal("the prompt was shown a changed key as a new host")
+				}
+				silent := NewKnownHosts([]string{p}, fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) {
+					t.Error("asked about a listed key")
+					return false, nil
+				}))
+				if ok, err := silent.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: good.PublicKey().Marshal()}); !ok || err != nil {
+					t.Fatalf("listed key: ok=%v err=%v", ok, err)
+				}
+				rp := write("kh-revoked", tt.entry(good.PublicKey(), "@revoked "))
+				ok, err = NewKnownHosts([]string{rp}, ask).Trust(context.Background(), fs.TrustRequest{URL: u, Raw: good.PublicKey().Marshal()})
+				if ok || !errors.As(err, &he) || !he.Revoked {
+					t.Fatalf("revoked: ok=%v err=%v, want a revoked *HostKeyError", ok, err)
+				}
+			})
+		}
+	}
+}
+
+func TestKnownHostsReplaceRemovesEverySpelling(t *testing.T) {
+	t.Parallel()
+	old1, _ := newKey(t)
+	old2, _ := newKey(t)
+	fresh, _ := newKey(t)
+	p := filepath.Join(t.TempDir(), "kh")
+	content := legacyKeyLine("NAS.local:22", old1.PublicKey()) + "\n" + knownhosts.Line([]string{"nas.local."}, old2.PublicKey()) + "\n"
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k := NewKnownHosts([]string{p}, acceptAll)
+	u := &url.URL{Scheme: "sftp", Host: "NAS.local"}
+	if ok, err := k.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: fresh.PublicKey().Marshal()}); !ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	data, _ := os.ReadFile(p)
+	if strings.Count(string(data), "\n") != 1 {
+		t.Fatalf("known_hosts = %q, want only the new line", data)
+	}
+	if ok, err := NewKnownHosts([]string{p}, nil).Trust(context.Background(), fs.TrustRequest{URL: u, Raw: old1.PublicKey().Marshal()}); ok || err == nil {
+		t.Fatalf("the replaced key is still accepted: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestNormHostIsASCIIOnly(t *testing.T) {
+	t.Parallel()
+	if got := normHost("Kitchen.Local."); got != "Kitchen.local" {
+		t.Fatalf("normHost = %q, the Kelvin sign must stay as it is", got)
+	}
+	if got := normHost("NAS.Local."); got != "nas.local" {
+		t.Fatalf("normHost = %q", got)
 	}
 }

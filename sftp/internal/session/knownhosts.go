@@ -164,23 +164,75 @@ func (k *KnownHosts) readable(files []string) []string {
 // the answers: a revoked key under any spelling is revoked, a key that any
 // spelling lists is known, and a host that any spelling lists with other
 // keys is changed, with the keys of all spellings. Only when no spelling
-// matches is the host unknown. The caller holds khMu.
+// matches is the host unknown. In the default list the application's file is
+// authoritative: when it lists the host under any spelling, only it decides.
+// A revoked key is refused wherever it is marked. The caller holds khMu.
 func (k *KnownHosts) verify(files []string, addr string, key ssh.PublicKey) error {
+	cands := candidates(addr)
+	all, err := checkAll(k.readable(files), cands, key)
+	if err != nil {
+		return err
+	}
+	for _, e := range all {
+		var re *knownhosts.RevokedError
+		if errors.As(e, &re) {
+			return e
+		}
+	}
+	if k.def && len(files) > 1 {
+		if _, serr := os.Stat(files[0]); serr == nil {
+			app, err := checkAll(files[:1], cands, key)
+			if err != nil {
+				return err
+			}
+			// The application's file is authoritative for a host it lists
+			// under any spelling: once the user accepted a changed key
+			// there, the old key that ~/.ssh/known_hosts still holds is no
+			// longer accepted.
+			if slices.ContainsFunc(app, listsHost) {
+				return merge(app)
+			}
+		}
+	}
+	return merge(all)
+}
+
+// checkAll checks key against the files for each candidate spelling.
+func checkAll(files, cands []string, key ssh.PublicKey) ([]error, error) {
+	check, err := knownhosts.New(files...)
+	if err != nil {
+		return nil, fmt.Errorf("sftp: known_hosts: %w", err)
+	}
+	out := make([]error, len(cands))
+	for i, c := range cands {
+		out[i] = check(c, probeRemote, key)
+	}
+	return out, nil
+}
+
+// listsHost reports whether a check result shows that the file lists the
+// host: it lists the key, or other keys.
+func listsHost(err error) bool {
+	var ke *knownhosts.KeyError
+	return err == nil || (errors.As(err, &ke) && len(ke.Want) > 0)
+}
+
+// merge combines the results for the spellings of one host: a key that any
+// spelling lists is known, and a host that a spelling lists with other keys
+// is changed, with the keys of all spellings. Only when no spelling matches
+// is the host unknown.
+func merge(results []error) error {
 	var (
 		listed bool
 		other  error
 		want   []knownhosts.KnownKey
 		first  error
 	)
-	for _, c := range candidates(addr) {
-		err := k.verifyOne(files, c, key)
-		var re *knownhosts.RevokedError
+	for _, err := range results {
 		var ke *knownhosts.KeyError
 		switch {
 		case err == nil:
 			listed = true
-		case errors.As(err, &re):
-			return err
 		case errors.As(err, &ke):
 			if first == nil {
 				first = err
@@ -203,36 +255,6 @@ func (k *KnownHosts) verify(files []string, addr string, key ssh.PublicKey) erro
 		return &knownhosts.KeyError{Want: want}
 	}
 	return first
-}
-
-// verifyOne checks key for one spelling of the address. A nil result means a
-// file lists the key. In the default list the application's file is
-// authoritative for the hosts it lists: once the user accepted a changed key
-// there, the old key that ~/.ssh/known_hosts still holds is no longer
-// accepted. A revoked key is refused wherever it is marked.
-func (k *KnownHosts) verifyOne(files []string, addr string, key ssh.PublicKey) error {
-	check, err := knownhosts.New(k.readable(files)...)
-	if err != nil {
-		return fmt.Errorf("sftp: known_hosts: %w", err)
-	}
-	all := check(addr, probeRemote, key)
-	var re *knownhosts.RevokedError
-	if errors.As(all, &re) || !k.def || len(files) < 2 {
-		return all
-	}
-	if _, err := os.Stat(files[0]); err != nil {
-		return all
-	}
-	app, err := knownhosts.New(files[0])
-	if err != nil {
-		return fmt.Errorf("sftp: known_hosts: %w", err)
-	}
-	err = app(addr, probeRemote, key)
-	var ke *knownhosts.KeyError
-	if err == nil || (errors.As(err, &ke) && len(ke.Want) > 0) {
-		return err
-	}
-	return all
 }
 
 // Revoked reports whether a file marks key as revoked for addr. It is false
@@ -452,33 +474,34 @@ func (k *KnownHosts) HostKeyAlgorithms(addr string) []string {
 	}
 	khMu.Lock()
 	defer khMu.Unlock()
-	var algs []string
-	for _, c := range candidates(addr) {
-		for _, a := range k.algorithmsOne(files, c) {
-			if !slices.Contains(algs, a) {
-				algs = append(algs, a)
-			}
-		}
-	}
-	return algs
-}
-
-func (k *KnownHosts) algorithmsOne(files []string, addr string) []string {
+	cands := candidates(addr)
 	if k.def && len(files) > 1 {
 		// The application's file is authoritative for the hosts it lists.
 		if _, err := os.Stat(files[0]); err == nil {
-			if app, err := knownhosts.New(files[0]); err == nil {
-				if algs := knownAlgorithms(app, addr); algs != nil {
-					return algs
-				}
+			if algs := algorithms(files[:1], cands); algs != nil {
+				return algs
 			}
 		}
 	}
-	check, err := knownhosts.New(k.readable(files)...)
+	return algorithms(k.readable(files), cands)
+}
+
+// algorithms returns the union over the spellings of the algorithms that fit
+// the keys the files list.
+func algorithms(files, cands []string) []string {
+	check, err := knownhosts.New(files...)
 	if err != nil {
 		return nil
 	}
-	return knownAlgorithms(check, addr)
+	var out []string
+	for _, c := range cands {
+		for _, a := range knownAlgorithms(check, c) {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
 }
 
 // knownAlgorithms asks the checker which keys it lists for addr and returns
