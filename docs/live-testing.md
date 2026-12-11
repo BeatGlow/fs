@@ -392,7 +392,7 @@ record needs fixing in the network; the client uses whatever resolver the platfo
 
 No other host on the LAN was used for this. Two Docker fixtures run the SFTP
 integration tests against ProFTPD with `mod_sftp` (`fs-sftp-proftpd`,
-`127.0.0.1:20222`) and SFTPGo (`fs-sftp-sftpgo`, `127.0.0.1:20223`), with
+`127.0.0.1:20025`) and SFTPGo (`fs-sftp-sftpgo`, `127.0.0.1:20026`), with
 `make integration-sftp-compat`. See `test/integration/README.md`. They had not been run
 when this was written.
 
