@@ -32,6 +32,15 @@ repos:
         pass_filenames: false
         types: [go]
 
+      # The integration tests build only with the integration tag, so lint
+      # them in a run of their own.
+      - id: golangci-lint-integration
+        name: golangci-lint (integration tag)
+        entry: env GOMAXPROCS=2 golangci-lint run --concurrency 2 --build-tags integration ./...
+        language: system
+        pass_filenames: false
+        types: [go]
+
       - id: go-test-race
         name: go-test-race
         entry: env GOMAXPROCS=2 go test -race -p 2 ./...

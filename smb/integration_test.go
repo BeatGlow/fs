@@ -218,8 +218,6 @@ func (p *countingCreds) Credentials(_ context.Context, req fs.CredentialRequest)
 	return p.c, nil
 }
 
-func signingMandatory() bool { return os.Getenv("SMB_TEST_SIGNING") == "mandatory" }
-
 func TestIntegrationLogin(t *testing.T) {
 	t.Parallel()
 	addr := testAddr(t)
@@ -631,7 +629,7 @@ func TestIntegrationRestartMidRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := f.c.cur
-	if out, err := exec.CommandContext(ctx, "docker", "restart", "-t", "1", name).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "docker", "restart", "-t", "1", name).CombinedOutput(); err != nil { //nolint:gosec // the container name comes from the test environment
 		t.Fatalf("docker restart: %v: %s", err, out)
 	}
 	n, err := io.Copy(h, file)

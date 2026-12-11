@@ -68,7 +68,7 @@ func TestDiscoverCompose(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, s := range servers {
-			s.Close()
+			_ = s.Close()
 		}
 	})
 	for _, s := range servers {
@@ -216,7 +216,7 @@ func TestDiscoverCompose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer nb.Close()
+	defer func() { _ = nb.Close() }()
 	entries := map[string]string{}
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) && len(entries) < 4 {

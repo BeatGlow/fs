@@ -23,6 +23,7 @@ vet:
 .PHONY: lint
 lint:
 	golangci-lint run ./...
+	golangci-lint run --build-tags integration ./...
 
 .PHONY: test
 test:

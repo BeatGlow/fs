@@ -751,22 +751,3 @@ func TestIntegrationServerRestart(t *testing.T) {
 		})
 	}
 }
-
-// waitServing waits until the server answers a mount, which takes a while
-// after a restart: the published port accepts connections before Ganesha
-// listens.
-func waitServing(t *testing.T, addr, export string) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Minute)
-	for {
-		fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), nfs.WithVersions("4.0"))
-		if err == nil {
-			_ = fsys.Close()
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("server did not come back: %v", err)
-		}
-		time.Sleep(time.Second)
-	}
-}
