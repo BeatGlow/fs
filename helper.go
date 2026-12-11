@@ -40,6 +40,30 @@ func StaticKeys(keys ...Key) KeyProvider {
 	})
 }
 
+// CredentialObserver is an optional interface of the credentials helper (the
+// value given to [WithCredentials]). Protocols find it by type assertion and
+// call CredentialResult once for each answer the helper's Credentials method
+// gave, after the server accepted or rejected it. A keychain can use it to
+// save a password only once it worked, or to forget one that stopped working.
+//
+// It is not called for a password in the URL, for an answer the protocol
+// never sent (an error, or [ErrNoCredentials]), or when the login failed for
+// another reason, such as a lost connection.
+type CredentialObserver interface {
+	// CredentialResult reports whether the server accepted the answer to
+	// req. req is the request that answer was given for; it carries no
+	// secret. It must not block for long: it runs inside the login.
+	CredentialResult(ctx context.Context, req CredentialRequest, accepted bool)
+}
+
+// CredentialResultFunc adapts a function to [CredentialObserver].
+type CredentialResultFunc func(ctx context.Context, req CredentialRequest, accepted bool)
+
+// CredentialResult calls f(ctx, req, accepted).
+func (f CredentialResultFunc) CredentialResult(ctx context.Context, req CredentialRequest, accepted bool) {
+	f(ctx, req, accepted)
+}
+
 // TrustFunc adapts a function to [TrustProvider].
 type TrustFunc func(ctx context.Context, req TrustRequest) (bool, error)
 
@@ -59,30 +83,58 @@ type Helper struct {
 	// Trust decides on unverified keys and certificates. Nil means the
 	// helper is not a [TrustProvider].
 	Trust func(ctx context.Context, req TrustRequest) (bool, error)
+
+	// Result is told whether the server accepted each answer of
+	// Credentials. Nil means the helper is not a [CredentialObserver].
+	Result func(ctx context.Context, req CredentialRequest, accepted bool)
 }
 
 // Combinations of the optional interfaces. Each embeds only what it serves,
 // so a type assertion on the result of [NewHelper] matches the closures given.
+// There is one type per non-empty subset of {Keys, Trust, Result}; a fourth
+// optional interface would double that to 15, and should instead move the
+// choice into the protocols (an "offers" method checked next to the type
+// assertion).
 type (
-	helperKeys struct {
+	helperK struct {
 		CredentialsFunc
 		KeysFunc
 	}
-	helperTrust struct {
+	helperT struct {
 		CredentialsFunc
 		TrustFunc
 	}
-	helperAll struct {
+	helperR struct {
+		CredentialsFunc
+		CredentialResultFunc
+	}
+	helperKT struct {
 		CredentialsFunc
 		KeysFunc
 		TrustFunc
+	}
+	helperKR struct {
+		CredentialsFunc
+		KeysFunc
+		CredentialResultFunc
+	}
+	helperTR struct {
+		CredentialsFunc
+		TrustFunc
+		CredentialResultFunc
+	}
+	helperKTR struct {
+		CredentialsFunc
+		KeysFunc
+		TrustFunc
+		CredentialResultFunc
 	}
 )
 
 // NewHelper returns a [CredentialsProvider] built from h. It also implements
-// KeyProvider if h.Keys is set and [TrustProvider] if h.Trust is set, and
-// nothing else, so protocols that look for those interfaces see exactly what
-// the application supports.
+// [KeyProvider] if h.Keys is set, [TrustProvider] if h.Trust is set and
+// [CredentialObserver] if h.Result is set, and nothing else, so protocols
+// that look for those interfaces see exactly what the application supports.
 func NewHelper(h Helper) CredentialsProvider {
 	creds := CredentialsFunc(h.Credentials)
 	if h.Credentials == nil {
@@ -90,13 +142,22 @@ func NewHelper(h Helper) CredentialsProvider {
 			return Credentials{}, ErrNoCredentials
 		}
 	}
+	k, t, r := KeysFunc(h.Keys), TrustFunc(h.Trust), CredentialResultFunc(h.Result)
 	switch {
-	case h.Keys != nil && h.Trust != nil:
-		return helperAll{creds, h.Keys, h.Trust}
-	case h.Keys != nil:
-		return helperKeys{creds, h.Keys}
-	case h.Trust != nil:
-		return helperTrust{creds, h.Trust}
+	case k != nil && t != nil && r != nil:
+		return helperKTR{creds, k, t, r}
+	case k != nil && t != nil:
+		return helperKT{creds, k, t}
+	case k != nil && r != nil:
+		return helperKR{creds, k, r}
+	case t != nil && r != nil:
+		return helperTR{creds, t, r}
+	case k != nil:
+		return helperK{creds, k}
+	case t != nil:
+		return helperT{creds, t}
+	case r != nil:
+		return helperR{creds, r}
 	}
 	return creds
 }
