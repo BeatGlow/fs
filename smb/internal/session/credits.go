@@ -41,7 +41,16 @@ func (w *window) acquire(ctx context.Context, done <-chan struct{}, n uint64, id
 		wake := w.wakeCh
 		w.mu.Unlock()
 		if idle() {
-			return 0, ErrNoCredits
+			// The reader adds a response's credits before it settles the
+			// request, so the credits of the request that just left are in
+			// the window now. Look again before giving up.
+			w.mu.Lock()
+			short := w.limit-w.next < n
+			w.mu.Unlock()
+			if short {
+				return 0, ErrNoCredits
+			}
+			continue
 		}
 		select {
 		case <-wake:

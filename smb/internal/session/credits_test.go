@@ -379,6 +379,45 @@ func TestCreditBeforeResult(t *testing.T) {
 	}
 }
 
+// TestAcquireRechecksWhenIdle covers a caller that finds too few credits
+// while the last request in flight is still being answered. The reader adds
+// that response's credits and then settles the request, so by the time the
+// caller sees no request in flight the credits are in the window, and
+// acquire must take them instead of failing with ErrNoCredits.
+func TestAcquireRechecksWhenIdle(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		grant   uint16
+		wantErr error
+	}{
+		{"credits arrived", 8, nil},
+		{"still too few", 0, ErrNoCredits},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWindow()
+			if _, err := w.acquire(t.Context(), nil, 1, func() bool { return false }); err != nil {
+				t.Fatalf("first acquire: %v", err)
+			}
+			// The reader runs between the window check and the idle check:
+			// it adds the credits, then the request stops being in flight.
+			idle := func() bool {
+				w.add(tt.grant)
+				return true
+			}
+			id, err := w.acquire(t.Context(), nil, 2, idle)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("acquire = %d, %v; want error %v", id, err, tt.wantErr)
+			}
+			if tt.wantErr == nil && id != 1 {
+				t.Errorf("acquire = %d, want 1", id)
+			}
+		})
+	}
+}
+
 // TestInterimGrantsWholeRequest checks that the credits of an interim
 // response count up to the CreditRequest of the request, not just the ids
 // it took: the first request of a frame also asks to refill the window,
