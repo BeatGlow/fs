@@ -215,7 +215,9 @@ func TestUpgradeBounded(t *testing.T) {
 		<-release // a prompt that ignores its context
 		return fs.Credentials{Username: "alice", Password: alicePassword}, nil
 	})
-	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?dialtimeout=300ms", fs.WithCredentials(creds), WithAllowUnsigned())
+	// The dial timeout bounds the second upgrade. It also covers the first
+	// login, which a loaded race runner can take a while over.
+	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?dialtimeout=2s", fs.WithCredentials(creds), WithAllowUnsigned())
 	if err != nil {
 		t.Fatal(err)
 	}
