@@ -25,7 +25,7 @@ specific feature (Digest, sync, quota, bearer tokens), **P3** = background.
 
 ## Shared references
 
-These serve WebDAV, the HTTP index, S3 and other protocols, so they live in `docs/`
+These serve WebDAV, the HTTP index and other protocols, so they live in `docs/`
 (see [`../README.md`](../README.md)) and are linked from here, not copied.
 
 | Topic | Files | Pri | What WebDAV takes from it |
