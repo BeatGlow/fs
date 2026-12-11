@@ -45,6 +45,11 @@ type File struct {
 	info *fileInfo
 	rr   *httpx.RangeReader // items with a resource
 
+	// life ends when the file or the file system closes. Close cancels it
+	// before it takes mu, so it never waits for a call in flight.
+	life context.Context //nolint:containedctx // the lifetime of the file, cancelled by Close
+	end  context.CancelFunc
+
 	closed atomic.Bool
 	mu     sync.Mutex
 	pos    int64
@@ -59,6 +64,7 @@ type File struct {
 
 func (f *FS) newFile(name string, info *fileInfo) *File {
 	file := &File{c: f.c, name: name, info: info}
+	file.life, file.end = context.WithCancel(f.c.ctx)
 	if info.resURL != nil {
 		file.rr = httpx.NewRangeReader(f.c.client, info.resURL, info.size, httpx.Validator{})
 	}
@@ -81,7 +87,14 @@ func (f *File) begin(ctx context.Context, op string) (context.Context, context.C
 	if f.closed.Load() {
 		return nil, nil, &gofs.PathError{Op: op, Path: f.name, Err: gofs.ErrClosed}
 	}
-	return f.c.begin(ctx, op, f.name)
+	ctx, done, err := f.c.begin(ctx, op, f.name)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Close ends the call at once, wherever it waits.
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(f.life, cancel)
+	return ctx, func() { stop(); cancel(); done() }, nil
 }
 
 // fail wraps err for the caller; [io.EOF] passes through unchanged.
@@ -100,6 +113,8 @@ func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //no
 
 // ReadContext is like [File.Read] and honours ctx. If ctx ends during the read,
 // the open response is dropped and the next [File.Read] starts a new one.
+// When the listing gave a size, no byte past it is returned, even if the
+// server sends more.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.info.IsDir() {
 		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
@@ -122,14 +137,17 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	}
 	if f.body == nil || f.bodyAt != f.pos {
 		f.closeBody()
-		bctx, cancel := context.WithCancel(f.c.ctx)
-		body, err := f.c.openBody(bctx, f.info.resURL, f.pos)
+		bctx, cancel := context.WithCancel(f.life)
+		body, err := f.c.openBody(bctx, f.info.resURL, f.pos, f.info.size)
 		if err != nil {
 			cancel()
 			if errors.Is(err, io.EOF) {
 				return 0, io.EOF
 			}
 			return 0, f.fail("read", err)
+		}
+		if f.info.size >= 0 {
+			body = limitedBody{io.LimitReader(body, f.info.size-f.pos), body}
 		}
 		f.body, f.cancel, f.bodyAt = body, cancel, f.pos
 	}
@@ -167,6 +185,13 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	return 0, f.fail("read", err)
 }
 
+// limitedBody reads at most the bytes the listing promised and closes the
+// underlying response.
+type limitedBody struct {
+	io.Reader
+	io.Closer
+}
+
 // closeBody drops the open stream. The caller holds f.mu.
 func (f *File) closeBody() {
 	if f.body != nil {
@@ -179,8 +204,10 @@ func (f *File) closeBody() {
 // openBody sends a GET for u starting at off and returns the body
 // positioned at off. A 200 reply to a ranged request means the server
 // ignores ranges: up to 1 MiB of prefix is discarded, more fails with an
-// error matching [errors.ErrUnsupported]. A 416 reply is [io.EOF].
-func (c *core) openBody(ctx context.Context, u *url.URL, off int64) (io.ReadCloser, error) {
+// error matching [errors.ErrUnsupported]. A 416 reply is [io.EOF]. A 206
+// reply whose Content-Range total differs from size, the length the listing
+// gave (-1 if none), fails with [fs.ErrChanged].
+func (c *core) openBody(ctx context.Context, u *url.URL, off, size int64) (io.ReadCloser, error) {
 	hdr := http.Header{"Accept-Encoding": {"identity"}}
 	if off > 0 {
 		hdr.Set("Range", "bytes="+strconv.FormatInt(off, 10)+"-")
@@ -207,10 +234,14 @@ func (c *core) openBody(ctx context.Context, u *url.URL, off int64) (io.ReadClos
 		}
 		return resp.Body, nil
 	case http.StatusPartialContent:
-		first, _, _, err := httpx.ParseContentRange(resp.Header.Get("Content-Range"))
+		first, _, total, err := httpx.ParseContentRange(resp.Header.Get("Content-Range"))
 		if err != nil || first != off {
 			drain(resp.Body)
 			return nil, fmt.Errorf("%w: asked for offset %d, got Content-Range %q", httpx.ErrBadRange, off, resp.Header.Get("Content-Range"))
+		}
+		if total >= 0 && size >= 0 && total != size {
+			drain(resp.Body)
+			return nil, fmt.Errorf("upnp: %w: the server listed %d bytes, Content-Range says %d", fs.ErrChanged, size, total)
 		}
 		return resp.Body, nil
 	case http.StatusRequestedRangeNotSatisfiable:
@@ -323,12 +354,14 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]gofs.DirEntry, erro
 	return out, nil
 }
 
-// Close releases the file and cancels its open response. A second Close
-// reports [io/fs.ErrClosed].
+// Close releases the file and cancels its open response and any call in
+// flight, which then fails with an error matching [io/fs.ErrClosed]. Close does
+// not wait for them. A second Close reports [io/fs.ErrClosed].
 func (f *File) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
 		return &gofs.PathError{Op: "close", Path: f.name, Err: gofs.ErrClosed}
 	}
+	f.end() // before mu: a Read or ReadDir in flight ends and lets go of it
 	f.mu.Lock()
 	f.closeBody()
 	f.listing = nil

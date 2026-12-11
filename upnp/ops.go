@@ -179,7 +179,7 @@ func (c *core) readAll(ctx context.Context, info *fileInfo) ([]byte, error) {
 		// One byte more than listed is enough to see the body is longer.
 		limit = info.size + 1
 	}
-	body, err := c.openBody(ctx, info.resURL, 0)
+	body, err := c.openBody(ctx, info.resURL, 0, info.size)
 	if err != nil {
 		return nil, err
 	}
