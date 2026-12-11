@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"mime"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -53,6 +54,11 @@ type Options struct {
 	// OC makes the server answer the Nextcloud/ownCloud properties
 	// oc:fileid and oc:size.
 	OC bool
+
+	// Listener, if set, is what the server serves on instead of a loopback
+	// socket. A test that runs inside a [testing/synctest] bubble passes an
+	// in-memory listener here.
+	Listener net.Listener
 }
 
 // Stats records what the server received.
@@ -126,7 +132,14 @@ func NewServer(t testing.TB, root fs.FS, opts *Options) *Server {
 	s.mu.Lock()
 	s.rescan()
 	s.mu.Unlock()
-	s.ts = httptest.NewServer(http.HandlerFunc(s.serve))
+	if o.Listener == nil {
+		s.ts = httptest.NewServer(http.HandlerFunc(s.serve))
+	} else {
+		s.ts = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
+		_ = s.ts.Listener.Close()
+		s.ts.Listener = o.Listener
+		s.ts.Start()
+	}
 	t.Cleanup(s.Close)
 	return s
 }

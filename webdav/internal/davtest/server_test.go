@@ -16,8 +16,10 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
+	"github.com/BeatGlow/fs/internal/httpx/memnet"
 	"github.com/BeatGlow/fs/webdav/internal/dav"
 	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
@@ -675,27 +677,36 @@ func mustReq(t testing.TB, method, url string, hdr map[string]string) *http.Requ
 
 func TestFaultStall(t *testing.T) {
 	t.Parallel()
-	s := davtest.NewServer(t, tree(), nil)
-	s.Faults().Add(davtest.Fault{Kind: davtest.FaultStall, After: 4})
-	// Only the body is bounded: the headers may be slow on a busy runner.
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL()+"a.txt", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("headers should arrive before the stall: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	time.AfterFunc(time.Second, cancel)
-	b, err := io.ReadAll(resp.Body)
-	if err == nil || string(b) != "0123" {
-		t.Errorf("read %q, error %v; want the first 4 bytes and a timeout", b, err)
-	}
-	s.Close()
-	s.Close() // idempotent
+	// A bubble's clock makes the one-second cancel exact, and the bubble
+	// reports a handler the server leaves stalled after Close.
+	synctest.Test(t, func(t *testing.T) {
+		ln := memnet.NewListener()
+		s := davtest.NewServer(t, tree(), &davtest.Options{Listener: ln})
+		s.Faults().Add(davtest.Fault{Kind: davtest.FaultStall, After: 4})
+		c := &http.Client{Transport: ln.Transport()}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL()+"a.txt", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("headers should arrive before the stall: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		start := time.Now()
+		time.AfterFunc(time.Second, cancel)
+		b, err := io.ReadAll(resp.Body)
+		if err == nil || string(b) != "0123" {
+			t.Errorf("read %q, error %v; want the first 4 bytes and a timeout", b, err)
+		}
+		if d := time.Since(start); d != time.Second {
+			t.Errorf("read ended after %v, want the 1s cancel", d)
+		}
+		s.Close()
+		s.Close() // idempotent
+	})
 }
 
 func TestFaultOversize(t *testing.T) {

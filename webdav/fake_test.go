@@ -10,9 +10,11 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/httpx/memnet"
 	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
 
@@ -48,6 +50,20 @@ func fakeFS(t *testing.T, so *davtest.Options, o *Options, extra ...fs.OpenOptio
 	}
 	t.Cleanup(func() { _ = f.Close() })
 	return f, srv
+}
+
+// fakeFSMem is fakeFS for a test inside a [synctest] bubble: the server
+// listens on an in-memory listener and the client dials it, so the bubble's
+// clock can advance while a request is in flight.
+func fakeFSMem(t *testing.T, so *davtest.Options, o *Options, extra ...fs.OpenOption) (*FS, *davtest.Server) {
+	t.Helper()
+	ln := memnet.NewListener()
+	var opts davtest.Options
+	if so != nil {
+		opts = *so
+	}
+	opts.Listener = ln
+	return fakeFS(t, &opts, o, append([]fs.OpenOption{WithTransport(ln.Transport())}, extra...)...)
 }
 
 func TestFakeTestFS(t *testing.T) {
@@ -463,11 +479,20 @@ func TestFakeContext(t *testing.T) {
 
 func TestFakeStallingListingFails(t *testing.T) {
 	t.Parallel()
-	f, srv := fakeFS(t, nil, &Options{StallTimeout: 100 * time.Millisecond, RetryTimeout: -1})
-	srv.Faults().Add(davtest.Fault{Kind: davtest.FaultStall, Method: "PROPFIND", Count: -1})
-	if _, err := f.ReadDir("music"); err == nil {
-		t.Error("stalled listing succeeded")
-	}
+	// In a bubble the 100ms stall timeout is exact, and the bubble reports a
+	// goroutine the client or the server leaves behind after the stall.
+	synctest.Test(t, func(t *testing.T) {
+		f, srv := fakeFSMem(t, nil, &Options{StallTimeout: 100 * time.Millisecond, RetryTimeout: -1})
+		srv.Faults().Add(davtest.Fault{Kind: davtest.FaultStall, Method: "PROPFIND", Count: -1})
+		start := time.Now()
+		_, err := f.ReadDir("music")
+		if err == nil {
+			t.Error("stalled listing succeeded")
+		}
+		if d := time.Since(start); d != 100*time.Millisecond {
+			t.Errorf("listing failed after %v, want the 100ms stall timeout (err %v)", d, err)
+		}
+	})
 }
 
 func TestFakeOversizedListing(t *testing.T) {
