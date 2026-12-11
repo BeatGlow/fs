@@ -131,6 +131,11 @@ type Options struct {
 
 	// dialBackend replaces the backend dialer in tests.
 	dialBackend backendDialer
+
+	// portmapAddr is the host:port of the portmapper that NFSv3 asks for the
+	// MOUNT port. Empty means port 111 of the server. Tests set it, because
+	// they cannot bind port 111.
+	portmapAddr string
 }
 
 // backendDialer opens a backend for one protocol version.
@@ -267,6 +272,7 @@ func (o *Options) config(addr, export string) proto.Config {
 		MaxReadSize:   uint32(o.MaxReadSize),   //nolint:gosec // range checked in resolved
 		MaxRecordSize: uint32(o.MaxRecordSize), //nolint:gosec // range checked in resolved
 		MountPort:     uint16(o.MountPort),     //nolint:gosec // range checked in resolved
+		PortmapAddr:   o.portmapAddr,
 		Dialer:        o.Dialer,
 		Logger:        o.log,
 	}
