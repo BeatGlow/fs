@@ -3,8 +3,10 @@ package client
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -237,4 +239,43 @@ func TestReadDirDropsExtendedAttrs(t *testing.T) {
 	if len(ents[0].Attrs.Extended) != 0 {
 		t.Fatalf("Extended retained: %+v", ents[0].Attrs.Extended)
 	}
+}
+
+// FuzzReadLoop feeds an arbitrary byte stream as the server's output while
+// requests are in flight. It must not panic or hang, and once every request
+// has returned no in-flight slot may stay held.
+func FuzzReadLoop(f *testing.F) {
+	seed, err := wire.Marshal(nil, &wire.StatusReply{Header: wire.Header{ID: 1}, Code: wire.StatusEOF}, 0)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(seed)
+	f.Add(append(append([]byte{}, seed...), seed...))
+	f.Add([]byte{0, 0, 0, 5, 101, 0, 0, 0, 9})
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff})
+	f.Fuzz(func(t *testing.T, stream []byte) {
+		cc, sc := net.Pipe()
+		c := New(cc, Config{MaxInFlight: 2})
+		go func() {
+			// Drain requests, then play the stream and hang up.
+			go func() { _, _ = io.Copy(io.Discard, sc) }()
+			_, _ = sc.Write(stream)
+			_ = sc.Close()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _ = c.Stat(ctx, "/x")
+			}()
+		}
+		wg.Wait()
+		_ = c.Close()
+		if n := len(c.slot); n != 0 {
+			t.Fatalf("%d slots still held", n)
+		}
+	})
 }
