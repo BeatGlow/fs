@@ -18,37 +18,100 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/adrg/xdg"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/BeatGlow/fs"
 )
 
-// DefaultKnownHosts is the known_hosts file used when none is given.
-const DefaultKnownHosts = "~/.ssh/known_hosts"
+// OpenSSHKnownHosts is the user's OpenSSH known_hosts file. The default list
+// reads it and never writes to it.
+const OpenSSHKnownHosts = "~/.ssh/known_hosts"
 
-// khMu serializes every known_hosts file operation in the process, so two
-// connections to one unknown host cannot both ask and both append.
+// appKnownHostsDir and appKnownHostsFile name the file below the user's
+// XDG config directory that receives new and changed keys by default.
+const (
+	appKnownHostsDir  = "beatglow-fs"
+	appKnownHostsFile = "ssh_known_hosts"
+)
+
+// DefaultKnownHosts describes the default known_hosts list for documentation:
+// the first file receives new and changed keys, the second is read only.
+const DefaultKnownHosts = "$XDG_CONFIG_HOME/beatglow-fs/ssh_known_hosts, then ~/.ssh/known_hosts (read only)"
+
+// khMu serializes the file operations of known_hosts in the process. It is
+// never held while the application's trust prompt runs, so a prompt that
+// waits for a person cannot block dials to hosts that are already known.
 var khMu sync.Mutex
+
+// askMu guards askGates.
+var askMu sync.Mutex
+
+// askGates holds one gate per host address that is being asked about, so two
+// connections to one unknown host show one prompt, not two.
+var askGates = map[string]chan struct{}{}
+
+// lockAsk waits for the gate of addr, or for ctx. The returned function
+// releases the gate.
+func lockAsk(ctx context.Context, addr string) (func(), error) {
+	for {
+		askMu.Lock()
+		g, busy := askGates[addr]
+		if !busy {
+			g = make(chan struct{})
+			askGates[addr] = g
+			askMu.Unlock()
+			return func() {
+				askMu.Lock()
+				delete(askGates, addr)
+				askMu.Unlock()
+				close(g)
+			}, nil
+		}
+		askMu.Unlock()
+		select {
+		case <-g:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
 
 // KnownHosts is a [fs.ManagedTrustProvider] over OpenSSH known_hosts files.
 // See sftp.KnownHosts for the documented behavior.
 type KnownHosts struct {
 	files []string
 	ask   fs.TrustProvider
+
+	// def is true for the default list: the application's file first, then
+	// the user's OpenSSH file, which is only read.
+	def bool
 }
 
 var _ fs.ManagedTrustProvider = (*KnownHosts)(nil)
 
 // NewKnownHosts returns a [KnownHosts] over files. The first file is the one
 // that is created, appended to and rewritten; the others are only read. An
-// empty list means [DefaultKnownHosts]. A nil ask declines every key that
-// the files do not list.
+// empty list means [DefaultKnownHosts]: the application's own file, which
+// receives new and changed keys, then ~/.ssh/known_hosts, which is read and
+// never written. In the default list a missing file is skipped, and the
+// application's file is created only when a key is recorded. A nil ask
+// declines every key that the files do not list.
 func NewKnownHosts(files []string, ask fs.TrustProvider) *KnownHosts {
 	if len(files) == 0 {
-		files = []string{DefaultKnownHosts}
+		return &KnownHosts{files: []string{"", OpenSSHKnownHosts}, ask: ask, def: true}
 	}
 	return &KnownHosts{files: slices.Clone(files), ask: ask}
+}
+
+// appPath returns the application's known_hosts file below the XDG config
+// directory. It does not create anything.
+func appPath() (string, error) {
+	if xdg.ConfigHome == "" {
+		return "", errors.New("sftp: known_hosts: no config directory")
+	}
+	return filepath.Join(xdg.ConfigHome, appKnownHostsDir, appKnownHostsFile), nil
 }
 
 func expandHome(p string) (string, error) {
@@ -62,16 +125,104 @@ func expandHome(p string) (string, error) {
 	return filepath.Join(home, p[1:]), nil
 }
 
+// paths returns the files in order; the first is the one that is written.
 func (k *KnownHosts) paths() ([]string, error) {
 	out := make([]string, len(k.files))
 	for i, f := range k.files {
-		p, err := expandHome(f)
+		var p string
+		var err error
+		if k.def && i == 0 {
+			p, err = appPath()
+		} else {
+			p, err = expandHome(f)
+		}
 		if err != nil {
 			return nil, err
 		}
 		out[i] = p
 	}
 	return out, nil
+}
+
+// readable returns the files to read keys from. A given list is returned as
+// it is, so a missing file is an error as before. In the default list the
+// files that do not exist are left out.
+func (k *KnownHosts) readable(files []string) []string {
+	if !k.def {
+		return files
+	}
+	var out []string
+	for _, f := range files {
+		if _, err := os.Stat(f); err == nil {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// verify checks key for addr against the files, which the caller has read
+// access to and holds khMu for. A nil result means a file lists the key. In
+// the default list the application's file is authoritative for the hosts it
+// lists: once the user accepted a changed key there, the old key that
+// ~/.ssh/known_hosts still holds is no longer accepted. A revoked key is
+// refused wherever it is marked.
+func (k *KnownHosts) verify(files []string, addr string, key ssh.PublicKey) error {
+	check, err := knownhosts.New(k.readable(files)...)
+	if err != nil {
+		return fmt.Errorf("sftp: known_hosts: %w", err)
+	}
+	all := check(addr, probeRemote, key)
+	var re *knownhosts.RevokedError
+	if errors.As(all, &re) || !k.def || len(files) < 2 {
+		return all
+	}
+	if _, err := os.Stat(files[0]); err != nil {
+		return all
+	}
+	app, err := knownhosts.New(files[0])
+	if err != nil {
+		return fmt.Errorf("sftp: known_hosts: %w", err)
+	}
+	err = app(addr, probeRemote, key)
+	var ke *knownhosts.KeyError
+	if err == nil || (errors.As(err, &ke) && len(ke.Want) > 0) {
+		return err
+	}
+	return all
+}
+
+// Revoked reports whether a file marks key as revoked for addr. It is false
+// when the files cannot be read.
+func (k *KnownHosts) Revoked(addr string, key ssh.PublicKey) bool {
+	files, err := k.paths()
+	if err != nil {
+		return false
+	}
+	khMu.Lock()
+	defer khMu.Unlock()
+	var re *knownhosts.RevokedError
+	return errors.As(k.verify(files, addr, key), &re)
+}
+
+// classify turns a failed check into a [*HostKeyError], or an error when the
+// check itself failed.
+func classify(err error, addr string, key ssh.PublicKey) (*HostKeyError, error) {
+	he := &HostKeyError{Host: addr, KeyType: key.Type(), Fingerprint: ssh.FingerprintSHA256(key)}
+	var ke *knownhosts.KeyError
+	var re *knownhosts.RevokedError
+	switch {
+	case errors.As(err, &re):
+		he.Revoked = true
+	case errors.As(err, &ke):
+		he.Changed = len(ke.Want) > 0
+		for _, w := range ke.Want {
+			he.Known = append(he.Known, ssh.FingerprintSHA256(w.Key))
+			he.Lines = append(he.Lines, fmt.Sprintf("%s:%d", w.Filename, w.Line))
+		}
+	default:
+		return nil, fmt.Errorf("sftp: known_hosts: %w", err)
+	}
+	return he, nil
 }
 
 // hostAddr returns the host:port the host key belongs to.
@@ -108,36 +259,23 @@ func (k *KnownHosts) Trust(ctx context.Context, req fs.TrustRequest) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	khMu.Lock()
-	defer khMu.Unlock()
-	if err := ensureFile(files[0]); err != nil {
-		return false, fmt.Errorf("sftp: known_hosts: %w", err)
+	he, err := k.lookup(files, addr, key)
+	if he == nil {
+		return err == nil, err
 	}
-	check, err := knownhosts.New(files...)
-	if err != nil {
-		return false, fmt.Errorf("sftp: known_hosts: %w", err)
-	}
-	err = check(addr, probeRemote, key)
-	if err == nil {
-		return true, nil
-	}
-	he := &HostKeyError{Host: addr, KeyType: key.Type(), Fingerprint: ssh.FingerprintSHA256(key)}
-	var ke *knownhosts.KeyError
-	var re *knownhosts.RevokedError
-	switch {
-	case errors.As(err, &re):
-		he.Revoked = true
+	if he.Revoked || k.ask == nil {
 		return false, he
-	case errors.As(err, &ke):
-		he.Changed = len(ke.Want) > 0
-		for _, w := range ke.Want {
-			he.Known = append(he.Known, ssh.FingerprintSHA256(w.Key))
-			he.Lines = append(he.Lines, fmt.Sprintf("%s:%d", w.Filename, w.Line))
-		}
-	default:
-		return false, fmt.Errorf("sftp: known_hosts: %w", err)
 	}
-	if k.ask == nil {
+	release, err := lockAsk(ctx, addr)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	// Another connection may have recorded the key while this one waited.
+	if he, err = k.lookup(files, addr, key); he == nil {
+		return err == nil, err
+	}
+	if he.Revoked {
 		return false, he
 	}
 	req.Type, req.Fingerprint, req.Changed = key.Type(), he.Fingerprint, he.Changed
@@ -145,12 +283,30 @@ func (k *KnownHosts) Trust(ctx context.Context, req fs.TrustRequest) (bool, erro
 	if he.Changed {
 		req.Reason = "host key changed"
 	}
+	// No lock is held while the application decides.
 	ok, err := k.ask.Trust(ctx, req)
 	if err != nil {
 		return false, err
 	}
 	if !ok {
 		return false, he
+	}
+	khMu.Lock()
+	defer khMu.Unlock()
+	// Read the file again: it may have changed during the prompt.
+	cur, err := k.check(files, addr, key)
+	if err != nil {
+		return false, err
+	}
+	if cur == nil {
+		return true, nil
+	}
+	he = cur
+	if he.Revoked {
+		return false, he
+	}
+	if err := ensureFile(files[0]); err != nil {
+		return false, fmt.Errorf("sftp: recording host key: %w", err)
 	}
 	if he.Changed {
 		err = replaceHost(files[0], addr, key)
@@ -163,6 +319,32 @@ func (k *KnownHosts) Trust(ctx context.Context, req fs.TrustRequest) (bool, erro
 	return true, nil
 }
 
+// lookup checks key under khMu. A nil HostKeyError and nil error mean a file
+// lists the key.
+func (k *KnownHosts) lookup(files []string, addr string, key ssh.PublicKey) (*HostKeyError, error) {
+	khMu.Lock()
+	defer khMu.Unlock()
+	return k.check(files, addr, key)
+}
+
+// check is lookup for a caller that holds khMu.
+func (k *KnownHosts) check(files []string, addr string, key ssh.PublicKey) (*HostKeyError, error) {
+	if !k.def {
+		if err := ensureFile(files[0]); err != nil {
+			return nil, fmt.Errorf("sftp: known_hosts: %w", err)
+		}
+	}
+	err := k.verify(files, addr, key)
+	if err == nil {
+		return nil, nil
+	}
+	he, cerr := classify(err, addr, key)
+	if cerr != nil {
+		return nil, cerr
+	}
+	return he, nil
+}
+
 // HostKeyAlgorithms returns the signature algorithms that fit the keys the
 // files list for addr, or nil when they list none. The caller offers them
 // so that a host with an RSA entry is not shown an ed25519 key first.
@@ -173,7 +355,17 @@ func (k *KnownHosts) HostKeyAlgorithms(addr string) []string {
 	}
 	khMu.Lock()
 	defer khMu.Unlock()
-	check, err := knownhosts.New(files...)
+	if k.def && len(files) > 1 {
+		// The application's file is authoritative for the hosts it lists.
+		if _, err := os.Stat(files[0]); err == nil {
+			if app, err := knownhosts.New(files[0]); err == nil {
+				if algs := knownAlgorithms(app, addr); algs != nil {
+					return algs
+				}
+			}
+		}
+	}
+	check, err := knownhosts.New(k.readable(files)...)
 	if err != nil {
 		return nil
 	}
@@ -385,10 +577,15 @@ func (k *KnownHosts) TrustEntries(ctx context.Context) ([]fs.TrustEntry, error) 
 	}
 	khMu.Lock()
 	defer khMu.Unlock()
-	if err := ensureFile(files[0]); err != nil {
-		return nil, fmt.Errorf("sftp: known_hosts: %w", err)
+	if !k.def {
+		if err := ensureFile(files[0]); err != nil {
+			return nil, fmt.Errorf("sftp: known_hosts: %w", err)
+		}
 	}
 	lines, err := readLines(files[0])
+	if k.def && errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

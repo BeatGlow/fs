@@ -32,8 +32,11 @@ func (c *Config) requestURL() *url.URL {
 // algorithms to offer (nil for the library's default).
 //
 // The order is: [Config.HostKeyCallback] replaces everything; the insecure
-// policy checks nothing; otherwise a key whose fingerprint is in
-// [Config.Pins] is accepted, and any other key goes to [Config.Trust].
+// policy checks nothing; otherwise a key marked revoked is refused, a key
+// whose fingerprint is in [Config.Pins] is accepted, and any other key goes to
+// [Config.Trust]. The revoked check needs a trust provider that can answer
+// it, such as [KnownHosts]; a provider that cannot is asked only about keys
+// that are not pinned.
 func (c *Config) hostKey(ctx context.Context) (ssh.HostKeyCallback, []string, error) {
 	if c.HostKeyCallback != nil {
 		return c.HostKeyCallback, nil, nil
@@ -54,6 +57,13 @@ func (c *Config) hostKey(ctx context.Context) (ssh.HostKeyCallback, []string, er
 	cb := func(hostname string, _ net.Addr, key ssh.PublicKey) error {
 		fp := ssh.FingerprintSHA256(key)
 		if slices.Contains(pins, fp) {
+			if r, ok := c.Trust.(interface {
+				Revoked(addr string, key ssh.PublicKey) bool
+			}); ok {
+				if addr, err := hostAddr(u); err == nil && r.Revoked(addr, key) {
+					return &HostKeyError{Host: hostname, KeyType: key.Type(), Fingerprint: fp, Revoked: true}
+				}
+			}
 			return nil
 		}
 		ok, err := c.Trust.Trust(ctx, fs.TrustRequest{URL: u, Type: key.Type(), Raw: key.Marshal(), Fingerprint: fp, Reason: "unknown host key"})

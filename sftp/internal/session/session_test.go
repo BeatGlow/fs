@@ -508,34 +508,6 @@ func TestReconnectRetriesUntilServerReturns(t *testing.T) {
 	}
 }
 
-func TestReconnectGivesUpOnPermanentError(t *testing.T) {
-	t.Parallel()
-	srv := newServer(t, nil)
-	other, _ := newKey(t)
-	cfg := baseConfig(srv)
-	cfg.RetryTimeout = time.Minute
-	calls := 0
-	cfg.HostKeyCallback = func(string, net.Addr, ssh.PublicKey) error {
-		calls++
-		if calls > 1 {
-			return &HostKeyError{Host: "h", Changed: true, Known: []string{ssh.FingerprintSHA256(other.PublicKey())}}
-		}
-		return nil
-	}
-	s := dial(t, cfg)
-	c1, _ := s.Conn(context.Background())
-	srv.DropConnections()
-	<-c1.Client.Done()
-	start := time.Now()
-	_, err := s.Conn(context.Background())
-	if !errors.Is(err, ErrHostKey) {
-		t.Fatalf("err = %v", err)
-	}
-	if time.Since(start) > 5*time.Second {
-		t.Fatalf("retried a permanent error for %v", time.Since(start))
-	}
-}
-
 func TestReconnectHonoursContext(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)

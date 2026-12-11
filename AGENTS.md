@@ -137,7 +137,7 @@ follows the same conventions:
   `internal/xdrgen`, `internal/sunrpc`).
 - NFS-specific code that is not public API goes in `nfs/internal/*`.
 - The public API of `github.com/BeatGlow/fs/nfs` stays small: `Dial`, `Options`, `FS`, `File`, `Error`.
-- Dependencies are limited to the standard library and `golang.org/x/...` (enforced by `depguard`). Prefer the standard library.
+- Dependencies are limited to the standard library and `golang.org/x/...` (enforced by `depguard`). Prefer the standard library. One exception: `github.com/adrg/xdg`, which the maintainer chose to locate the XDG config directory for the SFTP client's own `ssh_known_hosts` file. It is pure Go and `sftp/internal/session` is its only user.
 
 ## Skills
 
