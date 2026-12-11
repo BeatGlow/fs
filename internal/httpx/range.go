@@ -228,15 +228,26 @@ func (r *RangeReader) read206(resp *http.Response, p []byte, off int64) (int, er
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrBadRange, err)
 	}
-	n := last - first + 1
-	if first != off || n > int64(len(p)) {
+	// Some servers, MiniDLNA among them, answer with a larger range that
+	// contains off. Accept one that starts at most maxRangeDiscard bytes
+	// before off, skip up to off and read what p holds.
+	if first > off || last < off || off-first > maxRangeDiscard {
 		return 0, fmt.Errorf("%w: asked for %d-%d, got %d-%d", ErrBadRange, off, off+int64(len(p))-1, first, last)
 	}
+	n := min(last-off+1, int64(len(p)))
 	if err := r.checkValidator(resp.Header); err != nil {
 		return 0, err
 	}
 	if r.size >= 0 && total >= 0 && total != r.size {
 		return 0, fmt.Errorf("%w: length is now %d, was %d", ErrChanged, total, r.size)
+	}
+	if skip := off - first; skip > 0 {
+		if _, err := io.CopyN(io.Discard, resp.Body, skip); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return 0, &cutError{err}
+		}
 	}
 	got, err := io.ReadFull(resp.Body, p[:n])
 	if err != nil {
@@ -245,7 +256,7 @@ func (r *RangeReader) read206(resp *http.Response, p []byte, off int64) (int, er
 		}
 		return got, &cutError{err}
 	}
-	if total >= 0 && last+1 >= total && int(n) < len(p) {
+	if total >= 0 && off+n >= total && int(n) < len(p) {
 		return got, io.EOF
 	}
 	return got, nil

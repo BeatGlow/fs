@@ -200,7 +200,6 @@ func TestRangeReaderBadContentRange(t *testing.T) {
 		body     int
 	}{
 		{"wrong start", "bytes 1-5/1000", 5},
-		{"too long", "bytes 0-9/1000", 10},
 		{"malformed", "bytes zero-four/1000", 5},
 		{"missing", "", 5},
 		{"unsatisfied form", "bytes */1000", 5},
@@ -220,6 +219,53 @@ func TestRangeReaderBadContentRange(t *testing.T) {
 			r := NewRangeReader(newTestClient(t, Config{}), u, -1, Validator{})
 			if _, err := r.ReadAt(make([]byte, 5), 0); !errors.Is(err, ErrBadRange) {
 				t.Errorf("err = %v, want ErrBadRange", err)
+			}
+		})
+	}
+}
+
+// TestRangeReaderContainingRange checks a 206 whose range contains the one
+// asked for, as MiniDLNA sends: the bytes at the offset are read, and a range
+// that does not contain the offset, or starts too far before it, is refused.
+func TestRangeReaderContainingRange(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		first   int64
+		last    int64
+		off     int64
+		wantErr error // nil: p holds rangeData[off:off+5]
+	}{
+		{name: "longer from the offset", first: 0, last: 9, off: 0},
+		{name: "starts before the offset", first: 0, last: 9, off: 3},
+		{name: "ends before the offset", first: 0, last: 9, off: 20, wantErr: ErrBadRange},
+		{name: "starts after the offset", first: 5, last: 20, off: 3, wantErr: ErrBadRange},
+		{name: "starts too far before", first: 0, last: maxRangeDiscard + 20, off: maxRangeDiscard + 1, wantErr: ErrBadRange},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/*", tt.first, tt.last))
+				w.WriteHeader(http.StatusPartialContent)
+				if tt.last < int64(len(rangeData)) {
+					_, _ = w.Write(rangeData[tt.first : tt.last+1])
+				}
+			}))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+			// Size unknown, so offsets past rangeData still reach the server.
+			r := NewRangeReader(newTestClient(t, Config{}), u, -1, Validator{})
+			p := make([]byte, 5)
+			n, err := r.ReadAt(p, tt.off)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Errorf("ReadAt = %d, %v; want %v", n, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || n != len(p) || !bytes.Equal(p, rangeData[tt.off:tt.off+5]) {
+				t.Errorf("ReadAt = %d, %v, %q; want %q", n, err, p[:n], rangeData[tt.off:tt.off+5])
 			}
 		})
 	}
