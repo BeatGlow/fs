@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -78,7 +79,11 @@ func TestKeyFileLogin(t *testing.T) {
 		ok   bool
 	}{
 		{"key option", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithIdentity(plain)}, true},
+		// Decrypting the key runs bcrypt, which takes tens of seconds under
+		// -race on a loaded machine, so this case does not use the default
+		// DialTimeout.
 		{"encrypted key with passphrase", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithIdentity(enc),
+			WithTimeouts(5*time.Minute, 0, 0, 0),
 			fs.WithCredentials(fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 				if req.Realm != "key:"+ssh.FingerprintSHA256(signer.PublicKey()) || req.URL == nil || req.URL.Scheme != "sftp" || req.URL.User.Username() != "alice" {
 					t.Errorf("request = %+v", req)
