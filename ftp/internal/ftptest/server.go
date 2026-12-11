@@ -63,7 +63,7 @@ func NewServer(t testing.TB, root fs.FS, opts *Options) *Server {
 		}
 		s.tls, s.RootCAs = cfg, pool
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := s.listen()
 	if err != nil {
 		t.Fatalf("ftptest: listen: %v", err)
 	}
@@ -71,6 +71,15 @@ func NewServer(t testing.TB, root fs.FS, opts *Options) *Server {
 	s.wg.Go(s.serve)
 	t.Cleanup(s.Close)
 	return s
+}
+
+// Dialer returns the function a client dials with: the in-memory network's
+// when Options.Net is set, nil (the default dialer) otherwise.
+func (s *Server) Dialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if s.opts.Net == nil {
+		return nil
+	}
+	return s.opts.Net.DialContext
 }
 
 // Close stops the server and closes every connection.
@@ -564,7 +573,7 @@ func facts(p string, fi fs.FileInfo, delta int64) string {
 func (ss *session) listen() error {
 	ss.closePasv()
 	ss.active = ""
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := ss.s.listen()
 	if err != nil {
 		return err
 	}
@@ -586,7 +595,7 @@ func (ss *session) closePasv() {
 // takes the client's passive data connection, if one arrives soon, and
 // closes it without TLS, so a client that started a handshake sees it fail.
 func (ss *session) refuse(reply string) {
-	if tl, ok := ss.pasv.(*net.TCPListener); ok {
+	if tl, ok := ss.pasv.(deadlineListener); ok {
 		_ = tl.SetDeadline(time.Now().Add(time.Second))
 		if c, err := tl.Accept(); err == nil {
 			_ = c.Close()
@@ -639,7 +648,7 @@ func (ss *session) dataConn(ctx context.Context) (net.Conn, error) {
 		ln := ss.pasv
 		ss.pasv = nil
 		defer func() { _ = ln.Close() }()
-		if tl, ok := ln.(*net.TCPListener); ok {
+		if tl, ok := ln.(deadlineListener); ok {
 			_ = tl.SetDeadline(time.Now().Add(5 * time.Second))
 		}
 		var err error
@@ -934,4 +943,19 @@ func (ss *session) abort() bool {
 	t.cancel()
 	<-t.done
 	return true
+}
+
+// listen opens a listener on a free port, in memory when Options.Net is set.
+func (s *Server) listen() (net.Listener, error) {
+	if s.opts.Net != nil {
+		return s.opts.Net.Listen(), nil
+	}
+	return net.Listen("tcp", "127.0.0.1:0")
+}
+
+// deadlineListener is a listener whose Accept can time out, as a
+// [net.TCPListener] and a [MemNet] listener do.
+type deadlineListener interface {
+	net.Listener
+	SetDeadline(t time.Time) error
 }

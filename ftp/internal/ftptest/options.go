@@ -145,6 +145,11 @@ type Options struct {
 	// means no cut.
 	ShortAfter int64
 
+	// Net serves the control and passive data connections in memory instead
+	// of on 127.0.0.1, for a test inside a testing/synctest bubble. The
+	// client must dial through [MemNet.DialContext]. Nil uses TCP.
+	Net *MemNet
+
 	// Fault is called for every command, login included; a non-nil result is
 	// sent instead of the normal reply.
 	Fault func(cmd, arg string) *Fault
