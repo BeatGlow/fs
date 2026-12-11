@@ -20,11 +20,22 @@ type Limits struct {
 
 	// MaxTokens is the most tokens read from the document (1 << 20).
 	MaxTokens int
+
+	// MaxTagBytes is the longest markup tag allowed, from '<' to the closing
+	// '>', in bytes (64 KiB). Comments, CDATA sections, processing
+	// instructions and text are not tags.
+	MaxTagBytes int
+
+	// MaxAttrs is the most attributes one element may have (256).
+	MaxAttrs int
 }
 
 const (
 	defaultMaxDepth  = 32
 	defaultMaxTokens = 1 << 20
+
+	defaultMaxTagBytes = 64 << 10
+	defaultMaxAttrs    = 256
 )
 
 // Reader reads tokens with limits. It tracks the element path, so callers
@@ -46,7 +57,13 @@ func NewReader(r io.Reader, lim Limits, lenient bool) *Reader {
 	if lim.MaxTokens <= 0 {
 		lim.MaxTokens = defaultMaxTokens
 	}
-	dec := xml.NewDecoder(r)
+	if lim.MaxTagBytes <= 0 {
+		lim.MaxTagBytes = defaultMaxTagBytes
+	}
+	if lim.MaxAttrs <= 0 {
+		lim.MaxAttrs = defaultMaxAttrs
+	}
+	dec := xml.NewDecoder(&tagGuard{r: r, max: lim.MaxTagBytes})
 	dec.CharsetReader = charsetReader
 	if lenient {
 		dec.Strict = false
@@ -80,6 +97,9 @@ func (r *Reader) Token() (xml.Token, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if len(t.Attr) > r.lim.MaxAttrs {
+				return nil, fmt.Errorf("%w: element %q has more than %d attributes", ErrLimit, t.Name.Local, r.lim.MaxAttrs)
+			}
 			if len(r.stack) >= r.lim.MaxDepth {
 				return nil, fmt.Errorf("%w: elements nested deeper than %d", ErrLimit, r.lim.MaxDepth)
 			}
