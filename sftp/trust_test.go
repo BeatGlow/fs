@@ -3,6 +3,7 @@ package sftp
 import (
 	"context"
 	"errors"
+	gofs "io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/adrg/xdg"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
@@ -67,16 +69,22 @@ func TestDefaultTrustOnFirstUse(t *testing.T) {
 }
 
 func TestDefaultKnownHostsInHome(t *testing.T) {
-	srv := start(t, testTree(), nil) // not parallel: HOME changes
-	home := t.TempDir()
+	srv := start(t, testTree(), nil) // not parallel: the environment changes
+	home, cfg := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	xdg.Reload()
+	t.Cleanup(xdg.Reload)
 	f, err := dialNoHostOpts(srv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = f.Close()
-	if data, err := os.ReadFile(filepath.Join(home, ".ssh", "known_hosts")); err != nil || len(data) == 0 {
-		t.Fatalf("~/.ssh/known_hosts = %q, %v", data, err)
+	if data, err := os.ReadFile(filepath.Join(cfg, "beatglow-fs", "ssh_known_hosts")); err != nil || len(data) == 0 {
+		t.Fatalf("ssh_known_hosts = %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".ssh", "known_hosts")); !errors.Is(err, gofs.ErrNotExist) {
+		t.Fatalf("~/.ssh/known_hosts was created: %v", err)
 	}
 }
 

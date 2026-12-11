@@ -25,7 +25,10 @@ import (
 // [File.Close]. When the connection is lost and dialed again, the handle is
 // gone; the next read opens the file again by its resolved path and checks
 // that size and modification time are what Open saw, and fails with
-// [ErrChanged] if not.
+// [ErrChanged] if not. It also resolves the name again and fails with
+// [ErrChanged] when the path leads somewhere else than it did at Open. If the
+// server sent no size or modification time at Open, the content is not
+// compared, and the check covers only the path.
 //
 // Read stops at the size that Open reported, and so does Seek relative to
 // the end. ReadAt asks the server and so sees a file that grew.
@@ -149,6 +152,17 @@ func (f *File) handle(ctx context.Context, cn *session.Conn) (client.Handle, err
 		return f.h, nil
 	}
 	f.c.log.Debug(ctx, "sftp reopening file after reconnect")
+	// Resolve the name again: a link swapped into a path component while
+	// the connection was down must not redirect the read.
+	r, err := f.fsys.resolve(ctx, cn.Client, f.name)
+	switch {
+	case errors.Is(err, gofs.ErrInvalid), errors.Is(err, gofs.ErrNotExist):
+		return "", fmt.Errorf("%w: path no longer resolves inside the root: %w", ErrChanged, err)
+	case err != nil:
+		return "", err
+	case r.real != f.real:
+		return "", fmt.Errorf("%w: path now resolves elsewhere", ErrChanged)
+	}
 	h, err := cn.Client.Open(ctx, f.real)
 	if err != nil {
 		return "", err

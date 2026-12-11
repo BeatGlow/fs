@@ -47,6 +47,11 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 	if err := urlopt.Decode(&o, u.Query()); err != nil {
 		return nil, fmt.Errorf("sftp: URL %q: %w", u.Redacted(), err)
 	}
+	if o.HostKeyPolicy == HostKeyAcceptNew {
+		// Only Go code may record unknown keys without asking the
+		// application; the session's text decoder accepts the word.
+		return nil, fmt.Errorf("sftp: URL %q: %w: host key policy \"accept-new\" cannot be set from the URL; use WithHostKeyPolicy", u.Redacted(), errInvalidOption)
+	}
 	for _, v := range cfg.ProtocolOptions("sftp") {
 		opt, ok := v.(Option)
 		if !ok {

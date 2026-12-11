@@ -35,6 +35,10 @@ var (
 	// which matches [io/fs.ErrInvalid].
 	ErrChanged = fmt.Errorf("sftp: %w", fs.ErrChanged)
 
+	// ErrTooManyEntries means a directory has more entries than
+	// [Options.MaxEntries]. It matches [io/fs.ErrInvalid].
+	ErrTooManyEntries = fmt.Errorf("sftp: too many directory entries: %w", gofs.ErrInvalid)
+
 	errIsDir  = errors.New("is a directory")
 	errNotDir = fmt.Errorf("not a directory: %w", gofs.ErrNotExist)
 
@@ -96,6 +100,8 @@ func (c *core) pathError(op, name string, err error) error {
 	switch {
 	case c.closed.Load(), errors.Is(err, client.ErrClosed), errors.Is(err, session.ErrClosed):
 		err = gofs.ErrClosed
+	case errors.Is(err, client.ErrTooManyEntries):
+		err = fmt.Errorf("%w (%w)", ErrTooManyEntries, err)
 	case errors.As(err, &se):
 		err = &Error{Op: se.Op, Code: uint32(se.Code), Message: se.Message}
 	}

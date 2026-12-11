@@ -118,8 +118,8 @@ func TestIntegrationOpenThroughRegistry(t *testing.T) {
 	if e.password == "" || e.knownHosts == "" {
 		t.Skip("SFTP_TEST_PASSWORD and SFTP_TEST_KNOWN_HOSTS are not set")
 	}
-	u := e.url("dir") + "?agent=off&knownhosts=" + url.QueryEscape(e.knownHosts)
-	fsys, err := fs.Open(t.Context(), u, fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Password: e.password})))
+	u := e.url("dir") + "?agent=off"
+	fsys, err := fs.Open(t.Context(), u, sftp.WithKnownHosts(e.knownHosts), fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Password: e.password})))
 	if err != nil {
 		t.Fatal(err)
 	}

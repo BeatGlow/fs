@@ -77,7 +77,6 @@ func TestKeyFileLogin(t *testing.T) {
 		ok   bool
 	}{
 		{"key option", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithKeyFiles(plain)}, true},
-		{"key from URL", noPasswordURL(srv, "alice", "/") + "?keyfile=" + url.QueryEscape(plain), nil, true},
 		{"encrypted key with passphrase", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithKeyFiles(enc),
 			fs.WithCredentials(fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 				if req.Realm != "key:"+ssh.FingerprintSHA256(signer.PublicKey()) || req.URL == nil || req.URL.Scheme != "sftp" || req.URL.User.Username() != "alice" {
@@ -228,7 +227,7 @@ func TestAgentLogin(t *testing.T) {
 		_ = f.Close()
 	}
 	// The URL parameter works too.
-	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/")+"?agent=on&hostkey=accept-new&knownhosts="+url.QueryEscape(filepath.Join(t.TempDir(), "kh")), withAgentSock(sock))
+	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/")+"?agent=on", WithHostKeyPolicy(HostKeyAcceptNew), WithKnownHosts(filepath.Join(t.TempDir(), "kh")), withAgentSock(sock))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,13 +297,13 @@ func TestHostKeyPolicies(t *testing.T) {
 	t.Run("URL parameters", func(t *testing.T) {
 		t.Parallel()
 		good := file(t, knownLine(srv, srv.HostKey()))
-		f, err := Dial(context.Background(), urlFor(srv, "/")+"?knownhosts="+url.QueryEscape(good)+"&hostkey=strict", WithAgent(AgentOff))
+		f, err := Dial(context.Background(), urlFor(srv, "/")+"?hostkey=strict", WithKnownHosts(good), WithAgent(AgentOff))
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = f.Close()
 		bad := file(t, knownLine(srv, other.PublicKey()))
-		_, err = Dial(context.Background(), urlFor(srv, "/")+"?knownhosts="+url.QueryEscape(bad), WithAgent(AgentOff))
+		_, err = Dial(context.Background(), urlFor(srv, "/"), WithKnownHosts(bad), WithAgent(AgentOff))
 		if !errors.Is(err, ErrHostKey) {
 			t.Fatalf("err = %v", err)
 		}
