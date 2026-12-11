@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/BeatGlow/fs/upnp/internal/didl"
 )
@@ -82,8 +81,10 @@ func TestCleanTitle(t *testing.T) {
 }
 
 // assignNamesQuadratic is the algorithm assignNames replaced: every
-// duplicate restarts its suffix search at 2.
-func assignNamesQuadratic(ents []*fileInfo) {
+// duplicate restarts its suffix search at 2. It returns the suffixed names
+// it tried.
+func assignNamesQuadratic(ents []*fileInfo) int {
+	tries := 0
 	order := slices.Clone(ents)
 	slices.SortFunc(order, func(a, b *fileInfo) int {
 		return cmp.Or(cmp.Compare(a.base+a.ext, b.base+b.ext), cmp.Compare(a.obj.ID, b.obj.ID))
@@ -101,6 +102,7 @@ func assignNamesQuadratic(ents []*fileInfo) {
 	}
 	for _, e := range dups {
 		for i := 2; ; i++ {
+			tries++
 			n := joinName(e.base, " ("+strconv.Itoa(i)+")", e.ext)
 			if !taken[n] {
 				taken[n] = true
@@ -108,6 +110,21 @@ func assignNamesQuadratic(ents []*fileInfo) {
 				break
 			}
 		}
+	}
+	return tries
+}
+
+// TestTriesBoundSeparatesAlgorithms shows that the bound of the linear tests
+// tells the old algorithm from the new one.
+func TestTriesBoundSeparatesAlgorithms(t *testing.T) {
+	t.Parallel()
+	const n = 1000
+	specs := slices.Repeat([]string{"same|.mp3"}, n)
+	if tries := assignNamesQuadratic(infos(specs)); tries <= 2*n {
+		t.Errorf("the old algorithm tried %d names, want more than %d", tries, 2*n)
+	}
+	if tries := assignNamesCount(infos(specs)); tries > 2*n {
+		t.Errorf("assignNames tried %d names, want at most %d", tries, 2*n)
 	}
 }
 
@@ -186,17 +203,15 @@ func checkNames(t *testing.T, ents []*fileInfo) {
 	}
 }
 
-// TestAssignNamesLinear names 40000 entries with one title. At O(N²) joins
-// this takes tens of seconds; the bound is far above the linear cost, even
-// under the race detector.
+// TestAssignNamesLinear names 40000 entries with one title. It counts the
+// suffixed names tried instead of timing the call, so load on the machine
+// cannot fail it. The old algorithm needs about N²/2 tries.
 func TestAssignNamesLinear(t *testing.T) {
 	t.Parallel()
 	const n = 40000
 	ents := infos(slices.Repeat([]string{"same|.mp3"}, n))
-	start := time.Now()
-	assignNames(ents)
-	if d := time.Since(start); d > 3*time.Second {
-		t.Errorf("assignNames took %v for %d identical titles", d, n)
+	if tries := assignNamesCount(ents); tries > 2*n {
+		t.Errorf("assignNames tried %d suffixed names for %d identical titles, want at most %d", tries, n, 2*n)
 	}
 	checkNames(t, ents)
 	if ents[0].name != "same.mp3" || ents[1].name != "same (2).mp3" || ents[n-1].name != "same ("+strconv.Itoa(n)+").mp3" {
@@ -240,10 +255,8 @@ func TestAssignNamesLinearTruncated(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			ents := infos(tt.specs())
-			start := time.Now()
-			assignNames(ents)
-			if d := time.Since(start); d > 3*time.Second {
-				t.Errorf("assignNames took %v for %d entries", d, len(ents))
+			if tries := assignNamesCount(ents); tries > 2*len(ents) {
+				t.Errorf("assignNames tried %d suffixed names for %d entries, want at most %d", tries, len(ents), 2*len(ents))
 			}
 			checkNames(t, ents)
 		})

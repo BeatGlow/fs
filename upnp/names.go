@@ -136,7 +136,12 @@ func joinName(base, suffix, ext string) string {
 // taken. The result does not depend on the server's paging order. Each base
 // and extension remembers its last suffix, so N entries with one title cost
 // O(N) joins instead of O(N²).
-func assignNames(ents []*fileInfo) {
+func assignNames(ents []*fileInfo) { assignNamesCount(ents) }
+
+// assignNamesCount is assignNames. It returns the number of suffixed names
+// it tried, which tests bound to show the work is linear.
+func assignNamesCount(ents []*fileInfo) int {
+	tries := 0
 	order := slices.Clone(ents)
 	slices.SortFunc(order, func(a, b *fileInfo) int {
 		return cmp.Or(cmp.Compare(a.base+a.ext, b.base+b.ext), cmp.Compare(a.obj.ID, b.obj.ID))
@@ -170,6 +175,7 @@ func assignNames(ents []*fileInfo) {
 		k := key{stem, ext}
 		i := max(next[k], 2)
 		for ; ; i++ {
+			tries++
 			n := joinName(stem, " ("+strconv.Itoa(i)+")", ext)
 			if !taken[n] {
 				taken[n] = true
@@ -179,6 +185,7 @@ func assignNames(ents []*fileInfo) {
 		}
 		next[k] = i + 1
 	}
+	return tries
 }
 
 // cutName cuts base to at most room bytes on a rune boundary, keeping its
