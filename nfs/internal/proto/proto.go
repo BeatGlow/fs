@@ -122,6 +122,14 @@ type Config struct {
 	CallTimeout  time.Duration
 	RetryTimeout time.Duration // how long to retry DELAY/GRACE answers
 
+	// MountPort is the TCP port of the MOUNT service (NFSv3 only). Zero
+	// asks the portmapper at PortmapAddr.
+	MountPort uint16
+
+	// PortmapAddr is the host:port of the portmapper (NFSv3 only). Empty
+	// means port 111 of Addr's host. Tests point it at a fake server.
+	PortmapAddr string
+
 	MaxOpenFiles  int
 	MaxInFlight   int
 	MaxReadSize   uint32
