@@ -22,12 +22,21 @@ const maxJSONDepth = 8
 // ParseJSON reads a JSON listing: an array of objects with "name", "type"
 // ("file", "directory", "other"), "mtime" and "size". It follows nginx
 // autoindex_format json and also accepts the variants lighttpd and Caddy
-// produce: "dir" as a type, a trailing "/" on directory names, and epoch
-// seconds or RFC 3339 for "mtime". Unknown keys are ignored.
+// produce: "dir" as a type, a trailing "/" on directory names, epoch seconds
+// or RFC 3339 for "mtime", and Caddy's "mod_time" (RFC 3339 with fractional
+// seconds) and "is_dir" (before Caddy 2.6, directory names have no trailing
+// "/"). A bare null is an empty listing: Caddy 2.7 and later answer that for
+// an empty directory. Unknown keys are ignored.
 func ParseJSON(r io.Reader, lim Limits) ([]Entry, error) {
 	lim = lim.resolved()
 	dec := jsontext.NewDecoder(&limitReader{r: r, n: lim.MaxBytes},
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	if dec.PeekKind() == 'n' {
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, jsonErr(err)
+		}
+		return nil, nil
+	}
 	if err := expectDelim(dec, '['); err != nil {
 		return nil, err
 	}
@@ -95,7 +104,7 @@ func readJSONEntry(dec *jsontext.Decoder) (Entry, error) {
 	}
 	var typ, mtime string
 	var size int64
-	haveSize := false
+	haveSize, isDir := false, false
 	for dec.PeekKind() != '}' {
 		kv, err := dec.ReadValue()
 		if err != nil {
@@ -112,13 +121,18 @@ func readJSONEntry(dec *jsontext.Decoder) (Entry, error) {
 				key = "name"
 			case `"type"`:
 				key = "type"
-			case `"mtime"`:
+			case `"mtime"`, `"mod_time"`:
 				key = "mtime"
+			case `"is_dir"`:
+				key = "is_dir"
 			case `"size"`:
 				key = "size"
 			}
 		} else if k, err := decodeJSONString(kv); err == nil {
 			key = k
+			if key == "mod_time" {
+				key = "mtime"
+			}
 		}
 		switch k := dec.PeekKind(); k {
 		case '{', '[':
@@ -156,6 +170,8 @@ func readJSONEntry(dec *jsontext.Decoder) (Entry, error) {
 			case '0':
 				mtime = string(v)
 			}
+		case "is_dir":
+			isDir = v.Kind() == 't'
 		case "size":
 			if v.Kind() == '0' {
 				if n, err := strconv.ParseInt(string(v), 10, 64); err == nil {
@@ -170,7 +186,7 @@ func readJSONEntry(dec *jsontext.Decoder) (Entry, error) {
 		return e, err
 	}
 	switch {
-	case strings.EqualFold(typ, "directory"), strings.EqualFold(typ, "dir"):
+	case strings.EqualFold(typ, "directory"), strings.EqualFold(typ, "dir"), isDir:
 		e.Dir = true
 	case strings.EqualFold(typ, "other"):
 		e.Other = true

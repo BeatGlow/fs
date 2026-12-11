@@ -52,8 +52,7 @@ type listingVariant struct {
 
 	// fsTest runs fstest.TestFS on dir/. It is off where the listing's
 	// modification times cannot equal Stat's: nginx's HTML page rounds to the
-	// minute, lighttpd's has no zone, and Caddy's JSON names its time
-	// "mod_time", which ParseJSON does not read.
+	// minute and lighttpd's has no zone.
 	fsTest bool
 }
 
@@ -66,6 +65,7 @@ var listingVariants = []listingVariant{
 	{
 		name: "caddy browse", env: "HTTP_TEST_CADDY_URL", format: http.FormatJSON,
 		listedExact: func(string) bool { return true },
+		fsTest:      true,
 	},
 	{
 		name: "python http.server", env: "HTTP_TEST_PYTHON_URL", format: http.FormatHTML,

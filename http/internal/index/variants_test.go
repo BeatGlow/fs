@@ -3,33 +3,66 @@ package index_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BeatGlow/fs/http/internal/index"
 )
 
 // The fixtures below mirror the tree that test/integration/httpvariants
-// serves. caddy.* and python.html were written by hand from the servers'
-// documented output, and nginx_inexact.html from nginx's autoindex_exact_size
-// off format; scripts/capture-http-fixtures.sh records the real_* ones.
+// serves. python.html was written by hand from the server's documented
+// output, and nginx_inexact.html from nginx's autoindex_exact_size off
+// format; scripts/capture-http-fixtures.sh records the real_* ones.
 
+// real_caddy.json is Caddy 2.10's listing (2.6 to 2.9 send the same bytes)
+// and real_caddy_2.4.json Caddy 2.4.6's, whose directory names have no
+// trailing slash, so only "is_dir" marks them.
 func TestParseJSON_Caddy(t *testing.T) {
 	t.Parallel()
-	got, err := index.ParseJSON(strings.NewReader(fixture(t, "caddy.json")), index.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Caddy names its time "mod_time" and marks directories with a trailing
-	// slash and "is_dir"; ParseJSON reads neither time nor sizes of
-	// directories, so those entries carry no modification time.
+	dmod := utc(2024, 1, 3, 10, 0, 0)
+	fmod := utc(2024, 1, 3, 10, 1, 2)
 	file := func(name string, size int64) index.Entry {
-		return index.Entry{Name: name, Size: size, SizeExact: true}
+		return index.Entry{Name: name, Size: size, SizeExact: true, ModTime: fmod, ModTimeKnown: true}
 	}
-	dir := func(name string) index.Entry { return index.Entry{Name: name, Dir: true} }
-	equalEntries(t, got, []index.Entry{
+	dir := func(name string) index.Entry {
+		return index.Entry{Name: name, Dir: true, ModTime: dmod, ModTimeKnown: true}
+	}
+	root := []index.Entry{
 		dir("dir"), dir("empty"),
 		file("big.bin", 5242880), file("big.bin.sha256", 65), file("hello.txt", 13),
 		file("with space.txt", 7), file("ünïcödé.txt", 8),
-	})
+	}
+	tests := []struct {
+		name string
+		in   string
+		want []index.Entry
+	}{
+		{name: "caddy 2.10", in: fixture(t, "real_caddy.json"), want: root},
+		{name: "caddy 2.4", in: fixture(t, "real_caddy_2.4.json"), want: root},
+		{name: "empty directory is null", in: "null", want: nil},
+		{
+			name: "fractional seconds and an offset",
+			in:   `[{"name":"a","size":1,"mod_time":"2024-01-03T11:01:02.381138011+01:00","is_dir":false}]`,
+			want: []index.Entry{{
+				Name: "a", Size: 1, SizeExact: true,
+				ModTime: time.Date(2024, 1, 3, 10, 1, 2, 381138011, time.UTC), ModTimeKnown: true,
+			}},
+		},
+		{
+			name: "is_dir without a slash drops the size",
+			in:   `[{"name":"d","size":4096,"mod_time":"2024-01-03T10:00:00Z","is_dir":true}]`,
+			want: []index.Entry{dir("d")},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := index.ParseJSON(strings.NewReader(tt.in), index.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			equalEntries(t, got, tt.want)
+		})
+	}
 }
 
 func TestParseHTML_ServerVariants(t *testing.T) {
@@ -81,7 +114,7 @@ func TestParseHTML_ServerVariants(t *testing.T) {
 // files, and nothing else (no sort links, no "Go up").
 func TestParseHTML_CaddyBrowse(t *testing.T) {
 	t.Parallel()
-	got, flavor, err := index.ParseHTML(strings.NewReader(fixture(t, "caddy.html")), "/", nil, index.Limits{})
+	got, flavor, err := index.ParseHTML(strings.NewReader(fixture(t, "real_caddy.html")), "/", nil, index.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
