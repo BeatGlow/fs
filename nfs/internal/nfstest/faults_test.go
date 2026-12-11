@@ -6,6 +6,7 @@ import (
 	"io"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/internal/sunrpc"
@@ -192,49 +193,52 @@ func TestFaultDropAfter(t *testing.T) {
 
 func TestFaultDelayReplies(t *testing.T) {
 	t.Parallel()
-	f := new(Faults)
-	e := newEnv(t, 0, testFS(), &Options{Faults: f})
-	// The delay is far above what a loaded race runner takes for a plain
-	// reply, so the two cases cannot overlap.
-	const delay = 500 * time.Millisecond
-	f.DelayReplies(delay)
-	start := time.Now()
-	e.do(opPutRoot())
-	if d := time.Since(start); d < delay {
-		t.Errorf("reply after %v, want at least %v", d, delay)
-	}
-	f.DelayReplies(0)
-	start = time.Now()
-	e.do(opPutRoot())
-	if d := time.Since(start); d > delay*4/5 {
-		t.Errorf("reply after %v with the delay off", d)
-	}
+	// In a bubble the clock only moves for the delay timer, so a reply takes
+	// exactly the delay, and no time at all with the delay off.
+	synctest.Test(t, func(t *testing.T) {
+		f := new(Faults)
+		e := newEnv(t, 0, testFS(), &Options{Faults: f, Memory: true})
+		const delay = 500 * time.Millisecond
+		f.DelayReplies(delay)
+		start := time.Now()
+		e.do(opPutRoot())
+		if d := time.Since(start); d != delay {
+			t.Errorf("reply after %v, want %v", d, delay)
+		}
+		f.DelayReplies(0)
+		start = time.Now()
+		e.do(opPutRoot())
+		if d := time.Since(start); d != 0 {
+			t.Errorf("reply after %v with the delay off", d)
+		}
+	})
 }
 
 func TestFaultDelayedReplyDoesNotBlockClose(t *testing.T) {
 	t.Parallel()
-	f := new(Faults)
-	s := NewServer(t, testFS(), &Options{Faults: f})
-	c := dialClient(t, s)
-	f.DelayReplies(time.Hour)
-	errc := make(chan error, 1)
-	go func() {
-		var res nfs4.COMPOUND4res
-		errc <- c.Call(context.Background(), procCompound, &nfs4.COMPOUND4args{}, &res)
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for s.Stats().Compounds == 0 {
-		if time.Now().After(deadline) {
+	synctest.Test(t, func(t *testing.T) {
+		f := new(Faults)
+		s := NewServer(t, testFS(), &Options{Faults: f, Memory: true})
+		c := dialClient(t, s)
+		f.DelayReplies(time.Hour)
+		errc := make(chan error, 1)
+		go func() {
+			var res nfs4.COMPOUND4res
+			errc <- c.Call(context.Background(), procCompound, &nfs4.COMPOUND4args{}, &res)
+		}()
+		// Everything is blocked now: the client on its reply, the server on
+		// the delay timer.
+		synctest.Wait()
+		if s.Stats().Compounds == 0 {
 			t.Fatal("call never arrived")
 		}
-		time.Sleep(time.Millisecond)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errc; err == nil {
-		t.Error("call succeeded although the server closed during the delay")
-	}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-errc; err == nil {
+			t.Error("call succeeded although the server closed during the delay")
+		}
+	})
 }
 
 func TestFaultTruncatedReply(t *testing.T) {
@@ -270,20 +274,22 @@ func TestFaultOversizedReply(t *testing.T) {
 
 func TestFaultWrongXID(t *testing.T) {
 	t.Parallel()
-	f := new(Faults)
-	s := NewServer(t, testFS(), &Options{Faults: f})
-	c := dialClient(t, s)
-	f.WrongXID(1)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	var res nfs4.COMPOUND4res
-	if err := c.Call(ctx, procCompound, &nfs4.COMPOUND4args{}, &res); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("call with a misnumbered reply: %v, want a timeout", err)
-	}
-	// the connection stays usable: the stray reply was dropped
-	if err := c.Call(context.Background(), procCompound, &nfs4.COMPOUND4args{}, &res); err != nil {
-		t.Errorf("next call: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := new(Faults)
+		s := NewServer(t, testFS(), &Options{Faults: f, Memory: true})
+		c := dialClient(t, s)
+		f.WrongXID(1)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		var res nfs4.COMPOUND4res
+		if err := c.Call(ctx, procCompound, &nfs4.COMPOUND4args{}, &res); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("call with a misnumbered reply: %v, want a timeout", err)
+		}
+		// the connection stays usable: the stray reply was dropped
+		if err := c.Call(context.Background(), procCompound, &nfs4.COMPOUND4args{}, &res); err != nil {
+			t.Errorf("next call: %v", err)
+		}
+	})
 }
 
 func TestFaultBadSessionOnce(t *testing.T) {
