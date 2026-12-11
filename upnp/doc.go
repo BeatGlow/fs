@@ -98,7 +98,8 @@
 // under byte, depth and count limits (see [Options]). Control, resource and
 // album art URLs must use http or https and point at the description's host
 // (any port) unless Options.AllowCrossHost is set; others fail with
-// [ErrHostPolicy].
+// [ErrHostPolicy]. That includes a control URL that is absolute or that
+// the description's URLBase moves to another host: [Dial] fails.
 //
 // # URLs
 //

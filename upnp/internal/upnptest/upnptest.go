@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -78,8 +79,13 @@ type Server struct {
 	UDN string
 
 	// DescPath and ControlPath are the description and control URL paths.
+	// ControlPath may also be an absolute URL, which is written into the
+	// description verbatim; the server answers on the path of that URL.
 	DescPath    string
 	ControlPath string
+
+	// URLBase, when set, is written into the description as <URLBase>.
+	URLBase string
 
 	// ServiceType is the advertised ContentDirectory type.
 	ServiceType string
@@ -132,6 +138,10 @@ type Server struct {
 
 	// Delay is slept before every control response.
 	Delay time.Duration
+
+	// PageCap, when positive, limits the objects of one Browse page,
+	// whatever RequestedCount says.
+	PageCap int
 
 	browses atomic.Int64
 	gets    atomic.Int64
@@ -305,7 +315,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == s.DescPath && r.Method == http.MethodGet:
 		w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
 		_, _ = io.WriteString(w, s.description())
-	case r.URL.Path == s.ControlPath && r.Method == http.MethodPost:
+	case r.URL.Path == s.controlPath() && r.Method == http.MethodPost:
 		s.control(w, r)
 	case strings.HasPrefix(r.URL.Path, "/media/"):
 		s.serveMedia(w, r)
@@ -314,10 +324,25 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// controlPath returns the path the server answers control requests on.
+func (s *Server) controlPath() string {
+	if strings.Contains(s.ControlPath, "://") {
+		if u, err := url.Parse(s.ControlPath); err == nil {
+			return u.Path
+		}
+	}
+	return s.ControlPath
+}
+
 func (s *Server) description() string {
+	base := ""
+	if s.URLBase != "" {
+		base = "<URLBase>" + esc(s.URLBase) + "</URLBase>"
+	}
 	return `<?xml version="1.0"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0">
  <specVersion><major>1</major><minor>0</minor></specVersion>
+ ` + base + `
  <device>
   <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
   <friendlyName>Fake Server</friendlyName>
@@ -335,7 +360,7 @@ func (s *Server) description() string {
    <service>
     <serviceType>` + s.ServiceType + `</serviceType>
     <serviceId>urn:upnp-org:serviceId:ContentDirectory</serviceId>
-    <controlURL>` + s.ControlPath + `</controlURL>
+    <controlURL>` + esc(s.ControlPath) + `</controlURL>
     <eventSubURL>/evt/ContentDir</eventSubURL>
     <SCPDURL>/ContentDir.xml</SCPDURL>
    </service>
@@ -476,6 +501,9 @@ func (s *Server) browse(w http.ResponseWriter, args map[string]string) {
 		}
 		if s.IgnoreCount {
 			start = 0
+		}
+		if s.PageCap > 0 && end-start > s.PageCap {
+			end = start + s.PageCap
 		}
 		objs = kids[start:end]
 	default:

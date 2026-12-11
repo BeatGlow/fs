@@ -203,7 +203,7 @@ func (c *core) connect(ctx context.Context, candidates []*url.URL) error {
 			var svc desc.Service
 			svc, err = dev.ContentDirectory()
 			if err == nil {
-				err = c.allowed(svc.Control)
+				err = c.allowedFor(du, svc.Control)
 			}
 			if err == nil {
 				c.desc, c.dev = du, dev
@@ -255,7 +255,12 @@ func (c *core) fetchDescription(ctx context.Context, u *url.URL) (*desc.Device, 
 }
 
 // allowed applies the host policy to a URL the server supplied.
-func (c *core) allowed(u *url.URL) error {
+func (c *core) allowed(u *url.URL) error { return c.allowedFor(c.desc, u) }
+
+// allowedFor applies the host policy to u, a URL the server supplied, with
+// base the URL the description came from. A nil base allows nothing unless
+// Options.AllowCrossHost is set.
+func (c *core) allowedFor(base, u *url.URL) error {
 	if u == nil {
 		return ErrHostPolicy
 	}
@@ -265,20 +270,13 @@ func (c *core) allowed(u *url.URL) error {
 	if u.User != nil {
 		return fmt.Errorf("%w: URL has userinfo", ErrHostPolicy)
 	}
-	if c.opts.AllowCrossHost || c.desc == nil && u.Hostname() != "" {
+	if c.opts.AllowCrossHost {
 		return nil
 	}
-	if !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), strings.TrimSuffix(c.descHost(), ".")) {
+	if base == nil || u.Hostname() == "" || !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), strings.TrimSuffix(base.Hostname(), ".")) {
 		return fmt.Errorf("%w: host %q is not the device host", ErrHostPolicy, u.Hostname())
 	}
 	return nil
-}
-
-func (c *core) descHost() string {
-	if c.desc == nil {
-		return ""
-	}
-	return c.desc.Hostname()
 }
 
 // resolveRef resolves a URL from DIDL-Lite against the description URL and
