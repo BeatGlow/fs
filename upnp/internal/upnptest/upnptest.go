@@ -57,6 +57,12 @@ type Node struct {
 	// AlbumArtURI becomes upnp:albumArtURI when set.
 	AlbumArtURI string
 
+	// ArtContent is served at the path of AlbumArtURI, which must be under
+	// "/art/" (a relative URL, or an absolute one on any host, since a test
+	// transport ignores the host). ArtMIME is its Content-Type.
+	ArtContent []byte
+	ArtMIME    string
+
 	// NoSize leaves out res@size.
 	NoSize bool
 
@@ -104,6 +110,7 @@ type Server struct {
 	root  *Node
 	byID  map[string]*Node
 	media map[string]*Node
+	art   map[string]*Node
 
 	// Quirks, guarded by Lock.
 
@@ -143,6 +150,13 @@ type Server struct {
 	// RawResult, when set, is sent as the Browse Result verbatim.
 	RawResult string
 
+	// ArtNoLength streams album art without Content-Length.
+	ArtNoLength bool
+
+	// ArtStall, when positive, pauses an album art response for this long
+	// after half the body, unless the request ends first.
+	ArtStall time.Duration
+
 	// Delay is slept before every control response.
 	Delay time.Duration
 
@@ -152,6 +166,7 @@ type Server struct {
 
 	browses atomic.Int64
 	gets    atomic.Int64
+	artGets atomic.Int64
 	lastArg map[string]string
 }
 
@@ -171,6 +186,7 @@ func NewOn(root *Node, ln net.Listener) *Server {
 		root:        root,
 		byID:        map[string]*Node{},
 		media:       map[string]*Node{},
+		art:         map[string]*Node{},
 	}
 	if root.ID == "" {
 		root.ID = "0"
@@ -180,6 +196,7 @@ func NewOn(root *Node, ln net.Listener) *Server {
 	var walk func(p *Node)
 	walk = func(p *Node) {
 		s.byID[p.ID] = p
+		s.addArt(p)
 		if p.Class == "" {
 			if p.Container {
 				p.Class = "object.container.storageFolder"
@@ -220,6 +237,16 @@ func NewOn(root *Node, ln net.Listener) *Server {
 	s.Listener = ln
 	s.Start()
 	return s
+}
+
+// addArt serves n.ArtContent at the path of n.AlbumArtURI.
+func (s *Server) addArt(n *Node) {
+	if n.ArtContent == nil || n.AlbumArtURI == "" {
+		return
+	}
+	if u, err := url.Parse(n.AlbumArtURI); err == nil {
+		s.art[u.Path] = n
+	}
 }
 
 func extOf(n *Node) string {
@@ -280,6 +307,9 @@ func (s *Server) Browses() int64 { return s.browses.Load() }
 // MediaGets returns the number of media GET requests so far.
 func (s *Server) MediaGets() int64 { return s.gets.Load() }
 
+// ArtGets returns the number of album art GET requests so far.
+func (s *Server) ArtGets() int64 { return s.artGets.Load() }
+
 // LastArgs returns the arguments of the last control request.
 func (s *Server) LastArgs() map[string]string {
 	s.mu.Lock()
@@ -311,6 +341,7 @@ func (s *Server) Add(id string, child *Node) {
 		}
 		s.media[child.ResPath] = child
 	}
+	s.addArt(child)
 	child.parent = p
 	p.Children = append(p.Children, child)
 	s.byID[child.ID] = child
@@ -326,6 +357,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.control(w, r)
 	case strings.HasPrefix(r.URL.Path, "/media/"):
 		s.serveMedia(w, r)
+	case strings.HasPrefix(r.URL.Path, "/art/"):
+		s.serveArt(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -647,4 +680,42 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Accept-Ranges", "bytes")
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(content))
 	}
+}
+
+func (s *Server) serveArt(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	n := s.art[r.URL.Path]
+	noLen, stall := s.ArtNoLength, s.ArtStall
+	s.mu.Unlock()
+	if n == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodGet {
+		s.artGets.Add(1)
+	}
+	if n.ArtMIME != "" {
+		w.Header().Set("Content-Type", n.ArtMIME)
+	}
+	if !noLen {
+		w.Header().Set("Content-Length", strconv.Itoa(len(n.ArtContent)))
+	}
+	if r.Method == http.MethodHead {
+		return
+	}
+	half := len(n.ArtContent) / 2
+	_, _ = w.Write(n.ArtContent[:half])
+	if stall > 0 {
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		t := time.NewTimer(stall)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	_, _ = w.Write(n.ArtContent[half:])
 }

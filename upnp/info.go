@@ -76,7 +76,8 @@ type Item struct {
 	URL string
 
 	// AlbumArtURI is upnp:albumArtURI resolved against the description URL,
-	// or "" when absent or refused by the host policy.
+	// or "" when absent or refused by the host policy. [FS.OpenAlbumArt]
+	// opens the image itself, under the same policy.
 	AlbumArtURI string
 
 	// UpdateID is upnp:objectUpdateID for items and upnp:containerUpdateID

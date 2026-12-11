@@ -53,6 +53,18 @@
 // bytes. [ItemOf] is a shortcut. Vendor properties are in Item.Extra; there is
 // no disc number, because ContentDirectory defines none.
 //
+// # Album art
+//
+// Item.AlbumArtURI is the URL of an object's cover image, for an application
+// that fetches images itself. [FS.OpenAlbumArt] fetches it through the file
+// system instead, for an item or a container, under the same host policy,
+// transport, timeouts and connection limits as a media read, so a hostile
+// server cannot use the image URL to reach a host that media URLs may not. The
+// image is read whole, at most 16 MiB, into a file with Stat, ReadAt and Seek.
+// The FileInfo's Sys method returns an [*Item] whose MIME is the Content-Type
+// the server sent. An object without art matches [io/fs.ErrNotExist], and a
+// URL the host policy refuses matches [ErrHostPolicy].
+//
 // # Listing and caching
 //
 // A directory is listed with Browse, page by page, and the whole listing is
@@ -108,6 +120,7 @@
 // (any port) unless Options.AllowCrossHost is set; others fail with
 // [ErrHostPolicy]. That includes a control URL that is absolute or that
 // the description's URLBase moves to another host: [Dial] fails.
+// [FS.OpenAlbumArt] applies the rule when it opens the art.
 //
 // # URLs
 //
