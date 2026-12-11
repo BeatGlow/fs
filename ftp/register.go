@@ -94,8 +94,12 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, erro
 	o.creds = cfg.Credentials
 	addr := net.JoinHostPort(host, port)
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "ftp", logx.KeyHost, addr)
+	dialAddr := addr
+	if a := cfg.Address(); a.IsValid() {
+		dialAddr = net.JoinHostPort(a.String(), port)
+	}
 	trust, roots := httpx.NewTrust(cfg, u, "")
-	return dialOptions(ctx, o, addr, host, u.Path, tlsRoots{roots: roots, trust: trust})
+	return dialOptions(ctx, o, addr, dialAddr, host, u.Path, tlsRoots{roots: roots, trust: trust})
 }
 
 // Dial connects to the server named by rawURL, logs in and returns a file
@@ -119,6 +123,10 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, erro
 // [Option] values with fs.WithCredentials, fs.WithLogger, fs.WithRootCAs and
 // fs.TrustFingerprints; an option for another kind fails with
 // fs.ErrOptionKind.
+//
+// With fs.WithAddress Dial connects to that address instead of resolving
+// the URL's host, on the URL's port; TLS verification, trust and credential
+// requests still use the URL's host.
 //
 // ctx bounds connecting only. Call [FS.Close] to release the connections.
 func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {

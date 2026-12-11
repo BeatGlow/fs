@@ -56,15 +56,16 @@ func (c *conn) Close() error { return c.Quit(quitTimeout) }
 
 // core is the state shared by an FS, its views and its files.
 type core struct {
-	opts Options
-	log  logx.Logger
-	addr string // host:port
-	host string
-	user string // login name; "anonymous" for anonymous logins
-	anon bool
-	tls  *tls.Config
-	data data.Config
-	pool *pool.Pool[*conn]
+	opts     Options
+	log      logx.Logger
+	addr     string // host:port of the URL: the identity, for credential requests
+	dialAddr string // host:port to connect to: addr, or the pinned fs.WithAddress
+	host     string
+	user     string // login name; "anonymous" for anonymous logins
+	anon     bool
+	tls      *tls.Config
+	data     data.Config
+	pool     *pool.Pool[*conn]
 
 	ctx    context.Context //nolint:containedctx // cancelled by Close to stop calls in flight
 	cancel context.CancelFunc
@@ -254,14 +255,14 @@ var (
 )
 
 // dialOptions is Dial with the options collected.
-func dialOptions(ctx context.Context, opts Options, addr, host, rootPath string, rootCAs tlsRoots) (*FS, error) {
+func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPath string, rootCAs tlsRoots) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
 		return nil, err
 	}
 	bg, cancel := context.WithCancel(context.Background())
 	c := &core{
-		opts: o, log: o.log, addr: addr, host: host, user: o.User,
+		opts: o, log: o.log, addr: addr, dialAddr: dialAddr, host: host, user: o.User,
 		ctx: bg, cancel: cancel, files: map[*File]struct{}{},
 	}
 	if c.user == "" || strings.EqualFold(c.user, "anonymous") || strings.EqualFold(c.user, "ftp") {
@@ -358,7 +359,7 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, o.DialTimeout)
 	defer cancel()
 	cc, err := ctrl.Dial(dctx, ctrl.Config{
-		Addr:        c.addr,
+		Addr:        c.dialAddr,
 		Host:        c.host,
 		Dialer:      o.Dialer,
 		DialTimeout: o.DialTimeout,
