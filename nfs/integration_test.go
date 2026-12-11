@@ -417,7 +417,11 @@ func testErrors(t *testing.T, v string) {
 	if _, err := fsys.Open("hello.txt/x"); err == nil {
 		t.Error("opening below a file succeeded")
 	}
-	if _, err := nfs.Dial(t.Context(), serverURL(os.Getenv("NFS_TEST_ADDR"), "/no/such/export"), versionOptions(t, v)...); !errors.Is(err, gofs.ErrNotExist) {
+	// A MOUNT server may answer ACCES for a path it doesn't export, so as not
+	// to reveal which paths exist; Ganesha does. NFSv4 looks the path up in
+	// the pseudo-filesystem and gets NOENT.
+	_, err = nfs.Dial(t.Context(), serverURL(os.Getenv("NFS_TEST_ADDR"), "/no/such/export"), versionOptions(t, v)...)
+	if !errors.Is(err, gofs.ErrNotExist) && (v != "3" || !errors.Is(err, gofs.ErrPermission)) {
 		t.Errorf("Dial(bad export) error = %v", err)
 	}
 }
