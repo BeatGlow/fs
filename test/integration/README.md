@@ -385,3 +385,30 @@ against a server that refuses a fifth session. `ftp-scenarios` removes every con
 `make http-integration` runs the whole `./http/...` suite against the Apache and nginx containers and these four, then removes them. A variant whose URL is unset is skipped.
 
 `make http-fixtures` re-records `http/internal/index/testdata/real_*` from running containers with `scripts/capture-http-fixtures.sh`. Start them first with `make http-up webdav-up http-variants-up`.
+
+### WebDAV scenarios
+
+`make webdav-integration` starts the Apache container of `webdav-up`, then two more containers, and runs
+`go test -tags integration ./webdav/...` against all of them.
+
+| Container | Port | Image | Used by |
+|---|---|---|---|
+| `fs-apache-restart` | 20083 | `beatglow/fs-apache-webdav-restart` (built on the Apache image) | `TestRestartMidRead` |
+| `fs-sabredav` | 20084 | `beatglow/fs-sabredav` (PHP 8.3 and sabre/dav 4.7.0) | `TestSabre*` |
+
+Environment variables: `WEBDAV_TEST_RESTART_URL` and `WEBDAV_TEST_RESTART_CONTAINER` for the restart test;
+`WEBDAV_TEST_SABRE_URL` (`/dav/`) and `WEBDAV_TEST_SABRE_AUTH_URL` (`/dav-auth/`, Basic `test`:`test`) for SabreDAV.
+Each test skips when its variables are unset.
+
+The restart test reads 1 MiB of a 5 MiB file, runs `docker restart` on its own container, and expects the rest
+to arrive with the same checksum. The container has its own entrypoint that builds the tree once: Apache derives
+the ETag from the modification time, and the stock entrypoint rewrites every file on each start, which would
+make the resumed read fail with `ErrChanged` for a reason that is not the client's. The test waits for the port
+to accept connections after the restart, because the client retries a reset connection, not a refused one.
+
+SabreDAV serves a generated tree, `test/integration/sabredav/tree.sh`, with names that need percent-encoding
+(`a b.txt`, `hash#tag.txt`, `100%.txt`, `q?mark.txt`). nginx with dav_ext and Nextcloud are not run: SabreDAV covers
+a second PROPFIND dialect. SabreDAV's file backend has no sync-collection report, so `Changes` is only checked
+to return `ErrSyncUnsupported`.
+
+`make webdav-scenarios-up` and `make webdav-scenarios-down` start and remove the two containers on their own.

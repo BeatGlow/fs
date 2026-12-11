@@ -124,6 +124,46 @@ webdav-down:
 	docker stop fs-apache 2>/dev/null || true
 	docker rm fs-apache 2>/dev/null || true
 
+# Scenario containers for package webdav: a dedicated Apache that the restart test
+# restarts (port 20083) and SabreDAV on the PHP built-in server (port 20084).
+# Needs the image from webdav-up.
+.PHONY: webdav-scenarios-up
+webdav-scenarios-up:
+	docker build -t beatglow/fs-apache-webdav-restart:latest test/integration/webdav-restart
+	docker build -t beatglow/fs-sabredav:latest test/integration/sabredav
+	docker rm -f fs-apache-restart fs-sabredav >/dev/null 2>&1 || true
+	docker run -d --name fs-apache-restart -p 127.0.0.1:20083:80 beatglow/fs-apache-webdav-restart:latest
+	docker run -d --name fs-sabredav -p 127.0.0.1:20084:80 beatglow/fs-sabredav:latest
+	@echo "Waiting for the WebDAV scenario servers..."
+	@for port in 20083 20084; do \
+		ok=; \
+		for i in {1..90}; do \
+			if curl -s -o /dev/null -X PROPFIND -H "Depth: 0" http://127.0.0.1:$$port/dav/; then ok=1; break; fi; \
+			sleep 1; \
+		done; \
+		if [ -z "$$ok" ]; then echo "Timeout waiting for port $$port"; docker logs fs-apache-restart; docker logs fs-sabredav; exit 1; fi; \
+	done; \
+	echo "Scenario servers are ready!"
+
+.PHONY: webdav-scenarios-down
+webdav-scenarios-down:
+	docker rm -f fs-apache-restart fs-sabredav >/dev/null 2>&1 || true
+
+# webdav-up plus the scenario containers, then every webdav integration test.
+.PHONY: webdav-integration
+webdav-integration: webdav-up webdav-scenarios-up
+	@exit_code=0; \
+	WEBDAV_TEST_URL=http://127.0.0.1:20080/dav/ \
+	WEBDAV_TEST_AUTH_URL=http://127.0.0.1:20080/dav-auth/ \
+	WEBDAV_TEST_DIGEST_URL=http://127.0.0.1:20080/dav-digest/ \
+	WEBDAV_TEST_RESTART_URL=http://127.0.0.1:20083/dav/ \
+	WEBDAV_TEST_RESTART_CONTAINER=fs-apache-restart \
+	WEBDAV_TEST_SABRE_URL=http://127.0.0.1:20084/dav/ \
+	WEBDAV_TEST_SABRE_AUTH_URL=http://127.0.0.1:20084/dav-auth/ \
+	go test -tags integration -count=1 ./webdav/... || exit_code=$$?; \
+	$(MAKE) webdav-scenarios-down webdav-down; \
+	exit $$exit_code
+
 .PHONY: http-up
 http-up:
 	docker build -t beatglow/fs-nginx-http:latest test/integration/nginx
