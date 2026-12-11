@@ -24,8 +24,8 @@ func TestPipeServer(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 	// Close hangs up the connections it accepted.
-	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
-		t.Errorf("Read after Close = %v, want EOF or a closed pipe", err)
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("Read after Close = %v, want EOF", err)
 	}
 	if _, err := dial(t.Context(), "tcp", s.Addr()); err == nil {
 		t.Error("dial after Close succeeded")
