@@ -6,6 +6,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"golang.org/x/net/ipv4"
+	"golang.org/x/net/ipv6"
 )
 
 func TestLimiter(t *testing.T) {
@@ -165,5 +168,168 @@ func TestOpenSenderAndListenGroup(t *testing.T) {
 	if l, err := ListenGroup(t.Context(), []Iface{lo}, netip.MustParseAddr("ff02::c"), 0); err == nil {
 		_ = l.Close()
 		t.Error("joined an IPv6 group without an IPv6 interface")
+	}
+}
+
+func TestInterfaces(t *testing.T) {
+	t.Parallel()
+	all, err := Interfaces()
+	if err != nil {
+		t.Skipf("cannot list interfaces here: %v", err)
+	}
+	foundLoopback := false
+	for _, in := range all {
+		if in.Ifi == nil || in.Ifi.Name == "" {
+			t.Fatalf("interface without a system interface: %+v", in)
+		}
+		for _, p := range in.Prefixes {
+			if !p.IsValid() {
+				t.Errorf("%s: invalid prefix %v", in.Ifi.Name, p)
+			}
+		}
+		if in.Ifi.Flags&net.FlagLoopback == 0 {
+			continue
+		}
+		for _, p := range in.Prefixes {
+			if p.Addr().IsLoopback() {
+				foundLoopback = true
+			}
+		}
+	}
+	if len(all) > 0 && !foundLoopback {
+		t.Skip("no loopback interface with a loopback address")
+	}
+}
+
+func TestOpenSenderSettings(t *testing.T) {
+	t.Parallel()
+	lo := loopback(t)
+	c, err := OpenSender(lo.Ifi, netip.MustParseAddr("127.0.0.1"), 3)
+	if err != nil {
+		t.Skipf("multicast sockets unavailable here: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+	if got := c.LocalAddr().(*net.UDPAddr); !got.IP.Equal(net.IPv4(127, 0, 0, 1)) || got.Port == 0 {
+		t.Errorf("bound to %v, want 127.0.0.1 and an ephemeral port", got)
+	}
+	pc := ipv4.NewPacketConn(c)
+	if ttl, err := pc.MulticastTTL(); err != nil || ttl != 3 {
+		t.Errorf("MulticastTTL = %d, %v, want 3", ttl, err)
+	}
+	if on, err := pc.MulticastLoopback(); err != nil || on {
+		t.Errorf("MulticastLoopback = %v, %v, want off", on, err)
+	}
+}
+
+func TestOpenSenderIPv6Settings(t *testing.T) {
+	t.Parallel()
+	lo := loopback(t)
+	c, err := OpenSender(lo.Ifi, netip.IPv6Loopback(), 5)
+	if err != nil {
+		t.Skipf("IPv6 multicast sockets unavailable here: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+	pc := ipv6.NewPacketConn(c)
+	if hops, err := pc.MulticastHopLimit(); err != nil || hops != 5 {
+		t.Errorf("MulticastHopLimit = %d, %v, want 5", hops, err)
+	}
+	if on, err := pc.MulticastLoopback(); err != nil || on {
+		t.Errorf("MulticastLoopback = %v, %v, want off", on, err)
+	}
+}
+
+func TestOpenSenderBadLocal(t *testing.T) {
+	t.Parallel()
+	lo := loopback(t)
+	// 192.0.2.0/24 is TEST-NET-1: no host has it, so the bind fails and
+	// nothing is sent anywhere.
+	c, err := OpenSender(lo.Ifi, netip.MustParseAddr("192.0.2.1"), 1)
+	if err == nil {
+		_ = c.Close()
+		t.Skip("this host binds to addresses it does not own")
+	}
+	if c != nil {
+		t.Error("OpenSender returned a connection with its error")
+	}
+}
+
+func TestListenGroupNoJoin(t *testing.T) {
+	t.Parallel()
+	lo := loopback(t)
+	tests := []struct {
+		name  string
+		ifs   []Iface
+		group string
+	}{
+		{"no interfaces", nil, "239.255.255.250"},
+		{"not a multicast group", []Iface{lo}, "127.0.0.1"},
+		{"interface without the family", []Iface{fakeIface("en0", net.FlagUp, "192.168.1.5/24")}, "ff02::fb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, err := ListenGroup(t.Context(), tt.ifs, netip.MustParseAddr(tt.group), 0)
+			if err == nil {
+				_ = c.Close()
+				t.Fatal("ListenGroup succeeded, want an error")
+			}
+			if c != nil {
+				t.Error("ListenGroup returned a connection with its error")
+			}
+		})
+	}
+}
+
+func TestListenGroupIPv6(t *testing.T) {
+	t.Parallel()
+	lo := loopback(t)
+	lo.Prefixes = []netip.Prefix{netip.MustParsePrefix("fe80::1/64")}
+	c, err := ListenGroup(t.Context(), []Iface{lo}, netip.MustParseAddr("ff02::c"), 0)
+	if err != nil {
+		t.Skipf("cannot join an IPv6 group on loopback here: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+	if a := c.LocalAddr().(*net.UDPAddr); a.Port == 0 {
+		t.Errorf("not bound: %v", a)
+	}
+}
+
+func TestListenShared(t *testing.T) {
+	t.Parallel()
+	a, err := ListenShared(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("cannot listen here: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+	addr := a.LocalAddr().String()
+	b, err := ListenShared(t.Context(), "udp4", addr)
+	if err != nil {
+		t.Fatalf("second bind of %s: %v", addr, err)
+	}
+	_ = b.Close()
+	// A plain listener must not be able to take the port.
+	if p, err := net.ListenPacket("udp4", addr); err == nil {
+		_ = p.Close()
+		t.Errorf("a non-sharing listener bound %s next to a shared one", addr)
+	}
+}
+
+func TestListenSharedErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, network, addr string
+	}{
+		{"not a packet network", "tcp", "127.0.0.1:0"},
+		{"bad address", "udp4", "127.0.0.1:99999"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, err := ListenShared(t.Context(), tt.network, tt.addr)
+			if err == nil {
+				_ = c.Close()
+				t.Fatal("ListenShared succeeded, want an error")
+			}
+		})
 	}
 }
