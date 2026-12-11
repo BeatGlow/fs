@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/BeatGlow/fs/internal/errx"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/sftp/internal/client"
 )
@@ -211,7 +212,7 @@ func (s *Session) redial(ctx context.Context) (*Conn, error) {
 		if cur != nil {
 			cause = cur.Client.Err()
 		}
-		return nil, fmt.Errorf("sftp: connection lost and reconnecting is disabled: %w", cause)
+		return nil, errx.Wrap(fmt.Errorf("sftp: connection lost and reconnecting is disabled: %w", cause), errx.ErrConnLost)
 	}
 	start := time.Now()
 	backoff := backoffStart
@@ -372,6 +373,7 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 		_ = nc.Close()
 		return nil, s.handshakeErr(ctx, err, a)
 	}
+	a.settle(true)
 	sc := ssh.NewClient(sconn, chans, reqs)
 	fail := func(what string, err error) error {
 		stop()
@@ -459,6 +461,7 @@ func (s *Session) handshakeErr(ctx context.Context, err error, a *auth) error {
 		return he
 	}
 	if errors.Is(err, ErrAuth) {
+		a.settle(false)
 		return err
 	}
 	if ctx.Err() != nil {
@@ -469,6 +472,7 @@ func (s *Session) handshakeErr(ctx context.Context, err error, a *auth) error {
 		return fmt.Errorf("sftp: connect %s: %w: %w", s.cfg.Addr, context.DeadlineExceeded, err)
 	}
 	if strings.Contains(err.Error(), "unable to authenticate") {
+		a.settle(false)
 		if extra := a.skippedText(); extra != "" {
 			return fmt.Errorf("%w: %w (%s)", ErrAuth, err, extra)
 		}
