@@ -295,12 +295,15 @@ func testBigFileReadAt(t *testing.T, v string) {
 	}
 }
 
+// concurrentReaders is the number of simultaneous readers in testConcurrentReads.
+const concurrentReaders = 200
+
 func testConcurrentReads(t *testing.T, v string) {
 	fsys := mount(t, v, nfs.WithLimits(16, 8))
 	want := bigHash(t, fsys)
 	var wg sync.WaitGroup
-	errs := make(chan error, 100)
-	for i := range 100 {
+	errs := make(chan error, concurrentReaders)
+	for i := range concurrentReaders {
 		wg.Go(func() {
 			switch i % 4 {
 			case 0:
