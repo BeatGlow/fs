@@ -6,6 +6,7 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/internal/sunrpc"
@@ -73,18 +74,22 @@ func startReconnect(t *testing.T, tp *transport, dialing <-chan struct{}) <-chan
 // reconnect in progress, and ends it.
 func TestTransportCloseDuringReconnect(t *testing.T) {
 	t.Parallel()
-	tp, dialing := brokenTransport(t)
-	errc := startReconnect(t, tp, dialing)
+	// In a bubble the watchdog only fires when the test is truly stuck, not
+	// when a loaded runner is slow.
+	synctest.Test(t, func(t *testing.T) {
+		tp, dialing := brokenTransport(t)
+		errc := startReconnect(t, tp, dialing)
 
-	closed := make(chan struct{})
-	go func() { tp.close(); close(closed) }()
-	recv(t, closed, "close returning while a reconnect is in progress")
-	if err := recv(t, errc, "the reconnect ending after close"); !errors.Is(err, sunrpc.ErrClosed) {
-		t.Errorf("reconnect after close = %v, want an error wrapping sunrpc.ErrClosed", err)
-	}
-	if err := tp.reconnect(t.Context()); !errors.Is(err, sunrpc.ErrClosed) {
-		t.Errorf("reconnect on a closed transport = %v, want an error wrapping sunrpc.ErrClosed", err)
-	}
+		closed := make(chan struct{})
+		go func() { tp.close(); close(closed) }()
+		recv(t, closed, "close returning while a reconnect is in progress")
+		if err := recv(t, errc, "the reconnect ending after close"); !errors.Is(err, sunrpc.ErrClosed) {
+			t.Errorf("reconnect after close = %v, want an error wrapping sunrpc.ErrClosed", err)
+		}
+		if err := tp.reconnect(t.Context()); !errors.Is(err, sunrpc.ErrClosed) {
+			t.Errorf("reconnect on a closed transport = %v, want an error wrapping sunrpc.ErrClosed", err)
+		}
+	})
 }
 
 // TestTransportWaitersHonourCtxDuringReconnect covers M3: while one reconnect
@@ -92,28 +97,30 @@ func TestTransportCloseDuringReconnect(t *testing.T) {
 // its context's error.
 func TestTransportWaitersHonourCtxDuringReconnect(t *testing.T) {
 	t.Parallel()
-	tp, dialing := brokenTransport(t)
-	errc := startReconnect(t, tp, dialing)
+	synctest.Test(t, func(t *testing.T) {
+		tp, dialing := brokenTransport(t)
+		errc := startReconnect(t, tp, dialing)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	waiter := make(chan error, 1)
-	go func() { waiter <- tp.reconnect(ctx) }()
-	if err := recv(t, waiter, "a waiting reconnect giving up with its ctx"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("second reconnect = %v, want context.DeadlineExceeded", err)
-	}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		waiter := make(chan error, 1)
+		go func() { waiter <- tp.reconnect(ctx) }()
+		if err := recv(t, waiter, "a waiting reconnect giving up with its ctx"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("second reconnect = %v, want context.DeadlineExceeded", err)
+		}
 
-	rpcDone := make(chan error, 1)
-	go func() {
-		_, err := tp.call(t.Context(), new(nfs4.Compound).PutRootFH())
-		rpcDone <- err
-	}()
-	if err := recv(t, rpcDone, "an RPC returning during a reconnect"); !errors.Is(err, session.ErrConnLost) {
-		t.Errorf("call during a reconnect = %v, want session.ErrConnLost", err)
-	}
+		rpcDone := make(chan error, 1)
+		go func() {
+			_, err := tp.call(t.Context(), new(nfs4.Compound).PutRootFH())
+			rpcDone <- err
+		}()
+		if err := recv(t, rpcDone, "an RPC returning during a reconnect"); !errors.Is(err, session.ErrConnLost) {
+			t.Errorf("call during a reconnect = %v, want session.ErrConnLost", err)
+		}
 
-	tp.close()
-	if err := recv(t, errc, "the stuck reconnect ending after close"); !errors.Is(err, sunrpc.ErrClosed) {
-		t.Errorf("stuck reconnect after close = %v, want an error wrapping sunrpc.ErrClosed", err)
-	}
+		tp.close()
+		if err := recv(t, errc, "the stuck reconnect ending after close"); !errors.Is(err, sunrpc.ErrClosed) {
+			t.Errorf("stuck reconnect after close = %v, want an error wrapping sunrpc.ErrClosed", err)
+		}
+	})
 }

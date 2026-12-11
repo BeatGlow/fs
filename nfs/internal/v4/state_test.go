@@ -358,35 +358,39 @@ func TestReconnectGivesUpAndRecovers(t *testing.T) {
 	for _, version := range allVersions {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
-			faults := new(nfstest.Faults)
-			srv := nfstest.NewServer(t, testFS(), &nfstest.Options{Faults: faults})
-			var down atomic.Bool
-			cfg := cfgFor(srv.Dial)
-			dial := cfg.Dialer
-			cfg.Dialer = func(ctx context.Context, n, a string) (net.Conn, error) {
-				if down.Load() {
-					return nil, errors.New("network down")
+			// The 300ms retry budget also bounds the successful reconnect
+			// at the end, so it runs on the bubble's clock.
+			synctest.Test(t, func(t *testing.T) {
+				faults := new(nfstest.Faults)
+				srv := nfstest.NewServer(t, testFS(), &nfstest.Options{Faults: faults, Memory: true})
+				var down atomic.Bool
+				cfg := cfgFor(srv.Dial)
+				dial := cfg.Dialer
+				cfg.Dialer = func(ctx context.Context, n, a string) (net.Conn, error) {
+					if down.Load() {
+						return nil, errors.New("network down")
+					}
+					return dial(ctx, n, a)
 				}
-				return dial(ctx, n, a)
-			}
-			cfg.RetryTimeout = 300 * time.Millisecond
-			b, err := v4.Dial(t.Context(), cfg, version)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c := b.(*v4.Client)
-			defer c.Close(context.Background()) //nolint:errcheck // test
-			root, _ := c.Root(t.Context())
-			down.Store(true)
-			faults.DropAfter(0)
-			if _, err := c.GetAttr(t.Context(), root.Handle); err == nil || !strings.Contains(err.Error(), "network down") {
-				t.Errorf("GetAttr while the network is down: error = %v", err)
-			}
-			down.Store(false)
-			faults.DropAfter(-1)
-			if _, err := c.GetAttr(t.Context(), root.Handle); err != nil {
-				t.Errorf("GetAttr after the network came back: %v", err)
-			}
+				cfg.RetryTimeout = 300 * time.Millisecond
+				b, err := v4.Dial(t.Context(), cfg, version)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := b.(*v4.Client)
+				defer c.Close(context.Background()) //nolint:errcheck // test
+				root, _ := c.Root(t.Context())
+				down.Store(true)
+				faults.DropAfter(0)
+				if _, err := c.GetAttr(t.Context(), root.Handle); err == nil || !strings.Contains(err.Error(), "network down") {
+					t.Errorf("GetAttr while the network is down: error = %v", err)
+				}
+				down.Store(false)
+				faults.DropAfter(-1)
+				if _, err := c.GetAttr(t.Context(), root.Handle); err != nil {
+					t.Errorf("GetAttr after the network came back: %v", err)
+				}
+			})
 		})
 	}
 }
@@ -396,15 +400,17 @@ func TestGracePeriodIsWaitedOut(t *testing.T) {
 	for _, version := range []string{"4.0", "4.1"} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
-			faults := new(nfstest.Faults)
-			srv := nfstest.NewServer(t, testFS(), &nfstest.Options{Faults: faults})
-			c := mustDial(t, srv, version, nil)
-			of, _ := openByLookup(t, c, "hello.txt")
-			faults.ExpiredOnce()
-			faults.Grace(300 * time.Millisecond) // OPEN answers GRACE until it ends
-			if got := string(readAll(t, of, 100)); got != "hello, world\n" {
-				t.Errorf("read %q", got)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				faults := new(nfstest.Faults)
+				srv := nfstest.NewServer(t, testFS(), &nfstest.Options{Faults: faults, Memory: true})
+				c := mustDial(t, srv, version, nil)
+				of, _ := openByLookup(t, c, "hello.txt")
+				faults.ExpiredOnce()
+				faults.Grace(300 * time.Millisecond) // OPEN answers GRACE until it ends
+				if got := string(readAll(t, of, 100)); got != "hello, world\n" {
+					t.Errorf("read %q", got)
+				}
+			})
 		})
 	}
 }
