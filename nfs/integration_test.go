@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -43,13 +44,49 @@ func serverURL(addr, export string) string {
 }
 
 // versions are the minor versions every test runs against.
-var versions = []string{"4.2", "4.1", "4.0"}
+var versions = []string{"4.2", "4.1", "4.0", "3"}
+
+// mountPort returns NFS_TEST_MOUNTPORT, the host port that reaches the MOUNT
+// service of the test server. NFSv3 needs it, because the portmapper inside
+// the container answers with container ports. Without it the test is skipped.
+func mountPort(t *testing.T) int {
+	t.Helper()
+	s := os.Getenv("NFS_TEST_MOUNTPORT")
+	if s == "" {
+		t.Skip("NFS_TEST_MOUNTPORT is not set")
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatalf("NFS_TEST_MOUNTPORT = %q: %v", s, err)
+	}
+	return n
+}
+
+// versionOptions selects exactly version v. For NFSv3 it adds the MOUNT port.
+func versionOptions(t *testing.T, v string) []fs.OpenOption {
+	t.Helper()
+	opts := []fs.OpenOption{nfs.WithVersions(v)}
+	if v == "3" {
+		opts = append(opts, nfs.WithMountPort(mountPort(t)))
+	}
+	return opts
+}
+
+// versionQuery is the URL query that selects exactly version v.
+func versionQuery(t *testing.T, v string) string {
+	t.Helper()
+	q := "vers=" + v
+	if v == "3" {
+		q += "&mountport=" + strconv.Itoa(mountPort(t))
+	}
+	return q
+}
 
 // mount dials the test server with exactly version v.
 func mount(t *testing.T, v string, opts ...fs.OpenOption) *nfs.FS {
 	t.Helper()
 	addr, export := server(t)
-	fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), append(opts, nfs.WithVersions(v))...)
+	fsys, err := nfs.Dial(t.Context(), serverURL(addr, export), append(opts, versionOptions(t, v)...)...)
 	if err == nil && fsys.Version() != v {
 		t.Fatalf("negotiated %s, want %s", fsys.Version(), v)
 	}
@@ -326,8 +363,8 @@ func testFSTest(t *testing.T, v string) {
 func testRegistry(t *testing.T, v string) {
 	addr, export := server(t)
 	for _, tt := range []struct{ name, url string }{
-		{"whole export", fmt.Sprintf("nfs://%s%s?vers=%s", addr, export, v)},
-		{"explicit export and subdir", fmt.Sprintf("nfs://%s/dir?vers=%s&export=%s", addr, v, export)},
+		{"whole export", fmt.Sprintf("nfs://%s%s?%s", addr, export, versionQuery(t, v))},
+		{"explicit export and subdir", fmt.Sprintf("nfs://%s/dir?%s&export=%s", addr, versionQuery(t, v), export)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fsys, err := fs.Open(t.Context(), tt.url)
@@ -380,7 +417,7 @@ func testErrors(t *testing.T, v string) {
 	if _, err := fsys.Open("hello.txt/x"); err == nil {
 		t.Error("opening below a file succeeded")
 	}
-	if _, err := nfs.Dial(t.Context(), serverURL(os.Getenv("NFS_TEST_ADDR"), "/no/such/export"), nfs.WithVersions(v)); !errors.Is(err, gofs.ErrNotExist) {
+	if _, err := nfs.Dial(t.Context(), serverURL(os.Getenv("NFS_TEST_ADDR"), "/no/such/export"), versionOptions(t, v)...); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Dial(bad export) error = %v", err)
 	}
 }
@@ -414,6 +451,52 @@ func TestIntegration(t *testing.T) {
 				t.Run(tt.name, func(t *testing.T) { tt.run(t, v) })
 			}
 		})
+	}
+}
+
+// TestIntegrationV3Listing reads a directory of 1500 entries, far more than
+// one READDIR page, in several chunk sizes and checks that nothing repeats
+// or is lost across the page boundaries.
+func TestIntegrationV3Listing(t *testing.T) {
+	fsys := mount(t, "3")
+	if fsys.Version() != "3" {
+		t.Fatalf("Version = %q, want 3", fsys.Version())
+	}
+	for _, n := range []int{1, 7, 128, 1499, 1500, 1501} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			d, err := fsys.Open("many")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close() //nolint:errcheck // test
+			seen := map[string]bool{}
+			for {
+				part, err := d.(gofs.ReadDirFile).ReadDir(n)
+				for _, e := range part {
+					if seen[e.Name()] {
+						t.Fatalf("%q listed twice", e.Name())
+					}
+					seen[e.Name()] = true
+				}
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(seen) != 1500 {
+				t.Errorf("listed %d entries, want 1500", len(seen))
+			}
+		})
+	}
+	// NFSv3 has no change attribute; the version of a file comes from its ctime.
+	fi, err := fsys.Stat("hello.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fs.Version(fi) == "" {
+		t.Error("Version of hello.txt is empty, want one derived from the ctime")
 	}
 }
 
