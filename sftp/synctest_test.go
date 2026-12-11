@@ -3,13 +3,12 @@ package sftp
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
@@ -19,88 +18,19 @@ import (
 // itself must be created outside the bubble: its TCP listener is not.
 func pipeDialer(srv *sftptest.Server) Option {
 	return WithDialer(func(context.Context, string, string) (net.Conn, error) {
-		c, s := bufPipe()
+		c, s := sftptest.Pipe()
 		go srv.ServeConn(s)
 		return c, nil
 	})
 }
 
-// half is one direction of a bufPipe: an unbounded byte queue. net.Pipe has
-// no buffer, so two SSH peers that both write their version line first would
-// wait for each other forever.
-type half struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	buf    []byte
-	closed bool // the writer closed
-	gone   bool // the reader closed
+// dialPiped is dialTo for use inside a synctest bubble: the session runs over
+// an in-memory pipe, so timeouts count fake time. srv must be created outside
+// the bubble.
+func dialPiped(t testing.TB, srv *sftptest.Server, p string, opts ...fs.OpenOption) *FS {
+	t.Helper()
+	return dialTo(t, srv, p, append([]fs.OpenOption{pipeDialer(srv)}, opts...)...)
 }
-
-func newHalf() *half { h := &half{}; h.cond = sync.NewCond(&h.mu); return h }
-
-type pipeEnd struct {
-	r, w *half
-}
-
-type pipeAddr struct{}
-
-func (pipeAddr) Network() string { return "pipe" }
-func (pipeAddr) String() string  { return "127.0.0.1:22" }
-
-// bufPipe returns two connected in-memory conns. Deadlines are ignored: the
-// session's context closes the conn instead.
-func bufPipe() (net.Conn, net.Conn) {
-	a, b := newHalf(), newHalf()
-	return &pipeEnd{r: a, w: b}, &pipeEnd{r: b, w: a}
-}
-
-func (e *pipeEnd) Read(p []byte) (int, error) {
-	h := e.r
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for len(h.buf) == 0 && !h.closed && !h.gone {
-		h.cond.Wait()
-	}
-	if h.gone {
-		return 0, io.ErrClosedPipe
-	}
-	if len(h.buf) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, h.buf)
-	h.buf = h.buf[n:]
-	return n, nil
-}
-
-func (e *pipeEnd) Write(p []byte) (int, error) {
-	h := e.w
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed || h.gone {
-		return 0, io.ErrClosedPipe
-	}
-	h.buf = append(h.buf, p...)
-	h.cond.Broadcast()
-	return len(p), nil
-}
-
-func (e *pipeEnd) Close() error {
-	e.w.mu.Lock()
-	e.w.closed = true
-	e.w.cond.Broadcast()
-	e.w.mu.Unlock()
-	e.r.mu.Lock()
-	e.r.gone = true
-	e.r.cond.Broadcast()
-	e.r.mu.Unlock()
-	return nil
-}
-
-func (*pipeEnd) LocalAddr() net.Addr              { return pipeAddr{} }
-func (*pipeEnd) RemoteAddr() net.Addr             { return pipeAddr{} }
-func (*pipeEnd) SetDeadline(time.Time) error      { return nil }
-func (*pipeEnd) SetReadDeadline(time.Time) error  { return nil }
-func (*pipeEnd) SetWriteDeadline(time.Time) error { return nil }
 
 func TestSynctestCallTimeoutAndDial(t *testing.T) {
 	srv := start(t, testTree(), nil)
@@ -170,7 +100,7 @@ func TestSynctestReconnectBackoff(t *testing.T) {
 			if refuse {
 				return nil, errors.New("connection refused")
 			}
-			c, s := bufPipe()
+			c, s := sftptest.Pipe()
 			go srv.ServeConn(s)
 			return c, nil
 		})

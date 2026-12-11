@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -53,22 +54,23 @@ func TestDialHangingServer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			srv := newServer(t, nil)
-			srv.SetHang(tt.hang)
-			cfg := baseConfig(srv)
-			// Long enough for the key exchange on a loaded race runner, so
-			// the deadline ends the hang and not the handshake.
-			cfg.DialTimeout = 3 * time.Second
-			var err error
-			took := within(t, "Dial", func() { _, err = Dial(context.Background(), cfg) })
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
-			}
-			if took > 10*time.Second {
-				t.Fatalf("Dial took %v", took)
-			}
-			if srv.Hung() == 0 {
-				t.Fatal("the server never saw the request that it hangs on")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				srv.SetHang(tt.hang)
+				cfg := baseConfig(srv)
+				cfg.Dialer = pipeDialer(srv)
+				cfg.DialTimeout = 200 * time.Millisecond
+				start := time.Now()
+				_, err := Dial(context.Background(), cfg)
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+				}
+				if took := time.Since(start); took != cfg.DialTimeout {
+					t.Fatalf("Dial took %v of fake time, want the %v dial timeout", took, cfg.DialTimeout)
+				}
+				if srv.Hung() == 0 {
+					t.Fatal("the server never saw the request that it hangs on")
+				}
+			})
 		})
 	}
 }
@@ -76,19 +78,22 @@ func TestDialHangingServer(t *testing.T) {
 func TestDialHangingServerCallerContext(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)
-	srv.SetHang(sftptest.HangSubsystem)
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		for srv.Hung() == 0 {
-			time.Sleep(time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		srv.SetHang(sftptest.HangSubsystem)
+		cfg := baseConfig(srv)
+		cfg.Dialer = pipeDialer(srv)
+		ctx, cancel := context.WithCancel(context.Background())
+		errc := make(chan error, 1)
+		go func() { _, err := Dial(ctx, cfg); errc <- err }()
+		synctest.Wait() // the Dial is blocked on the request that the server hangs on
+		if srv.Hung() == 0 {
+			t.Fatal("the server never saw the request that it hangs on")
 		}
 		cancel()
-	}()
-	var err error
-	within(t, "Dial", func() { _, err = Dial(ctx, baseConfig(srv)) })
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
+		if err := <-errc; !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	})
 }
 
 // dropAndHang makes the server drop the open connection and stop answering
@@ -97,64 +102,60 @@ func dropAndHang(t *testing.T, s *Session, srv *sftptest.Server, hang sftptest.H
 	t.Helper()
 	srv.SetHang(hang)
 	srv.DropConnections()
-	deadline := time.Now().Add(testWait)
-	for s.Current() != nil {
-		if time.Now().After(deadline) {
-			t.Fatal("the session never noticed the dropped connection")
-		}
-		time.Sleep(time.Millisecond)
+	synctest.Wait()
+	if s.Current() != nil {
+		t.Fatal("the session never noticed the dropped connection")
 	}
 }
 
 func TestRedialHangingServer(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)
-	cfg := baseConfig(srv)
-	cfg.RetryTimeout = time.Minute
-	s := dial(t, cfg)
+	synctest.Test(t, func(t *testing.T) {
+		cfg := baseConfig(srv)
+		cfg.Dialer = pipeDialer(srv)
+		cfg.RetryTimeout = time.Minute
+		s := dial(t, cfg)
 
-	dropAndHang(t, s, srv, sftptest.HangSubsystem)
+		dropAndHang(t, s, srv, sftptest.HangSubsystem)
 
-	t.Run("caller context ends the redial", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		defer cancel()
-		var err error
-		within(t, "Conn", func() { _, err = s.Conn(ctx) })
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		// The caller's context ends the redial.
+		{
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			if _, err := s.Conn(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
 		}
-	})
 
-	t.Run("the next caller is not locked out", func(t *testing.T) {
-		// The first redial gave up the semaphore with its context.
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		defer cancel()
-		var err error
-		within(t, "Conn", func() { _, err = s.Conn(ctx) })
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		// The next caller is not locked out.
+		{
+			// The first redial gave up the semaphore with its context.
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			if _, err := s.Conn(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
 		}
-	})
 
-	t.Run("Close aborts a redial", func(t *testing.T) {
-		before := srv.Hung()
-		var err error
-		finished := make(chan struct{})
-		go func() {
-			defer close(finished)
-			_, err = s.Conn(context.Background())
-		}()
-		for srv.Hung() == before {
-			time.Sleep(time.Millisecond)
-		}
-		within(t, "Close", func() { _ = s.Close() })
-		select {
-		case <-finished:
-		case <-time.After(testWait):
-			t.Fatal("Conn did not return after Close")
-		}
-		if !errors.Is(err, ErrClosed) {
-			t.Fatalf("err = %v, want ErrClosed", err)
+		// Close aborts a redial.
+		{
+			before := srv.Hung()
+			var err error
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				_, err = s.Conn(context.Background())
+			}()
+			synctest.Wait() // the redial is blocked on the hung subsystem request
+			if srv.Hung() == before {
+				t.Fatal("the redial never reached the hung request")
+			}
+			_ = s.Close()
+			<-finished
+			if !errors.Is(err, ErrClosed) {
+				t.Fatalf("err = %v, want ErrClosed", err)
+			}
 		}
 	})
 }
@@ -187,86 +188,93 @@ func TestKeyboardInteractiveAnswers(t *testing.T) {
 	}
 }
 
-// swapServer is a dialer that connects to whichever server is current.
-type swapServer struct{ addr atomic.Value }
+// swapServer is a dialer that connects, over an in-memory pipe, to whichever
+// server is current. It is for tests inside a synctest bubble.
+type swapServer struct {
+	srv atomic.Pointer[sftptest.Server]
+}
 
-func (d *swapServer) dial(ctx context.Context, network, _ string) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, network, d.addr.Load().(string))
+func (d *swapServer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	return pipeDialer(d.srv.Load())(ctx, network, addr)
 }
 
 func TestReconnectPinsHostKey(t *testing.T) {
 	t.Parallel()
 	srv1 := newServer(t, nil)
 	srv2 := newServer(t, nil) // another host key
-	d := &swapServer{}
-	d.addr.Store(srv1.Addr())
+	synctest.Test(t, func(t *testing.T) {
+		d := &swapServer{}
+		d.srv.Store(srv1)
 
-	var asked atomic.Int32
-	ask := fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) {
-		asked.Add(1)
-		return true, nil
+		var asked atomic.Int32
+		ask := fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) {
+			asked.Add(1)
+			return true, nil
+		})
+		cfg := trustCfg(srv1, []string{filepath.Join(t.TempDir(), "kh")}, ask)
+		cfg.Dialer = d.dial
+		cfg.RetryTimeout = time.Minute
+		s := dial(t, cfg)
+		if asked.Load() != 1 {
+			t.Fatalf("asked %d times on the first connection", asked.Load())
+		}
+		c1, err := s.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Same key again: no prompt, a new generation.
+		srv1.DropConnections()
+		<-c1.Client.Done()
+		c2, err := s.Conn(context.Background())
+		if err != nil || c2.Gen != 2 {
+			t.Fatalf("Conn = %v, %v", c2, err)
+		}
+		if asked.Load() != 1 {
+			t.Fatalf("asked %d times, want the pinned key accepted silently", asked.Load())
+		}
+
+		// Another key: refused as a changed key, without asking.
+		d.srv.Store(srv2)
+		srv1.DropConnections()
+		<-c2.Client.Done()
+		start := time.Now()
+		_, err = s.Conn(context.Background())
+		var he *HostKeyError
+		if !errors.As(err, &he) || !errors.Is(err, ErrHostKey) || !he.Changed {
+			t.Fatalf("err = %v, want a changed *HostKeyError", err)
+		}
+		if he.Fingerprint != ssh.FingerprintSHA256(srv2.HostKey()) || len(he.Known) != 1 || he.Known[0] != ssh.FingerprintSHA256(srv1.HostKey()) {
+			t.Fatalf("HostKeyError = %+v", he)
+		}
+		if asked.Load() != 1 {
+			t.Fatalf("the provider was asked about the new key (%d calls)", asked.Load())
+		}
+		if time.Since(start) != 0 {
+			t.Fatalf("retried a permanent error for %v of fake time", time.Since(start))
+		}
 	})
-	cfg := trustCfg(srv1, []string{filepath.Join(t.TempDir(), "kh")}, ask)
-	cfg.Dialer = d.dial
-	cfg.RetryTimeout = time.Minute
-	s := dial(t, cfg)
-	if asked.Load() != 1 {
-		t.Fatalf("asked %d times on the first connection", asked.Load())
-	}
-	c1, err := s.Conn(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Same key again: no prompt, a new generation.
-	srv1.DropConnections()
-	<-c1.Client.Done()
-	c2, err := s.Conn(context.Background())
-	if err != nil || c2.Gen != 2 {
-		t.Fatalf("Conn = %v, %v", c2, err)
-	}
-	if asked.Load() != 1 {
-		t.Fatalf("asked %d times, want the pinned key accepted silently", asked.Load())
-	}
-
-	// Another key: refused as a changed key, without asking.
-	d.addr.Store(srv2.Addr())
-	srv1.DropConnections()
-	<-c2.Client.Done()
-	start := time.Now()
-	_, err = s.Conn(context.Background())
-	var he *HostKeyError
-	if !errors.As(err, &he) || !errors.Is(err, ErrHostKey) || !he.Changed {
-		t.Fatalf("err = %v, want a changed *HostKeyError", err)
-	}
-	if he.Fingerprint != ssh.FingerprintSHA256(srv2.HostKey()) || len(he.Known) != 1 || he.Known[0] != ssh.FingerprintSHA256(srv1.HostKey()) {
-		t.Fatalf("HostKeyError = %+v", he)
-	}
-	if asked.Load() != 1 {
-		t.Fatalf("the provider was asked about the new key (%d calls)", asked.Load())
-	}
-	if time.Since(start) > 5*time.Second {
-		t.Fatalf("retried a permanent error for %v", time.Since(start))
-	}
 }
 
 func TestReconnectPinsInsecureAndCallbackPolicies(t *testing.T) {
 	t.Parallel()
 	srv1 := newServer(t, nil)
 	srv2 := newServer(t, nil)
-	d := &swapServer{}
-	d.addr.Store(srv1.Addr())
-	cfg := baseConfig(srv1) // HostKeyInsecure
-	cfg.Dialer = d.dial
-	cfg.RetryTimeout = time.Minute
-	s := dial(t, cfg)
-	c1, _ := s.Conn(context.Background())
-	d.addr.Store(srv2.Addr())
-	srv1.DropConnections()
-	<-c1.Client.Done()
-	if _, err := s.Conn(context.Background()); !errors.Is(err, ErrHostKey) {
-		t.Fatalf("err = %v, want ErrHostKey", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		d := &swapServer{}
+		d.srv.Store(srv1)
+		cfg := baseConfig(srv1) // HostKeyInsecure
+		cfg.Dialer = d.dial
+		cfg.RetryTimeout = time.Minute
+		s := dial(t, cfg)
+		c1, _ := s.Conn(context.Background())
+		d.srv.Store(srv2)
+		srv1.DropConnections()
+		<-c1.Client.Done()
+		if _, err := s.Conn(context.Background()); !errors.Is(err, ErrHostKey) {
+			t.Fatalf("err = %v, want ErrHostKey", err)
+		}
+	})
 }
 
 func TestPinnedKeyDoesNotOverrideRevoked(t *testing.T) {

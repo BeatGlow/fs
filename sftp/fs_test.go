@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -753,45 +754,50 @@ func TestLoginDirectoryRoots(t *testing.T) {
 
 func TestMaxOpenFiles(t *testing.T) {
 	t.Parallel()
-	f := dialTo(t, start(t, testTree(), nil), "/", WithConnLimits(0, 2))
-	a, err := f.Open("hello.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := f.Open("music/a.flac")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Directories hold no slot.
-	d, err := f.OpenContext(context.Background(), "music")
-	if err != nil {
-		t.Fatalf("directory: %v", err)
-	}
-	_ = d.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if _, err := f.OpenContext(ctx, "empty"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("third Open = %v, want a deadline error", err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		c, err := f.OpenContext(context.Background(), "empty")
-		if err == nil {
-			_ = c.Close()
+	srv := start(t, testTree(), nil)
+	synctest.Test(t, func(t *testing.T) {
+		f := dialPiped(t, srv, "/", WithConnLimits(0, 2))
+		a, err := f.Open("hello.txt")
+		if err != nil {
+			t.Fatal(err)
 		}
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		t.Fatalf("Open did not wait: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	_ = a.Close()
-	if err := <-done; err != nil {
-		t.Fatalf("Open after a slot freed: %v", err)
-	}
-	_ = b.Close()
+		b, err := f.Open("music/a.flac")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Directories hold no slot.
+		d, err := f.OpenContext(context.Background(), "music")
+		if err != nil {
+			t.Fatalf("directory: %v", err)
+		}
+		_ = d.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if _, err := f.OpenContext(ctx, "empty"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("third Open = %v, want a deadline error", err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			c, err := f.OpenContext(context.Background(), "empty")
+			if err == nil {
+				_ = c.Close()
+			}
+			done <- err
+		}()
+		// Everything else is idle: the Open is waiting for a slot.
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("Open did not wait: %v", err)
+		default:
+		}
+		_ = a.Close()
+		if err := <-done; err != nil {
+			t.Fatalf("Open after a slot freed: %v", err)
+		}
+		_ = b.Close()
+	})
 }
 
 func TestServerHandleLimitLowersMaxOpenFiles(t *testing.T) {
@@ -868,20 +874,17 @@ func TestCloseFS(t *testing.T) {
 func TestCloseCancelsInFlightCalls(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
-	f := dialTo(t, srv, "/")
-	srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Hang: true})
-	errc := make(chan error, 1)
-	go func() { _, err := f.Stat("hello.txt"); errc <- err }()
-	time.Sleep(100 * time.Millisecond)
-	_ = f.Close()
-	select {
-	case err := <-errc:
-		if !errors.Is(err, gofs.ErrClosed) {
+	synctest.Test(t, func(t *testing.T) {
+		f := dialPiped(t, srv, "/")
+		srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Hang: true})
+		errc := make(chan error, 1)
+		go func() { _, err := f.Stat("hello.txt"); errc <- err }()
+		synctest.Wait() // the Stat is out and waiting for the hung reply
+		_ = f.Close()
+		if err := <-errc; !errors.Is(err, gofs.ErrClosed) {
 			t.Fatalf("err = %v, want ErrClosed", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Stat did not return after Close")
-	}
+	})
 }
 
 func canceled() context.Context {
@@ -936,23 +939,25 @@ func TestContextContract(t *testing.T) {
 func TestContextCancelDuringCall(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
-	f := dialTo(t, srv, "/")
-	srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Delay: 5 * time.Second})
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := f.StatContext(ctx, "hello.txt")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want deadline exceeded", err)
-	}
-	if time.Since(start) > 2*time.Second {
-		t.Fatalf("took %v", time.Since(start))
-	}
-	// The connection is still fine.
-	srv.Faults().Reset()
-	if _, err := f.Stat("music"); err != nil {
-		t.Fatalf("after cancel: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := dialPiped(t, srv, "/")
+		srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Delay: 5 * time.Second})
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := f.StatContext(ctx, "hello.txt")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want deadline exceeded", err)
+		}
+		if d := time.Since(start); d != 100*time.Millisecond {
+			t.Fatalf("took %v of fake time, want the 100ms deadline", d)
+		}
+		// The connection is still fine.
+		srv.Faults().Reset()
+		if _, err := f.Stat("music"); err != nil {
+			t.Fatalf("after cancel: %v", err)
+		}
+	})
 }
 
 func TestPlainMethodsViaInterfaces(t *testing.T) {

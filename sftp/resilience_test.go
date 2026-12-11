@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -163,70 +164,68 @@ func TestFileChangedAcrossReconnect(t *testing.T) {
 func TestReconnectDisabled(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
-	f := dialTo(t, srv, "/", WithTimeouts(0, 0, -1, 0))
-	if _, err := f.Stat("hello.txt"); err != nil {
-		t.Fatal(err)
-	}
-	srv.DropConnections()
-	var err error
-	for range 50 { // the client notices the drop asynchronously
-		if _, err = f.Stat("hello.txt"); err != nil {
-			break
+	synctest.Test(t, func(t *testing.T) {
+		f := dialPiped(t, srv, "/", WithTimeouts(0, 0, -1, 0))
+		if _, err := f.Stat("hello.txt"); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if err == nil {
-		t.Fatal("Stat kept working after the connection was dropped")
-	}
-	if got := srv.Stats().Conns; got != 1 {
-		t.Fatalf("Conns = %d, want 1: the client reconnected", got)
-	}
+		srv.DropConnections()
+		synctest.Wait() // the client notices the drop
+		if _, err := f.Stat("hello.txt"); err == nil {
+			t.Fatal("Stat kept working after the connection was dropped")
+		}
+		if got := srv.Stats().Conns; got != 1 {
+			t.Fatalf("Conns = %d, want 1: the client reconnected", got)
+		}
+	})
 }
 
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
-	f := dialTo(t, srv, "/", WithTimeouts(0, 150*time.Millisecond, 0, 0))
-	srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Hang: true, Times: 2})
-	for i := range 2 {
-		start := time.Now()
-		_, err := f.Stat("hello.txt")
-		var pe *gofs.PathError
-		if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &pe) {
-			t.Fatalf("call %d: err = %v, want a PathError wrapping DeadlineExceeded", i, err)
+	synctest.Test(t, func(t *testing.T) {
+		f := dialPiped(t, srv, "/", WithTimeouts(0, 150*time.Millisecond, 0, 0))
+		srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Hang: true, Times: 2})
+		for i := range 2 {
+			start := time.Now()
+			_, err := f.Stat("hello.txt")
+			var pe *gofs.PathError
+			if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &pe) {
+				t.Fatalf("call %d: err = %v, want a PathError wrapping DeadlineExceeded", i, err)
+			}
+			if d := time.Since(start); d != 150*time.Millisecond {
+				t.Fatalf("call %d took %v of fake time, want the 150ms call timeout", i, d)
+			}
 		}
-		if d := time.Since(start); d < 100*time.Millisecond || d > 3*time.Second {
-			t.Fatalf("call %d took %v", i, d)
+		// Two timeouts in a row tore the connection down; the next call dials.
+		if _, err := f.Stat("hello.txt"); err != nil {
+			t.Fatalf("after two timeouts: %v", err)
 		}
-	}
-	// Two timeouts in a row tore the connection down; the next call dials.
-	if _, err := f.Stat("hello.txt"); err != nil {
-		t.Fatalf("after two timeouts: %v", err)
-	}
-	if got := srv.Stats().Conns; got != 2 {
-		t.Fatalf("Conns = %d, want 2", got)
-	}
+		if got := srv.Stats().Conns; got != 2 {
+			t.Fatalf("Conns = %d, want 2", got)
+		}
+	})
 }
 
 func TestCallTimeoutCounterResets(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
-	// The call timeout also bounds the Stat that must succeed, so it leaves
-	// room for a loaded CI runner; the hung LSTAT still never answers.
-	f := dialTo(t, srv, "/", WithTimeouts(0, time.Second, 0, 0))
-	for range 3 {
-		srv.Faults().Reset()
-		srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Hang: true, Times: 1})
-		if _, err := f.Stat("hello.txt"); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err = %v", err)
+	synctest.Test(t, func(t *testing.T) {
+		f := dialPiped(t, srv, "/", WithTimeouts(0, time.Second, 0, 0))
+		for range 3 {
+			srv.Faults().Reset()
+			srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", Hang: true, Times: 1})
+			if _, err := f.Stat("hello.txt"); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v", err)
+			}
+			if _, err := f.Stat("hello.txt"); err != nil { // success resets the count
+				t.Fatal(err)
+			}
 		}
-		if _, err := f.Stat("hello.txt"); err != nil { // success resets the count
-			t.Fatal(err)
+		if got := srv.Stats().Conns; got != 1 {
+			t.Fatalf("Conns = %d, want 1: single timeouts must not drop the connection", got)
 		}
-	}
-	if got := srv.Stats().Conns; got != 1 {
-		t.Fatalf("Conns = %d, want 1: single timeouts must not drop the connection", got)
-	}
+	})
 }
 
 func TestProtocolViolationsAreNotRetried(t *testing.T) {

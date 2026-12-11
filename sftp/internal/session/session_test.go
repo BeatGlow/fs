@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -51,6 +52,18 @@ func baseConfig(srv *sftptest.Server) Config {
 		// passphrase that is maxAttempts bcrypt runs, which take tens of
 		// seconds under -race on a loaded machine.
 		DialTimeout: 2 * time.Minute,
+	}
+}
+
+// pipeDialer connects every dial to srv through an in-memory pipe, so a whole
+// session can run inside a testing/synctest bubble, where timeouts count fake
+// time. srv must be created outside the bubble: its TCP listener is not
+// bubble-aware.
+func pipeDialer(srv *sftptest.Server) func(context.Context, string, string) (net.Conn, error) {
+	return func(context.Context, string, string) (net.Conn, error) {
+		c, s := sftptest.Pipe()
+		go srv.ServeConn(s)
+		return c, nil
 	}
 }
 
@@ -178,27 +191,22 @@ func TestDialCanceled(t *testing.T) {
 
 func TestDialTimeoutOnSilentServer(t *testing.T) {
 	t.Parallel()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	go func() {
-		c, err := ln.Accept()
-		if err == nil {
-			defer func() { _ = c.Close() }()
-			time.Sleep(2 * time.Second) // never speaks SSH
+	synctest.Test(t, func(t *testing.T) {
+		cfg := Config{Addr: "127.0.0.1:22", User: "u", Password: "p", Policy: HostKeyInsecure, Agent: AgentOff, DialTimeout: 150 * time.Millisecond}
+		cfg.Dialer = func(context.Context, string, string) (net.Conn, error) {
+			c, peer := sftptest.Pipe()
+			t.Cleanup(func() { _ = peer.Close() }) // never speaks SSH
+			return c, nil
 		}
-	}()
-	cfg := Config{Addr: ln.Addr().String(), User: "u", Password: "p", Policy: HostKeyInsecure, Agent: AgentOff, DialTimeout: 150 * time.Millisecond}
-	start := time.Now()
-	_, err = Dial(context.Background(), cfg)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want deadline exceeded", err)
-	}
-	if time.Since(start) > time.Second {
-		t.Fatalf("took %v", time.Since(start))
-	}
+		start := time.Now()
+		_, err := Dial(context.Background(), cfg)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want deadline exceeded", err)
+		}
+		if d := time.Since(start); d != cfg.DialTimeout {
+			t.Fatalf("took %v of fake time, want the %v dial timeout", d, cfg.DialTimeout)
+		}
+	})
 }
 
 func TestVersionMismatchIsPermanent(t *testing.T) {
@@ -484,28 +492,31 @@ func TestReconnectDisabled(t *testing.T) {
 func TestReconnectRetriesUntilServerReturns(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)
-	var failures atomic.Int32 // dial attempts that still fail
-	cfg := baseConfig(srv)
-	cfg.RetryTimeout = 10 * time.Second
-	cfg.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if failures.Add(-1) >= 0 {
-			return nil, errors.New("connection refused")
+	synctest.Test(t, func(t *testing.T) {
+		var failures atomic.Int32 // dial attempts that still fail
+		cfg := baseConfig(srv)
+		cfg.RetryTimeout = 10 * time.Second
+		pipe := pipeDialer(srv)
+		cfg.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if failures.Add(-1) >= 0 {
+				return nil, errors.New("connection refused")
+			}
+			return pipe(ctx, network, addr)
 		}
-		return (&net.Dialer{}).DialContext(ctx, network, addr)
-	}
-	failures.Store(0)
-	s := dial(t, cfg)
-	c1, _ := s.Conn(context.Background())
-	failures.Store(3)
-	srv.DropConnections()
-	<-c1.Client.Done()
-	c2, err := s.Conn(context.Background())
-	if err != nil || c2.Gen != 2 {
-		t.Fatalf("Conn = %v, %v", c2, err)
-	}
-	if failures.Load() > -1 {
-		t.Fatalf("failures left = %d: the dialer was not retried", failures.Load())
-	}
+		failures.Store(0)
+		s := dial(t, cfg)
+		c1, _ := s.Conn(context.Background())
+		failures.Store(3)
+		srv.DropConnections()
+		<-c1.Client.Done()
+		c2, err := s.Conn(context.Background())
+		if err != nil || c2.Gen != 2 {
+			t.Fatalf("Conn = %v, %v", c2, err)
+		}
+		if failures.Load() > -1 {
+			t.Fatalf("failures left = %d: the dialer was not retried", failures.Load())
+		}
+	})
 }
 
 func TestReconnectHonoursContext(t *testing.T) {
@@ -562,17 +573,17 @@ func TestClose(t *testing.T) {
 func TestKeepAliveKeepsHealthyConnection(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)
-	cfg := baseConfig(srv)
-	// Each keepalive must be answered within one interval. A loaded CI
-	// runner has stalled this test for over a second, so the interval is
-	// well beyond that.
-	cfg.KeepAlive = 2 * time.Second
-	s := dial(t, cfg)
-	c, _ := s.Conn(context.Background())
-	time.Sleep(5 * time.Second) // two keepalives
-	if c.Dead() {
-		t.Fatalf("keepalive killed a healthy connection: %v", c.Client.Err())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		cfg := baseConfig(srv)
+		cfg.Dialer = pipeDialer(srv)
+		cfg.KeepAlive = 2 * time.Second
+		s := dial(t, cfg)
+		c, _ := s.Conn(context.Background())
+		time.Sleep(5 * time.Second) // two keepalives
+		if c.Dead() {
+			t.Fatalf("keepalive killed a healthy connection: %v", c.Client.Err())
+		}
+	})
 }
 
 // stallConn is a net.Conn that can be made to swallow what it receives,
@@ -594,26 +605,29 @@ func (c *stallConn) Read(p []byte) (int, error) {
 func TestKeepAliveDetectsSilentPeer(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t, nil)
-	var sc atomic.Pointer[stallConn]
-	cfg := baseConfig(srv)
-	cfg.KeepAlive = 50 * time.Millisecond
-	cfg.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
+	synctest.Test(t, func(t *testing.T) {
+		var sc atomic.Pointer[stallConn]
+		cfg := baseConfig(srv)
+		cfg.KeepAlive = 50 * time.Millisecond
+		pipe := pipeDialer(srv)
+		cfg.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := pipe(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			w := &stallConn{Conn: c}
+			sc.Store(w)
+			return w, nil
 		}
-		w := &stallConn{Conn: c}
-		sc.Store(w)
-		return w, nil
-	}
-	s := dial(t, cfg)
-	c, _ := s.Conn(context.Background())
-	sc.Load().stalled.Store(true)
-	select {
-	case <-c.Client.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("keepalive did not notice a peer that stopped answering")
-	}
+		s := dial(t, cfg)
+		c, _ := s.Conn(context.Background())
+		sc.Load().stalled.Store(true)
+		select {
+		case <-c.Client.Done(): // the keepalive noticed a peer that stopped answering
+		case <-time.After(time.Minute): // fake time
+			t.Fatal("keepalive did not notice a peer that stopped answering")
+		}
+	})
 }
 
 func TestLogging(t *testing.T) {
