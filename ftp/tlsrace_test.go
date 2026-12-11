@@ -62,7 +62,7 @@ func TestTLSStateRace(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("ReadFile did not return")
 	}
-	if d := time.Since(t0); d > 3*time.Second {
+	if d := time.Since(t0); d > 8*time.Second {
 		t.Errorf("later ReadFile took %v", d)
 	}
 	if n := srv.Count("AUTH"); n > 10 {

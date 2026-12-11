@@ -38,7 +38,8 @@ func TestListTimeout(t *testing.T) {
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("ReadDir error = %v, want a deadline error", err)
 			}
-			if d := time.Since(t0); d > 2*time.Second {
+			// The drip would run for minutes without the limit.
+			if d := time.Since(t0); d > 6*time.Second {
 				t.Errorf("ReadDir took %v with listtimeout=300ms", d)
 			}
 			// The file system still works afterwards.

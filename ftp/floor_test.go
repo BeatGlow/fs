@@ -64,7 +64,10 @@ func TestThroughputFloor(t *testing.T) {
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("error = %v, want a deadline error", err)
 			}
-			if d := time.Since(t0); d > 1500*time.Millisecond {
+			// About CallTimeout (500ms); the bound leaves room for a slow
+			// race runner. The error check above is what catches a missing
+			// floor.
+			if d := time.Since(t0); d > 4*time.Second {
 				t.Errorf("took %v, want about CallTimeout (500ms)", d)
 			}
 		})

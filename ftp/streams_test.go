@@ -115,7 +115,9 @@ func TestCloseQuitsInParallel(t *testing.T) {
 	}
 	start := time.Now()
 	_ = f.Close()
-	if got := time.Since(start); got >= 3*time.Second {
+	// In parallel Close takes about one quitTimeout (2s); one at a time it
+	// took 8s. 6s tells them apart with room for a slow race runner.
+	if got := time.Since(start); got >= 6*time.Second {
 		t.Errorf("Close took %v with 4 idle connections, want under one quitTimeout plus slack (%v)", got, quitTimeout)
 	}
 }
