@@ -74,14 +74,18 @@ func TestContextCancelsInFlightCall(t *testing.T) {
 
 func TestWithTimeoutComposes(t *testing.T) {
 	t.Parallel()
-	fsys := fs.WithTimeout(mount(t, newFake()), time.Second)
-	if got, err := fs.ReadFile(fsys, "dir/a.txt"); err != nil || string(got) != "a\n" {
-		t.Errorf("ReadFile = %q, %v", got, err)
-	}
-	ti, err := fs.StatTyped(fsys, "hello.txt")
-	if err != nil || ti.FSType() != "nfs" {
-		t.Errorf("StatTyped = %v, %v", ti, err)
-	}
+	// The one-second timeout covers work that must succeed, so it runs on
+	// the bubble's clock, which only moves when every goroutine is blocked.
+	synctest.Test(t, func(t *testing.T) {
+		fsys := fs.WithTimeout(mount(t, newFake()), time.Second)
+		if got, err := fs.ReadFile(fsys, "dir/a.txt"); err != nil || string(got) != "a\n" {
+			t.Errorf("ReadFile = %q, %v", got, err)
+		}
+		ti, err := fs.StatTyped(fsys, "hello.txt")
+		if err != nil || ti.FSType() != "nfs" {
+			t.Errorf("StatTyped = %v, %v", ti, err)
+		}
+	})
 }
 
 func TestIdentityInfo(t *testing.T) {
