@@ -284,7 +284,7 @@ live-smb:
 .PHONY: integration-all
 integration-all: integration-up webdav-up http-up sftp-up smb-up ftp-up
 	@exit_code=0; \
-	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export \
+	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_MOUNTPORT=20048 NFS_TEST_EXPORT=/export \
 	WEBDAV_TEST_URL=http://127.0.0.1:20080/dav/ \
 	WEBDAV_TEST_AUTH_URL=http://127.0.0.1:20080/dav-auth/ \
 	WEBDAV_TEST_DIGEST_URL=http://127.0.0.1:20080/dav-digest/ \
