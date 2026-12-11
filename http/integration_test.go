@@ -166,7 +166,8 @@ func TestIntegration_BigFileChecksum(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			p := make([]byte, 64<<10)
-			off := int64(i) * 70_001
+			// Scattered offsets, wrapped to stay inside the 5 MiB file.
+			off := int64(i) * 70_001 % (5<<20 - 64<<10)
 			n, err := h.ReadAtContext(t.Context(), p, off)
 			if err != nil || n != len(p) || !bytes.Equal(p, bytes.Repeat([]byte{'A'}, len(p))) {
 				errs <- fmt.Errorf("reader %d: n=%d: %w", i, n, err)
