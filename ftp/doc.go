@@ -110,16 +110,21 @@
 // memory, ReadAt, and the skip over a gap) must keep up with a floor of 4
 // KiB/s: it fails with a deadline error once it has run longer than CallTimeout
 // plus the bytes received so far at that rate, and so overruns by at most one
-// DataTimeout. A single Read of an open file that streams returns as data
-// arrives and is bounded by DataTimeout only. A transfer cut short fails with
+// DataTimeout. A sequential Read of an open file is held to the same rate over
+// the life of the stream, but the time it may run ahead of that rate is capped
+// at CallTimeout (at least a second), so a server that sends fast and then
+// slows down is cut soon after, and time the caller spends between reads does
+// not count. A server that limits a connection to less than 4 KiB/s therefore
+// fails with a deadline error. A transfer cut short fails with
 // [ErrTruncated]. So does one that ends before the size the server gave for the
 // file, though the server said 226; one that runs past that size fails with
 // [github.com/BeatGlow/fs.ErrChanged]. A SIZE reply is exact. The size fact of
-// MLSD and MLST may be approximate (RFC 3659 §7.5.7), so when a transfer ends
-// at another length, SIZE decides: it agrees with the data and the transfer is
-// whole, it names another length and the transfer is cut short or the file
-// changed, and a server without SIZE is believed. A size read from a LIST line
-// is not held to, and nor is an unknown one.
+// MLSD and MLST may be approximate (RFC 3659 §7.5.7), and so may a size read
+// from a LIST line, so when a transfer ends at another length, SIZE decides: it
+// agrees with the data and the transfer is whole, it names another length and
+// the transfer is cut short or the file changed, and a server without SIZE is
+// believed. A SIZE that fails on I/O after a mismatch gives [ErrTruncated]. A
+// file of unknown size is not checked.
 //
 // # Logging
 //
