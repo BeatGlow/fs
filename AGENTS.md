@@ -200,7 +200,8 @@ Agents writing Go code in this repo must load and follow these skills:
 - Decoders of untrusted input have fuzz tests.
 - Integration tests against NFS-Ganesha in Docker use the `integration` build tag and run with
   `make integration` (not in pre-commit).
-- Target coverage: at least 85% per package.
+- Target coverage: at least 85% per package. `make cover` prints each package's coverage and lists
+  the ones below the target; it is a report and never fails.
 
 ## Workflow
 

@@ -32,6 +32,16 @@ test:
 race:
 	go test -race ./...
 
+# Reports the coverage of every package and lists those below COVER_TARGET
+# percent. It never fails. The profile goes to COVER_PROFILE, which .gitignore
+# covers.
+COVER_TARGET ?= 85
+COVER_PROFILE ?= coverage.out
+
+.PHONY: cover
+cover:
+	scripts/cover.sh $(COVER_TARGET) $(COVER_PROFILE)
+
 .PHONY: generate
 generate:
 	go generate ./...
