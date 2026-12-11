@@ -115,7 +115,12 @@ func TestIntegrationRestartChangedFile(t *testing.T) {
 		docker(ctx, t, "exec", name, "sh", "-c", `head -c "$1" /dev/urandom > "$2" && chmod 644 "$2"`, "sh", strconv.Itoa(size), path)
 	}
 	write(3 << 20)
-	t.Cleanup(func() { docker(t.Context(), t, "exec", name, "rm", "-f", path) })
+	// t.Context is already canceled when cleanups run.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		docker(ctx, t, "exec", name, "rm", "-f", path)
+	})
 
 	file, err := f.OpenContext(ctx, base)
 	if err != nil {

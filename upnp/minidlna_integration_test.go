@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	gofs "io/fs"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -55,7 +58,21 @@ func dialMiniDLNA(t *testing.T, opts ...fs.OpenOption) (*FS, string) {
 	t.Helper()
 	ctx := t.Context()
 	// A listing is kept only while SystemUpdateID stays the same.
-	f, err := Dial(ctx, minidlnaURL(t), append([]fs.OpenOption{WithListingTTL(time.Nanosecond)}, opts...)...)
+	// MiniDLNA puts its container address in the media URLs, which the host
+	// cannot reach (Docker Desktop) and which is another host to the host
+	// policy. Send every connection to the published port instead.
+	raw := minidlnaURL(t)
+	pu, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := pu.Host
+	var d net.Dialer
+	tr := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return d.DialContext(ctx, network, published)
+	}}
+	t.Cleanup(tr.CloseIdleConnections)
+	f, err := Dial(ctx, raw, append([]fs.OpenOption{WithListingTTL(time.Nanosecond), WithCrossHost(), WithTransport(tr)}, opts...)...)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

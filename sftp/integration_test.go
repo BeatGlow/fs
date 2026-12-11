@@ -361,7 +361,11 @@ func TestIntegrationBigFileRandomReadAt(t *testing.T) {
 }
 
 func TestIntegrationConcurrentReaders(t *testing.T) {
-	f := dialKey(t, "")
+	// All 200 readers share one channel, and sftp-server answers in order,
+	// so a READDIR can wait behind about 130 whole-file reads. Under the
+	// load of the full Docker matrix that took longer than the default
+	// 30s call timeout.
+	f := dialKey(t, "", sftp.WithTimeouts(0, 3*time.Minute, 0, 0))
 	want := bigHash(t, f)
 	var wg sync.WaitGroup
 	for i := range 200 {
