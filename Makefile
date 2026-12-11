@@ -74,7 +74,7 @@ integration-up:
 	docker rm -f fs-ganesha >/dev/null 2>&1 || true
 	docker volume rm fs-ganesha-export 2>/dev/null || true
 	docker volume create fs-ganesha-export
-	docker run -d --privileged --name fs-ganesha -p 127.0.0.1:20490:2049/tcp -v fs-ganesha-export:/export beatglow/fs-nfs-ganesha:latest
+	docker run -d --privileged --name fs-ganesha -p 127.0.0.1:20490:2049/tcp -p 127.0.0.1:20111:111/tcp -p 127.0.0.1:20048:20048/tcp -v fs-ganesha-export:/export beatglow/fs-nfs-ganesha:latest
 	@echo "Waiting for NFS-Ganesha to be ready..."
 	@for i in {1..60}; do \
 		if nc -z 127.0.0.1 20490 2>/dev/null; then \
@@ -97,7 +97,7 @@ integration-down:
 .PHONY: integration
 integration: integration-up
 	@exit_code=0; \
-	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export go test -tags integration -count=1 ./nfs/... || exit_code=$$?; \
+	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_MOUNTPORT=20048 NFS_TEST_EXPORT=/export go test -tags integration -count=1 ./nfs/... || exit_code=$$?; \
 	$(MAKE) integration-down; \
 	exit $$exit_code
 
