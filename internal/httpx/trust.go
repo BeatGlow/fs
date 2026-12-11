@@ -13,12 +13,14 @@ import (
 	"sync"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/errx"
 )
 
 // Trust describes what may be accepted when the server's certificate fails
 // normal verification. The order is: normal verification (the roots of the
 // TLS configuration or the system roots, and the server name), then Pins,
-// then Provider, then failure.
+// then Provider, then failure. A failure matches [fs.ErrUntrusted] and keeps
+// the verification error, so [errors.As] still finds the [x509] error behind it.
 type Trust struct {
 	// URL is the URL being opened, passed to Provider in fs.TrustRequest.URL
 	// without a password.
@@ -70,7 +72,7 @@ func (t *Trust) Install(tlsCfg *tls.Config) {
 
 func (t *Trust) verify(cs tls.ConnectionState, roots *x509.CertPool) error {
 	if len(cs.PeerCertificates) == 0 {
-		return errors.New("httpx: server presented no certificate")
+		return errx.New("httpx: server presented no certificate", fs.ErrUntrusted)
 	}
 	leaf := cs.PeerCertificates[0]
 	host, herr := t.verifyHost(cs)
@@ -99,7 +101,7 @@ func (t *Trust) verify(cs tls.ConnectionState, roots *x509.CertPool) error {
 		return nil
 	}
 	if t.Provider == nil {
-		return verr
+		return errx.Wrap(verr, fs.ErrUntrusted)
 	}
 	chain := make([][]byte, len(cs.PeerCertificates))
 	for i, c := range cs.PeerCertificates {
@@ -117,10 +119,10 @@ func (t *Trust) verify(cs tls.ConnectionState, roots *x509.CertPool) error {
 		Reason:      reason(verr),
 	})
 	if err != nil {
-		return fmt.Errorf("httpx: trust decision: %w", err)
+		return errx.Wrap(fmt.Errorf("httpx: trust decision: %w", err), fs.ErrUntrusted)
 	}
 	if !ok {
-		return verr
+		return errx.Wrap(verr, fs.ErrUntrusted)
 	}
 	t.mu.Lock()
 	t.accepted[key] = true

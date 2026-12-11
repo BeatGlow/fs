@@ -263,3 +263,56 @@ func TestNewTrust(t *testing.T) {
 		t.Errorf("NewTrust = %+v, want pins and no provider", tr)
 	}
 }
+
+func TestTrustFailureClasses(t *testing.T) {
+	t.Parallel()
+	srv := tlsServer(t)
+	tests := []struct {
+		name  string
+		trust *Trust
+		isErr error
+	}{
+		{name: "pin mismatch", trust: &Trust{Pins: []string{fs.Fingerprint([]byte("x"))}}},
+		{name: "provider declines", trust: &Trust{Provider: fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) { return false, nil })}},
+		{name: "provider fails", trust: &Trust{Provider: fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) { return false, errBoom })}, isErr: errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.trust.URL = openURL(t, srv.URL)
+			err := trustGet(t, srv.URL, tt.trust)
+			if !errors.Is(err, fs.ErrUntrusted) || fs.Classify(err) != fs.ClassTrust {
+				t.Fatalf("err = %v, class %v", err, fs.Classify(err))
+			}
+			if tt.isErr != nil && !errors.Is(err, tt.isErr) {
+				t.Errorf("err = %v, want it to wrap %v", err, tt.isErr)
+			}
+			if tt.isErr == nil {
+				var unknown x509.UnknownAuthorityError
+				if !errors.As(err, &unknown) {
+					t.Errorf("err = %v, want the x509 error reachable with errors.As", err)
+				}
+			}
+		})
+	}
+}
+
+var errBoom = errors.New("boom")
+
+func TestTrustNoCertificate(t *testing.T) {
+	t.Parallel()
+	err := (&Trust{}).verify(tls.ConnectionState{}, nil)
+	if !errors.Is(err, fs.ErrUntrusted) {
+		t.Errorf("err = %v, want fs.ErrUntrusted", err)
+	}
+}
+
+func TestNoTrustKeepsVerificationError(t *testing.T) {
+	t.Parallel()
+	srv := tlsServer(t)
+	err := trustGet(t, srv.URL, nil)
+	var cve *tls.CertificateVerificationError
+	if !errors.As(err, &cve) || fs.Classify(err) != fs.ClassTrust {
+		t.Errorf("err = %v (%T), class %v", err, err, fs.Classify(err))
+	}
+}

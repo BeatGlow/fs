@@ -31,23 +31,45 @@ const (
 	maxRealmsPerOrigin = 8
 )
 
-// authError is a sentinel authentication failure. It also matches
-// [fs.ErrPermission].
-type authError struct{ msg string }
+// authError is a sentinel authentication failure. It always matches
+// [fs.ErrPermission], and also [fs.ErrAuth] when login failed, or
+// [errors.ErrUnsupported] when the client has no way to log in.
+type authError struct {
+	msg         string
+	login       bool // matches fs.ErrAuth
+	unsupported bool // matches errors.ErrUnsupported
+}
 
 func (e *authError) Error() string { return e.msg }
 
-// Is reports whether target is [fs.ErrPermission].
-func (e *authError) Is(target error) bool { return target == fs.ErrPermission }
+// Is reports whether target is [fs.ErrPermission], and for the matching kind
+// of error [fs.ErrAuth] or [errors.ErrUnsupported].
+func (e *authError) Is(target error) bool {
+	switch target {
+	case fs.ErrPermission:
+		return true
+	case fs.ErrAuth:
+		return e.login
+	case errors.ErrUnsupported:
+		return e.unsupported
+	}
+	return false
+}
 
 var (
 	// ErrAuthUnsupported is returned when the server offers only schemes
-	// the client can't use. The error text lists the offered schemes.
-	ErrAuthUnsupported error = &authError{"httpx: no supported authentication scheme"}
+	// the client can't use, or only Basic or Bearer over plain http without
+	// AllowInsecureAuth. The error text lists the offered schemes. It matches
+	// [fs.ErrPermission] and [errors.ErrUnsupported] but not [fs.ErrAuth]:
+	// no credentials could have helped, so a caller that prompts for a
+	// password on [fs.ErrAuth] must not prompt here. [fs.Classify] reports it
+	// as [fs.ClassUnsupported].
+	ErrAuthUnsupported error = &authError{msg: "httpx: no supported authentication scheme", unsupported: true}
 
-	// ErrAuthFailed is returned when the credentials provider gave up or
-	// the server rejected the credentials.
-	ErrAuthFailed error = &authError{"httpx: authentication failed"}
+	// ErrAuthFailed is returned when the credentials provider gave up, no
+	// credentials were available, or the server rejected the credentials. It
+	// matches [fs.ErrAuth] and [fs.ErrPermission].
+	ErrAuthFailed error = &authError{msg: "httpx: authentication failed", login: true}
 )
 
 // Auth handles 401 challenges (RFC 9110 §11): Bearer through a hook, Digest
@@ -92,6 +114,13 @@ type session struct {
 	dig       digestChallenge
 	nc        uint32 // guarded by authState.mu
 	confirmed bool   // guarded by authState.mu: a request using it succeeded
+
+	// req and pending track a provider answer that the credentials
+	// observer has not been told about yet. req is immutable; pending is
+	// guarded by authState.mu and cleared by claim, so each answer is
+	// reported once however many requests race on it.
+	req     fs.CredentialRequest
+	pending bool
 }
 
 type originAuth struct {
@@ -347,7 +376,7 @@ func (a *authState) respondPassword(ctx context.Context, origin string, r *http.
 		return cur, nil // renewed while this request was in flight
 	}
 	if d := pl.digest; d != nil && d.stale && used != nil && used == cur && used.scheme == "digest" {
-		s := &session{scheme: "digest", realm: realm, creds: used.creds, dig: *d, confirmed: used.confirmed}
+		s := &session{scheme: "digest", realm: realm, creds: used.creds, dig: *d, confirmed: used.confirmed, req: used.req, pending: used.pending}
 		oa.sessions[realm] = s
 		if s.confirmed {
 			oa.last = s
@@ -372,12 +401,13 @@ func (a *authState) respondPassword(ctx context.Context, origin string, r *http.
 	attempt := oa.attempts[realm]
 	a.mu.Unlock()
 
-	creds, err := a.cfg.Credentials.Credentials(ctx, fs.CredentialRequest{
+	req := fs.CredentialRequest{
 		URL:     a.requestURL(r.URL, userHint),
 		Name:    a.cfg.Name,
 		Realm:   realm,
 		Attempt: attempt,
-	})
+	}
+	creds, err := a.cfg.Credentials.Credentials(ctx, req)
 	if err != nil {
 		if errors.Is(err, fs.ErrNoCredentials) {
 			return nil, fmt.Errorf("%w: %w", ErrAuthFailed, err)
@@ -385,6 +415,9 @@ func (a *authState) respondPassword(ctx context.Context, origin string, r *http.
 		return nil, fmt.Errorf("%w: credentials: %w", ErrAuthFailed, err)
 	}
 	s := &session{scheme: pl.scheme, realm: realm, creds: creds}
+	if _, ok := a.cfg.Credentials.(fs.CredentialObserver); ok {
+		s.req, s.pending = req, true
+	}
 	if pl.digest != nil {
 		s.dig = *pl.digest
 	}
@@ -395,4 +428,49 @@ func (a *authState) respondPassword(ctx context.Context, origin string, r *http.
 	}
 	a.mu.Unlock()
 	return s, nil
+}
+
+// claim returns the credential request of s if the answer it holds has not
+// been reported yet, and marks it reported. It is the only place that clears
+// pending, so a result is delivered once even when requests race.
+func (a *authState) claim(s *session) (fs.CredentialRequest, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !s.pending {
+		return fs.CredentialRequest{}, false
+	}
+	s.pending = false
+	return s.req, true
+}
+
+// report tells the credentials observer, if there is one, the outcome for
+// the answer s holds, unless it was reported already. It must run with mu
+// free: the observer is a user callback.
+func (a *authState) report(ctx context.Context, s *session, accepted bool) {
+	req, ok := a.claim(s)
+	if !ok {
+		return
+	}
+	if obs, ok := a.cfg.Credentials.(fs.CredentialObserver); ok {
+		obs.CredentialResult(ctx, req, accepted)
+	}
+}
+
+// rejected reports a 401 on a request that carried s. It is a rejection of
+// the answer only when the challenge is for the realm of s and is not a
+// stale digest nonce, which asks for a new nonce, not new credentials; the
+// answer stays pending otherwise.
+func (a *authState) rejected(ctx context.Context, s *session, h http.Header) {
+	for _, c := range parseChallenges(h.Values("Www-Authenticate")) {
+		if c.params["realm"] != s.realm {
+			continue
+		}
+		if c.scheme == "digest" {
+			if d, ok := digestFromChallenge(c); ok && d.stale {
+				return
+			}
+		}
+		a.report(ctx, s, false)
+		return
+	}
 }

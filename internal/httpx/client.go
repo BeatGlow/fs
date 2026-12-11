@@ -527,6 +527,9 @@ func (c *Client) send(st *sendState) (*http.Response, error) {
 			return nil, fmt.Errorf("%s %s: %w", st.method, logx.URL(st.u), err)
 		}
 		if resp.StatusCode == http.StatusUnauthorized && authOn {
+			if used != nil {
+				c.auth.rejected(st.ctx, used, resp.Header)
+			}
 			if authRounds >= maxAuthRound {
 				_ = resp.Body.Close()
 				return nil, fmt.Errorf("%w: %s %s", ErrAuthFailed, st.method, logx.URL(st.u))
@@ -541,6 +544,7 @@ func (c *Client) send(st *sendState) (*http.Response, error) {
 			continue
 		}
 		if used != nil && resp.StatusCode != http.StatusUnauthorized {
+			c.auth.report(st.ctx, used, true)
 			c.auth.confirm(origin, used, resp.StatusCode/100 == 2)
 		}
 		if delay, ok := c.retryableStatus(st, resp, tries); ok {

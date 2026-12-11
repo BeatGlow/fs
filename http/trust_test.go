@@ -27,8 +27,12 @@ func TestTLSTrust(t *testing.T) {
 	t.Run("untrusted fails", func(t *testing.T) {
 		t.Parallel()
 		var unknown x509.UnknownAuthorityError
-		if _, err := fs.Open(ctx, srv.URL+"/", retry); !errors.As(err, &unknown) {
+		_, err := fs.Open(ctx, srv.URL+"/", retry)
+		if !errors.As(err, &unknown) {
 			t.Errorf("error = %v, want unknown authority", err)
+		}
+		if fs.Classify(err) != fs.ClassTrust {
+			t.Errorf("class = %v, want trust", fs.Classify(err))
 		}
 	})
 	t.Run("pin", func(t *testing.T) {
@@ -69,8 +73,9 @@ func TestTLSTrust(t *testing.T) {
 	t.Run("trust provider declines", func(t *testing.T) {
 		t.Parallel()
 		helper := fs.NewHelper(fs.Helper{Trust: func(context.Context, fs.TrustRequest) (bool, error) { return false, nil }})
-		if _, err := fs.Open(ctx, srv.URL+"/", retry, fs.WithCredentials(helper)); err == nil {
-			t.Error("declined certificate accepted")
+		_, err := fs.Open(ctx, srv.URL+"/", retry, fs.WithCredentials(helper))
+		if !errors.Is(err, fs.ErrUntrusted) || fs.Classify(err) != fs.ClassTrust {
+			t.Errorf("declined certificate: err = %v, class %v", err, fs.Classify(err))
 		}
 	})
 	t.Run("root CAs", func(t *testing.T) {
