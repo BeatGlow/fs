@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/memnet"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
@@ -18,7 +19,7 @@ import (
 // itself must be created outside the bubble: its TCP listener is not.
 func pipeDialer(srv *sftptest.Server) Option {
 	return WithDialer(func(context.Context, string, string) (net.Conn, error) {
-		c, s := sftptest.Pipe()
+		c, s := memnet.Pipe()
 		go srv.ServeConn(s)
 		return c, nil
 	})
@@ -100,7 +101,7 @@ func TestSynctestReconnectBackoff(t *testing.T) {
 			if refuse {
 				return nil, errors.New("connection refused")
 			}
-			c, s := sftptest.Pipe()
+			c, s := memnet.Pipe()
 			go srv.ServeConn(s)
 			return c, nil
 		})

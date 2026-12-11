@@ -26,6 +26,7 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/memnet"
 	"github.com/BeatGlow/fs/sftp/internal/client"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 )
@@ -60,7 +61,7 @@ func baseConfig(srv *sftptest.Server) Config {
 // bubble-aware.
 func pipeDialer(srv *sftptest.Server) func(context.Context, string, string) (net.Conn, error) {
 	return func(context.Context, string, string) (net.Conn, error) {
-		c, s := sftptest.Pipe()
+		c, s := memnet.Pipe()
 		go srv.ServeConn(s)
 		return c, nil
 	}
@@ -193,7 +194,7 @@ func TestDialTimeoutOnSilentServer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := Config{Addr: "127.0.0.1:22", User: "u", Password: "p", Policy: HostKeyInsecure, DialTimeout: 150 * time.Millisecond}
 		cfg.Dialer = func(context.Context, string, string) (net.Conn, error) {
-			c, peer := sftptest.Pipe()
+			c, peer := memnet.Pipe()
 			t.Cleanup(func() { _ = peer.Close() }) // never speaks SSH
 			return c, nil
 		}
