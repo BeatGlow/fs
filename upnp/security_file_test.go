@@ -7,11 +7,13 @@ import (
 	gofs "io/fs"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/upnp/internal/didl"
 	"github.com/BeatGlow/fs/upnp/internal/upnptest"
 )
 
@@ -65,7 +67,7 @@ func TestReadStopsAtListedSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := fl.(*File)
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	// One large read must not run past the listed size.
 	buf := make([]byte, 4096)
@@ -80,7 +82,7 @@ func TestReadStopsAtListedSize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadAll: %v", err)
 	}
-	if got := append(buf[:n:n], rest...); !bytes.Equal(got, body[:1000]) {
+	if got := slices.Concat(buf[:n], rest); !bytes.Equal(got, body[:1000]) {
 		t.Errorf("read %d bytes, want the first 1000 of the body", len(got))
 	}
 }
@@ -107,7 +109,7 @@ func TestContentRangeTotalMustMatchListing(t *testing.T) {
 				t.Fatal(err)
 			}
 			file := fl.(*File)
-			defer file.Close()
+			defer func() { _ = file.Close() }()
 			if _, err := file.Seek(10, io.SeekStart); err != nil {
 				t.Fatal(err)
 			}
@@ -116,6 +118,23 @@ func TestContentRangeTotalMustMatchListing(t *testing.T) {
 				t.Errorf("Read after Seek = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestItemExtraIsACopy(t *testing.T) {
+	t.Parallel()
+	fi := &fileInfo{
+		obj: &didl.Object{ID: "1", Extra: map[string][]string{"upnp:actor": {"A", "B"}}},
+		res: -1,
+	}
+	first := fi.Sys().(*Item)
+	first.Extra["upnp:actor"][0] = "changed"
+	first.Extra["upnp:actor"] = append(first.Extra["upnp:actor"], "C")
+	first.Extra["new"] = []string{"x"}
+
+	second := fi.Sys().(*Item)
+	if got := second.Extra["upnp:actor"]; !slices.Equal(got, []string{"A", "B"}) || len(second.Extra) != 1 {
+		t.Errorf("Extra after a caller wrote to its copy = %v", second.Extra)
 	}
 }
 

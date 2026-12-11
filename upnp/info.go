@@ -3,8 +3,8 @@ package upnp
 import (
 	"hash/fnv"
 	gofs "io/fs"
-	"maps"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -158,7 +158,7 @@ func (fi *fileInfo) Sys() any {
 		AlbumArtURI: fi.art,
 		ChildCount:  o.ChildCount,
 		Restricted:  o.Restricted,
-		Extra:       maps.Clone(o.Extra),
+		Extra:       cloneExtra(o.Extra),
 		UpdateID:    o.ObjectUpdateID,
 	}
 	if o.Container {
@@ -177,6 +177,19 @@ func (fi *fileInfo) Sys() any {
 		it.ProtocolInfo = r.ProtocolInfo
 	}
 	return it
+}
+
+// cloneExtra copies m and the slices in it, so a caller that writes to the
+// result does not change the cached object other callers see.
+func cloneExtra(m map[string][]string) map[string][]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(m))
+	for k, v := range m {
+		out[k] = slices.Clone(v)
+	}
+	return out
 }
 
 // FileID returns "<UDN>/<object ID>": unique across servers, and stable as
