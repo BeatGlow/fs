@@ -291,7 +291,11 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPa
 		if o.TLSConfig != nil && o.TLSConfig.InsecureSkipVerify {
 			// The caller's own setting turns off verification, the
 			// fingerprints and the trust provider alike.
-			httpx.WarnInsecureTLS(ctx, c.log, &url.URL{Scheme: "ftp", Host: addr})
+			scheme := "ftp"
+			if o.implicit {
+				scheme = "ftps"
+			}
+			httpx.WarnInsecureTLS(ctx, c.log, &url.URL{Scheme: scheme, Host: addr})
 		}
 	}
 	c.data = data.Config{
@@ -1283,16 +1287,34 @@ const maxWholeFileTimeout = 24 * time.Hour
 // floor holds the reading of data to minThroughput. A read that began at
 // start may take the grace period, which covers the commands before the
 // data, and 1/minThroughput seconds for every byte received so far, so a
-// transfer that goes on at the floor rate is never cut, and one that
-// stalls is cut after at most one more DataTimeout. A nil *floor allows
+// transfer that goes on at the floor rate is never cut. A nil *floor allows
 // everything.
+//
+// A floor with a burst limit (see [newStreamFloor]) also caps the credit that
+// fast data banks: the time allowed beyond the time spent never exceeds
+// burst, so a stream that stalls is cut about burst plus one DataTimeout after
+// it slows down, however much it sent before. Without a burst limit the
+// credit is unbounded, which is right for a call that has its own outer
+// bound.
 type floor struct {
 	start time.Time
 	grace time.Duration
+	burst time.Duration // 0: no cap on banked credit
 }
 
 // newFloor starts a floor now with the given grace period.
 func newFloor(grace time.Duration) *floor { return &floor{start: time.Now(), grace: grace} }
+
+// newStreamFloor is like newFloor for a stream that stays open across many
+// reads and has no outer bound. Its banked credit is capped at the grace
+// period, CallTimeout, and at least a second: that is the slack a new stream
+// starts with, so a stream never has more at a later point than at the
+// start.
+func newStreamFloor(grace time.Duration) *floor {
+	fl := newFloor(grace)
+	fl.burst = max(grace, time.Second)
+	return fl
+}
 
 // allowed returns how long a transfer of n bytes so far may have taken.
 func (fl *floor) allowed(n int64) time.Duration {
@@ -1306,7 +1328,18 @@ func (fl *floor) allowed(n int64) time.Duration {
 
 // exceeded reports whether n bytes took longer than the floor allows.
 func (fl *floor) exceeded(n int64) bool {
-	return fl != nil && time.Since(fl.start) > fl.allowed(n)
+	if fl == nil {
+		return false
+	}
+	elapsed := time.Since(fl.start)
+	allowed := fl.allowed(n)
+	if fl.burst > 0 && allowed-elapsed > fl.burst {
+		// Forfeit the surplus above the cap: move start back so that the
+		// credit left is exactly burst.
+		fl.start = fl.start.Add(-(allowed - elapsed - fl.burst))
+		elapsed = time.Since(fl.start)
+	}
+	return elapsed > allowed
 }
 
 // err is the error of a transfer below the floor. It matches
@@ -1330,7 +1363,7 @@ func (c *core) wholeFileTimeout(n int64, known bool) time.Duration {
 
 // ReadFile returns the contents of the file name, read in one transfer. A
 // file larger than [Options.MaxReadFile] fails with an error that matches
-// [io/fs.ErrInvalid].
+// [github.com/BeatGlow/fs.ErrFileTooLarge] (and so [io/fs.ErrInvalid]).
 func (f *FS) ReadFile(name string) ([]byte, error) {
 	return f.ReadFileContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }

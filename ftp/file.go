@@ -431,7 +431,7 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 		}
 		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.real, Offset: rest})
 		if err == nil {
-			s := &stream{cn: cn, tr: tr, off: rest, last: time.Now(), fl: newFloor(f.c.opts.CallTimeout), from: rest}
+			s := &stream{cn: cn, tr: tr, off: rest, last: time.Now(), fl: newStreamFloor(f.c.opts.CallTimeout), from: rest}
 			f.started()
 			f.streamed.Store(true)
 			return s, nil
