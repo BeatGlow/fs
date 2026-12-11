@@ -125,9 +125,11 @@
 // album art URLs must use http or https and point at the description's host
 // (any port) unless Options.AllowCrossHost is set; others fail with
 // [ErrHostPolicy]. That includes a control URL that is absolute or that
-// the description's URLBase moves to another host: [Dial] fails. A
-// link-local IPv6 address is the same host only with the same zone: fe80::1%en0
-// and fe80::1%en1, or fe80::1 without a zone, are different hosts.
+// the description's URLBase moves to another host: [Dial] fails. Redirects
+// follow the same rule, and a refused one matches [ErrHostPolicy] too. A
+// link-local IPv6 address is the same host only with the same zone:
+// fe80::1%en0 and fe80::1%en1, or fe80::1 without a zone, are different
+// hosts.
 // [FS.OpenAlbumArt] applies the rule when it opens the art.
 //
 // # URLs

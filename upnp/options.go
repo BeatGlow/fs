@@ -356,8 +356,12 @@ func (o *Options) httpConfig() httpx.Config {
 		MaxInFlight:           o.MaxConns,
 		MaxRedirects:          3,
 		AllowCrossOrigin:      o.AllowCrossHost,
-		UserAgent:             o.UserAgent,
-		Logger:                o.log,
+		// Redirects follow the host policy, so a refused one matches
+		// ErrHostPolicy. Every hop followed is on the description's host,
+		// so the URL being redirected stands in for the description's.
+		CheckRedirect: func(from, to *url.URL) error { return hostPolicy(o.AllowCrossHost, from, to) },
+		UserAgent:     o.UserAgent,
+		Logger:        o.log,
 	}
 }
 

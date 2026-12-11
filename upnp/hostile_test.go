@@ -181,8 +181,8 @@ func TestCrossHostRedirect(t *testing.T) {
 		before := hits.Load()
 		f := dialT(t, s)
 		_, err := f.ReadFile("r.mp3")
-		if !errors.Is(err, httpx.ErrRedirect) {
-			t.Errorf("ReadFile through a cross-host redirect = %v, want a refused redirect", err)
+		if !errors.Is(err, ErrHostPolicy) || !errors.Is(err, httpx.ErrRedirect) {
+			t.Errorf("ReadFile through a cross-host redirect = %v, want a refused redirect matching ErrHostPolicy", err)
 		}
 		if hits.Load() != before {
 			t.Error("the redirect target was contacted")
@@ -359,5 +359,29 @@ func TestMediaURLZones(t *testing.T) {
 				t.Errorf("ReadFile = %d bytes, %v", len(got), err)
 			}
 		})
+	}
+}
+
+// TestSameHostRedirect checks that a media redirect to the description's
+// host on another port is followed: the host policy allows any port, though
+// that is another origin.
+func TestSameHostRedirect(t *testing.T) {
+	t.Parallel()
+	body := content(2000, 7)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(target.Close)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/m.mp3", http.StatusFound)
+	}))
+	t.Cleanup(redirector.Close)
+	root := &upnptest.Node{Children: []*upnptest.Node{
+		{Title: "r", RawRes: sizedRes(redirector.URL+"/r.mp3", len(body)), Content: body},
+	}}
+	f := dialT(t, newServer(t, root))
+	got, err := f.ReadFile("r.mp3")
+	if err != nil || string(got) != string(body) {
+		t.Fatalf("ReadFile through a same-host redirect = %d bytes, %v; want %d bytes", len(got), err, len(body))
 	}
 }

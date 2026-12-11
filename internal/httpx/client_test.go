@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -336,6 +337,43 @@ func TestSameHostUpgradePorts(t *testing.T) {
 	}
 	if err := c.checkRedirect(mustURL(t, "http://h/"), mustURL(t, "https://h/")); err != nil {
 		t.Errorf("checkRedirect 80 to 443 = %v", err)
+	}
+}
+
+// TestCheckRedirectHook checks that Config.CheckRedirect replaces the
+// origin rule but not the scheme checks, and that its error is kept.
+func TestCheckRedirectHook(t *testing.T) {
+	t.Parallel()
+	errPolicy := errors.New("policy")
+	c := newTestClient(t, Config{CheckRedirect: func(_, to *url.URL) error {
+		if to.Hostname() != "h" {
+			return errPolicy
+		}
+		return nil
+	}})
+	tests := []struct {
+		name, from, to string
+		want           error // nil: followed
+	}{
+		{name: "other port", from: "http://h:8080/", to: "http://h:9090/"},
+		{name: "other host", from: "http://h/", to: "http://other/", want: errPolicy},
+		{name: "bad scheme", from: "http://h/", to: "ftp://h/", want: ErrRedirect},
+		{name: "downgrade", from: "https://h/", to: "http://h/", want: ErrRedirect},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := c.checkRedirect(mustURL(t, tt.from), mustURL(t, tt.to))
+			if tt.want == nil {
+				if err != nil {
+					t.Errorf("checkRedirect = %v, want nil", err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.want) || !errors.Is(err, ErrRedirect) {
+				t.Errorf("checkRedirect = %v, want %v wrapped in ErrRedirect", err, tt.want)
+			}
+		})
 	}
 }
 

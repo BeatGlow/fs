@@ -312,6 +312,12 @@ func (c *core) allowed(u *url.URL) error { return c.allowedFor(c.desc, u) }
 // base the URL the description came from. A nil base allows nothing unless
 // Options.AllowCrossHost is set.
 func (c *core) allowedFor(base, u *url.URL) error {
+	return hostPolicy(c.opts.AllowCrossHost, base, u)
+}
+
+// hostPolicy is the host policy: u must use http or https, carry no
+// userinfo, and name the host of base (any port) unless allowCross is set.
+func hostPolicy(allowCross bool, base, u *url.URL) error {
 	if u == nil {
 		return ErrHostPolicy
 	}
@@ -321,7 +327,7 @@ func (c *core) allowedFor(base, u *url.URL) error {
 	if u.User != nil {
 		return fmt.Errorf("%w: URL has userinfo", ErrHostPolicy)
 	}
-	if c.opts.AllowCrossHost {
+	if allowCross {
 		return nil
 	}
 	if base == nil || u.Hostname() == "" || !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), strings.TrimSuffix(base.Hostname(), ".")) {

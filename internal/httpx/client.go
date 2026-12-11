@@ -118,6 +118,13 @@ type Config struct {
 	// are sent to it. Default false.
 	AllowCrossOrigin bool
 
+	// CheckRedirect, if set, decides which redirect targets to follow in
+	// place of the origin rule and AllowCrossOrigin. It runs after the
+	// scheme checks (http or https only, no downgrade). An error refuses
+	// the redirect; the request fails with an error that wraps both it and
+	// [ErrRedirect]. Credentials still go only to the original origin.
+	CheckRedirect func(from, to *url.URL) error
+
 	// UserAgent is sent on requests that have none. Default "github.com/BeatGlow/fs".
 	UserAgent string
 
@@ -142,6 +149,7 @@ type Client struct {
 	retryBudget  time.Duration // zero: retries disabled
 	maxRedirects int
 	crossOrigin  bool
+	checkTarget  func(from, to *url.URL) error
 	userAgent    string
 }
 
@@ -153,6 +161,7 @@ func New(cfg Config) (*Client, error) {
 		retryBudget:  orDefault(cfg.RetryTimeout, defaults.RetryTimeout),
 		maxRedirects: orDefaultInt(cfg.MaxRedirects, DefaultMaxRedirects),
 		crossOrigin:  cfg.AllowCrossOrigin,
+		checkTarget:  cfg.CheckRedirect,
 		userAgent:    cfg.UserAgent,
 		log:          cfg.Logger,
 	}
@@ -377,6 +386,12 @@ func (c *Client) checkRedirect(from, to *url.URL) error {
 	}
 	if from.Scheme == "https" && to.Scheme == "http" {
 		return fmt.Errorf("%w: downgrade from https to http (%s)", ErrRedirect, logx.URL(from))
+	}
+	if c.checkTarget != nil {
+		if err := c.checkTarget(from, to); err != nil {
+			return fmt.Errorf("%w: %w", ErrRedirect, err)
+		}
+		return nil
 	}
 	if sameOrigin(from, to) || sameHostUpgrade(from, to) || c.crossOrigin {
 		return nil
