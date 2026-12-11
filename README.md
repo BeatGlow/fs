@@ -158,7 +158,7 @@ and display name of a server, and never becomes a credential or a trust decision
 tests. Integration tests against real servers in Docker use the `integration` build
 tag; see `test/integration/README.md`. Results of testing against real servers on a
 home network are in `docs/live-testing.md`. Rules for contributors, including the
-clean-room rule for the NFS, SFTP and SMB clients, are in `AGENTS.md`.
+clean-room rule for the NFS, SFTP, SMB and FTP clients, are in `AGENTS.md`.
 
 ## License
 
