@@ -3,9 +3,10 @@ package ftp
 import (
 	"errors"
 	"fmt"
-	"io/fs"
+	gofs "io/fs"
 	"strings"
 
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ctrl"
 	"github.com/BeatGlow/fs/ftp/internal/data"
 	"github.com/BeatGlow/fs/ftp/internal/list"
@@ -44,19 +45,17 @@ var (
 
 	// ErrNoRestart means the server refused REST, so a read can't start
 	// in the middle of a file. It matches [io/fs.ErrInvalid].
-	ErrNoRestart = fmt.Errorf("ftp: server does not support REST: %w", fs.ErrInvalid)
+	ErrNoRestart = fmt.Errorf("ftp: server does not support REST: %w", gofs.ErrInvalid)
 
 	// ErrTooMany means a listing exceeded [Options.MaxDirEntries] or
 	// [Options.MaxListBytes]. It matches [io/fs.ErrInvalid].
-	ErrTooMany = fmt.Errorf("ftp: directory listing too large: %w", fs.ErrInvalid)
+	ErrTooMany = fmt.Errorf("ftp: directory listing too large: %w", gofs.ErrInvalid)
 
 	errIsDir  = errors.New("is a directory")
-	errNotDir = fmt.Errorf("not a directory: %w", fs.ErrNotExist)
+	errNotDir = fmt.Errorf("not a directory: %w", gofs.ErrNotExist)
 
-	// errTooBig becomes a wrap of the shared fs.ErrFileTooLarge once the
-	// root package has it.
-	errTooBig  = fmt.Errorf("file exceeds MaxReadFile: %w", fs.ErrInvalid)
-	errBadName = fmt.Errorf("name contains CR, LF or NUL: %w", fs.ErrInvalid)
+	errTooBig  = fmt.Errorf("ftp: %w", fs.ErrFileTooLarge)
+	errBadName = fmt.Errorf("name contains CR, LF or NUL: %w", gofs.ErrInvalid)
 )
 
 // Error is a negative reply from the server. Every [FS] and [File] method
@@ -82,9 +81,9 @@ func (e *Error) Error() string { return fmt.Sprintf("ftp %s: %d %q", e.Op, e.Cod
 // [ErrAuth]; 500, 502 and 504 match [errors.ErrUnsupported].
 func (e *Error) Is(target error) bool {
 	switch target {
-	case fs.ErrNotExist:
+	case gofs.ErrNotExist:
 		return (e.Code == 550 || e.Code == 450) && !permissionText(e.Msg)
-	case fs.ErrPermission:
+	case gofs.ErrPermission:
 		return e.Code == 530 || e.Code == 532 || (e.Code == 550 || e.Code == 450) && permissionText(e.Msg)
 	case ErrAuth:
 		return e.Code == 530
@@ -111,20 +110,21 @@ func (c *core) pathError(op, name string, err error) error {
 	if err == nil {
 		return nil
 	}
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
+	// Only a top-level *PathError is final. One wrapped in another error
+	// (an I/O error from a custom dialer, say) still gets this op and name.
+	if _, ok := err.(*gofs.PathError); ok { //nolint:errorlint // a wrapped *PathError must not pass
 		return err
 	}
 	var re *ctrl.ReplyError
 	switch {
 	case c.closed.Load():
-		err = fs.ErrClosed
+		err = gofs.ErrClosed
 	case errors.Is(err, list.ErrTooMany):
 		err = ErrTooMany
 	case errors.As(err, &re) && !errors.Is(err, ErrNoTLS) && !errors.Is(err, ErrTruncated) && !errors.Is(err, ErrAuth):
 		err = &Error{Op: re.Cmd, Code: re.Code, Msg: re.Msg}
 	}
-	return &fs.PathError{Op: op, Path: name, Err: err}
+	return &gofs.PathError{Op: op, Path: name, Err: err}
 }
 
 // replyCode returns the code of a server reply in err, or 0.
