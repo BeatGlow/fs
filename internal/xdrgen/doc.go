@@ -35,8 +35,10 @@
 //   - opaque<N>: []byte; opaque[N]: [N]byte; string<N>: string.
 //   - T<N>: []T; T[N]: [N]T; *T: *T.
 //   - int, unsigned int, hyper, unsigned hyper, bool: int32, uint32,
-//     int64, uint64, bool. The names int32_t, uint32_t, int64_t and
-//     uint64_t are accepted when the specification does not define them.
+//     int64, uint64, bool. long and unsigned long, which RFC 1813 uses to
+//     declare its int32 and uint32, are the same as int and unsigned int.
+//     The names int32_t, uint32_t, int64_t and uint64_t are accepted when
+//     the specification does not define them.
 //
 // Every generated type has MarshalXDR and UnmarshalXDR methods. Declared maxima
 // are enforced on both sides. A struct whose last field is an optional pointer

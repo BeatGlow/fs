@@ -94,6 +94,7 @@ func TestParseAccepts(t *testing.T) {
 		{"comments only", "/* a */ // b\n"},
 		{"passthrough", "%#include <x.h>\n  % indented\nconst A = 1;\n"},
 		{"all scalars", "struct s { int a; unsigned b; unsigned int c; hyper d; unsigned hyper e; bool f; };"},
+		{"long", "typedef long int32; typedef unsigned long uint32;"},
 		{"enum trailing comma", "enum e { A = 1, B = 2, };"},
 		{"negative and hex", "const A = -1; const B = 0x1F; const C = 010;"},
 		{"struct ref keywords", "struct a { int x; }; struct b { struct a v; };"},
@@ -274,4 +275,24 @@ func FuzzParse(f *testing.F) {
 			t.Fatal("empty output without error")
 		}
 	})
+}
+
+// TestParseLong checks that long and unsigned long are the 32-bit int and
+// unsigned int. RFC 1813 declares its uint32 and int32 that way.
+func TestParseLong(t *testing.T) {
+	t.Parallel()
+	spec, err := xdrgen.Parse("t.x", []byte("struct s { long a; unsigned long b; int c; unsigned int d; };"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := spec.Defs[0].(*xdrgen.Struct)
+	if !ok || len(s.Fields) != 4 {
+		t.Fatalf("struct = %#v", spec.Defs[0])
+	}
+	want := []xdrgen.Kind{xdrgen.KindInt, xdrgen.KindUint, xdrgen.KindInt, xdrgen.KindUint}
+	for i, f := range s.Fields {
+		if f.Kind != want[i] {
+			t.Errorf("field %s has kind %v, want %v", f.Name, f.Kind, want[i])
+		}
+	}
 }

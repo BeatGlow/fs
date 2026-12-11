@@ -83,7 +83,7 @@ func (p *parser) keyword(s string) error {
 var keywords = map[string]bool{
 	"const": true, "typedef": true, "enum": true, "struct": true, "union": true,
 	"switch": true, "case": true, "default": true, "void": true, "unsigned": true,
-	"int": true, "hyper": true, "bool": true, "opaque": true, "string": true,
+	"int": true, "long": true, "hyper": true, "bool": true, "opaque": true, "string": true,
 	"float": true, "double": true, "quadruple": true, "program": true, "version": true,
 }
 
@@ -338,7 +338,7 @@ func (p *parser) typeSpec(d *Decl) error {
 	switch t.text {
 	case "unsigned":
 		switch {
-		case p.isKeyword("int"):
+		case p.isKeyword("int"), p.isKeyword("long"):
 			p.next()
 			d.Kind = KindUint
 		case p.isKeyword("hyper"):
@@ -347,7 +347,7 @@ func (p *parser) typeSpec(d *Decl) error {
 		default:
 			d.Kind = KindUint
 		}
-	case "int":
+	case "int", "long":
 		d.Kind = KindInt
 	case "hyper":
 		d.Kind = KindHyper
