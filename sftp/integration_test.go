@@ -296,6 +296,11 @@ func TestIntegrationSymlinkEscape(t *testing.T) {
 	if !sawEscape {
 		t.Fatal("escape is not listed as a symlink")
 	}
+	if os.Getenv("SFTP_TEST_CONFINED_LINKS") == "1" {
+		// SFTPGo resolves a link inside the user's virtual root, so the
+		// target the client sees never leaves it.
+		t.Skip("the server confines symlink targets to the user's root")
+	}
 	// A link that leaves the root is refused.
 	for name, op := range map[string]func() error{
 		"ReadFile": func() error { _, err := f.ReadFile("escape"); return err },

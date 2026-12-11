@@ -16,11 +16,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
-# Host keys in PEM form, which mod_sftp reads.
-RUN mkdir -p /etc/proftpd/sftp && \
+# Host keys: RSA and ECDSA in PEM form, Ed25519 in OpenSSH form, which is
+# the only one mod_sftp reads for it. The host key tests plant an Ed25519
+# key, so the server must offer one.
+RUN mkdir -p /etc/proftpd/sftp /var/log/proftpd && \
     ssh-keygen -q -t rsa -b 3072 -m PEM -N '' -f /etc/proftpd/sftp/host_rsa && \
     ssh-keygen -q -t ecdsa -b 256 -m PEM -N '' -f /etc/proftpd/sftp/host_ecdsa && \
-    chmod 600 /etc/proftpd/sftp/host_rsa /etc/proftpd/sftp/host_ecdsa
+    ssh-keygen -q -t ed25519 -N '' -f /etc/proftpd/sftp/host_ed25519 && \
+    chmod 600 /etc/proftpd/sftp/host_rsa /etc/proftpd/sftp/host_ecdsa /etc/proftpd/sftp/host_ed25519
 
 # Test user with a password and the test key.
 RUN useradd -m -s /bin/bash test && \

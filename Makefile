@@ -375,8 +375,9 @@ integration-sftp-compat:
 	@exit_code=0; \
 	$(MAKE) sftp-compat-up || exit_code=$$?; \
 	if [ $$exit_code -eq 0 ]; then \
-		for spec in proftpd:20025:/home/test/export sftpgo:20026:/; do \
-			name=$${spec%%:*}; rest=$${spec#*:}; port=$${rest%%:*}; root=$${rest#*:}; \
+		for spec in proftpd:20025:0:/home/test/export sftpgo:20026:1:/; do \
+			name=$${spec%%:*}; rest=$${spec#*:}; port=$${rest%%:*}; rest=$${rest#*:}; \
+			confined=$${rest%%:*}; root=$${rest#*:}; \
 			echo "== SFTP server $$name on port $$port"; \
 			SFTP_TEST_ADDR=127.0.0.1:$$port \
 			SFTP_TEST_USER=test \
@@ -384,6 +385,7 @@ integration-sftp-compat:
 			SFTP_TEST_KEY=$(CURDIR)/test/integration/sftp/keys/test_ed25519 \
 			SFTP_TEST_KNOWN_HOSTS=$(CURDIR)/test/integration/sftp-$$name/known_hosts_dir/known_hosts \
 			SFTP_TEST_ROOT=$$root \
+			SFTP_TEST_CONFINED_LINKS=$$confined \
 			go test -tags integration -count=1 -run '^TestIntegration' ./sftp/ || exit_code=$$?; \
 		done; \
 	fi; \
