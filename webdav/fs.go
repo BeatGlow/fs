@@ -29,6 +29,7 @@ type core struct {
 	cancel context.CancelFunc
 	once   sync.Once
 	closed atomic.Bool
+	slots  *httpx.Slots // MaxOpenFiles
 
 	syncMu      sync.Mutex
 	syncSupport map[string]bool // collection URL -> advertises sync-collection
@@ -98,7 +99,7 @@ func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error)
 	if err != nil {
 		return nil, fmt.Errorf("webdav: %w", err)
 	}
-	c := &core{client: client, opts: o, base: base, log: o.log}
+	c := &core{client: client, opts: o, base: base, log: o.log, slots: httpx.NewSlots(o.MaxOpenFiles)}
 	if o.InsecureSkipVerify {
 		httpx.WarnInsecureTLS(ctx, c.log, base)
 	}

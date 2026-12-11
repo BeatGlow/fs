@@ -38,6 +38,7 @@ type File struct {
 	dirPos  int
 
 	closed atomic.Bool
+	slot   bool       // holds an open-file slot, freed by the first Close
 	mu     sync.Mutex // guards pos, buf, bufOff
 	pos    int64
 	buf    []byte // read-ahead data starting at bufOff
@@ -298,6 +299,9 @@ func (f *File) Close() error {
 	f.mu.Lock()
 	f.buf, f.listing = nil, nil
 	f.mu.Unlock()
+	if f.slot {
+		f.c.slots.Release()
+	}
 	return nil
 }
 

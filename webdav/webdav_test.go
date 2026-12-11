@@ -88,7 +88,7 @@ func TestOptionsResolved(t *testing.T) {
 	}
 	if r.DialTimeout != DefaultDialTimeout || r.MaxInFlight != DefaultMaxInFlight || r.MaxRangeBytes != DefaultMaxRangeBytes ||
 		r.ReadAheadBytes != DefaultReadAheadBytes || r.UserAgent != DefaultUserAgent || r.RetryTimeout != DefaultRetryTimeout ||
-		r.MaxReadFile != DefaultMaxReadFile || r.MaxRedirects != DefaultMaxRedirects || r.StallTimeout != DefaultStallTimeout {
+		r.MaxReadFile != DefaultMaxReadFile || r.MaxOpenFiles != DefaultMaxOpenFiles || r.MaxRedirects != DefaultMaxRedirects || r.StallTimeout != DefaultStallTimeout {
 		t.Errorf("defaults not applied: %+v", r)
 	}
 	neg, err := (&Options{RetryTimeout: -1, ReadAheadBytes: -1}).resolved()
@@ -96,7 +96,7 @@ func TestOptionsResolved(t *testing.T) {
 		t.Errorf("negative retry/stall must stay: %+v, %v", neg, err)
 	}
 	bad := []Options{
-		{DialTimeout: -1}, {MaxInFlight: -1}, {MaxRangeBytes: -1}, {MaxReadFile: -5},
+		{DialTimeout: -1}, {MaxInFlight: -1}, {MaxOpenFiles: -1}, {MaxOpenFiles: 1<<16 + 1}, {MaxRangeBytes: -1}, {MaxReadFile: -5},
 		{Extensions: []string{"dropbox"}}, {MaxRedirects: -2}, {StallTimeout: -1}, {ReadAheadBytes: 65 << 20}, {ResponseHeaderTimeout: -time.Second},
 	}
 	for i, o := range bad {
@@ -902,7 +902,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		WithBearerToken(bearer), WithInsecureAuth(), WithTLSConfig(tlsCfg), WithProxy(proxy),
 		WithTransport(rt), WithTimeouts(1, 2, 3, 4), WithRetryTimeout(5), WithConnLimits(6, 7),
 		WithMaxRangeBytes(8), WithReadAhead(9), WithMaxRedirects(10), WithCrossOriginRedirects(), WithUserAgent("ua"),
-		WithMaxReadFile(11), WithInsecure(), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(),
+		WithMaxReadFile(11), WithMaxOpenFiles(15), WithInsecure(), WithListingLimits(12, 13, 14), WithExtensions("oc"), WithNoSync(),
 	} {
 		opt(&o)
 	}
@@ -912,7 +912,7 @@ func TestWithOptionsSetFields(t *testing.T) {
 		"timeouts":     o.DialTimeout == 1 && o.TLSHandshakeTimeout == 2 && o.ResponseHeaderTimeout == 3 && o.StallTimeout == 4,
 		"RetryTimeout": o.RetryTimeout == 5, "MaxConnsPerHost": o.MaxConnsPerHost == 6, "MaxInFlight": o.MaxInFlight == 7,
 		"MaxRangeBytes": o.MaxRangeBytes == 8, "ReadAheadBytes": o.ReadAheadBytes == 9, "MaxRedirects": o.MaxRedirects == 10,
-		"AllowCrossOriginRedirects": o.AllowCrossOriginRedirects, "UserAgent": o.UserAgent == "ua", "MaxReadFile": o.MaxReadFile == 11,
+		"AllowCrossOriginRedirects": o.AllowCrossOriginRedirects, "UserAgent": o.UserAgent == "ua", "MaxReadFile": o.MaxReadFile == 11, "MaxOpenFiles": o.MaxOpenFiles == 15,
 		"limits": o.MaxResponseBytes == 12 && o.MaxEntries == 13 && o.MaxXMLDepth == 14, "Extensions": len(o.Extensions) == 1,
 		"DisableSync": o.DisableSync, "InsecureSkipVerify": o.InsecureSkipVerify,
 	}
@@ -980,13 +980,14 @@ func TestOpenPrecedenceAndKinds(t *testing.T) {
 
 func TestGroupedOptionsZeroLeavesFieldsUnchanged(t *testing.T) {
 	t.Parallel()
-	o := Options{DialTimeout: 1, TLSHandshakeTimeout: 2, ResponseHeaderTimeout: 3, StallTimeout: 4, MaxConnsPerHost: 5, MaxInFlight: 6, MaxResponseBytes: 7, MaxEntries: 8, MaxXMLDepth: 9}
+	o := Options{DialTimeout: 1, TLSHandshakeTimeout: 2, ResponseHeaderTimeout: 3, StallTimeout: 4, MaxConnsPerHost: 5, MaxInFlight: 6, MaxOpenFiles: 16, MaxResponseBytes: 7, MaxEntries: 8, MaxXMLDepth: 9}
 	WithTimeouts(0, 20, 0, 40)(&o)
 	WithConnLimits(50, 0)(&o)
 	WithListingLimits(0, 80, 0)(&o)
+	WithMaxOpenFiles(0)(&o)
 	got := []int64{int64(o.DialTimeout), int64(o.TLSHandshakeTimeout), int64(o.ResponseHeaderTimeout), int64(o.StallTimeout),
-		int64(o.MaxConnsPerHost), int64(o.MaxInFlight), o.MaxResponseBytes, int64(o.MaxEntries), int64(o.MaxXMLDepth)}
-	want := []int64{1, 20, 3, 40, 50, 6, 7, 80, 9}
+		int64(o.MaxConnsPerHost), int64(o.MaxInFlight), int64(o.MaxOpenFiles), o.MaxResponseBytes, int64(o.MaxEntries), int64(o.MaxXMLDepth)}
+	want := []int64{1, 20, 3, 40, 50, 6, 16, 7, 80, 9}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

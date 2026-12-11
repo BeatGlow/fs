@@ -34,6 +34,7 @@ const (
 	DefaultReadAheadBytes        = httpx.DefaultReadAheadBytes
 	DefaultMaxRedirects          = httpx.DefaultMaxRedirects
 	DefaultMaxReadFile           = defaults.MaxReadFile
+	DefaultMaxOpenFiles          = defaults.MaxOpenFiles
 	DefaultUserAgent             = defaults.UserAgent
 )
 
@@ -127,6 +128,13 @@ type Options struct {
 	// MaxInFlight caps concurrent requests. Default: 16. Query parameter:
 	// maxinflight.
 	MaxInFlight int `url:"maxinflight"`
+
+	// MaxOpenFiles bounds the regular files open at once. Open waits for
+	// a free slot until its context ends; Close of the file frees the
+	// slot. A directory holds none. An open file holds no connection
+	// between reads, so this is not MaxConnsPerHost. Default: 64, at most
+	// 65536. Query parameter: maxopen.
+	MaxOpenFiles int `url:"maxopen"`
 
 	// MaxResponseBytes caps the body of a PROPFIND reply, in bytes.
 	// Default: 32 MiB. Query parameter: maxresponse.
@@ -263,6 +271,16 @@ func WithConnLimits(maxConnsPerHost, maxInFlight int) Option {
 	}
 }
 
+// WithMaxOpenFiles sets Options.MaxOpenFiles (URL parameter maxopen). Zero
+// leaves the field unchanged.
+func WithMaxOpenFiles(n int) Option {
+	return func(o *Options) {
+		if n != 0 {
+			o.MaxOpenFiles = n
+		}
+	}
+}
+
 // WithMaxRangeBytes sets Options.MaxRangeBytes (URL parameter maxrange).
 func WithMaxRangeBytes(n int64) Option {
 	return func(o *Options) { o.MaxRangeBytes = n }
@@ -357,6 +375,7 @@ func (o *Options) resolved() (Options, error) {
 	}{
 		{"MaxConnsPerHost", &r.MaxConnsPerHost, DefaultMaxConnsPerHost},
 		{"MaxInFlight", &r.MaxInFlight, DefaultMaxInFlight},
+		{"MaxOpenFiles", &r.MaxOpenFiles, DefaultMaxOpenFiles},
 		{"MaxEntries", &r.MaxEntries, DefaultMaxEntries},
 		{"MaxXMLDepth", &r.MaxXMLDepth, DefaultMaxXMLDepth},
 		{"MaxRedirects", &r.MaxRedirects, DefaultMaxRedirects},
@@ -367,6 +386,9 @@ func (o *Options) resolved() (Options, error) {
 		if *n.v == 0 {
 			*n.v = n.def
 		}
+	}
+	if r.MaxOpenFiles > maxMaxOpenFiles {
+		return r, fmt.Errorf("%w: MaxOpenFiles %d exceeds %d", errInvalidOption, r.MaxOpenFiles, maxMaxOpenFiles)
 	}
 	for _, n := range []struct {
 		name string
@@ -447,6 +469,9 @@ func (o *Options) httpConfig() httpx.Config {
 		},
 	}
 }
+
+// maxMaxOpenFiles is the largest accepted MaxOpenFiles.
+const maxMaxOpenFiles = 1 << 16
 
 // maxReadAheadBytes is the largest accepted ReadAheadBytes.
 const maxReadAheadBytes = 64 << 20

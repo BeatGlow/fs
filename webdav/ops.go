@@ -32,7 +32,9 @@ func (f *FS) Open(name string) (gofs.File, error) {
 }
 
 // OpenContext opens the named file. It sends one PROPFIND (type, size, ETag)
-// and no content request.
+// and no content request. A regular file holds an open slot (see
+// [Options.MaxOpenFiles]) until it is closed; Open waits for one until ctx
+// ends.
 func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	if err := check("open", name); err != nil {
 		return nil, err
@@ -46,7 +48,14 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	if err != nil {
 		return nil, f.c.pathError("open", name, err)
 	}
-	return f.newFile(name, info), nil
+	file := f.newFile(name, info)
+	if !file.info.dir {
+		if err := f.c.slots.Acquire(ctx, f.c.ctx.Done()); err != nil {
+			return nil, f.c.pathError("open", name, err)
+		}
+		file.slot = true
+	}
+	return file, nil
 }
 
 // Stat returns file info for the named file or directory.
