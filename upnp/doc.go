@@ -93,6 +93,12 @@
 // in the listing get one HEAD request on Stat and Open; live streams have no
 // size, report 0 and can only be read sequentially.
 //
+// A regular file holds one of the Options.MaxOpenFiles slots (default 64)
+// from Open until Close, and so does a file from [FS.OpenAlbumArt]. Open
+// waits for a free slot until its context ends; closing the file system
+// wakes the waiters with an error matching [io/fs.ErrClosed]. A directory
+// holds no slot.
+//
 // # Server quirks
 //
 // The client copes with servers that:

@@ -43,7 +43,9 @@ var (
 // OpenAlbumArt opens the album art (upnp:albumArtURI) of the item or
 // container at name. The URL is subject to the same host policy as media
 // URLs, and the request goes through the same transport, timeouts and
-// connection limits as a media read. The whole image is read into memory
+// connection limits as a media read. Like a regular file from Open, the
+// art holds one of the Options.MaxOpenFiles slots until it is closed, and
+// OpenAlbumArt waits for a free one until ctx ends. The whole image is read into memory
 // before OpenAlbumArt returns, at most 16 MiB and within one minute, so the
 // returned file never touches the network again. It implements [io.ReaderAt]
 // and [io.Seeker].
@@ -79,11 +81,15 @@ func (f *FS) OpenAlbumArt(ctx context.Context, name string) (fs.File, error) {
 	if err != nil {
 		return nil, f.c.pathError(op, name, err)
 	}
-	art, err := f.c.fetchArt(ctx, info, u)
-	if err != nil {
+	if err := f.c.slots.Acquire(ctx, f.c.ctx.Done()); err != nil {
 		return nil, f.c.pathError(op, name, err)
 	}
-	return &artFile{name: name, info: art, r: bytes.NewReader(art.data)}, nil
+	art, err := f.c.fetchArt(ctx, info, u)
+	if err != nil {
+		f.c.slots.Release()
+		return nil, f.c.pathError(op, name, err)
+	}
+	return &artFile{c: f.c, name: name, info: art, r: bytes.NewReader(art.data)}, nil
 }
 
 // artInfo is the [io/fs.FileInfo] of album art.
@@ -140,6 +146,7 @@ func (c *core) fetchArt(ctx context.Context, info *fileInfo, u *url.URL) (*artIn
 
 // artFile is an open album art image held in memory.
 type artFile struct {
+	c      *core // owns the open-file slot the file holds until Close
 	name   string
 	info   *artInfo
 	closed atomic.Bool
@@ -229,5 +236,6 @@ func (a *artFile) Close() error {
 	if !a.closed.CompareAndSwap(false, true) {
 		return &gofs.PathError{Op: "close", Path: a.name, Err: gofs.ErrClosed}
 	}
+	a.c.slots.Release()
 	return nil
 }

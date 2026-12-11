@@ -32,6 +32,11 @@ func (f *FS) Open(name string) (gofs.File, error) {
 // OpenContext opens the named file or directory. Resolving the path lists
 // each parent container (cached); an item whose size the listing did not
 // give gets one HEAD request. Content is fetched by the first read.
+//
+// A regular file takes one of the Options.MaxOpenFiles slots until it is
+// closed; OpenContext waits for a free slot until ctx ends, and fails with
+// an error matching [io/fs.ErrClosed] if the file system closes meanwhile.
+// A directory holds none.
 func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	if err := check("open", name); err != nil {
 		return nil, err
@@ -45,7 +50,15 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	if err != nil {
 		return nil, f.c.pathError("open", name, err)
 	}
-	return f.newFile(name, f.c.statItem(ctx, info)), nil
+	info = f.c.statItem(ctx, info)
+	if !info.IsDir() {
+		if err := f.c.slots.Acquire(ctx, f.c.ctx.Done()); err != nil {
+			return nil, f.c.pathError("open", name, err)
+		}
+	}
+	file := f.newFile(name, info)
+	file.slot = !info.IsDir()
+	return file, nil
 }
 
 // Stat returns file info for the named file or directory.

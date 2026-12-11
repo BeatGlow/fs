@@ -22,6 +22,7 @@ const (
 	DefaultMaxListingSize  = 64 << 20 // about 500 bytes of estimated memory for each of the default 100000 children, plus headroom
 	DefaultMaxDepth        = 64
 	DefaultMaxConns        = 4
+	DefaultMaxOpenFiles    = defaults.MaxOpenFiles
 	DefaultDialTimeout     = 5 * time.Second  // shorter than defaults.DialTimeout: media servers are on the LAN
 	DefaultCallTimeout     = 15 * time.Second // shorter than defaults.CallTimeout: SOAP calls are small
 	DefaultStallTimeout    = defaults.StallTimeout
@@ -37,6 +38,7 @@ const (
 	maxMaxResponseSize = 64 << 20
 	maxMaxListingSize  = 1 << 30
 	maxMaxConns        = 64
+	maxMaxOpenFiles    = 1 << 16
 )
 
 // Options configures [Dial]. The zero value selects the defaults. Fields with
@@ -92,6 +94,13 @@ type Options struct {
 	// 64. Many embedded servers handle only a few at once. Default 4. Query
 	// parameter: conns.
 	MaxConns int `url:"conns"`
+
+	// MaxOpenFiles bounds the files open at once: regular files from Open
+	// and album art from OpenAlbumArt, from 1 to 65536. Open waits for a
+	// free slot until its context ends; Close of the file frees the slot.
+	// A directory holds none. An open file holds no connection between
+	// reads, so this is not MaxConns. Default 64. Query parameter: maxopen.
+	MaxOpenFiles int `url:"maxopen"`
 
 	// DialTimeout bounds connecting. Default 5s. Query parameter:
 	// dialtimeout.
@@ -203,6 +212,16 @@ func WithMaxListingSize(n int64) Option { return func(o *Options) { o.MaxListing
 // WithMaxConns sets Options.MaxConns (URL parameter conns).
 func WithMaxConns(n int) Option { return func(o *Options) { o.MaxConns = n } }
 
+// WithMaxOpenFiles sets Options.MaxOpenFiles, the files open at once. Zero
+// leaves the field as it was. URL parameter: maxopen.
+func WithMaxOpenFiles(n int) Option {
+	return func(o *Options) {
+		if n != 0 {
+			o.MaxOpenFiles = n
+		}
+	}
+}
+
 // WithTimeouts sets DialTimeout, CallTimeout and StallTimeout (URL
 // parameters dialtimeout, timeout and stalltimeout). A zero argument leaves
 // that field unchanged.
@@ -281,6 +300,7 @@ func (o *Options) resolved() (Options, error) {
 		{"MaxChildren", &r.MaxChildren, DefaultMaxChildren, 0},
 		{"MaxDepth", &r.MaxDepth, DefaultMaxDepth, 0},
 		{"MaxConns", &r.MaxConns, DefaultMaxConns, maxMaxConns},
+		{"MaxOpenFiles", &r.MaxOpenFiles, DefaultMaxOpenFiles, maxMaxOpenFiles},
 	} {
 		if *n.v < 0 {
 			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, n.name)

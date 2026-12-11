@@ -50,6 +50,7 @@ type File struct {
 	life context.Context //nolint:containedctx // the lifetime of the file, cancelled by Close
 	end  context.CancelFunc
 
+	slot   bool // holds one of the MaxOpenFiles slots until Close
 	closed atomic.Bool
 	mu     sync.Mutex
 	pos    int64
@@ -366,5 +367,8 @@ func (f *File) Close() error {
 	f.closeBody()
 	f.listing = nil
 	f.mu.Unlock()
+	if f.slot {
+		f.c.slots.Release() // once: the CompareAndSwap above admits one Close
+	}
 	return nil
 }

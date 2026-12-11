@@ -48,6 +48,7 @@ type core struct {
 	closed atomic.Bool
 
 	cache *listingCache
+	slots *httpx.Slots // MaxOpenFiles
 }
 
 // FS is a read-only view of a UPnP ContentDirectory. It is safe for
@@ -147,7 +148,7 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 	if err != nil {
 		return nil, fmt.Errorf("upnp: %w", err)
 	}
-	c := &core{client: client, opts: o, log: o.log, cache: newListingCache(o.MaxChildren, o.MaxListingSize)}
+	c := &core{client: client, opts: o, log: o.log, cache: newListingCache(o.MaxChildren, o.MaxListingSize), slots: httpx.NewSlots(o.MaxOpenFiles)}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.filterAll.Store(o.FilterAll)
 	if o.AllowCrossHost {
