@@ -124,8 +124,10 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 			if !strings.HasPrefix(p, "/") {
 				p = "/" + p
 			}
-			du, err := url.Parse("http://" + u.Host + p)
-			if err != nil {
+			// Build the URL, not parse a string: a zoned IPv6 host such as
+			// [fe80::1%eth0] does not parse unless the zone is escaped.
+			du := &url.URL{Scheme: "http", Host: u.Host}
+			if err := setPath(du, p); err != nil {
 				return nil, fmt.Errorf("upnp: bad desc %q: %w", p, fs.ErrInvalid)
 			}
 			candidates = append(candidates, du)
@@ -171,6 +173,16 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 	return f, nil
 }
 
+// setPath sets the path and query of u from p, as "/path?query" in a URL.
+func setPath(u *url.URL, p string) error {
+	pu, err := url.Parse("http://x" + p)
+	if err != nil {
+		return err
+	}
+	u.Path, u.RawPath, u.RawQuery = pu.Path, pu.RawPath, pu.RawQuery
+	return nil
+}
+
 // looksLikeUDN reports whether a URL host is a UUID, as a UDN without its
 // "uuid:" prefix is.
 func looksLikeUDN(h string) bool {
@@ -193,19 +205,50 @@ func looksLikeUDN(h string) bool {
 	return true
 }
 
-// connect fetches the first description that parses and has a
-// ContentDirectory, and sets up the cds client.
+// controlRefusedError is the error of a description whose ContentDirectory
+// control URLs the host policy refused. It matches [ErrHostPolicy].
+type controlRefusedError struct {
+	host  string // the device the description came from
+	cause error  // an error matching ErrHostPolicy
+}
+
+func (e *controlRefusedError) Error() string {
+	msg := fmt.Sprintf("upnp: the ContentDirectory control URL of %s is refused: %s", e.host, strings.TrimPrefix(e.cause.Error(), ErrHostPolicy.Error()+": "))
+	var other *otherHostError
+	if errors.As(e.cause, &other) {
+		msg += " (WithCrossHost, or crosshost=1 in the URL, allows other hosts)"
+	}
+	return msg
+}
+
+func (e *controlRefusedError) Unwrap() error { return e.cause }
+
+// otherHostError is the part of a host policy error that says a URL is on
+// another host, the one an AllowCrossHost option would lift.
+type otherHostError struct{ host string }
+
+func (e *otherHostError) Error() string { return fmt.Sprintf("host %q is not the device host", e.host) }
+
+// connect fetches the first description that parses and has a usable
+// ContentDirectory, and sets up the cds client. A service whose control URL
+// the host policy refuses is skipped in favour of the next one.
 func (c *core) connect(ctx context.Context, candidates []*url.URL) error {
-	var firstErr error
+	var (
+		lastErr error // the last error that was not "not found"
+		refused error // the first host policy refusal of a control URL
+	)
 	for _, du := range candidates {
 		dev, err := c.fetchDescription(ctx, du)
 		if err == nil {
-			var svc desc.Service
-			svc, err = dev.ContentDirectory()
-			if err == nil {
-				err = c.allowedFor(du, svc.Control)
-			}
-			if err == nil {
+			err = desc.ErrNoContentDirectory
+			for _, svc := range dev.ContentDirectories() {
+				perr := c.allowedFor(du, svc.Control)
+				if perr != nil {
+					if refused == nil {
+						refused = &controlRefusedError{host: du.Host, cause: perr}
+					}
+					continue
+				}
 				c.desc, c.dev = du, dev
 				c.cds = &cds.Client{
 					HTTP:        c.client,
@@ -215,18 +258,25 @@ func (c *core) connect(ctx context.Context, candidates []*url.URL) error {
 					MaxDIDL:     int(c.opts.MaxDIDLSize),
 					Timeout:     c.opts.CallTimeout,
 				}
+				err = nil
+				break
+			}
+			if err == nil {
 				break
 			}
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return fmt.Errorf("upnp: %w", ctx.Err())
 		}
-		if firstErr == nil || !errors.Is(err, gofs.ErrNotExist) {
-			firstErr = err
+		if lastErr == nil || !errors.Is(err, gofs.ErrNotExist) {
+			lastErr = err
 		}
 	}
 	if c.cds == nil {
-		return fmt.Errorf("upnp: no usable device description on %s: %w", candidates[0].Host, wrapErr(firstErr))
+		if refused != nil {
+			return refused
+		}
+		return fmt.Errorf("upnp: no usable device description on %s: %w", candidates[0].Host, wrapErr(lastErr))
 	}
 	if c.opts.ServerSort {
 		caps, err := c.cds.SortCapabilities(ctx)
@@ -274,7 +324,7 @@ func (c *core) allowedFor(base, u *url.URL) error {
 		return nil
 	}
 	if base == nil || u.Hostname() == "" || !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), strings.TrimSuffix(base.Hostname(), ".")) {
-		return fmt.Errorf("%w: host %q is not the device host", ErrHostPolicy, u.Hostname())
+		return fmt.Errorf("%w: %w", ErrHostPolicy, &otherHostError{host: u.Hostname()})
 	}
 	return nil
 }

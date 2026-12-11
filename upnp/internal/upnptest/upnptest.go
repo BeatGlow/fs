@@ -84,6 +84,10 @@ type Server struct {
 	DescPath    string
 	ControlPath string
 
+	// FirstControl, when set, adds a ContentDirectory service with this
+	// control URL before the real one in the description.
+	FirstControl string
+
 	// URLBase, when set, is written into the description as <URLBase>.
 	URLBase string
 
@@ -339,6 +343,10 @@ func (s *Server) description() string {
 	if s.URLBase != "" {
 		base = "<URLBase>" + esc(s.URLBase) + "</URLBase>"
 	}
+	first := ""
+	if s.FirstControl != "" {
+		first = `<service><serviceType>` + s.ServiceType + `</serviceType><serviceId>urn:upnp-org:serviceId:ContentDirectory</serviceId><controlURL>` + esc(s.FirstControl) + `</controlURL></service>`
+	}
 	return `<?xml version="1.0"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0">
  <specVersion><major>1</major><minor>0</minor></specVersion>
@@ -350,6 +358,7 @@ func (s *Server) description() string {
   <modelName>Fake</modelName>
   <UDN>` + s.UDN + `</UDN>
   <serviceList>
+   ` + first + `
    <service>
     <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
     <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId>

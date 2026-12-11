@@ -312,6 +312,86 @@ func TestListTimeoutOption(t *testing.T) {
 	}
 }
 
+// TestSecondContentDirectory checks that a refused first ContentDirectory
+// service does not hide a usable second one.
+func TestSecondContentDirectory(t *testing.T) {
+	t.Parallel()
+	const other = "other.test:80"
+	ln := memnet.NewListener()
+	s := upnptest.NewOn(library(), ln)
+	t.Cleanup(s.Close)
+	s.FirstControl = "http://" + other + "/ctl/ContentDir"
+	rec := &hostRecorder{next: ln.Transport()}
+	f, err := Dial(t.Context(), s.DescURL(), WithTransport(rec))
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if _, err := f.ReadDir("Photos"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(rec.seen(), other) {
+		t.Errorf("a request went to %s: %q", other, rec.seen())
+	}
+}
+
+// TestDialErrors checks the text and the chain of the errors Dial gives when
+// the description cannot be used.
+func TestDialErrors(t *testing.T) {
+	t.Parallel()
+	t.Run("host policy", func(t *testing.T) {
+		t.Parallel()
+		ln := memnet.NewListener()
+		s := upnptest.NewOn(library(), ln)
+		t.Cleanup(s.Close)
+		s.ControlPath = "http://other.test:80/ctl/ContentDir"
+		_, err := Dial(t.Context(), s.DescURL(), WithTransport(ln.Transport()))
+		if !errors.Is(err, ErrHostPolicy) {
+			t.Fatalf("Dial error = %v, want one matching ErrHostPolicy", err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "control URL") || !strings.Contains(msg, "WithCrossHost") || strings.Count(msg, "upnp:") != 1 {
+			t.Errorf("error %q should name the control URL and WithCrossHost, with one upnp: prefix", msg)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		t.Parallel()
+		ln := memnet.NewListener()
+		s := upnptest.NewOn(library(), ln)
+		t.Cleanup(s.Close)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := Dial(ctx, s.DescURL(), WithTransport(ln.Transport()))
+		if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "upnp: ") {
+			t.Errorf("Dial error = %v, want a upnp: error matching context.Canceled", err)
+		}
+	})
+}
+
+// TestDialZonedHost dials a link-local IPv6 host with a zone, as discovery
+// reports one. The transport ignores the address, so no network is needed.
+func TestDialZonedHost(t *testing.T) {
+	t.Parallel()
+	ln := memnet.NewListener()
+	s := upnptest.NewOn(library(), ln)
+	t.Cleanup(s.Close)
+	s.ControlPath = "http://[fe80::1%25eth0]:80/ctl/ContentDir" // the same host, written absolutely
+	rec := &hostRecorder{next: ln.Transport()}
+	f, err := Dial(t.Context(), "upnp://[fe80::1%25eth0]:80/Music?desc=/rootDesc.xml", WithTransport(rec))
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if _, err := f.ReadDir("Artist"); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range rec.seen() {
+		if h != "[fe80::1%eth0]:80" {
+			t.Errorf("request to host %q", h)
+		}
+	}
+}
+
 // TestStatConcurrentTTL stats a nested path from many goroutines with a
 // listing TTL that has always run out, so every lookup revalidates the
 // cached listing and touches it while others read its age. Run with -race.
