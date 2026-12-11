@@ -6,6 +6,8 @@ import (
 	"fmt"
 	gofs "io/fs"
 	"net/http"
+	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx/memnet"
+	"github.com/BeatGlow/fs/upnp/internal/desc"
+	"github.com/BeatGlow/fs/upnp/internal/didl"
 	"github.com/BeatGlow/fs/upnp/internal/upnptest"
 )
 
@@ -389,6 +393,102 @@ func TestDialZonedHost(t *testing.T) {
 		if h != "[fe80::1%eth0]:80" {
 			t.Errorf("request to host %q", h)
 		}
+	}
+}
+
+// heapNow returns the live heap after a collection.
+func heapNow() int64 {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return int64(m.HeapAlloc) //nolint:gosec // a heap size fits an int64
+}
+
+// TestEntryChargeTracksHeap builds the entries of a listing the way
+// fetchListing does, from items made to cost more than their text, and checks
+// that the retained heap stays within twice the bytes the entries are charged
+// and that the charge is not more than three times the heap.
+func TestEntryChargeTracksHeap(t *testing.T) {
+	// Not parallel: it measures the process heap.
+	const n = 800
+	art := strings.Repeat("é", 2048) // 4096 bytes, three times that escaped
+	for _, tc := range []struct {
+		name string
+		item func(i int) string
+	}{
+		{"escaped album art", func(i int) string {
+			return fmt.Sprintf(`<item id="%d" parentID="0"><dc:title>Track %d</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><upnp:albumArtURI>/art/%s</upnp:albumArtURI><res protocolInfo="http-get:*:audio/mpeg:*" size="9">/media/%d.mp3?x=%s</res></item>`, i, i, art[:4000], i, strings.Repeat("y", 100))
+		}},
+		{"plain", func(i int) string {
+			return fmt.Sprintf(`<item id="%d" parentID="0"><dc:title>Track %d</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/mpeg:*" size="9">/media/%d.mp3</res></item>`, i, i, i)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString(`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">`)
+			for i := range n {
+				b.WriteString(tc.item(i))
+			}
+			b.WriteString("</DIDL-Lite>")
+			doc := []byte(b.String())
+			c := &core{dev: &desc.Device{UDN: "uuid:x"}, desc: &url.URL{Scheme: "http", Host: "h:80"}}
+
+			before := heapNow()
+			var entries []*fileInfo
+			if err := didl.Decode(doc, didl.Limits{MaxObjects: n}, func(o *didl.Object) error {
+				entries = append(entries, c.newInfo(o))
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			assignNames(entries)
+			after := heapNow()
+			runtime.KeepAlive(entries)
+			runtime.KeepAlive(doc)
+			kept, charged := after-before, int64(0)
+			for _, e := range entries {
+				charged += int64(e.retained())
+			}
+			t.Logf("%d entries: %d charged, %d kept", len(entries), charged, kept)
+			if kept > 2*charged {
+				t.Errorf("kept %d bytes, more than twice the %d charged", kept, charged)
+			}
+			if charged > 3*kept {
+				t.Errorf("charged %d bytes, more than three times the %d kept", charged, kept)
+			}
+		})
+	}
+}
+
+// TestEntryChargeLimit lists items whose album art grows when escaped: the
+// DIDL text passes MaxListingSize, the entries built from it do not.
+func TestEntryChargeLimit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		limit   int64
+		wantErr bool
+	}{
+		{"default", 0, false},
+		{"entries over", 2 << 20, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := manyKids(200)
+			for _, c := range root.Children {
+				c.AlbumArtURI = "/art/" + strings.Repeat("é", 1990)
+			}
+			s := newServer(t, root)
+			f := dialT(t, s, WithMaxListingSize(tc.limit))
+			ents, err := f.ReadDir(".")
+			if tc.wantErr != errors.Is(err, ErrLimit) {
+				t.Fatalf("ReadDir = %d entries, %v; want ErrLimit %v", len(ents), err, tc.wantErr)
+			}
+			if err != nil && s.Browses() == 0 {
+				t.Error("no Browse call was made")
+			}
+		})
 	}
 }
 

@@ -571,10 +571,34 @@ func drain(b io.ReadCloser) {
 	_ = b.Close()
 }
 
-// entryOverhead estimates what an entry of a listing keeps besides its
-// object: the fileInfo with its name, URLs and MIME type, and the slot in
-// the name map.
-const entryOverhead = 200
+// Constants of [fileInfo.retained], in bytes on a 64-bit platform.
+// TestEntryChargeTracksHeap checks them against the heap.
+const (
+	// entryOverhead is the fileInfo struct (176 bytes in its size class), its
+	// slot in the entries slice and in the name map, and allocator slack.
+	entryOverhead = 350
+
+	// urlOverhead is a url.URL struct, 144 bytes.
+	urlOverhead = 144
+
+	// resErrOverhead is the error a refused resource URL keeps.
+	resErrOverhead = 160
+)
+
+// retained estimates the heap the entry keeps, in bytes: its trimmed object,
+// the strings and URLs newInfo built from it, and the fixed overhead of the
+// entry. A listing is charged the sum of its entries against
+// Options.MaxListingSize, and the cache against its budget.
+func (fi *fileInfo) retained() int {
+	n := fi.obj.Size() + entryOverhead + len(fi.name) + len(fi.base) + len(fi.ext) + len(fi.mime) + len(fi.art)
+	if u := fi.resURL; u != nil {
+		n += urlOverhead + len(u.Scheme) + len(u.Host) + len(u.Path) + len(u.RawPath) + len(u.RawQuery)
+	}
+	if fi.resErr != nil && !errors.Is(fi.resErr, ErrNoResource) {
+		n += resErrOverhead
+	}
+	return n
+}
 
 // listing is the named children of one container.
 type listing struct {
@@ -642,9 +666,21 @@ func (c *core) fetchListing(ctx context.Context, id string) (*listing, error) {
 		seen[o.ID] = true
 		fi := c.newInfo(o)
 		l.entries = append(l.entries, fi)
-		l.bytes += int64(fi.obj.Size() + entryOverhead)
+		// The entries are built next to the decoded objects, which are
+		// still held, so stop as soon as they alone are over the limit.
+		if l.bytes += int64(fi.retained()); l.bytes > c.opts.MaxListingSize {
+			return nil, fmt.Errorf("%w: container %q: entries need more than %d bytes of memory", ErrLimit, id, c.opts.MaxListingSize)
+		}
 	}
+	// Names are assigned after the entries are built; charge them too.
+	l.bytes = 0
 	assignNames(l.entries)
+	for _, e := range l.entries {
+		l.bytes += int64(e.retained())
+	}
+	if l.bytes > c.opts.MaxListingSize {
+		return nil, fmt.Errorf("%w: container %q: entries need more than %d bytes of memory", ErrLimit, id, c.opts.MaxListingSize)
+	}
 	slices.SortFunc(l.entries, func(a, b *fileInfo) int { return strings.Compare(a.name, b.name) })
 	for _, e := range l.entries {
 		l.byName[e.name] = e

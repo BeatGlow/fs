@@ -74,7 +74,8 @@ type Options struct {
 	// MaxListingSize bounds the estimated memory one container listing may
 	// need, in bytes, at most 1 GiB. The estimate counts the text of every
 	// property plus a fixed overhead of about 300 bytes per object and per
-	// resource and extra property, because a hostile server can make a tiny
+	// resource and extra property, and the names and URLs built from them
+	// (a URL with non-ASCII characters grows when escaped), because a hostile server can make a tiny
 	// document cost many times its length. MaxChildren bounds the count of
 	// entries; this bounds their weight, so a server cannot send fat
 	// objects for ever. A listing over it fails with an error matching
