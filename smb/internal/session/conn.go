@@ -189,16 +189,18 @@ func (c *Conn) Close() error {
 }
 
 // fail records cause, closes the transport and wakes every waiter. Only
-// the first call has an effect.
+// the first call has an effect. Done is closed in the same critical section
+// that sets the error, so a caller that sees the error also sees Done
+// closed and can treat the connection as dead (and reconnect) at once.
 func (c *Conn) fail(cause error) (closeErr error) {
 	c.once.Do(func() {
 		c.mu.Lock()
 		c.err = cause
 		pend := c.pending
 		c.pending = nil
+		close(c.done)
 		c.mu.Unlock()
 		closeErr = c.rwc.Close()
-		close(c.done)
 		for _, cl := range pend {
 			cl.ch <- callResult{err: cause}
 		}
