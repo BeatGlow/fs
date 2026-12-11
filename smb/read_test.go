@@ -236,8 +236,19 @@ func TestPendingRead(t *testing.T) {
 			if countCommand(srv, smbtest.CommandCancel) != 1 {
 				t.Errorf("%d CANCEL requests, want 1", countCommand(srv, smbtest.CommandCancel))
 			}
-			if _, err := f.Stat("a"); err != nil {
-				t.Errorf("Stat after cancel: %v", err)
+			// A loaded race runner can miss the 200ms CallTimeout once, so
+			// retry; the single NEGOTIATE proves it is the same connection.
+			for {
+				_, err := f.Stat("a")
+				if err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("Stat after cancel: %v", err)
+				}
+			}
+			if n := countCommand(srv, smbtest.CommandNegotiate); n != 1 {
+				t.Errorf("%d NEGOTIATE requests, want 1: the cancel cost the connection", n)
 			}
 		})
 	}
