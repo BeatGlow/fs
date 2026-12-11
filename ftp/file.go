@@ -28,6 +28,12 @@ type stream struct {
 	tr   *data.Transfer
 	off  int64
 	last time.Time
+
+	// fl holds the stream to minThroughput over the bytes from offset from
+	// on. Its start moves forward by the time the stream sat parked, so
+	// only time spent in transfer reads counts, not the caller's pauses.
+	fl   *floor
+	from int64
 }
 
 // File is an open file or directory. A regular file implements
@@ -303,6 +309,10 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int,
 			f.release(s)
 			return n, err
 		}
+		if s.fl.exceeded(s.off - s.from) {
+			f.release(s)
+			return n, s.fl.err()
+		}
 		if !full && m > 0 {
 			break
 		}
@@ -339,6 +349,8 @@ func (f *File) streamAt(ctx context.Context, off int64) (*stream, error) {
 		if s, err = f.start(ctx, off); err != nil {
 			return nil, err
 		}
+	} else {
+		s.fl.start = s.fl.start.Add(time.Since(s.last))
 	}
 	if err := f.skip(ctx, s, off); err != nil {
 		f.release(s)
@@ -406,7 +418,7 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 		}
 		tr, err := f.c.open(ctx, cn, data.Request{Cmd: "RETR", Arg: f.real, Offset: rest})
 		if err == nil {
-			s := &stream{cn: cn, tr: tr, off: rest, last: time.Now()}
+			s := &stream{cn: cn, tr: tr, off: rest, last: time.Now(), fl: newFloor(f.c.opts.CallTimeout), from: rest}
 			f.started()
 			f.streamed.Store(true)
 			return s, nil

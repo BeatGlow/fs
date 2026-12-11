@@ -1,6 +1,7 @@
 package ftp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -48,6 +49,19 @@ func TestThroughputFloor(t *testing.T) {
 			}
 			_, err = ra.ReadAt(make([]byte, 1), 300) // skips 299 bytes
 			return err
+		}},
+		{name: "sequential Read", srv: slow, run: func(f *FS) error {
+			file, err := f.Open("f")
+			if err != nil {
+				return err
+			}
+			defer func() { _ = file.Close() }()
+			buf := make([]byte, 16)
+			for {
+				if _, err := file.Read(buf); err != nil {
+					return err
+				}
+			}
 		}},
 		{name: "ReadFile of unknown size", srv: unknown, run: func(f *FS) error {
 			_, err := f.ReadFile("f")
@@ -99,6 +113,41 @@ func TestFloorAllowsFastTransfers(t *testing.T) {
 		p := make([]byte, len(data))
 		if n, err := file.(io.ReaderAt).ReadAt(p, 0); err != nil || n != len(p) {
 			t.Errorf("ReadAt = %d bytes, %v; want %d bytes", n, err, len(p))
+		}
+	})
+}
+
+// TestFloorIgnoresCallerPauses: time between Read calls is the caller's,
+// not the server's, so a decoder that pauses between reads of a fast
+// stream is not cut for being slow.
+func TestFloorIgnoresCallerPauses(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		data := content(33, 8<<10)
+		m := fstest.MapFS{"f": {Data: data, Mode: 0o644, ModTime: modTime}}
+		srv, dial := memStart(t, m, &ftptest.Options{ChunkSize: 1 << 10})
+		f := memDial(t, srv, dial, "/", WithTimeouts(0, 500*time.Millisecond, time.Second, -1),
+			WithIdle(0, 0, time.Hour), WithReads(0, -1))
+		file, err := f.Open("f")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = file.Close() }()
+		var got []byte
+		buf := make([]byte, 1<<10)
+		for {
+			n, err := file.Read(buf)
+			got = append(got, buf[:n]...)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatalf("Read after %d bytes: %v", len(got), err)
+			}
+			time.Sleep(10 * time.Second)
+		}
+		if !bytes.Equal(got, data) {
+			t.Errorf("read %d bytes, want %d identical bytes", len(got), len(data))
 		}
 	})
 }
