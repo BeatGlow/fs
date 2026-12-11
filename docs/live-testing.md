@@ -194,7 +194,7 @@ After both fixes below, and with space freed on Volumio, a second run gave:
 
 | Server | URL from `discover` | Result |
 |---|---|---|
-| VOLUMIO | `smb://volumio.local/` | Guest session; `Internal Storage`, `NAS` and `USB` in 5.2 s, all with the remark "Volumio Internal Music Folder". `Internal Storage` lists 1 entry. The 5 s is probably Samba starting its RPC service on demand |
+| VOLUMIO | `smb://volumio.local/` | Guest session; `Internal Storage`, `NAS` and `USB` in 5.2 s, all with the remark "Volumio Internal Music Folder". `Internal Storage` lists 1 entry. The 5 s turned out to be the lookup of `volumio.local` (see the 2026-12-11 run) |
 | dragon | `smb://dragon.local/` | Anonymous login refused, as before |
 | nas | `smb://nas.local/` | The host URL now. Anonymous `TREE_CONNECT` on `IPC$` refused, as expected without credentials |
 
@@ -279,6 +279,123 @@ MP4 (`ftyp`) file. Audio items whose extension comes out as `.mov`, `.qt`, `.mp4
 One track Jellyfin lists as `audio/flac` starts with an ID3 header. That is the
 file's own content, not something the client changes.
 
+## Follow-up run (2026-12-11)
+
+Same hosts, branch `live-checks`. Only nas, dragon and volumio were contacted. SFTP
+logged in with the ssh-agent as `wijnand`, and SMB as `wijnand` with passwords from
+the login keychain. Volumio was opened as a guest. The SFTP URLs use the host name
+`nas`: `~/.ssh/known_hosts` on this Mac has an outdated key for `nas.local`, and the
+client refuses that name with `ErrHostKey`, as it should.
+
+### Checksums over NFS, SFTP and SMB
+
+`make live-sums` (`TestLiveSums` in `all/live_test.go`) reads each file in full through
+every URL with `fs.Open` and compares sizes and SHA-256 sums. The URLs were
+`nfs://nas/mnt/rust/media`, `sftp://wijnand@nas/mnt/rust/media` and
+`smb://wijnand@nas/media`:
+
+```bash
+LIVE_SUM_URLS="nfs://nas/mnt/rust/media sftp://wijnand@nas/mnt/rust/media smb://wijnand@nas/media" \
+LIVE_SUM_FILES="$(cat files.txt)" SMB_LIVE_USER=wijnand SMB_LIVE_PASSWORD=... make live-sums
+```
+
+All seven files match over the three protocols:
+
+| File | Bytes | SHA-256 | NFS | SFTP | SMB |
+|---|---|---|---|---|---|
+| Sting, `03 - Big Lie Small World.flac` | 257,962,629 | `ca26ea5e…7e07d58c` | 113 MB/s | 100 MB/s | 94 MB/s |
+| Genesis, `02 - Jesus He Knows Me.flac` | 268,134,333 | `f578bc35…8bc04c21` | 115 MB/s | 100 MB/s | 88 MB/s |
+| The Prodigy, `04 - Mindfields (René LaVice remix).flac` | 53,805,001 | `64b95351…d9d0fa15` | 116 MB/s | 90 MB/s | 87 MB/s |
+| The Prodigy, `08 - Medusa’s Path.flac` (U+2019) | 47,319,354 | `e5e451be…3c9c01bb` | 116 MB/s | 101 MB/s | 89 MB/s |
+| The Mandalorian soundtrack, `16 - Forever Forged in My Heart.flac`, 9 levels deep, path of 244 bytes | 35,761,871 | `0cd4f3a3…78b34d13` | 116 MB/s | 93 MB/s | 86 MB/s |
+| Alan Parsons Project, `01 - Sirius (Instr).flac` | 8,957,867 | `07a29157…64b0fc59` | 103 MB/s | 78 MB/s | 89 MB/s |
+| Alan Parsons Project, `02 - Eye in the Sky.flac` | 24,267,676 | `d2f8a0f7…38fd397c` | 114 MB/s | 89 MB/s | 92 MB/s |
+
+The Sting, Genesis and Alan Parsons sums are the ones recorded on 2026-12-10. Volumio's
+`NAS` share re-exports the same library (its `NAS` folder is the NAS's `music/artist`).
+Four files read through `smb://volumio.local/NAS/NAS` as a guest gave the same sums as
+NFS. Volumio's Samba in the path changed no bytes.
+
+All the reads still come from the NAS's own disks. A copy held elsewhere has not been
+compared.
+
+### SMB walk and tag reads
+
+`make live-smb-bench` (`TestLiveBench` in `smb/live_test.go`) walks the share twice on
+one FS, calling `Info` on every entry. Then it reads tags from 300 audio files: open,
+64 KiB at the start, 64 KiB at the end, close. The second pass reads the same files
+again. `SMB_LIVE_BENCH_SKIP` starts further into the file list, so a later run reads
+files the NAS has not cached yet. Files the server refuses are skipped and counted,
+and their time is left out.
+
+```bash
+SMB_LIVE_URLS=smb://nas/media/music/artist SMB_LIVE_BENCH=300 SMB_LIVE_BENCH_SKIP=6000 \
+SMB_LIVE_USER=wijnand SMB_LIVE_PASSWORD=... make live-smb-bench
+```
+
+| Measure | SMB, `smb://nas/media/music/artist` | NFS (2026-12-10) | SFTP (2026-12-10) |
+|---|---|---|---|
+| Entries | 20,259 (813 dirs, 19,446 files, 8,119 audio, 391.5 GB); 14 directories refused | 20,740 | 20,201 |
+| Walk, new FS | 1.11 to 1.31 s, 15,500 to 18,300 entries/s | 1.12 s | 2.2 s |
+| Walk, same FS again | 1.06 to 1.40 s | 1.06 s | |
+| Tag read, files not in the NAS cache | 22.4 and 25.3 ms per file, 40 to 45 files/s; slowest file 87 ms | 40 to 50 ms | 42.5 ms |
+| Tag read, same files again | 3.2 to 3.4 ms per file, about 300 files/s | 1 to 4 ms | |
+
+The client keeps no listing cache, so the second walk is no faster on the NAS, where
+the server already has the metadata in memory. The tag read covers two 64 KiB reads;
+the NFS and SFTP figures read 64 KiB and 128 bytes. The first run started at the
+beginning of the list, where 35 of the first 300 audio files (all of Aphex Twin's
+*Drukqs*) answered `STATUS_ACCESS_DENIED`. Those files are mode 0660 in group 3001
+(`jidske`). The NAS account is in 3002 (`jellyfin`) but not in 3001.
+
+Other shares:
+
+| Share | Walk | Tag read |
+|---|---|---|
+| `smb://volumio.local/NAS` (guest; Volumio re-exports the NAS library) | 20,185 entries (8,088 audio) in 5.95 s, then 2.66 s on the same FS; 17 refused | 300 files at 20.5 ms each, then 3.4 ms; 48 files refused |
+| `smb://dragon.local/Music` (this Mac, SMB 3.0.2) | 103 entries in 57 ms, then 21 ms; 1 refused | none: the share holds no audio files |
+
+### `make live-smb` on Volumio
+
+Run with `SMB_LIVE_URLS` set to the three shares `Internal Storage`, `NAS` and `USB`,
+without `SMB_LIVE_USER` and without `SMB_LIVE_DISCOVER`. The discover test dials every
+SMB server it finds, and this run was limited to the three named hosts.
+
+| Test | Result |
+|---|---|
+| `TestLiveConnect` | 10.42.23.216:445 in 5.03 s, nearly all of it spent resolving the name (see below) |
+| `TestLiveNegotiate` | SMB 3.1.1, AES-128-GCM, AES-GMAC signing, signing not required, max read, write and transact 8 MiB |
+| `TestLiveShares` | Guest session; `Internal Storage`, `NAS` and `USB`, all with the remark "Volumio Internal Music Folder", in 5.35 s. `Internal Storage` lists 1 entry |
+| `TestLiveGuestRead` | `Internal Storage` 1 directory, `USB` 2; `NAS` 221 directories and 4,779 files in 2.0 s (stopped at the 5,000-entry limit), and two FLACs whose sums match NFS. Two album directories answered `STATUS_ACCESS_DENIED` |
+| `TestLiveUserRead`, `TestLiveLongRead`, `TestLiveDiscoverShares` | Skipped: no user, no long-read file, discovery off |
+
+The first run failed `TestLiveNegotiate` for two of the three URLs with `lookup
+volumio.local: i/o timeout`. The test gave each dial 5 s, name lookup included.
+
+**Resolving `volumio.local` takes 5 s on this Mac.** `dscacheutil -q host -a name
+volumio.local` takes 5.0 s, and so does Go's default resolver, with and without cgo.
+Both answer 10.42.23.216. The live tests' dial deadline is now 15 s. This also explains
+the 5.2 s share list of the earlier run, which was put down to Samba starting its RPC
+service: without the lookup, the share list takes about 0.35 s. Discovery builds
+`smb://volumio.local/`, so a player that keeps that URL waits 5 s on every dial and
+reconnect.
+
+**Unicast DNS gives another address for `volumio.local`.** Go's pure resolver
+(`GODEBUG=netdns=go`) answers 10.42.23.251 in 2 ms, which must come from the unicast
+DNS server, not from mDNS. That address was not contacted. A build whose resolver sends
+`.local` names to unicast DNS, such as Go's own resolver on Linux without an mDNS
+module in `nsswitch.conf`, would dial 10.42.23.251 instead of Volumio. On 2026-12-10
+discovery found Volumio at 10.42.23.217, so its address has changed since. The DNS
+record needs fixing in the network; the client uses whatever resolver the platform gives it.
+
+### SFTP servers other than OpenSSH
+
+No other host on the LAN was used for this. Two Docker fixtures run the SFTP
+integration tests against ProFTPD with `mod_sftp` (`fs-sftp-proftpd`,
+`127.0.0.1:20222`) and SFTPGo (`fs-sftp-sftpgo`, `127.0.0.1:20223`), with
+`make integration-sftp-compat`. See `test/integration/README.md`. They had not been run
+when this was written.
+
 ## Open items
 
 - Confirm the grace-period explanation: restart NFS on the NAS, then time an OPEN
@@ -291,9 +408,13 @@ file's own content, not something the client changes.
   none.
 - A SHA-256 comparison against a copy held outside the NAS.
 - UPnP against MiniDLNA with a real music library, and a server without range support.
-- SMB from `discover` with the user given, and a macOS share that holds music files.
-- SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
-- Whether the 33 directories SMB can't list are the group 3001 ones.
+- SMB from `discover` with the user given, and a macOS share that holds music files
+  (the tag-read benchmark has nothing to read on `smb://dragon.local/Music`).
+- Whether the 33 directories SMB can't list across the whole `media` share are the
+  group 3001 ones. In `music/artist` SMB and SFTP both refuse 14, and the refused files
+  checked are group 3001.
+- A first run of `make integration-sftp-compat` against ProFTPD and SFTPGo.
+- The unicast DNS record that maps `volumio.local` to 10.42.23.251.
 
 ## FTP against public mirrors
 
