@@ -270,6 +270,53 @@ integration-smb:
 	$(MAKE) smb-down; \
 	exit $$exit_code
 
+
+# Samba with server min protocol raised, on 127.0.0.1:14451 as fs-samba-min, so it
+# can run beside fs-samba. The image adds a wrapper entrypoint to beatglow/fs-samba
+# (built by smb-up). SMB_MIN_PROTOCOL and SMB_MAX_PROTOCOL set the server window.
+SMB_MIN_PROTOCOL ?=
+
+.PHONY: smb-min-up
+smb-min-up:
+	docker build -t beatglow/fs-samba:latest test/integration/samba
+	docker build -t beatglow/fs-samba-minproto:latest test/integration/samba-minproto
+	docker rm -f fs-samba-min >/dev/null 2>&1 || true
+	docker run -d --name fs-samba-min -e SMB_MIN_PROTOCOL=$(SMB_MIN_PROTOCOL) -e SMB_MAX_PROTOCOL=$(SMB_MAX_PROTOCOL) -p 127.0.0.1:14451:445/tcp beatglow/fs-samba-minproto:latest
+	@echo "Waiting for Samba (min protocol) to be ready..."
+	@for i in {1..60}; do \
+		if docker exec fs-samba-min bash -c ': </dev/tcp/127.0.0.1/445' >/dev/null 2>&1; then \
+			echo "Samba is ready!"; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for Samba"; \
+	docker logs fs-samba-min; \
+	exit 1
+
+.PHONY: smb-min-down
+smb-min-down:
+	docker stop fs-samba-min 2>/dev/null || true
+	docker rm fs-samba-min 2>/dev/null || true
+
+# Runs the min protocol scenarios once per server window. Each variant is
+# minproto=maxproto=mindialect=maxdialect.
+SMB_MIN_VARIANTS = SMB3_11=SMB3_11=3.1.1=3.1.1 SMB3_00=SMB3_02=3.0=3.0.2 SMB2_10=SMB3_11=2.1=3.1.1
+
+.PHONY: integration-smb-min
+integration-smb-min:
+	@exit_code=0; \
+	for p in $(SMB_MIN_VARIANTS); do \
+		minp=$$(echo $$p | cut -d= -f1); maxp=$$(echo $$p | cut -d= -f2); \
+		mind=$$(echo $$p | cut -d= -f3); maxd=$$(echo $$p | cut -d= -f4); \
+		echo "== server min protocol = $$minp, max protocol = $$maxp"; \
+		$(MAKE) smb-min-up SMB_MIN_PROTOCOL=$$minp SMB_MAX_PROTOCOL=$$maxp >/dev/null || { exit_code=1; break; }; \
+		SMB_TEST_ADDR=127.0.0.1:14451 SMB_TEST_MIN_DIALECT=$$mind SMB_TEST_MAX_DIALECT=$$maxd \
+			go test -tags integration -count=1 -run '^TestIntegrationMinProtocol' ./smb/... || exit_code=1; \
+	done; \
+	$(MAKE) smb-min-down; \
+	exit $$exit_code
+
 # Downloads the SMB spec PDFs into docs/smb/ms and docs/smb/opengroup (not
 # committed; see docs/smb/README.md).
 .PHONY: smb-specs

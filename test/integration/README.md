@@ -329,3 +329,17 @@ never in automation. To try the harness on this container:
 ```bash
 SMB_LIVE_URLS=smb://127.0.0.1:14450/public make live-smb
 ```
+
+### SMB min protocol (`make integration-smb-min`)
+
+`integration-smb` varies the server's max protocol only. `integration-smb-min` also raises
+`server min protocol` and checks client offers against the window from min to max: the client
+selects the highest dialect in both, and an offer with none in common fails with
+STATUS_NOT_SUPPORTED instead of hanging. The server runs as `fs-samba-min` on 127.0.0.1:14451,
+built from `test/integration/samba-minproto` (a wrapper entrypoint over the `fs-samba` image), so
+it can run beside `fs-samba`.
+
+The windows are in `SMB_MIN_VARIANTS`: 3.1.1 only, 3.0 to 3.0.2, and 2.1 to 3.1.1. The tests are
+`TestIntegrationMinProtocol*` in `smb/minprotocol_integration_test.go`. They skip unless
+`SMB_TEST_ADDR` and `SMB_TEST_MIN_DIALECT` are set; `SMB_TEST_MAX_DIALECT` defaults to 3.1.1.
+`make smb-min-up SMB_MIN_PROTOCOL=SMB3_00 SMB_MAX_PROTOCOL=SMB3_02` starts one server by hand.
