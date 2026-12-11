@@ -24,6 +24,7 @@ import (
 	"github.com/BeatGlow/fs/ftp/internal/data"
 	"github.com/BeatGlow/fs/ftp/internal/list"
 	"github.com/BeatGlow/fs/ftp/internal/pool"
+	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
 )
 
@@ -96,6 +97,10 @@ type core struct {
 	pass     string
 	passOK   bool
 	warnOnce sync.Once
+
+	// anonWarnOnce guards the warning that an anonymous login in the
+	// default TLS mode went on in plain text.
+	anonWarnOnce sync.Once
 
 	filesMu sync.Mutex
 	files   map[*File]struct{} // open files with a stream, closed by shutdown
@@ -283,6 +288,11 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPa
 	}
 	if o.TLS != TLSNone {
 		c.tls = rootCAs.config(o, host)
+		if o.TLSConfig != nil && o.TLSConfig.InsecureSkipVerify {
+			// The caller's own setting turns off verification, the
+			// fingerprints and the trust provider alike.
+			httpx.WarnInsecureTLS(ctx, c.log, &url.URL{Scheme: "ftp", Host: addr})
+		}
 	}
 	c.data = data.Config{
 		Dialer:       o.Dialer,
@@ -402,6 +412,13 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	case !cc.Secure() && !c.anon:
 		c.warnOnce.Do(func() {
 			c.log.Warn(ctx, "ftp password login over plain text")
+		})
+	case !cc.Secure() && o.TLS == TLSPrefer:
+		// The server offered no TLS, refused it, or an attacker removed
+		// it; the default mode accepts that for public data. Said once
+		// per file system, since a later login would only repeat it.
+		c.anonWarnOnce.Do(func() {
+			c.log.Warn(ctx, "ftp anonymous login without TLS")
 		})
 	}
 	if !c.anon {
