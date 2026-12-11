@@ -71,6 +71,7 @@ type core struct {
 	tls      *tls.Config
 	data     data.Config
 	pool     *pool.Pool[*conn]
+	slots    chan struct{} // one token per open regular File (MaxOpenFiles)
 
 	ctx    context.Context //nolint:containedctx // cancelled by Close to stop calls in flight
 	cancel context.CancelFunc
@@ -279,6 +280,7 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPa
 	c := &core{
 		opts: o, log: o.log, addr: addr, dialAddr: dialAddr, host: host, user: o.User,
 		ctx: bg, cancel: cancel, files: map[*File]struct{}{},
+		slots: make(chan struct{}, o.MaxOpenFiles),
 	}
 	if c.user == "" || strings.EqualFold(c.user, "anonymous") || strings.EqualFold(c.user, "ftp") {
 		c.anon = true
@@ -1465,11 +1467,40 @@ func (f *FS) Open(name string) (gofs.File, error) {
 }
 
 // OpenContext is like [FS.Open] and honours ctx. Opening sends one stat; a
-// regular file holds no connection until it is read.
+// regular file holds an open slot (see [Options.MaxOpenFiles]) until it is
+// closed, and no connection until it is read.
 func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	fi, err := f.stat(ctx, "open", name)
 	if err != nil {
 		return nil, err
 	}
-	return &File{c: f.c, name: name, real: f.join(name), info: fi, dir: fi.IsDir(), mu: newLock(), small: newLock()}, nil
+	file := &File{c: f.c, name: name, real: f.join(name), info: fi, dir: fi.IsDir(), mu: newLock(), small: newLock()}
+	if !file.dir {
+		if err := f.c.acquireSlot(ctx, name); err != nil {
+			return nil, err
+		}
+		file.slot = true
+	}
+	return file, nil
+}
+
+// acquireSlot waits for a free open-file slot until ctx ends or the file
+// system is closed.
+func (c *core) acquireSlot(ctx context.Context, name string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case c.slots <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case c.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return &gofs.PathError{Op: "open", Path: name, Err: ctx.Err()}
+	case <-c.ctx.Done():
+		return &gofs.PathError{Op: "open", Path: name, Err: gofs.ErrClosed}
+	}
 }

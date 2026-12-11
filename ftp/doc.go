@@ -94,6 +94,9 @@
 // connections are tested with NOOP before reuse and closed after
 // [Options.MaxIdle].
 //
+// At most [Options.MaxOpenFiles] regular files are open at once; [FS.Open]
+// waits for a slot until its context ends, and the file's Close frees it.
+//
 // # Failures
 //
 // All methods return [*io/fs.PathError]. Server replies are wrapped in an

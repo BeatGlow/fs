@@ -47,6 +47,7 @@ const (
 	// Shared limits.
 	DefaultMaxDirEntries       = defaults.MaxEntries
 	DefaultMaxReadFile   int64 = defaults.MaxReadFile
+	DefaultMaxOpenFiles        = defaults.MaxOpenFiles
 
 	// Limits that follow from FTP itself stay here: listing bytes, reply
 	// lines, and the read strategy.
@@ -59,6 +60,7 @@ const (
 // Upper bounds of the options that have one.
 const (
 	maxMaxConns      = 32
+	maxMaxOpenFiles  = 1 << 16
 	maxSmallFile     = 16 << 20
 	maxMaxReplyLines = 1 << 16
 )
@@ -321,6 +323,13 @@ type Options struct {
 	// many. Query parameter: maxconns.
 	MaxConns int `url:"maxconns"`
 
+	// MaxOpenFiles bounds the regular files open at once. Open waits for
+	// a free slot until its context ends; Close of the file frees the
+	// slot. A directory holds none. An open file holds no connection
+	// until it is read, so this is not [Options.MaxConns]. Default 64,
+	// at most 65536. Query parameter: maxopen.
+	MaxOpenFiles int `url:"maxopen"`
+
 	// MaxListBytes bounds the data of one listing, in bytes. Default 64
 	// MiB. Query parameter: maxlistbytes.
 	MaxListBytes int64 `url:"maxlistbytes"`
@@ -491,6 +500,16 @@ func WithMaxConns(n int) Option {
 	return func(o *Options) { o.MaxConns = n }
 }
 
+// WithMaxOpenFiles sets Options.MaxOpenFiles (URL parameter maxopen). Zero
+// leaves the field unchanged.
+func WithMaxOpenFiles(n int) Option {
+	return func(o *Options) {
+		if n != 0 {
+			o.MaxOpenFiles = n
+		}
+	}
+}
+
 // WithLimits sets MaxListBytes, MaxDirEntries, MaxReplyLines and
 // MaxReadFile (URL parameters maxlistbytes, maxentries, maxreplylines and
 // maxreadfile). A zero argument leaves that field unchanged.
@@ -600,6 +619,7 @@ func (o *Options) resolved() (Options, error) {
 		max  int
 	}{
 		{"MaxConns", &r.MaxConns, DefaultMaxConns, maxMaxConns},
+		{"MaxOpenFiles", &r.MaxOpenFiles, DefaultMaxOpenFiles, maxMaxOpenFiles},
 		{"MaxDirEntries", &r.MaxDirEntries, DefaultMaxDirEntries, 1 << 24},
 		{"MaxReplyLines", &r.MaxReplyLines, DefaultMaxReplyLines, maxMaxReplyLines},
 	} {

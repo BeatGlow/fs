@@ -19,7 +19,7 @@ func TestOptionsFromURL(t *testing.T) {
 	q := "user=bob&anonpass=me@x&tls=explicit&requiretls&tlsmax=1.2&noepsv&pasvaddr=server&foreignpasv" +
 		"&active&ports=1234,5000-6000&activeaddr=192.0.2.1&nomlsd&noutf8&dialtimeout=1s&timeout=2s&datatimeout=3s" +
 		"&retrytimeout=4s&keepalive=5s&maxidle=6s&streamidle=7s&maxconns=8&maxlistbytes=9&maxentries=10" +
-		"&maxreplylines=11&skip=12&smallfile=13&maxreadfile=14&listtimeout=15s"
+		"&maxreplylines=11&skip=12&smallfile=13&maxreadfile=14&listtimeout=15s&maxopen=16"
 	vals, err := url.ParseQuery(q)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestOptionsFromURL(t *testing.T) {
 		DialTimeout: time.Second, CallTimeout: 2 * time.Second, DataTimeout: 3 * time.Second, RetryTimeout: 4 * time.Second,
 		KeepAlive: 5 * time.Second, MaxIdle: 6 * time.Second, StreamIdle: 7 * time.Second, MaxConns: 8,
 		MaxListBytes: 9, MaxDirEntries: 10, MaxReplyLines: 11, SkipThreshold: 12, SmallFile: 13, MaxReadFile: 14,
-		ListTimeout: 15 * time.Second,
+		ListTimeout: 15 * time.Second, MaxOpenFiles: 16,
 	}
 	r.activeAddr = want.activeAddr
 	if !reflect.DeepEqual(r, want) {
@@ -55,7 +55,7 @@ func TestOptionDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.TLS != TLSPrefer || r.DialTimeout != DefaultDialTimeout || r.MaxConns != DefaultMaxConns ||
+	if r.TLS != TLSPrefer || r.DialTimeout != DefaultDialTimeout || r.MaxConns != DefaultMaxConns || r.MaxOpenFiles != DefaultMaxOpenFiles ||
 		r.SmallFile != DefaultSmallFile || r.ListTimeout != DefaultListTimeout || r.AnonymousPassword != DefaultAnonymousPassword || r.KeepAlive != DefaultKeepAlive {
 		t.Errorf("resolved() defaults = %+v", r)
 	}
@@ -83,6 +83,8 @@ func TestOptionErrors(t *testing.T) {
 		{name: "negative timeout", o: Options{CallTimeout: -1}},
 		{name: "negative list timeout", o: Options{ListTimeout: -1}},
 		{name: "too many conns", o: Options{MaxConns: 33}},
+		{name: "negative open files", o: Options{MaxOpenFiles: -1}},
+		{name: "too many open files", o: Options{MaxOpenFiles: 1<<16 + 1}},
 		{name: "negative entries", o: Options{MaxDirEntries: -1}},
 		{name: "negative bytes", o: Options{MaxListBytes: -1}},
 		{name: "small file too big", o: Options{SmallFile: 17 << 20}},
@@ -147,6 +149,40 @@ func TestWithOptions(t *testing.T) {
 	}
 	if _, err := o.resolved(); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("WithPort(0) resolved() = %v, want ErrInvalid", err)
+	}
+}
+
+func TestWithMaxOpenFiles(t *testing.T) {
+	t.Parallel()
+	vals, err := url.ParseQuery("maxopen=5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		opts []Option
+		want int
+	}{
+		{name: "URL only", want: 5},
+		{name: "option after URL", opts: []Option{WithMaxOpenFiles(7)}, want: 7},
+		{name: "last option wins", opts: []Option{WithMaxOpenFiles(7), WithMaxOpenFiles(9)}, want: 9},
+		{name: "zero keeps the URL value", opts: []Option{WithMaxOpenFiles(0)}, want: 5},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var o Options
+			if err := urlopt.Decode(&o, vals); err != nil {
+				t.Fatal(err)
+			}
+			for _, opt := range tc.opts {
+				opt(&o)
+			}
+			r, err := o.resolved()
+			if err != nil || r.MaxOpenFiles != tc.want {
+				t.Errorf("MaxOpenFiles = %d, %v; want %d", r.MaxOpenFiles, err, tc.want)
+			}
+		})
 	}
 }
 

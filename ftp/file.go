@@ -62,6 +62,7 @@ type File struct {
 	real string // server path
 	info *fileInfo
 	dir  bool
+	slot bool // holds an open-file slot, freed by the first Close
 
 	closed atomic.Bool
 
@@ -760,5 +761,8 @@ func (f *File) Close() error {
 	f.cache = nil
 	f.small.release()
 	f.dropStream(false)
+	if f.slot {
+		<-f.c.slots
+	}
 	return nil
 }
