@@ -19,3 +19,6 @@ docs/smb/ms/*.pdf
 
 # SFTP integration known_hosts written by make sftp-up
 test/integration/sftp/known_hosts_dir/
+
+# FTP integration server certificates copied out by make ftp-up
+test/integration/ftp-certs/

@@ -49,9 +49,9 @@ func NewTrust(cfg *fs.OpenConfig, u *url.URL, name string) (*Trust, *x509.CertPo
 	return &Trust{URL: fs.RequestURL(u), Name: name, Pins: pins, Provider: prov}, cfg.RootCAs()
 }
 
-// install makes tlsCfg verify through t. It does nothing when t is nil, or
+// Install makes tlsCfg verify through t. It does nothing when t is nil, or
 // tlsCfg already skips verification or has a VerifyConnection of its own. tlsCfg must be a private copy.
-func (t *Trust) install(tlsCfg *tls.Config) {
+func (t *Trust) Install(tlsCfg *tls.Config) {
 	if t == nil || tlsCfg.InsecureSkipVerify || tlsCfg.VerifyConnection != nil {
 		return
 	}

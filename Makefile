@@ -46,6 +46,12 @@ fuzz:
 	go test -run '^$$' -fuzz '^FuzzProtocolInfo$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
 	go test -run '^$$' -fuzz '^FuzzDescription$$' -fuzztime 30s -parallel 2 ./upnp/internal/desc
 	go test -run '^$$' -fuzz '^FuzzSOAPResponse$$' -fuzztime 30s -parallel 2 ./upnp/internal/soap
+	go test -run '^$$' -fuzz '^FuzzParseReply$$' -fuzztime 30s -parallel 2 ./ftp/internal/ctrl
+	go test -run '^$$' -fuzz '^FuzzParsePASV$$' -fuzztime 30s -parallel 2 ./ftp/internal/data
+	go test -run '^$$' -fuzz '^FuzzParseMLSD$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
+	go test -run '^$$' -fuzz '^FuzzParseList$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
+	go test -run '^$$' -fuzz '^FuzzParseMLSDLine$$' -fuzztime 30s -parallel 2 ./ftp/internal/list
+	go test -run '^$$' -fuzz '^FuzzParseFeatures$$' -fuzztime 30s -parallel 2 ./ftp/internal/ctrl
 
 .PHONY: check
 check: fmt-check pure-go vet lint race
@@ -156,8 +162,49 @@ sftp-down:
 	docker rm fs-sftp 2>/dev/null || true
 	rm -rf test/integration/sftp/known_hosts_dir
 
+.PHONY: ftp-up
+ftp-up:
+	docker build -t beatglow/fs-vsftpd:latest test/integration/vsftpd
+	docker build -t beatglow/fs-pureftpd:latest test/integration/pureftpd
+	docker rm -f fs-vsftpd fs-pureftpd >/dev/null 2>&1 || true
+	docker run -d --name fs-vsftpd -p 127.0.0.1:20021:21 -p 127.0.0.1:20990:990 \
+		-p 127.0.0.1:21100-21119:21100-21119 beatglow/fs-vsftpd:latest
+	docker run -d --name fs-pureftpd --cap-add DAC_READ_SEARCH --cap-add SYS_NICE \
+		-p 127.0.0.1:20121:21 -p 127.0.0.1:21200-21209:21200-21209 beatglow/fs-pureftpd:latest
+	@echo "Waiting for the FTP servers to be ready..."
+	@for i in {1..60}; do \
+		if curl -sf ftp://127.0.0.1:20021/hello.txt >/dev/null 2>&1 && \
+			curl -sf ftp://127.0.0.1:20121/hello.txt >/dev/null 2>&1; then \
+			echo "FTP servers are ready!"; \
+			mkdir -p test/integration/ftp-certs; \
+			docker cp fs-vsftpd:/etc/ssl/certs/ftp.crt test/integration/ftp-certs/vsftpd.crt; \
+			docker cp fs-pureftpd:/etc/ssl/certs/ftp.crt test/integration/ftp-certs/pureftpd.crt; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for the FTP servers"; \
+	docker logs fs-vsftpd; docker logs fs-pureftpd; \
+	exit 1
+
+.PHONY: ftp-down
+ftp-down:
+	docker rm -f fs-vsftpd fs-pureftpd 2>/dev/null || true
+	rm -rf test/integration/ftp-certs
+
+FTP_TEST_ENV = FTP_TEST_VSFTPD=127.0.0.1:20021 FTP_TEST_VSFTPD_IMPLICIT=127.0.0.1:20990 \
+	FTP_TEST_PUREFTPD=127.0.0.1:20121 FTP_TEST_USER=test FTP_TEST_PASSWORD=test \
+	FTP_TEST_CA=$(CURDIR)/test/integration/ftp-certs/vsftpd.crt:$(CURDIR)/test/integration/ftp-certs/pureftpd.crt
+
+.PHONY: ftp-integration
+ftp-integration: ftp-up
+	@exit_code=0; \
+	$(FTP_TEST_ENV) go test -tags integration -count=1 ./ftp/... || exit_code=$$?; \
+	$(MAKE) ftp-down; \
+	exit $$exit_code
+
 .PHONY: integration-all
-integration-all: integration-up webdav-up http-up sftp-up
+integration-all: integration-up webdav-up http-up sftp-up ftp-up
 	@exit_code=0; \
 	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export \
 	WEBDAV_TEST_URL=http://127.0.0.1:20080/dav/ \
@@ -173,8 +220,9 @@ integration-all: integration-up webdav-up http-up sftp-up
 	SFTP_TEST_KEY=$(CURDIR)/test/integration/sftp/keys/test_ed25519 \
 	SFTP_TEST_KNOWN_HOSTS=$(CURDIR)/test/integration/sftp/known_hosts_dir/known_hosts \
 	SFTP_TEST_ROOT=/home/test/export \
+	$(FTP_TEST_ENV) \
 	go test -tags integration -count=1 ./... || exit_code=$$?; \
-	$(MAKE) integration-down webdav-down http-down sftp-down; \
+	$(MAKE) integration-down webdav-down http-down sftp-down ftp-down; \
 	exit $$exit_code
 
 # End-to-end test of package discover inside a Docker network (multicast does
@@ -186,7 +234,7 @@ discover-integration:
 	$(DISCOVER_COMPOSE) build
 	GOMAXPROCS=2 GOOS=linux GOARCH=$$(go env GOARCH) CGO_ENABLED=0 go test -c -tags integration -o test/integration/discover/discover.test ./discover/
 	@exit_code=0; \
-	$(DISCOVER_COMPOSE) up -d nfs dav sftp avahi minidlna wsdd nmbd || exit_code=$$?; \
+	$(DISCOVER_COMPOSE) up -d nfs dav sftp ftp avahi minidlna wsdd nmbd || exit_code=$$?; \
 	if [ $$exit_code -eq 0 ]; then \
 		sleep 10; \
 		DISCOVER_TEST_WSD=1 DISCOVER_TEST_NETBIOS=1 $(DISCOVER_COMPOSE) run runner /discover.test -test.v -test.run TestDiscoverCompose || exit_code=$$?; \
