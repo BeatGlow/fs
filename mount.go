@@ -103,17 +103,35 @@ func Mount(base FS, path string, other FS) FS {
 		typ, base = mb.typ, mb.base
 		mounts = slices.Clone(mb.mounts)
 	}
-	mp := mountPoint{path: path, fs: other}
-	i, found := slices.BinarySearchFunc(mounts, path, func(e mountPoint, t string) int {
-		return strings.Compare(e.path, t)
-	})
-	if found {
-		mounts[i] = mp
-	} else {
-		mounts = slices.Insert(mounts, i, mp)
-	}
+	mounts = withMount(mounts, mountPoint{path: path, fs: other})
 	return newMountFS(typ, base, mounts)
 }
+
+// withMount returns a copy of mounts, which must be sorted by path, with mp
+// added or, when a mount at the same path exists, replacing it. It never
+// modifies mounts.
+func withMount(mounts []mountPoint, mp mountPoint) []mountPoint {
+	mounts = slices.Clone(mounts)
+	i, found := slices.BinarySearchFunc(mounts, mp.path, compareMountPath)
+	if found {
+		mounts[i] = mp
+		return mounts
+	}
+	return slices.Insert(mounts, i, mp)
+}
+
+// withoutMount returns a copy of mounts, which must be sorted by path, without
+// the mount at p, and the file system that was mounted there. It reports false
+// when p is not mounted. It never modifies mounts.
+func withoutMount(mounts []mountPoint, p string) (rest []mountPoint, removed FS, ok bool) {
+	i, found := slices.BinarySearchFunc(mounts, p, compareMountPath)
+	if !found {
+		return mounts, nil, false
+	}
+	return slices.Delete(slices.Clone(mounts), i, i+1), mounts[i].fs, true
+}
+
+func compareMountPath(e mountPoint, p string) int { return strings.Compare(e.path, p) }
 
 // Type reports the type of the base file system.
 func (m *mountFS) Type() string { return m.typ }

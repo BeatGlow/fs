@@ -3,6 +3,7 @@ package fs_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -201,4 +202,43 @@ func ExampleSub() {
 
 	// Output:
 	// [live/b.flac]
+}
+
+// A MountTable changes while it is in use. This shows a music player adding a
+// share and removing it again. The table never closes a source: whoever
+// attached it closes it.
+func ExampleMountTable_Detach() {
+	table := fs.NewMountTable(fs.NewMemory(nil))
+	local := fs.NewMemory(map[string][]byte{"a.flac": []byte("aaaa")})
+	nas := fs.NewMemory(map[string][]byte{"b.flac": []byte("bbbbbb")})
+	for path, src := range map[string]fs.FS{"local": local, "nas": nas} {
+		if err := table.Attach(path, src); err != nil {
+			fmt.Println("attach:", err)
+			return
+		}
+	}
+
+	data, _ := fs.ReadFile(table, "nas/b.flac")
+	fmt.Printf("%s\n", data)
+
+	removed, err := table.Detach("nas")
+	if err != nil {
+		fmt.Println("detach:", err)
+		return
+	}
+	// removed is the source passed to Attach. The caller closes it once its
+	// open files are done.
+	if c, ok := removed.(io.Closer); ok {
+		_ = c.Close()
+	}
+
+	_, err = fs.ReadFile(table, "nas/b.flac")
+	fmt.Println(errors.Is(err, fs.ErrNotExist))
+	names, _ := fs.Glob(table, "*/*.flac")
+	fmt.Println(names)
+
+	// Output:
+	// bbbbbb
+	// true
+	// [local/a.flac]
 }
