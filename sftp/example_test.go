@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -22,13 +23,14 @@ func Example_open() {
 			if req.Attempt > 3 {
 				return fs.Credentials{}, fs.ErrNoCredentials
 			}
-			return fs.Credentials{Username: "alice", Password: "app-password"}, nil
+			return fs.Credentials{Username: "alice", Password: os.Getenv("NAS_PASSWORD")}, nil
 		},
 		Trust: func(_ context.Context, req fs.TrustRequest) (bool, error) {
 			if req.Changed {
 				return false, nil // a changed key can mean an attack
 			}
-			// Show req.Fingerprint to the user; accept only if they agree.
+			// Show req.Fingerprint to the user and return their answer.
+			// This example declines.
 			return false, nil
 		},
 	})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -14,7 +15,7 @@ import (
 // the server answers 401. The example needs a server, so it has no output.
 func Example_open() {
 	login := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
-		return fs.Credentials{Username: "alice", Password: "app-password"}, nil
+		return fs.Credentials{Username: "alice", Password: os.Getenv("NAS_PASSWORD")}, nil
 	})
 
 	ctx := context.Background()

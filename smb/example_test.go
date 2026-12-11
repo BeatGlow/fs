@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -15,7 +16,7 @@ import (
 // it has no output.
 func Example_open() {
 	login := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
-		return fs.Credentials{Username: "alice", Password: "app-password"}, nil
+		return fs.Credentials{Username: "alice", Password: os.Getenv("NAS_PASSWORD")}, nil
 	})
 
 	ctx := context.Background()
@@ -43,7 +44,7 @@ func ExampleDial() {
 		smb.WithUser("alice", "WORKGROUP"),
 		smb.WithEncryption(smb.EncryptOn),
 		smb.WithTimeouts(5*time.Second, 30*time.Second, 0, 0),
-		fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "app-password"})),
+		fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: os.Getenv("NAS_PASSWORD")})),
 	)
 	if err != nil {
 		fmt.Println("dial:", err)
