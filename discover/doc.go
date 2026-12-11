@@ -23,6 +23,9 @@
 // Queries then stay off a VPN and don't find containers. The judgement rests on
 // interface names and flags, so it is a heuristic. [WithVirtualInterfaces]
 // includes them, and [WithInterfaces] always uses the interfaces it names.
+// On Windows every adapter whose name contains "vEthernet" counts as virtual.
+// A host whose LAN goes through a Hyper-V external switch reaches it through
+// such an adapter, so it needs one of those two options to find anything.
 //
 // On Windows the package builds, but binding a UDP port that other programs
 // share (SO_REUSEPORT) is refused. The mDNS, SSDP and WS-Discovery backends
