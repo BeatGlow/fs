@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
@@ -31,21 +32,24 @@ func TestListTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := start(t, m, tc.opts)
-			f := dialTo(t, srv, "/", WithTimeouts(0, 0, time.Second, -1), WithListTimeout(300*time.Millisecond))
-			t0 := time.Now()
-			_, err := f.ReadDir("dir")
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("ReadDir error = %v, want a deadline error", err)
-			}
-			// The drip would run for minutes without the limit.
-			if d := time.Since(t0); d > 6*time.Second {
-				t.Errorf("ReadDir took %v with listtimeout=300ms", d)
-			}
-			// The file system still works afterwards.
-			if _, err := f.Stat("dir"); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("Stat after the timeout: %v", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				srv, dial := memStart(t, m, tc.opts)
+				f := memDial(t, srv, dial, "/", WithTimeouts(0, 0, time.Second, -1), WithListTimeout(300*time.Millisecond))
+				t0 := time.Now()
+				_, err := f.ReadDir("dir")
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("ReadDir error = %v, want a deadline error", err)
+				}
+				// The drip would run for minutes without the limit. The clock
+				// is the bubble's, so the bound is exact.
+				if d := time.Since(t0); d > 400*time.Millisecond {
+					t.Errorf("ReadDir took %v with listtimeout=300ms", d)
+				}
+				// The file system still works afterwards.
+				if _, err := f.Stat("dir"); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("Stat after the timeout: %v", err)
+				}
+			})
 		})
 	}
 }
@@ -54,57 +58,65 @@ func TestListTimeout(t *testing.T) {
 // run out of time, the entries are still returned.
 func TestListTimeoutKeepsListing(t *testing.T) {
 	t.Parallel()
-	m := manyFiles(300)
-	srv := start(t, m, &ftptest.Options{
-		NoMLSD: true, ListFormat: ftptest.ListGarbage,
-		Fault: func(cmd, _ string) *ftptest.Fault {
-			if cmd == "CWD" {
-				time.Sleep(5 * time.Millisecond) // 300 probes take much longer than the bound
-			}
-			return nil
-		},
+	synctest.Test(t, func(t *testing.T) {
+		m := manyFiles(300)
+		srv, dial := memStart(t, m, &ftptest.Options{
+			NoMLSD: true, ListFormat: ftptest.ListGarbage,
+			Fault: func(cmd, _ string) *ftptest.Fault {
+				if cmd == "CWD" {
+					time.Sleep(5 * time.Millisecond) // 300 probes take much longer than the bound
+				}
+				return nil
+			},
+		})
+		f := memDial(t, srv, dial, "/", WithListTimeout(400*time.Millisecond))
+		ents, err := f.ReadDir(".")
+		if err != nil || len(ents) != 300 {
+			t.Fatalf("ReadDir = %d entries, %v; want 300 entries from a listing whose probes timed out", len(ents), err)
+		}
 	})
-	f := dialTo(t, srv, "/", WithListTimeout(400*time.Millisecond))
-	ents, err := f.ReadDir(".")
-	if err != nil || len(ents) != 300 {
-		t.Fatalf("ReadDir = %d entries, %v; want 300 entries from a listing whose probes timed out", len(ents), err)
-	}
 }
 
 func TestWholeFileTimeout(t *testing.T) {
 	t.Parallel()
 	m := fstest.MapFS{"small": {Data: content(3, 4096), Mode: 0o644, ModTime: modTime}}
-	srv := start(t, m, drip())
 	// CallTimeout 500ms plus 4096 bytes at 4 KiB/s is 1.5s; the server
 	// needs 80s.
-	f := dialTo(t, srv, "/", WithTimeouts(0, 500*time.Millisecond, time.Second, -1))
-	t.Run("ReadFile", func(t *testing.T) {
-		t.Parallel()
-		t0 := time.Now()
-		_, err := f.ReadFile("small")
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("ReadFile error = %v, want a deadline error", err)
-		}
-		if d := time.Since(t0); d > 4*time.Second {
-			t.Errorf("ReadFile took %v", d)
-		}
-	})
-	t.Run("small file", func(t *testing.T) {
-		t.Parallel()
-		file, err := f.Open("small")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = file.Close() }()
-		t0 := time.Now()
-		_, err = file.Read(make([]byte, 10))
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("Read error = %v, want a deadline error", err)
-		}
-		if d := time.Since(t0); d > 4*time.Second {
-			t.Errorf("Read took %v", d)
-		}
-	})
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, f *FS) error
+	}{
+		{"ReadFile", func(_ *testing.T, f *FS) error {
+			_, err := f.ReadFile("small")
+			return err
+		}},
+		{"small file", func(t *testing.T, f *FS) error {
+			file, err := f.Open("small")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = file.Close() }()
+			_, err = file.Read(make([]byte, 10))
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				srv, dial := memStart(t, m, drip())
+				f := memDial(t, srv, dial, "/", WithTimeouts(0, 500*time.Millisecond, time.Second, -1))
+				t0 := time.Now()
+				err := tc.run(t, f)
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("%s error = %v, want a deadline error", tc.name, err)
+				}
+				// The bubble's clock is exact: the deadline is 1.5s.
+				if d := time.Since(t0); d > 2*time.Second {
+					t.Errorf("%s took %v, want about 1.5s", tc.name, d)
+				}
+			})
+		})
+	}
 }
 
 func TestWholeFileTimeoutValues(t *testing.T) {

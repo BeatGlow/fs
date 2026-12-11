@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -134,45 +135,48 @@ func TestPlainFallback(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := start(t, testTree(), &tc.opts)
-			u := urlFor(srv, "ftp", "/", tc.q)
-			if tc.user {
-				u = userURL(srv, "alice", "secret", tc.q)
-			}
-			var log bytes.Buffer
-			var mu sync.Mutex
-			opts := []fs.OpenOption{
-				WithTimeouts(0, 0, 0, 2*time.Second),
-				fs.WithLogger(slog.New(slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil))),
-			}
-			if tc.trusted {
-				opts = append(opts, fs.WithRootCAs(srv.RootCAs))
-			}
-			f, err := Dial(context.Background(), u, opts...)
-			if err == nil {
-				defer func() { _ = f.Close() }()
-				var got []byte
-				if got, err = f.ReadFile("hello.txt"); err == nil && string(got) != "hello, world\n" {
-					t.Errorf("ReadFile = %q", got)
+			synctest.Test(t, func(t *testing.T) {
+				srv, dial := memStart(t, testTree(), &tc.opts)
+				u := urlFor(srv, "ftp", "/", tc.q)
+				if tc.user {
+					u = userURL(srv, "alice", "secret", tc.q)
 				}
-			}
-			if tc.wantErr {
+				var log bytes.Buffer
+				var mu sync.Mutex
+				opts := []fs.OpenOption{
+					dial,
+					WithTimeouts(0, 0, 0, 2*time.Second),
+					fs.WithLogger(slog.New(slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil))),
+				}
+				if tc.trusted {
+					opts = append(opts, fs.WithRootCAs(srv.RootCAs))
+				}
+				f, err := Dial(context.Background(), u, opts...)
 				if err == nil {
-					t.Error("fell back to plain text")
+					defer func() { _ = f.Close() }()
+					var got []byte
+					if got, err = f.ReadFile("hello.txt"); err == nil && string(got) != "hello, world\n" {
+						t.Errorf("ReadFile = %q", got)
+					}
 				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("no fallback: %v", err)
-			}
-			if _, err := f.ReadFile("music/a.flac"); err != nil {
-				t.Errorf("second read: %v", err)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if n := strings.Count(log.String(), "going on in plain text"); n != 1 {
-				t.Errorf("%d fallback warnings, want 1:\n%s", n, log.String())
-			}
+				if tc.wantErr {
+					if err == nil {
+						t.Error("fell back to plain text")
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("no fallback: %v", err)
+				}
+				if _, err := f.ReadFile("music/a.flac"); err != nil {
+					t.Errorf("second read: %v", err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if n := strings.Count(log.String(), "going on in plain text"); n != 1 {
+					t.Errorf("%d fallback warnings, want 1:\n%s", n, log.String())
+				}
+			})
 		})
 	}
 }

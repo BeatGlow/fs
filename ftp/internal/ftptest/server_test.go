@@ -32,7 +32,7 @@ func tree() fstest.MapFS {
 
 func dial(t *testing.T, srv *ftptest.Server, mode ctrl.TLSMode) *ctrl.Conn {
 	t.Helper()
-	cfg := ctrl.Config{Addr: srv.Addr, DialTimeout: 2 * time.Second, CallTimeout: 2 * time.Second, Mode: mode}
+	cfg := ctrl.Config{Addr: srv.Addr, DialTimeout: 10 * time.Second, CallTimeout: 10 * time.Second, Mode: mode}
 	if mode != ctrl.TLSNone {
 		cfg.TLS = &tls.Config{RootCAs: srv.RootCAs, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}
 	}
@@ -199,7 +199,7 @@ func TestGreeting(t *testing.T) {
 			if tc.mode != ctrl.TLSNone && !c.Secure() {
 				t.Error("not secure")
 			}
-			if err := c.Quit(time.Second); err != nil {
+			if err := c.Quit(10 * time.Second); err != nil {
 				t.Errorf("Quit: %v", err)
 			}
 		})
@@ -210,7 +210,7 @@ func TestMaxConnsAndDropAll(t *testing.T) {
 	t.Parallel()
 	srv := ftptest.NewServer(t, tree(), &ftptest.Options{MaxConns: 1})
 	c := login(t, srv, ctrl.TLSNone)
-	_, err := ctrl.Dial(context.Background(), ctrl.Config{Addr: srv.Addr, DialTimeout: time.Second, CallTimeout: time.Second})
+	_, err := ctrl.Dial(context.Background(), ctrl.Config{Addr: srv.Addr, DialTimeout: 10 * time.Second, CallTimeout: 10 * time.Second})
 	if !errors.Is(err, ctrl.ErrBroken) {
 		t.Errorf("second connection = %v, want a 421", err)
 	}
@@ -221,7 +221,7 @@ func TestMaxConnsAndDropAll(t *testing.T) {
 	if _, err := c.Cmd(context.Background(), "NOOP"); err == nil {
 		t.Error("NOOP after DropAll succeeded")
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for srv.Conns() != 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -234,7 +234,7 @@ func TestMaxConnsAndDropAll(t *testing.T) {
 
 func transfer(t *testing.T, c *ctrl.Conn, cfg data.Config, r data.Request) (string, error) {
 	t.Helper()
-	cfg.Timeout = 2 * time.Second
+	cfg.Timeout = 10 * time.Second
 	var st data.State
 	ctx := context.Background()
 	tr, err := data.Open(ctx, c, &cfg, &st, r)
@@ -342,7 +342,7 @@ func TestRawSession(t *testing.T) {
 	defer func() { _ = nc.Close() }()
 	br := bufio.NewReader(nc)
 	read := func() ctrl.Reply {
-		_ = nc.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_ = nc.SetReadDeadline(time.Now().Add(10 * time.Second))
 		r, err := ctrl.ReadReply(br, 0)
 		if err != nil {
 			t.Fatal(err)

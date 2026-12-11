@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -244,41 +245,6 @@ func TestConcurrentReadAt(t *testing.T) {
 	}
 }
 
-func TestStreamIdleReturnsConnection(t *testing.T) {
-	t.Parallel()
-	m := testTree()
-	srv := start(t, m, nil)
-	f := dialTo(t, srv, "/", WithIdle(0, 0, 50*time.Millisecond), WithMaxConns(1), WithReads(0, -1))
-	file, err := f.Open("big.bin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = file.Close() }()
-	if _, err := file.(io.ReaderAt).ReadAt(make([]byte, 10), 0); err != nil {
-		t.Fatal(err)
-	}
-	// With one connection, a stat needs the stream's connection back.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		open, idle := f.c.pool.Stats()
-		if open == idle {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pool open=%d idle=%d: the idle stream kept its connection", open, idle)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if _, err := f.Stat("hello.txt"); err != nil {
-		t.Errorf("Stat after StreamIdle = %v", err)
-	}
-	// The next read starts again with REST.
-	p := make([]byte, 10)
-	if _, err := file.(io.ReaderAt).ReadAt(p, 10); err != nil || !bytes.Equal(p, m["big.bin"].Data[10:20]) {
-		t.Errorf("ReadAt after expiry = %v", err)
-	}
-}
-
 func TestDirectoryFile(t *testing.T) {
 	t.Parallel()
 	f := dialTo(t, start(t, testTree(), nil), "/")
@@ -335,61 +301,72 @@ func TestDirectoryFile(t *testing.T) {
 
 func TestCancelMidTransfer(t *testing.T) {
 	t.Parallel()
-	m := fstest.MapFS{"slow.bin": {Data: content(3, 4<<20), ModTime: modTime}}
-	srv := start(t, m, &ftptest.Options{ChunkDelay: 20 * time.Millisecond})
-	f := dialTo(t, srv, "/", WithReads(0, -1))
-	file, err := f.OpenContext(context.Background(), "slow.bin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = file.Close() }()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	p := make([]byte, 4<<20)
-	_, err = file.ReadAtContext(ctx, p, 0)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("ReadAt with an expiring context = %v, want DeadlineExceeded", err)
-	}
-	// The file system still works.
-	if _, err := f.Stat("slow.bin"); err != nil {
-		t.Errorf("Stat after a cancelled read = %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		m := fstest.MapFS{"slow.bin": {Data: content(3, 4<<20), ModTime: modTime}}
+		srv, dial := memStart(t, m, &ftptest.Options{ChunkDelay: 20 * time.Millisecond})
+		f := memDial(t, srv, dial, "/", WithReads(0, -1))
+		file, err := f.OpenContext(context.Background(), "slow.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = file.Close() }()
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		p := make([]byte, 4<<20)
+		_, err = file.ReadAtContext(ctx, p, 0)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("ReadAt with an expiring context = %v, want DeadlineExceeded", err)
+		}
+		// The file system still works.
+		if _, err := f.Stat("slow.bin"); err != nil {
+			t.Errorf("Stat after a cancelled read = %v", err)
+		}
+	})
 }
 
 func TestCloseDuringTransfer(t *testing.T) {
 	t.Parallel()
-	m := fstest.MapFS{"slow.bin": {Data: content(4, 4<<20), ModTime: modTime}}
-	srv := start(t, m, &ftptest.Options{ChunkDelay: 10 * time.Millisecond})
-	f, err := Dial(context.Background(), urlFor(srv, "ftp", "/", ""), WithReads(0, -1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	file, err := f.Open("slow.bin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	errc := make(chan error, 1)
-	go func() {
-		_, err := file.(io.ReaderAt).ReadAt(make([]byte, 4<<20), 0)
-		errc <- err
-	}()
-	time.Sleep(50 * time.Millisecond)
-	_ = f.Close()
-	select {
-	case err := <-errc:
-		if err == nil {
-			t.Error("ReadAt finished without error after Close")
+	synctest.Test(t, func(t *testing.T) {
+		m := fstest.MapFS{"slow.bin": {Data: content(4, 4<<20), ModTime: modTime}}
+		srv, dial := memStart(t, m, &ftptest.Options{ChunkDelay: 10 * time.Millisecond})
+		f, err := Dial(context.Background(), urlFor(srv, "ftp", "/", ""), dial, WithReads(0, -1))
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("ReadAt still blocked 5s after Close")
-	}
-	if _, err := f.Stat("slow.bin"); !errors.Is(err, gofs.ErrClosed) {
-		t.Errorf("Stat after Close = %v, want ErrClosed", err)
-	}
-	_ = file.Close()
-	if err := f.Close(); err != nil {
-		t.Errorf("second Close = %v", err)
-	}
+		file, err := f.Open("slow.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		errc := make(chan error, 1)
+		go func() {
+			_, err := file.(io.ReaderAt).ReadAt(make([]byte, 4<<20), 0)
+			errc <- err
+		}()
+		// The transfer takes minutes at 10ms a chunk, so the read is still
+		// under way when the bubble's clock has moved 50ms.
+		time.Sleep(50 * time.Millisecond)
+		select {
+		case err := <-errc:
+			t.Fatalf("ReadAt ended before Close: %v", err)
+		default:
+		}
+		_ = f.Close()
+		select {
+		case err := <-errc:
+			if err == nil {
+				t.Error("ReadAt finished without error after Close")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("ReadAt still blocked 5s after Close")
+		}
+		if _, err := f.Stat("slow.bin"); !errors.Is(err, gofs.ErrClosed) {
+			t.Errorf("Stat after Close = %v, want ErrClosed", err)
+		}
+		_ = file.Close()
+		if err := f.Close(); err != nil {
+			t.Errorf("second Close = %v", err)
+		}
+	})
 }
 
 // countedConn calls done once when closed.

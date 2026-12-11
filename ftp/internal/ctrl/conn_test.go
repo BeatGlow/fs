@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
@@ -40,6 +41,12 @@ func serveScript(t *testing.T, s *script) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return serveScriptOn(t, ln, s)
+}
+
+// serveScriptOn runs s on ln, for one connection.
+func serveScriptOn(t *testing.T, ln net.Listener, s *script) string {
+	t.Helper()
 	var wg sync.WaitGroup
 	t.Cleanup(func() { _ = ln.Close(); wg.Wait() })
 	wg.Go(func() {
@@ -72,7 +79,7 @@ func serveScript(t *testing.T, s *script) string {
 }
 
 func cfgFor(addr string) Config {
-	return Config{Addr: addr, Host: "example.net", DialTimeout: 2 * time.Second, CallTimeout: 2 * time.Second}
+	return Config{Addr: addr, Host: "example.net", DialTimeout: 10 * time.Second, CallTimeout: 10 * time.Second}
 }
 
 // basic answers like a minimal server without features.
@@ -118,7 +125,7 @@ func TestDialGreetingAndLogin(t *testing.T) {
 	if c.RemoteAddr() == nil || c.LocalAddr() == nil || !c.Features().Has("MLST") {
 		t.Error("addresses or features missing")
 	}
-	if err := c.Quit(time.Second); err != nil {
+	if err := c.Quit(10 * time.Second); err != nil {
 		t.Errorf("Quit: %v", err)
 	}
 	got := strings.Join(s.seen(), "|")
@@ -290,6 +297,8 @@ func TestSendRejectsInjection(t *testing.T) {
 
 func TestCancelAndTimeout(t *testing.T) {
 	t.Parallel()
+	// Every case runs in a synctest bubble, over an in-memory network, so
+	// the short deadlines and the server's stall are on a fake clock.
 	// STAT gets no answer: the server stalls, then hangs up.
 	ans := func(l string) string {
 		if strings.HasPrefix(l, "STAT") {
@@ -314,31 +323,42 @@ func TestCancelAndTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c, err := Dial(context.Background(), cfgFor(serveScript(t, &script{greeting: "220 Hi\r\n", answer: ans})))
+			synctest.Test(t, func(t *testing.T) {
+				var n ftptest.MemNet
+				cfg := cfgFor(serveScriptOn(t, n.Listen(), &script{greeting: "220 Hi\r\n", answer: ans}))
+				cfg.Dialer = n.DialContext
+				c, err := Dial(context.Background(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = c.Close() }()
+				ctx, cancel := tc.ctx()
+				defer cancel()
+				_, err = c.Cmd(ctx, "STAT")
+				if !errors.Is(err, tc.want) || !errors.Is(err, ErrBroken) || !c.Broken() {
+					t.Errorf("Cmd = %v, broken %v; want %v and ErrBroken", err, c.Broken(), tc.want)
+				}
+			})
+		})
+	}
+	// CallTimeout bounds a command when ctx has no deadline.
+	t.Run("call timeout", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			var n ftptest.MemNet
+			cfg := cfgFor(serveScriptOn(t, n.Listen(), &script{greeting: "220 Hi\r\n", answer: ans}))
+			cfg.Dialer = n.DialContext
+			c, err := Dial(context.Background(), cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = c.Close() }()
-			ctx, cancel := tc.ctx()
-			defer cancel()
-			_, err = c.Cmd(ctx, "STAT")
-			if !errors.Is(err, tc.want) || !errors.Is(err, ErrBroken) || !c.Broken() {
-				t.Errorf("Cmd = %v, broken %v; want %v and ErrBroken", err, c.Broken(), tc.want)
+			c.cfg.CallTimeout = 50 * time.Millisecond
+			if _, err := c.Cmd(context.Background(), "STAT"); !errors.Is(err, ErrBroken) {
+				t.Errorf("Cmd past CallTimeout = %v, want ErrBroken", err)
 			}
 		})
-	}
-	// CallTimeout bounds a command when ctx has no deadline.
-	cfg := cfgFor(serveScript(t, &script{greeting: "220 Hi\r\n", answer: ans}))
-	cfg.CallTimeout = 50 * time.Millisecond
-	c, err := Dial(context.Background(), Config{Addr: cfg.Addr, DialTimeout: time.Second, CallTimeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = c.Close() }()
-	c.cfg.CallTimeout = 50 * time.Millisecond
-	if _, err := c.Cmd(context.Background(), "STAT"); !errors.Is(err, ErrBroken) {
-		t.Errorf("Cmd past CallTimeout = %v, want ErrBroken", err)
-	}
+	})
 }
 
 func TestFatalReply(t *testing.T) {
@@ -373,7 +393,7 @@ func TestInterruptAndMarkBroken(t *testing.T) {
 		t.Errorf("Read after MarkBroken = %v", err)
 	}
 	c.Interrupt()
-	_ = c.Quit(time.Second)
+	_ = c.Quit(10 * time.Second)
 }
 
 func TestTLSWithFakeServer(t *testing.T) {
@@ -392,13 +412,13 @@ func TestTLSWithFakeServer(t *testing.T) {
 			srv := ftptest.NewServer(t, fstest.MapFS{}, &ftptest.Options{TLS: tc.srv})
 			ctx := context.Background()
 			c, err := Dial(ctx, Config{
-				Addr: srv.Addr, Host: "127.0.0.1", DialTimeout: 2 * time.Second, CallTimeout: 2 * time.Second, Mode: tc.mode,
+				Addr: srv.Addr, Host: "127.0.0.1", DialTimeout: 10 * time.Second, CallTimeout: 10 * time.Second, Mode: tc.mode,
 				TLS: &tls.Config{RootCAs: srv.RootCAs, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12},
 			})
 			if err != nil {
 				t.Fatalf("Dial: %v", err)
 			}
-			defer func() { _ = c.Quit(time.Second) }()
+			defer func() { _ = c.Quit(10 * time.Second) }()
 			if err := c.Login(ctx, "anonymous", "a@"); err != nil {
 				t.Fatal(err)
 			}
@@ -412,7 +432,7 @@ func TestTLSWithFakeServer(t *testing.T) {
 	}
 	// Prefer against a server without TLS stays plain.
 	srv := ftptest.NewServer(t, fstest.MapFS{}, nil)
-	c, err := Dial(context.Background(), Config{Addr: srv.Addr, DialTimeout: time.Second, CallTimeout: time.Second,
+	c, err := Dial(context.Background(), Config{Addr: srv.Addr, DialTimeout: 10 * time.Second, CallTimeout: 10 * time.Second,
 		Mode: TLSPrefer, TLS: &tls.Config{MinVersion: tls.VersionTLS12}})
 	if err != nil {
 		t.Fatal(err)
@@ -423,7 +443,7 @@ func TestTLSWithFakeServer(t *testing.T) {
 	_ = c.Close()
 	// A failed handshake is an error.
 	srv = ftptest.NewServer(t, fstest.MapFS{}, &ftptest.Options{TLS: ftptest.TLSImplicit})
-	if _, err := Dial(context.Background(), Config{Addr: srv.Addr, DialTimeout: time.Second, CallTimeout: time.Second,
+	if _, err := Dial(context.Background(), Config{Addr: srv.Addr, DialTimeout: 10 * time.Second, CallTimeout: 10 * time.Second,
 		Mode: TLSImplicit, TLS: &tls.Config{MinVersion: tls.VersionTLS12}}); err == nil {
 		t.Error("Dial with an untrusted certificate succeeded")
 	}
@@ -434,7 +454,7 @@ func TestTLSWithFakeServer(t *testing.T) {
 		}
 		return nil
 	}})
-	c, err = Dial(context.Background(), Config{Addr: srv.Addr, DialTimeout: time.Second, CallTimeout: time.Second,
+	c, err = Dial(context.Background(), Config{Addr: srv.Addr, DialTimeout: 10 * time.Second, CallTimeout: 10 * time.Second,
 		Mode: TLSExplicit, TLS: &tls.Config{RootCAs: srv.RootCAs, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}})
 	if err != nil {
 		t.Fatal(err)

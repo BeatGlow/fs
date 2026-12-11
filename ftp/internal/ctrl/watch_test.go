@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -90,49 +91,54 @@ func (g *gateConn) Close() error { return nil }
 
 func TestCmdLateWatcherDoesNotFailNextCommand(t *testing.T) {
 	t.Parallel()
-	ctx1, cancel1 := context.WithCancel(context.Background())
-	defer cancel1()
-	g := &gateConn{
-		replies: 2,
-		gate:    make(chan struct{}),
-		entered: make(chan struct{}),
-		applied: make(chan struct{}),
-	}
-	// The context ends just as the first reply has been delivered.
-	g.afterOne = cancel1
-	c := &Conn{
-		cfg: Config{CallTimeout: 5 * time.Second, MaxLines: 16},
-		raw: g,
-		nc:  g,
-		br:  bufio.NewReader(g),
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := c.Cmd(ctx1, "NOOP")
-		done <- err
-	}()
-	select {
-	case <-g.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the watcher never ran")
-	}
-	// A fixed Cmd waits for the held watcher; an unfixed one returns.
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("first Cmd: %v", err)
+	// In a synctest bubble the 50ms wait below is on a fake clock: the fixed Cmd
+	// is durably blocked on the gate, so the wait ends when time reaches 50ms,
+	// and an unfixed Cmd has already returned by then.
+	synctest.Test(t, func(t *testing.T) {
+		ctx1, cancel1 := context.WithCancel(context.Background())
+		defer cancel1()
+		g := &gateConn{
+			replies: 2,
+			gate:    make(chan struct{}),
+			entered: make(chan struct{}),
+			applied: make(chan struct{}),
 		}
-	case <-time.After(50 * time.Millisecond):
-		g.once.Do(func() { close(g.gate) })
-		if err := <-done; err != nil {
-			t.Fatalf("first Cmd: %v", err)
+		// The context ends just as the first reply has been delivered.
+		g.afterOne = cancel1
+		c := &Conn{
+			cfg: Config{CallTimeout: 5 * time.Second, MaxLines: 16},
+			raw: g,
+			nc:  g,
+			br:  bufio.NewReader(g),
 		}
-	}
 
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel2()
-	if _, err := c.Cmd(ctx2, "NOOP"); err != nil {
-		t.Errorf("second Cmd failed after the first one succeeded: %v", err)
-	}
+		done := make(chan error, 1)
+		go func() {
+			_, err := c.Cmd(ctx1, "NOOP")
+			done <- err
+		}()
+		select {
+		case <-g.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the watcher never ran")
+		}
+		// A fixed Cmd waits for the held watcher; an unfixed one returns.
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("first Cmd: %v", err)
+			}
+		case <-time.After(50 * time.Millisecond):
+			g.once.Do(func() { close(g.gate) })
+			if err := <-done; err != nil {
+				t.Fatalf("first Cmd: %v", err)
+			}
+		}
+
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		defer cancel2()
+		if _, err := c.Cmd(ctx2, "NOOP"); err != nil {
+			t.Errorf("second Cmd failed after the first one succeeded: %v", err)
+		}
+	})
 }

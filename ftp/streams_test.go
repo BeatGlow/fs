@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -86,40 +87,43 @@ func TestStartNoRESTRace(t *testing.T) {
 // quitTimeout and not one per connection.
 func TestCloseQuitsInParallel(t *testing.T) {
 	t.Parallel()
-	srv := start(t, testTree(), &ftptest.Options{
-		Fault: func(cmd, _ string) *ftptest.Fault {
-			if cmd == "QUIT" {
-				return &ftptest.Fault{} // no reply
+	synctest.Test(t, func(t *testing.T) {
+		srv, dial := memStart(t, testTree(), &ftptest.Options{
+			Fault: func(cmd, _ string) *ftptest.Fault {
+				if cmd == "QUIT" {
+					return &ftptest.Fault{} // no reply
+				}
+				return nil
+			},
+		})
+		f := memDial(t, srv, dial, "/", WithMaxConns(4))
+		var files []*File
+		for range 4 {
+			file, err := f.Open("big.bin")
+			if err != nil {
+				t.Fatal(err)
 			}
-			return nil
-		},
+			fl := file.(*File) //nolint:forcetypeassert // Open returns *File
+			if _, err := fl.ReadAt(make([]byte, 10), 0); err != nil {
+				t.Fatal(err)
+			}
+			files = append(files, fl)
+		}
+		for _, fl := range files {
+			_ = fl.Close()
+		}
+		if _, idle := f.c.pool.Stats(); idle < 4 {
+			t.Fatalf("%d idle connections, want 4", idle)
+		}
+		start := time.Now()
+		_ = f.Close()
+		// In parallel Close takes one quitTimeout (2s); one at a time it
+		// took 8s. The bubble's clock is exact, so twice quitTimeout tells
+		// them apart.
+		if got := time.Since(start); got >= 2*quitTimeout {
+			t.Errorf("Close took %v with 4 idle connections, want one quitTimeout (%v)", got, quitTimeout)
+		}
 	})
-	f := dialTo(t, srv, "/", WithMaxConns(4))
-	var files []*File
-	for range 4 {
-		file, err := f.Open("big.bin")
-		if err != nil {
-			t.Fatal(err)
-		}
-		fl := file.(*File) //nolint:forcetypeassert // Open returns *File
-		if _, err := fl.ReadAt(make([]byte, 10), 0); err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, fl)
-	}
-	for _, fl := range files {
-		_ = fl.Close()
-	}
-	if _, idle := f.c.pool.Stats(); idle < 4 {
-		t.Fatalf("%d idle connections, want 4", idle)
-	}
-	start := time.Now()
-	_ = f.Close()
-	// In parallel Close takes about one quitTimeout (2s); one at a time it
-	// took 8s. 6s tells them apart with room for a slow race runner.
-	if got := time.Since(start); got >= 6*time.Second {
-		t.Errorf("Close took %v with 4 idle connections, want under one quitTimeout plus slack (%v)", got, quitTimeout)
-	}
 }
 
 // TestRestartChecksTheFile: a transfer that restarts after the first one

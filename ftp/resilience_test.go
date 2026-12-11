@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
@@ -169,22 +170,24 @@ func TestPassiveAddress(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := start(t, testTree(), &ftptest.Options{NoEPSV: true, PASVAddr: nat})
-			f, err := Dial(context.Background(), urlFor(srv, "ftp", "/", tc.q), WithTimeouts(0, 0, time.Second, -1))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = f.Close() }()
-			_, err = f.ReadFile("hello.txt")
-			if tc.wantErr {
-				if !errors.Is(err, ErrForeign) {
-					t.Errorf("ReadFile error = %v, want ErrForeign", err)
+			synctest.Test(t, func(t *testing.T) {
+				srv, dial := memStart(t, testTree(), &ftptest.Options{NoEPSV: true, PASVAddr: nat})
+				f, err := Dial(context.Background(), urlFor(srv, "ftp", "/", tc.q), dial, WithTimeouts(0, 0, time.Second, -1))
+				if err != nil {
+					t.Fatal(err)
 				}
-				return
-			}
-			if err != nil {
-				t.Errorf("ReadFile = %v", err)
-			}
+				defer func() { _ = f.Close() }()
+				_, err = f.ReadFile("hello.txt")
+				if tc.wantErr {
+					if !errors.Is(err, ErrForeign) {
+						t.Errorf("ReadFile error = %v, want ErrForeign", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Errorf("ReadFile = %v", err)
+				}
+			})
 		})
 	}
 }
@@ -280,17 +283,19 @@ func TestServerRestart(t *testing.T) {
 
 func TestTruncatedTransfer(t *testing.T) {
 	t.Parallel()
-	srv := start(t, testTree(), &ftptest.Options{TruncateAfter: 1000})
-	f := dialTo(t, srv, "/", WithTimeouts(0, 0, 0, -1))
-	if _, err := f.ReadFile("big.bin"); !errors.Is(err, ErrTruncated) {
-		t.Errorf("ReadFile of a truncated transfer = %v, want ErrTruncated", err)
-	}
-	// Without a final reply the call times out instead of hanging.
-	srv2 := start(t, testTree(), &ftptest.Options{TruncateAfter: 1000, NoFinalReply: true})
-	g := dialTo(t, srv2, "/", WithTimeouts(0, 300*time.Millisecond, 0, -1))
-	if _, err := g.ReadFile("big.bin"); err == nil {
-		t.Error("ReadFile without a final reply succeeded")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		srv, dial := memStart(t, testTree(), &ftptest.Options{TruncateAfter: 1000})
+		f := memDial(t, srv, dial, "/", WithTimeouts(0, 0, 0, -1))
+		if _, err := f.ReadFile("big.bin"); !errors.Is(err, ErrTruncated) {
+			t.Errorf("ReadFile of a truncated transfer = %v, want ErrTruncated", err)
+		}
+		// Without a final reply the call times out instead of hanging.
+		srv2, dial2 := memStart(t, testTree(), &ftptest.Options{TruncateAfter: 1000, NoFinalReply: true})
+		g := memDial(t, srv2, dial2, "/", WithTimeouts(0, 300*time.Millisecond, 0, -1))
+		if _, err := g.ReadFile("big.bin"); err == nil {
+			t.Error("ReadFile without a final reply succeeded")
+		}
+	})
 }
 
 func TestConnectionLimit(t *testing.T) {

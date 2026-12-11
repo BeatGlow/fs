@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -180,28 +181,30 @@ func TestNoFallBackAfterProtectedTransfer(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var n atomic.Int32
-			o := &ftptest.Options{TLS: ftptest.TLSExplicit, BlockData: func() bool { return n.Add(1) > tc.okFirst }}
-			srv := start(t, testTree(), o)
-			var log bytes.Buffer
-			var mu sync.Mutex
-			h := slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil)
-			f := dialURL(t, urlFor(srv, "ftp", "/", ""), WithTimeouts(0, 0, 0, 2*time.Second),
-				fs.WithRootCAs(srv.RootCAs), fs.WithLogger(slog.New(h)))
-			if tc.okFirst > 0 {
-				if _, err := f.ReadFile("hello.txt"); err != nil {
-					t.Fatal(err)
+			synctest.Test(t, func(t *testing.T) {
+				var n atomic.Int32
+				o := &ftptest.Options{TLS: ftptest.TLSExplicit, BlockData: func() bool { return n.Add(1) > tc.okFirst }}
+				srv, dial := memStart(t, testTree(), o)
+				var log bytes.Buffer
+				var mu sync.Mutex
+				h := slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil)
+				f := dialURL(t, urlFor(srv, "ftp", "/", ""), dial, WithTimeouts(0, 0, 0, 2*time.Second),
+					fs.WithRootCAs(srv.RootCAs), fs.WithLogger(slog.New(h)))
+				if tc.okFirst > 0 {
+					if _, err := f.ReadFile("hello.txt"); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			_, err := f.ReadFile("medium.bin")
-			if (err != nil) != tc.wantErr {
-				t.Errorf("ReadFile error = %v, want error %v", err, tc.wantErr)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if fell := strings.Contains(log.String(), "plain text"); fell == tc.wantErr {
-				t.Errorf("fell back to plain text = %v, want %v\n%s", fell, !tc.wantErr, log.String())
-			}
+				_, err := f.ReadFile("medium.bin")
+				if (err != nil) != tc.wantErr {
+					t.Errorf("ReadFile error = %v, want error %v", err, tc.wantErr)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if fell := strings.Contains(log.String(), "plain text"); fell == tc.wantErr {
+					t.Errorf("fell back to plain text = %v, want %v\n%s", fell, !tc.wantErr, log.String())
+				}
+			})
 		})
 	}
 }

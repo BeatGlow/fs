@@ -7,6 +7,7 @@ import (
 	"math"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
@@ -56,20 +57,21 @@ func TestThroughputFloor(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := start(t, m, tc.srv)
-			f := dialTo(t, srv, "/", WithTimeouts(0, 500*time.Millisecond, time.Second, -1),
-				WithReads(1<<20, -1))
-			t0 := time.Now()
-			err := tc.run(f)
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("error = %v, want a deadline error", err)
-			}
-			// About CallTimeout (500ms); the bound leaves room for a slow
-			// race runner. The error check above is what catches a missing
-			// floor.
-			if d := time.Since(t0); d > 4*time.Second {
-				t.Errorf("took %v, want about CallTimeout (500ms)", d)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				srv, dial := memStart(t, m, tc.srv)
+				f := memDial(t, srv, dial, "/", WithTimeouts(0, 500*time.Millisecond, time.Second, -1),
+					WithReads(1<<20, -1))
+				t0 := time.Now()
+				err := tc.run(f)
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("error = %v, want a deadline error", err)
+				}
+				// About CallTimeout (500ms); the bubble's clock is exact,
+				// so only the floor's few seconds of grace are allowed.
+				if d := time.Since(t0); d > 2*time.Second {
+					t.Errorf("took %v, want about CallTimeout (500ms)", d)
+				}
+			})
 		})
 	}
 }
@@ -78,25 +80,27 @@ func TestThroughputFloor(t *testing.T) {
 // of a file that takes longer than CallTimeout goes through.
 func TestFloorAllowsFastTransfers(t *testing.T) {
 	t.Parallel()
-	data := content(32, 24<<10)
-	m := fstest.MapFS{"f": {Data: data, Mode: 0o644, ModTime: modTime}}
-	srv := start(t, m, &ftptest.Options{ChunkSize: 1 << 10, ChunkDelay: 50 * time.Millisecond})
-	// 24 KiB at 20 KiB/s takes 1.2 s; CallTimeout is 500 ms and the floor
-	// adds 6 s for the bytes.
-	f := dialTo(t, srv, "/", WithTimeouts(0, 500*time.Millisecond, time.Second, -1), WithReads(0, -1))
-	got, err := f.ReadFile("f")
-	if err != nil || len(got) != len(data) {
-		t.Fatalf("ReadFile = %d bytes, %v; want %d bytes", len(got), err, len(data))
-	}
-	file, err := f.Open("f")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = file.Close() }()
-	p := make([]byte, len(data))
-	if n, err := file.(io.ReaderAt).ReadAt(p, 0); err != nil || n != len(p) {
-		t.Errorf("ReadAt = %d bytes, %v; want %d bytes", n, err, len(p))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		data := content(32, 24<<10)
+		m := fstest.MapFS{"f": {Data: data, Mode: 0o644, ModTime: modTime}}
+		srv, dial := memStart(t, m, &ftptest.Options{ChunkSize: 1 << 10, ChunkDelay: 50 * time.Millisecond})
+		// 24 KiB at 20 KiB/s takes 1.2 s; CallTimeout is 500 ms and the floor
+		// adds 6 s for the bytes.
+		f := memDial(t, srv, dial, "/", WithTimeouts(0, 500*time.Millisecond, time.Second, -1), WithReads(0, -1))
+		got, err := f.ReadFile("f")
+		if err != nil || len(got) != len(data) {
+			t.Fatalf("ReadFile = %d bytes, %v; want %d bytes", len(got), err, len(data))
+		}
+		file, err := f.Open("f")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = file.Close() }()
+		p := make([]byte, len(data))
+		if n, err := file.(io.ReaderAt).ReadAt(p, 0); err != nil || n != len(p) {
+			t.Errorf("ReadAt = %d bytes, %v; want %d bytes", n, err, len(p))
+		}
+	})
 }
 
 func TestFloorAllowed(t *testing.T) {

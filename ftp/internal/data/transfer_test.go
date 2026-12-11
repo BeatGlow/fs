@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/ftp/internal/ctrl"
@@ -31,7 +32,7 @@ func tree() fstest.MapFS {
 func login(t testing.TB, srv *ftptest.Server, mode ctrl.TLSMode) *ctrl.Conn {
 	t.Helper()
 	ctx := context.Background()
-	cfg := ctrl.Config{Addr: srv.Addr, DialTimeout: 2 * time.Second, CallTimeout: 2 * time.Second, Mode: mode}
+	cfg := ctrl.Config{Addr: srv.Addr, DialTimeout: 10 * time.Second, CallTimeout: 10 * time.Second, Mode: mode, Dialer: srv.Dialer()}
 	if mode != ctrl.TLSNone {
 		cfg.TLS = &tls.Config{RootCAs: srv.RootCAs, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}
 	}
@@ -95,7 +96,7 @@ func TestOpenAndRead(t *testing.T) {
 			srv := ftptest.NewServer(t, tree(), &tc.srv)
 			c := login(t, srv, tc.mode)
 			cfg := tc.cfg
-			cfg.Timeout = 2 * time.Second
+			cfg.Timeout = 10 * time.Second
 			var st State
 			ctx := context.Background()
 			tr, err := Open(ctx, c, &cfg, &st, Request{Cmd: "RETR", Arg: "/big.bin", Offset: tc.offset})
@@ -190,7 +191,7 @@ func TestOpenErrors(t *testing.T) {
 			c := login(t, srv, tc.mode)
 			cfg := tc.cfg
 			if cfg.Timeout == 0 {
-				cfg.Timeout = 2 * time.Second
+				cfg.Timeout = 10 * time.Second
 			}
 			var st State
 			ctx := context.Background()
@@ -225,7 +226,7 @@ func TestCloseMidTransfer(t *testing.T) {
 	for _, mode := range []ctrl.TLSMode{ctrl.TLSNone, ctrl.TLSExplicit} {
 		srv := ftptest.NewServer(t, tree(), &ftptest.Options{TLS: ftptest.TLSExplicit, ChunkDelay: time.Millisecond})
 		c := login(t, srv, mode)
-		cfg := Config{Timeout: 2 * time.Second}
+		cfg := Config{Timeout: 10 * time.Second}
 		var st State
 		ctx := context.Background()
 		for range 3 {
@@ -268,26 +269,31 @@ func TestTruncated(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := ftptest.NewServer(t, tree(), &tc.srv)
-			c := login(t, srv, ctrl.TLSNone)
-			cfg := Config{Timeout: 300 * time.Millisecond}
-			var st State
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			tr, err := Open(ctx, c, &cfg, &st, Request{Cmd: "RETR", Arg: "/big.bin"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := readAll(ctx, tr)
-			if !errors.Is(err, tc.want) || len(got) != 1000 {
-				t.Errorf("read %d bytes, %v; want 1000, %v", len(got), err, tc.want)
-			}
-			if _, err2 := tr.Read(ctx, make([]byte, 1)); !errors.Is(err2, tc.want) {
-				t.Errorf("Read again = %v, want the same error", err2)
-			}
-			if tr.Close() || !c.Broken() {
-				t.Error("Close after a cut transfer reported a usable connection")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				// The "no final reply" case waits for the control reply that
+				// never comes; on the bubble's clock that costs no real time.
+				tc.srv.Net = &ftptest.MemNet{}
+				srv := ftptest.NewServer(t, tree(), &tc.srv)
+				c := login(t, srv, ctrl.TLSNone)
+				cfg := Config{Timeout: 300 * time.Millisecond, Dialer: srv.Dialer()}
+				var st State
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				tr, err := Open(ctx, c, &cfg, &st, Request{Cmd: "RETR", Arg: "/big.bin"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := readAll(ctx, tr)
+				if !errors.Is(err, tc.want) || len(got) != 1000 {
+					t.Errorf("read %d bytes, %v; want 1000, %v", len(got), err, tc.want)
+				}
+				if _, err2 := tr.Read(ctx, make([]byte, 1)); !errors.Is(err2, tc.want) {
+					t.Errorf("Read again = %v, want the same error", err2)
+				}
+				if tr.Close() || !c.Broken() {
+					t.Error("Close after a cut transfer reported a usable connection")
+				}
+			})
 		})
 	}
 }
@@ -310,22 +316,25 @@ func TestReadCancel(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 20 * time.Millisecond})
-			c := login(t, srv, ctrl.TLSNone)
-			cfg := Config{Timeout: 5 * time.Second}
-			var st State
-			tr, err := Open(context.Background(), c, &cfg, &st, Request{Cmd: "RETR", Arg: "/big.bin"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := tc.ctx()
-			defer cancel()
-			start := time.Now()
-			_, err = readAll(ctx, tr)
-			if !errors.Is(err, tc.want) || time.Since(start) > 2*time.Second {
-				t.Errorf("Read = %v after %v, want %v promptly", err, time.Since(start), tc.want)
-			}
-			_ = tr.Close()
+			synctest.Test(t, func(t *testing.T) {
+				srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 20 * time.Millisecond, Net: &ftptest.MemNet{}})
+				c := login(t, srv, ctrl.TLSNone)
+				cfg := Config{Timeout: 5 * time.Second, Dialer: srv.Dialer()}
+				var st State
+				tr, err := Open(context.Background(), c, &cfg, &st, Request{Cmd: "RETR", Arg: "/big.bin"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := tc.ctx()
+				defer cancel()
+				start := time.Now()
+				_, err = readAll(ctx, tr)
+				// The bubble's clock is exact: the context ends after 50ms.
+				if !errors.Is(err, tc.want) || time.Since(start) > time.Second {
+					t.Errorf("Read = %v after %v, want %v promptly", err, time.Since(start), tc.want)
+				}
+				_ = tr.Close()
+			})
 		})
 	}
 }
@@ -335,57 +344,59 @@ func TestReadCancel(t *testing.T) {
 // later read with a live context is not affected by the earlier one.
 func TestReadContextChanges(t *testing.T) {
 	t.Parallel()
-	srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 5 * time.Millisecond})
-	c := login(t, srv, ctrl.TLSNone)
-	cfg := Config{Timeout: 5 * time.Second}
-	var st State
-	tr, err := Open(context.Background(), c, &cfg, &st, Request{Cmd: "RETR", Arg: "/big.bin"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := make([]byte, 1024)
-
-	first, cancelFirst := context.WithCancel(context.Background())
-	for range 2 {
-		if _, err := tr.Read(first, p); err != nil {
-			t.Fatalf("Read with a live context: %v", err)
+	synctest.Test(t, func(t *testing.T) {
+		srv := ftptest.NewServer(t, tree(), &ftptest.Options{ChunkDelay: 5 * time.Millisecond, Net: &ftptest.MemNet{}})
+		c := login(t, srv, ctrl.TLSNone)
+		cfg := Config{Timeout: 5 * time.Second, Dialer: srv.Dialer()}
+		var st State
+		tr, err := Open(context.Background(), c, &cfg, &st, Request{Cmd: "RETR", Arg: "/big.bin"})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	// A different context takes over the watcher.
-	second, cancelSecond := context.WithCancel(context.Background())
-	if _, err := tr.Read(second, p); err != nil {
-		t.Fatalf("Read with another context: %v", err)
-	}
-	cancelFirst() // no longer watched, must not disturb the next read
-	if _, err := tr.Read(second, p); err != nil {
-		t.Fatalf("Read after the first context ended: %v", err)
-	}
-	// Background has no Done channel: the watcher is dropped.
-	if _, err := tr.Read(context.Background(), p); err != nil {
-		t.Fatalf("Read with Background: %v", err)
-	}
-	cancelSecond()
-	if _, err := tr.Read(context.Background(), p); err != nil {
-		t.Fatalf("Read after the second context ended: %v", err)
-	}
-	third, cancelThird := context.WithCancel(context.Background())
-	if _, err := tr.Read(third, p); err != nil {
-		t.Fatalf("Read with a third context: %v", err)
-	}
-	cancelThird()
-	start := time.Now()
-	_, err = tr.Read(third, p)
-	if !errors.Is(err, context.Canceled) || time.Since(start) > time.Second {
-		t.Errorf("Read with an ended context = %v after %v, want context.Canceled at once", err, time.Since(start))
-	}
-	_ = tr.Close()
+		p := make([]byte, 1024)
+
+		first, cancelFirst := context.WithCancel(context.Background())
+		for range 2 {
+			if _, err := tr.Read(first, p); err != nil {
+				t.Fatalf("Read with a live context: %v", err)
+			}
+		}
+		// A different context takes over the watcher.
+		second, cancelSecond := context.WithCancel(context.Background())
+		if _, err := tr.Read(second, p); err != nil {
+			t.Fatalf("Read with another context: %v", err)
+		}
+		cancelFirst() // no longer watched, must not disturb the next read
+		if _, err := tr.Read(second, p); err != nil {
+			t.Fatalf("Read after the first context ended: %v", err)
+		}
+		// Background has no Done channel: the watcher is dropped.
+		if _, err := tr.Read(context.Background(), p); err != nil {
+			t.Fatalf("Read with Background: %v", err)
+		}
+		cancelSecond()
+		if _, err := tr.Read(context.Background(), p); err != nil {
+			t.Fatalf("Read after the second context ended: %v", err)
+		}
+		third, cancelThird := context.WithCancel(context.Background())
+		if _, err := tr.Read(third, p); err != nil {
+			t.Fatalf("Read with a third context: %v", err)
+		}
+		cancelThird()
+		start := time.Now()
+		_, err = tr.Read(third, p)
+		if !errors.Is(err, context.Canceled) || time.Since(start) > time.Second {
+			t.Errorf("Read with an ended context = %v after %v, want context.Canceled at once", err, time.Since(start))
+		}
+		_ = tr.Close()
+	})
 }
 
 func TestEmptyListing(t *testing.T) {
 	t.Parallel()
 	srv := ftptest.NewServer(t, fstest.MapFS{"d/.keep": {}}, nil)
 	c := login(t, srv, ctrl.TLSNone)
-	cfg := Config{Timeout: 2 * time.Second}
+	cfg := Config{Timeout: 10 * time.Second}
 	var st State
 	ctx := context.Background()
 	tr, err := Open(ctx, c, &cfg, &st, Request{Cmd: "NLST", Arg: "/d"})

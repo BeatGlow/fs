@@ -6,6 +6,7 @@ import (
 	"io"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -100,16 +101,18 @@ func TestCutTransferWithApproximateFact(t *testing.T) {
 // at about 80 KiB/s, takes longer than CallTimeout and must still be read.
 func TestUnderstatedFactDeadline(t *testing.T) {
 	t.Parallel()
-	const n = 64 << 10
-	data := content(7, n)
-	tree := fstest.MapFS{"f": {Data: data, Mode: 0o644, ModTime: modTime}}
-	srv := start(t, tree, &ftptest.Options{SizeFactDelta: -(n - 1), ChunkSize: 4 << 10, ChunkDelay: 50 * time.Millisecond})
-	f := dialTo(t, srv, "/", WithTimeouts(0, 300*time.Millisecond, 0, -1))
-	got, err := f.ReadFile("f")
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	if !bytes.Equal(got, data) {
-		t.Errorf("ReadFile returned %d bytes, want %d", len(got), n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const n = 64 << 10
+		data := content(7, n)
+		tree := fstest.MapFS{"f": {Data: data, Mode: 0o644, ModTime: modTime}}
+		srv, dial := memStart(t, tree, &ftptest.Options{SizeFactDelta: -(n - 1), ChunkSize: 4 << 10, ChunkDelay: 50 * time.Millisecond})
+		f := memDial(t, srv, dial, "/", WithTimeouts(0, 300*time.Millisecond, 0, -1))
+		got, err := f.ReadFile("f")
+		if err != nil {
+			t.Fatalf("ReadFile: %v", err)
+		}
+		if !bytes.Equal(got, data) {
+			t.Errorf("ReadFile returned %d bytes, want %d", len(got), n)
+		}
+	})
 }

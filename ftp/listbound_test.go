@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
@@ -32,11 +33,13 @@ func TestStatListingHasListTimeout(t *testing.T) {
 	t.Parallel()
 	// 30 lines of about 60 bytes in 400-byte chunks, 300 ms apart, take
 	// about 1.5 s.
-	srv := start(t, manyFiles(30), &ftptest.Options{NoMLSD: true, ChunkSize: 400, ChunkDelay: 300 * time.Millisecond})
-	f := dialTo(t, srv, "/", WithTimeouts(0, 700*time.Millisecond, 700*time.Millisecond, -1), WithListTimeout(20*time.Second))
-	if _, err := f.Stat("f0029"); err != nil {
-		t.Errorf("Stat of a name in a slow listing: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		srv, dial := memStart(t, manyFiles(30), &ftptest.Options{NoMLSD: true, ChunkSize: 400, ChunkDelay: 300 * time.Millisecond})
+		f := memDial(t, srv, dial, "/", WithTimeouts(0, 700*time.Millisecond, 700*time.Millisecond, -1), WithListTimeout(20*time.Second))
+		if _, err := f.Stat("f0029"); err != nil {
+			t.Errorf("Stat of a name in a slow listing: %v", err)
+		}
+	})
 }
 
 // doneCtx is a context that is past its deadline while its timer has not
@@ -75,20 +78,22 @@ func TestProbesTimedOut(t *testing.T) {
 // of a complete listing; that is an error, not a partial success.
 func TestReadDirCallerDeadlineIsAnError(t *testing.T) {
 	t.Parallel()
-	srv := start(t, manyFiles(300), &ftptest.Options{
-		NoMLSD: true, ListFormat: ftptest.ListGarbage,
-		Fault: func(cmd, _ string) *ftptest.Fault {
-			if cmd == "CWD" {
-				time.Sleep(5 * time.Millisecond) // 300 probes take much longer than the deadline
-			}
-			return nil
-		},
+	synctest.Test(t, func(t *testing.T) {
+		srv, dial := memStart(t, manyFiles(300), &ftptest.Options{
+			NoMLSD: true, ListFormat: ftptest.ListGarbage,
+			Fault: func(cmd, _ string) *ftptest.Fault {
+				if cmd == "CWD" {
+					time.Sleep(5 * time.Millisecond) // 300 probes take much longer than the deadline
+				}
+				return nil
+			},
+		})
+		f := memDial(t, srv, dial, "/")
+		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+		defer cancel()
+		ents, err := f.ReadDirContext(ctx, ".")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("ReadDirContext = %d entries, %v; want a deadline error", len(ents), err)
+		}
 	})
-	f := dialTo(t, srv, "/")
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-	defer cancel()
-	ents, err := f.ReadDirContext(ctx, ".")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("ReadDirContext = %d entries, %v; want a deadline error", len(ents), err)
-	}
 }
