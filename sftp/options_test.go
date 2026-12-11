@@ -25,11 +25,13 @@ func TestDecodeURLParameters(t *testing.T) {
 		err   string
 	}{
 		{name: "empty"},
-		{name: "everything", query: "user=bob&hostkey=accept-new&knownhosts=/a,/b&keyfile=/k1&keyfile=/k2&agent=off&dialtimeout=3s&timeout=4s&retrytimeout=5s&keepalive=6s&maxinflight=7&rsize=8192&maxopen=9&readahead=1024&maxreadfile=2048",
-			want: Options{User: "bob", HostKeyPolicy: HostKeyAcceptNew, KnownHosts: []string{"/a", "/b"}, KeyFiles: []string{"/k1", "/k2"}, Agent: AgentOff,
+		{name: "everything", query: "user=bob&hostkey=strict&agent=off&dialtimeout=3s&timeout=4s&retrytimeout=5s&keepalive=6s&maxinflight=7&rsize=8192&maxopen=9&readahead=1024&maxreadfile=2048&maxentries=11",
+			want: Options{User: "bob", HostKeyPolicy: HostKeyStrict, Agent: AgentOff, MaxEntries: 11,
 				DialTimeout: 3 * time.Second, CallTimeout: 4 * time.Second, RetryTimeout: 5 * time.Second, KeepAlive: 6 * time.Second,
 				MaxInFlight: 7, ReadSize: 8192, MaxOpenFiles: 9, ReadAhead: 1024, MaxReadFile: 2048}},
 		{name: "strict", query: "hostkey=strict", want: Options{HostKeyPolicy: HostKeyStrict}},
+		{name: "knownhosts is not a URL parameter", query: "knownhosts=/dev/null", err: "knownhosts"},
+		{name: "keyfile is not a URL parameter", query: "keyfile=/etc/passwd", err: "keyfile"},
 		{name: "insecure is refused", query: "hostkey=insecure", err: "cannot be set from text"},
 		{name: "unknown policy", query: "hostkey=lax", err: "unknown host key policy"},
 		{name: "unknown agent mode", query: "agent=maybe", err: "unknown agent mode"},
@@ -78,12 +80,12 @@ func TestWithOptions(t *testing.T) {
 		WithUser("u"), WithKeyFiles("/k"), WithAgent(AgentOn), WithHostKeyPolicy(HostKeyAcceptNew),
 		WithKnownHosts("/kh"), WithHostKeyCallback(cb), WithDialer(dl),
 		WithTimeouts(time.Second, 2*time.Second, 3*time.Second, 4*time.Second), WithConnLimits(5, 6),
-		WithReadSize(7), WithReadAhead(8), WithMaxReadFile(9),
+		WithReadSize(7), WithReadAhead(8), WithMaxReadFile(9), WithMaxEntries(10),
 	)
 	if o.User != "u" || !reflect.DeepEqual(o.KeyFiles, []string{"/k"}) || o.Agent != AgentOn || o.HostKeyPolicy != HostKeyAcceptNew ||
 		!reflect.DeepEqual(o.KnownHosts, []string{"/kh"}) || o.HostKeyCallback == nil || o.Dialer == nil ||
 		o.DialTimeout != time.Second || o.CallTimeout != 2*time.Second || o.RetryTimeout != 3*time.Second || o.KeepAlive != 4*time.Second ||
-		o.MaxInFlight != 5 || o.MaxOpenFiles != 6 || o.ReadSize != 7 || o.ReadAhead != 8 || o.MaxReadFile != 9 {
+		o.MaxInFlight != 5 || o.MaxOpenFiles != 6 || o.ReadSize != 7 || o.ReadAhead != 8 || o.MaxReadFile != 9 || o.MaxEntries != 10 {
 		t.Fatalf("options = %+v", o)
 	}
 	if got := apply(WithInsecureHostKey()).HostKeyPolicy; got != HostKeyInsecure {
@@ -137,7 +139,7 @@ func TestResolvedDefaults(t *testing.T) {
 	}
 	want := Options{User: "u", DialTimeout: DefaultDialTimeout, CallTimeout: DefaultCallTimeout, RetryTimeout: DefaultRetryTimeout,
 		KeepAlive: DefaultKeepAlive, MaxInFlight: DefaultMaxInFlight, MaxOpenFiles: DefaultMaxOpenFiles, ReadAhead: DefaultReadAhead,
-		MaxReadFile: DefaultMaxReadFile}
+		MaxReadFile: DefaultMaxReadFile, MaxEntries: DefaultMaxEntries}
 	if !reflect.DeepEqual(r, want) {
 		t.Fatalf("got  %+v\nwant %+v", r, want)
 	}
@@ -165,6 +167,7 @@ func TestResolvedErrors(t *testing.T) {
 		{"inflight too big", Options{User: "u", MaxInFlight: 257}, "MaxInFlight"},
 		{"negative rsize", Options{User: "u", ReadSize: -1}, "ReadSize"},
 		{"rsize too big", Options{User: "u", ReadSize: 2 << 20}, "ReadSize"},
+		{"rsize too small", Options{User: "u", ReadSize: 4095}, "ReadSize"},
 		{"negative maxopen", Options{User: "u", MaxOpenFiles: -1}, "MaxOpenFiles"},
 		{"readahead too big", Options{User: "u", ReadAhead: 65 << 20}, "ReadAhead"},
 		{"negative maxreadfile", Options{User: "u", MaxReadFile: -1}, "MaxReadFile"},
@@ -222,6 +225,9 @@ func TestDialURLErrors(t *testing.T) {
 		{"wrong scheme", "http://host/", nil, "want sftp"},
 		{"no host", "sftp:///path", nil, "no host"},
 		{"unknown parameter", "sftp://u:p@127.0.0.1:1/?nope=1", nil, "nope"},
+		{"accept-new from URL", "sftp://u:p@127.0.0.1:1/?hostkey=accept-new", nil, "cannot be set from the URL"},
+		{"knownhosts from URL", "sftp://u:p@127.0.0.1:1/?knownhosts=/dev/null", nil, "knownhosts"},
+		{"keyfile from URL", "sftp://u:p@127.0.0.1:1/?keyfile=/etc/passwd", nil, "keyfile"},
 		{"insecure from URL", "sftp://u:p@127.0.0.1:1/?hostkey=insecure", nil, "cannot be set from text"},
 		{"wrong kind option", "sftp://u:p@127.0.0.1:1/", []fs.OpenOption{nfsOption{}}, "option does not apply"},
 		{"no user", "sftp://127.0.0.1:1/", nil, "no user name"},

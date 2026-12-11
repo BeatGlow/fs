@@ -137,21 +137,34 @@ func credErr(err error) error {
 	return fmt.Errorf("sftp: credentials: %w", err)
 }
 
-// interactive answers every prompt that is not echoed with the password.
+// interactive answers a keyboard-interactive challenge with the password only
+// when it has exactly one prompt that is not echoed, which is a password
+// prompt. A server with several hidden prompts (a second factor, a one-time
+// code) gets empty answers, so the password does not go into a prompt that
+// asks for something else.
 func (a *auth) interactive(_, _ string, questions []string, echos []bool) ([]string, error) {
 	if len(questions) == 0 {
 		return nil, nil
+	}
+	hidden := -1
+	for i := range questions {
+		if i >= len(echos) || echos[i] {
+			continue
+		}
+		if hidden >= 0 {
+			return make([]string, len(questions)), nil
+		}
+		hidden = i
+	}
+	answers := make([]string, len(questions))
+	if hidden < 0 {
+		return answers, nil
 	}
 	pw, err := a.password()
 	if err != nil {
 		return nil, err
 	}
-	answers := make([]string, len(questions))
-	for i := range questions {
-		if i < len(echos) && !echos[i] {
-			answers[i] = pw
-		}
-	}
+	answers[hidden] = pw
 	return answers, nil
 }
 

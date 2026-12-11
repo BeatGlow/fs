@@ -115,7 +115,7 @@ follows the same conventions:
   (`fs.WithCredentials`, `fs.WithLogger`) mix freely. Protocol packages don't duplicate the `fs` options.
 - All of a package's options live in its `options.go`: the `Options` struct, the `Option` type,
   every `With*` function, defaults (`resolved()`) and option validation. The root `fs` package
-  keeps `OpenConfig`, `OpenOption`, `WithCredentials` and `WithLogger` in `options.go`.
+  keeps `OpenConfig`, `OpenOption`, `WithCredentials`, `WithLogger`, `ConfigDir` and `WithConfigDir` in `options.go`.
 
 ## Logging
 
@@ -137,7 +137,7 @@ follows the same conventions:
   `internal/xdrgen`, `internal/sunrpc`).
 - NFS-specific code that is not public API goes in `nfs/internal/*`.
 - The public API of `github.com/BeatGlow/fs/nfs` stays small: `Dial`, `Options`, `FS`, `File`, `Error`.
-- Dependencies are limited to the standard library and `golang.org/x/...` (enforced by `depguard`). Prefer the standard library.
+- Dependencies are limited to the standard library and `golang.org/x/...` (enforced by `depguard`). Prefer the standard library. One exception: `github.com/adrg/xdg`, which the maintainer chose to locate the XDG config directory. It is pure Go, and the root `fs` package is its only user: it sets `fs.ConfigDir`, the base directory for files the library keeps for the user (the SFTP client's `ssh_known_hosts`). Protocol packages take that directory from `OpenConfig.ConfigDir()`, which `fs.WithConfigDir` overrides, and never import `xdg` themselves.
 
 ## Skills
 
@@ -163,7 +163,9 @@ Agents writing Go code in this repo must load and follow these skills:
 ## Workflow
 
 - The library is read-only: `FS` = `io/fs.FS` + `Type() string`. Do not add write operations.
-- Run `make check` (or `pre-commit run --all-files`) before committing: goimports, go vet, golangci-lint, go test, go test -race.
+- Run `make check` (or `pre-commit run --all-files`) before committing: goimports, `go mod tidy -diff`, go vet, golangci-lint, go test, go test -race.
+- `go.mod` and `go.sum` must be what `go mod tidy` writes. `make hooks` installs a pre-push hook that runs
+  `scripts/check-go-mod-tidy.sh`, and CI runs it too. After changing a dependency, run `go mod tidy` and commit both files.
 - Commit messages and PR descriptions carry no AI attribution: no `Co-Authored-By` trailer for an AI
   tool, no "Generated with ..." line. The `no-ai-attribution` commit-msg hook (`scripts/check-commit-msg.sh`)
   rejects them; `make hooks` installs it. Check a branch with `scripts/check-commit-msg.sh --range origin/main..HEAD`.

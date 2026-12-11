@@ -274,23 +274,6 @@ func TestKnownHostsTrustErrors(t *testing.T) {
 	}
 }
 
-// TestHostKeyHomeDefault changes HOME, so it does not run in parallel.
-func TestHostKeyHomeDefault(t *testing.T) {
-	srv := newServer(t, nil)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	cfg := baseConfig(srv)
-	cfg.Policy = HostKeyDefault
-	cfg.Trust = NewKnownHosts(nil, acceptAll) // the default file, ~/.ssh/known_hosts
-	dial(t, cfg)
-	data, err := os.ReadFile(filepath.Join(home, ".ssh", "known_hosts"))
-	if err != nil || !strings.HasPrefix(string(data), "|1|") {
-		t.Fatalf("known_hosts = %q, %v", data, err)
-	}
-	cfg.Trust = NewKnownHosts(nil, nil)
-	dial(t, cfg) // strict, and the key is on file
-}
-
 func TestKeyProvider(t *testing.T) {
 	t.Parallel()
 	signer, priv := newKey(t)

@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -27,18 +30,21 @@ const (
 	DefaultMaxOpenFiles = defaults.MaxOpenFiles
 	DefaultReadAhead    = 1 << 20
 	DefaultMaxReadFile  = defaults.MaxReadFile
+	DefaultMaxEntries   = defaults.MaxEntries
 )
 
 // Limits on option values.
 const (
 	maxInFlightLimit = 256
 	maxReadSizeLimit = 1 << 20
+	minReadSize      = 4096
 	maxReadAhead     = 64 << 20
 )
 
 // HostKeyPolicy says how the server's host key is checked. It reads from
-// the URL parameter hostkey as "strict" or "accept-new"; "insecure" can only
-// be set from Go code, with [WithInsecureHostKey].
+// the URL parameter hostkey as "default" or "strict". "accept-new" and
+// "insecure" can only be set from Go code, with [WithHostKeyPolicy] and
+// [WithInsecureHostKey]: a link must not be able to weaken the check.
 type HostKeyPolicy = session.HostKeyPolicy
 
 // Host key policies.
@@ -94,9 +100,12 @@ var (
 	ErrAuth = session.ErrAuth
 )
 
-// Options configures [Dial]. A nil *Options-style zero value selects the
-// defaults. Fields with a url tag can also be set from the query string of
-// an sftp:// URL passed to fs.Open; the others only from Go code.
+// Options configures [Dial]. The zero value selects the defaults. Fields
+// with a url tag can also be set from the query string of an sftp:// URL
+// passed to fs.Open; the others only from Go code. Settings
+// that choose local files or weaken host key checking (KeyFiles,
+// KnownHosts, the accept-new and insecure policies) have no url tag, so a
+// pasted link cannot use them.
 //
 // Secrets never appear here. Passwords and key passphrases come from
 // fs.WithCredentials, or from the userinfo of the URL as a static fallback.
@@ -110,10 +119,11 @@ type Options struct {
 	// KeyFiles lists private key files to offer for public key
 	// authentication, after the ssh-agent keys. An encrypted key's
 	// passphrase comes from the credentials provider (the Password field,
-	// realm "key:<path>"). A file that cannot be read or decrypted is
+	// realm "key:<fingerprint>"; for a legacy PEM key that does not store its
+	// public key in the clear, "key:<path>" of the file). A file that cannot be read or decrypted is
 	// skipped and named in the error if authentication fails. Default: none.
-	// Query parameter: keyfile (comma-separated or repeated).
-	KeyFiles []string `url:"keyfile"`
+	// Go only: a URL must not choose which local files are read.
+	KeyFiles []string
 
 	// Agent selects the ssh-agent at $SSH_AUTH_SOCK: auto (the default) uses
 	// it when it is reachable, on fails the dial when it is not, off never
@@ -126,16 +136,37 @@ type Options struct {
 	// keys, and trust on first use otherwise, as OpenSSH's accept-new does.
 	// strict accepts only keys in known_hosts, accept-new always records an
 	// unknown host and rejects a changed key, insecure checks nothing.
-	// Fingerprints pinned with fs.TrustFingerprints are accepted first.
-	// Query parameter: hostkey (default, strict or accept-new); it refuses
-	// "insecure".
+	// Fingerprints pinned with fs.TrustFingerprints are accepted first. A
+	// file system pins the host key accepted on the first connect: a
+	// reconnect that sees a different key fails with [ErrHostKey] (Changed)
+	// without asking the trust provider or sending credentials. When the
+	// known_hosts files decide (no [WithTrust] provider and no
+	// HostKeyCallback), a key they mark @revoked is refused, also when it
+	// was pinned or recorded earlier and on reconnect.
+	// Query parameter: hostkey (default or strict); it refuses accept-new
+	// and insecure, which only [WithHostKeyPolicy] and [WithInsecureHostKey]
+	// set.
 	HostKeyPolicy HostKeyPolicy `url:"hostkey"`
 
-	// KnownHosts lists the known_hosts files to read. The first one is
-	// created, with its directory, if it does not exist, and receives new
-	// keys. Default: ~/.ssh/known_hosts. Query parameter: knownhosts
-	// (comma-separated or repeated).
-	KnownHosts []string `url:"knownhosts"`
+	// KnownHosts lists the known_hosts files that decide about host keys.
+	// When empty, the default list applies. Its first file receives new and
+	// changed keys: $SSH_KNOWN_HOSTS_FILE ([EnvKnownHostsFile]) when that
+	// is set, otherwise ssh_known_hosts in fs.ConfigDir (or in the directory
+	// of fs.WithConfigDir). It is created only when a key is recorded, and
+	// for the hosts it lists it alone decides. ~/.ssh/known_hosts follows;
+	// it is read but never created or written. A missing file is skipped.
+	// When the list is set from Go (WithKnownHosts), the environment and the
+	// config directory play no part: the first file is created if missing
+	// and receives new and changed keys, and the others are only read; a
+	// key listed in one of the others stays accepted after the user accepts
+	// a changed key, so remove it there to revoke it.
+	//
+	// A host is looked up as the URL spells it, in ASCII lowercase, and with
+	// or without one trailing dot, so a plain entry matches when written in
+	// one of those forms and a hashed entry when hashed from one. New
+	// entries are recorded lowercased without the dot. Go only: it has no
+	// URL parameter.
+	KnownHosts []string
 
 	// HostKeyCallback replaces the host key policy, the known_hosts files
 	// and the pins. A nil value means they apply; it never means
@@ -179,7 +210,8 @@ type Options struct {
 	MaxInFlight int `url:"maxinflight"`
 
 	// ReadSize caps the bytes asked for in one READ request. The server's
-	// limits lower it further. Default 262144 (256 KiB), at most 1 MiB;
+	// limits lower it further, except that a server limit under 4096 bytes
+	// is ignored. Default 262144 (256 KiB), at least 4096, at most 1 MiB;
 	// 32768 against a server that announces no limits. Query parameter:
 	// rsize.
 	ReadSize int `url:"rsize"`
@@ -199,12 +231,22 @@ type Options struct {
 	// 256 MiB. Query parameter: maxreadfile.
 	MaxReadFile int64 `url:"maxreadfile"`
 
+	// MaxEntries caps the entries read from one directory listing. More
+	// entries fail the listing. Default 100000, at most 2147483647.
+	// Query parameter: maxentries.
+	MaxEntries int `url:"maxentries"`
+
 	// password is the static password from the URL userinfo, used when no
 	// credentials provider is set.
 	password string
 
 	// agentSock is the agent socket; [Dial] fills it from SSH_AUTH_SOCK.
 	agentSock string
+
+	// appKnownHosts is the file of the default known_hosts list that
+	// receives keys: $SSH_KNOWN_HOSTS_FILE, or ssh_known_hosts in the
+	// config directory. Dial fills it; "" means none.
+	appKnownHosts string
 
 	// creds comes from fs.WithCredentials.
 	creds fs.CredentialsProvider
@@ -233,7 +275,7 @@ func WithUser(name string) Option {
 	return func(o *Options) { o.User = name }
 }
 
-// WithKeyFiles sets Options.KeyFiles (URL parameter keyfile).
+// WithKeyFiles sets Options.KeyFiles. It has no URL parameter.
 func WithKeyFiles(paths ...string) Option {
 	return func(o *Options) { o.KeyFiles = slices.Clone(paths) }
 }
@@ -244,12 +286,13 @@ func WithAgent(m AgentMode) Option {
 }
 
 // WithHostKeyPolicy sets Options.HostKeyPolicy (URL parameter hostkey).
-// Unlike the URL, it accepts [HostKeyInsecure]; see [WithInsecureHostKey].
+// Unlike the URL, it accepts [HostKeyAcceptNew] and [HostKeyInsecure]; see
+// [WithInsecureHostKey].
 func WithHostKeyPolicy(p HostKeyPolicy) Option {
 	return func(o *Options) { o.HostKeyPolicy = p }
 }
 
-// WithKnownHosts sets Options.KnownHosts (URL parameter knownhosts).
+// WithKnownHosts sets Options.KnownHosts. It has no URL parameter.
 func WithKnownHosts(paths ...string) Option {
 	return func(o *Options) { o.KnownHosts = slices.Clone(paths) }
 }
@@ -327,6 +370,16 @@ func WithMaxReadFile(n int64) Option {
 	return func(o *Options) { o.MaxReadFile = n }
 }
 
+// WithMaxEntries sets Options.MaxEntries (URL parameter maxentries). Zero
+// leaves the field as it was.
+func WithMaxEntries(n int) Option {
+	return func(o *Options) {
+		if n != 0 {
+			o.MaxEntries = n
+		}
+	}
+}
+
 // errInvalidOption wraps option errors so [errors.Is](err, fs.ErrInvalid)
 // holds.
 var errInvalidOption = fmt.Errorf("sftp: invalid option: %w", fs.ErrInvalid)
@@ -366,6 +419,7 @@ func (o *Options) resolved() (Options, error) {
 		{"MaxInFlight", &r.MaxInFlight, DefaultMaxInFlight, maxInFlightLimit},
 		{"ReadSize", &r.ReadSize, 0, maxReadSizeLimit},
 		{"MaxOpenFiles", &r.MaxOpenFiles, DefaultMaxOpenFiles, 1 << 16},
+		{"MaxEntries", &r.MaxEntries, DefaultMaxEntries, math.MaxInt32},
 	} {
 		if *n.v < 0 {
 			return r, fmt.Errorf("%w: %s is negative", errInvalidOption, n.name)
@@ -376,6 +430,11 @@ func (o *Options) resolved() (Options, error) {
 		if *n.v == 0 {
 			*n.v = n.def
 		}
+	}
+	if r.ReadSize != 0 && r.ReadSize < minReadSize {
+		// A tiny read size splits every ReadAt into a huge number of
+		// segments, each allocated up front.
+		return r, fmt.Errorf("%w: ReadSize %d is below %d", errInvalidOption, r.ReadSize, minReadSize)
 	}
 	if r.ReadAhead == 0 {
 		r.ReadAhead = DefaultReadAhead
@@ -429,6 +488,7 @@ func (o *Options) sessionConfig(addr, host string) session.Config {
 	}
 	cfg.Client.MaxInFlight = o.MaxInFlight
 	cfg.Client.MaxReadSize = o.ReadSize
+	cfg.Client.MaxDirEntries = o.MaxEntries
 	return cfg
 }
 
@@ -449,7 +509,28 @@ func (o *Options) trustProvider() fs.TrustProvider {
 			ask = tp
 		}
 	}
+	if len(o.KnownHosts) == 0 {
+		return session.NewDefaultKnownHosts(o.appKnownHosts, ask)
+	}
 	return session.NewKnownHosts(o.KnownHosts, ask)
+}
+
+// EnvKnownHostsFile names the environment variable that replaces the
+// application's known_hosts file of the default list, which otherwise is
+// ssh_known_hosts in fs.ConfigDir (or the directory of fs.WithConfigDir).
+const EnvKnownHostsFile = "SSH_KNOWN_HOSTS_FILE"
+
+// appKnownHosts returns the application's known_hosts file for the default
+// list: $SSH_KNOWN_HOSTS_FILE when it is set, otherwise ssh_known_hosts in
+// configDir, or "" when there is neither.
+func appKnownHosts(configDir string) string {
+	if p := os.Getenv(EnvKnownHostsFile); p != "" {
+		return p
+	}
+	if configDir == "" {
+		return ""
+	}
+	return filepath.Join(configDir, session.AppKnownHostsFile)
 }
 
 var errNoHost = errors.New("sftp: URL has no host")

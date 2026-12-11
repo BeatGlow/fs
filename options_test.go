@@ -109,3 +109,29 @@ func TestWithAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigDir(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		opts []OpenOption
+		want string
+	}{
+		{name: "default", want: ConfigDir},
+		{name: "option", opts: []OpenOption{WithConfigDir("/x")}, want: "/x"},
+		{name: "last option wins", opts: []OpenOption{WithConfigDir("/x"), WithConfigDir("/y")}, want: "/y"},
+		{name: "empty restores the default", opts: []OpenOption{WithConfigDir("/x"), WithConfigDir("")}, want: ConfigDir},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := NewOpenConfig("sftp", tt.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.ConfigDir(); got != tt.want {
+				t.Errorf("ConfigDir() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

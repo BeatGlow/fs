@@ -7,9 +7,31 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/adrg/xdg"
 )
+
+// ConfigDir is the directory below which file systems keep files for the
+// user by default, such as the SFTP client's ssh_known_hosts. It is
+// "beatglow-fs" below the user's XDG config directory: $XDG_CONFIG_HOME when
+// that is set, otherwise the platform default (~/.config on Linux and the
+// BSDs, ~/Library/Application Support on macOS, %LOCALAPPDATA% on Windows).
+// It is "" when no config directory can be found, and nothing creates it
+// until a file is written there.
+//
+// An application may set it once at startup, before opening any file
+// system; [WithConfigDir] overrides it for one Open without changing it.
+var ConfigDir = defaultConfigDir()
+
+func defaultConfigDir() string {
+	if xdg.ConfigHome == "" {
+		return ""
+	}
+	return filepath.Join(xdg.ConfigHome, "beatglow-fs")
+}
 
 // OpenConfig holds the options passed to Open. Openers read it; callers
 // set it through [OpenOption] values.
@@ -29,6 +51,7 @@ type OpenConfig struct {
 	roots     *x509.CertPool
 	pins      []string
 	addr      netip.Addr
+	configDir string
 	configErr error
 }
 
@@ -180,3 +203,21 @@ func WithAddress(addr netip.Addr) OpenOption {
 // [netip.Addr] when the URL's host is to be resolved as usual. A zone, as in
 // fe80::1%en0, is kept.
 func (c *OpenConfig) Address() netip.Addr { return c.addr }
+
+// WithConfigDir makes the file system keep its files for the user below dir
+// instead of [ConfigDir], for this Open only. The SFTP client records host
+// keys in dir/ssh_known_hosts, for example. WithConfigDir("") restores
+// ConfigDir.
+func WithConfigDir(dir string) OpenOption {
+	return openOptionFunc(func(c *OpenConfig) { c.configDir = dir })
+}
+
+// ConfigDir returns the directory set with [WithConfigDir], or the package
+// variable [ConfigDir] when none was given. It is "" when neither names a
+// directory.
+func (c *OpenConfig) ConfigDir() string {
+	if c.configDir != "" {
+		return c.configDir
+	}
+	return ConfigDir
+}

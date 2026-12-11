@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,9 @@ type Conn struct {
 	Gen uint64
 
 	sc *ssh.Client
+
+	// hostKey is the marshalled host key the server presented.
+	hostKey []byte
 }
 
 // Dead reports whether the connection has failed or been closed.
@@ -62,10 +66,21 @@ type chanConn struct {
 	sc *ssh.Client
 }
 
+// Close closes the SSH connection first. Closing the channel first would
+// wait for the transport's write lock, which a server that has stopped
+// reading holds forever.
 func (c chanConn) Close() error {
-	err := c.Channel.Close()
-	if cerr := c.sc.Close(); err == nil || errors.Is(err, io.EOF) {
+	// Closing the connection ends the channel, so both reporting that the
+	// connection is already closed is not a failure.
+	benign := func(err error) bool {
+		return err == nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed)
+	}
+	err := c.sc.Close()
+	if cerr := c.Channel.Close(); benign(err) && !benign(cerr) {
 		err = cerr
+	}
+	if benign(err) {
+		return nil
 	}
 	return err
 }
@@ -79,6 +94,11 @@ type Session struct {
 	done chan struct{} // closed by Close
 	wg   sync.WaitGroup
 
+	// life ends when Close is called. A connection attempt that is under
+	// way, such as a redial, stops with it.
+	life     context.Context
+	stopLife context.CancelFunc
+
 	// noKI is set once a server has shown that it breaks the
 	// keyboard-interactive exchange; see connect.
 	noKI atomic.Bool
@@ -87,6 +107,10 @@ type Session struct {
 	cur    *Conn
 	gen    uint64
 	closed bool
+
+	// pin is the host key accepted when the session first connected. Later
+	// connections accept that key and no other.
+	pin []byte
 }
 
 // Dial connects once. It does not retry: a wrong address, key or password
@@ -100,10 +124,13 @@ func Dial(ctx context.Context, cfg Config) (*Session, error) {
 	}
 	cfg.Client.Logger = cfg.Logger
 	s := &Session{cfg: cfg, log: cfg.Logger, sem: make(chan struct{}, 1), done: make(chan struct{})}
+	s.life, s.stopLife = context.WithCancel(context.Background())
 	c, err := s.connect(ctx)
 	if err != nil {
+		s.stopLife()
 		return nil, err
 	}
+	s.pin = c.hostKey
 	s.gen = 1
 	c.Gen = 1
 	s.cur = c
@@ -164,6 +191,7 @@ func (s *Session) Close() error {
 	}
 	s.closed = true
 	close(s.done)
+	s.stopLife()
 	cur := s.cur
 	s.mu.Unlock()
 	var err error
@@ -189,6 +217,13 @@ func (s *Session) redial(ctx context.Context) (*Conn, error) {
 	backoff := backoffStart
 	for attempt := 1; ; attempt++ {
 		c, err := s.connect(ctx)
+		if err != nil {
+			select {
+			case <-s.done:
+				return nil, ErrClosed
+			default:
+			}
+		}
 		if err == nil {
 			s.mu.Lock()
 			if s.closed {
@@ -251,6 +286,8 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 	cfg := &s.cfg
 	ctx, cancel := context.WithTimeout(ctx, cfg.dialTimeout())
 	defer cancel()
+	// Close of the session ends the attempt too.
+	defer context.AfterFunc(s.life, cancel)()
 
 	hk, algs, err := cfg.hostKey(ctx)
 	if err != nil {
@@ -265,12 +302,49 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 	if len(methods) == 0 {
 		return nil, fmt.Errorf("%w: no authentication method (no password, key file or agent)", ErrAuth)
 	}
+	s.mu.Lock()
+	pin := s.pin
+	s.mu.Unlock()
+	// want is the key this connection must show: the session's pin, or else
+	// the key the first exchange of this connection was accepted with. A key
+	// exchange later in the connection must show the same key and never asks
+	// the trust provider again.
+	var (
+		keyMu sync.Mutex
+		want  = pin
+	)
 	sshCfg := &ssh.ClientConfig{
-		User:              cfg.User,
-		Auth:              methods,
-		HostKeyCallback:   hk,
+		User: cfg.User,
+		Auth: methods,
+		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			keyMu.Lock()
+			defer keyMu.Unlock()
+			if want != nil {
+				// A reconnect accepts the key of the first connection and
+				// nothing else, and asks no one.
+				if bytes.Equal(want, key.Marshal()) {
+					if cfg.revoked(key) {
+						return &HostKeyError{Host: hostname, KeyType: key.Type(), Fingerprint: ssh.FingerprintSHA256(key), Revoked: true}
+					}
+					return nil
+				}
+				return pinnedErr(hostname, want, key)
+			}
+			if err := hk(hostname, remote, key); err != nil {
+				return err
+			}
+			want = key.Marshal()
+			return nil
+		},
 		HostKeyAlgorithms: algs,
 		Timeout:           cfg.dialTimeout(),
+	}
+	if pin != nil {
+		// Offer only the algorithm of the pinned key, so a server with
+		// several keys shows the one we know.
+		if pk, err := ssh.ParsePublicKey(pin); err == nil {
+			sshCfg.HostKeyAlgorithms = pinnedAlgorithms(pk)
+		}
 	}
 
 	dial := cfg.Dialer
@@ -285,7 +359,9 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 	if err != nil {
 		return nil, fmt.Errorf("sftp: dial %s: %w", target, err)
 	}
-	// ctx ends the handshake by closing the socket.
+	// ctx ends every step that follows by closing the socket: the handshake,
+	// opening the channel, the subsystem request and the version exchange.
+	// A server that stops answering at any of them cannot hold the caller.
 	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
 	if dl, ok := ctx.Deadline(); ok {
 		_ = nc.SetDeadline(dl)
@@ -296,36 +372,83 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 		_ = nc.Close()
 		return nil, s.handshakeErr(ctx, err, a)
 	}
-	if !stop() {
-		// ctx ended just after the handshake: the socket is closed.
-		_ = sconn.Close()
-		return nil, fmt.Errorf("sftp: connect: %w", ctx.Err())
-	}
-	_ = nc.SetDeadline(time.Time{})
 	sc := ssh.NewClient(sconn, chans, reqs)
+	fail := func(what string, err error) error {
+		stop()
+		_ = sc.Close()
+		return s.stepErr(ctx, what, err)
+	}
 
 	ch, creqs, err := sc.OpenChannel("session", nil)
 	if err != nil {
-		_ = sc.Close()
-		return nil, fmt.Errorf("sftp: open channel: %w", err)
+		return nil, fail("open channel", err)
 	}
 	go ssh.DiscardRequests(creqs)
 	ok, err := ch.SendRequest("subsystem", true, []byte(subsystemRequest))
 	if err != nil || !ok {
-		_ = sc.Close()
 		if err == nil {
 			err = errors.New("the server refused the sftp subsystem")
 		}
-		return nil, fmt.Errorf("sftp: subsystem: %w", err)
+		return nil, fail("subsystem", err)
 	}
 	cl := client.New(chanConn{Channel: ch, sc: sc}, cfg.Client)
 	info, err := cl.Init(ctx)
 	if err != nil {
+		stop()
 		_ = cl.Close()
 		return nil, err
 	}
+	if !stop() {
+		// ctx ended just after the exchange: the socket is closed.
+		_ = cl.Close()
+		return nil, fmt.Errorf("sftp: connect: %w", ctx.Err())
+	}
+	_ = nc.SetDeadline(time.Time{})
 	s.log.Debug(ctx, "sftp connected", slog.String(logx.KeyHost, cfg.host()))
-	return &Conn{Client: cl, Info: info, sc: sc}, nil
+	keyMu.Lock()
+	accepted := want
+	keyMu.Unlock()
+	return &Conn{Client: cl, Info: info, sc: sc, hostKey: accepted}, nil
+}
+
+// stepErr wraps the failure of one step after the handshake. When ctx ended
+// or the socket deadline, which is ctx's, passed, the error matches the
+// context error.
+func (s *Session) stepErr(ctx context.Context, what string, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("sftp: %s: %w: %w", what, cerr, err)
+	}
+	// The socket deadline is ctx's deadline and can fire a moment before ctx
+	// itself reports it, which shows as a closed connection.
+	dl, ok := ctx.Deadline()
+	if errors.Is(err, os.ErrDeadlineExceeded) || (ok && !time.Now().Before(dl)) {
+		return fmt.Errorf("sftp: %s: %w: %w", what, context.DeadlineExceeded, err)
+	}
+	return fmt.Errorf("sftp: %s: %w", what, err)
+}
+
+// pinnedErr is the error for a host that shows another key than the one this
+// session accepted.
+func pinnedErr(hostname string, pin []byte, key ssh.PublicKey) error {
+	he := &HostKeyError{
+		Host:        hostname,
+		KeyType:     key.Type(),
+		Fingerprint: ssh.FingerprintSHA256(key),
+		Changed:     true,
+		Lines:       []string{"accepted earlier by this session"},
+	}
+	if pk, err := ssh.ParsePublicKey(pin); err == nil {
+		he.Known = []string{ssh.FingerprintSHA256(pk)}
+	}
+	return he
+}
+
+// pinnedAlgorithms returns the signature algorithms that fit key.
+func pinnedAlgorithms(key ssh.PublicKey) []string {
+	if key.Type() == ssh.KeyAlgoRSA {
+		return []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
+	}
+	return []string{key.Type()}
 }
 
 // handshakeErr turns an ssh handshake failure into one of this package's

@@ -47,6 +47,11 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 	if err := urlopt.Decode(&o, u.Query()); err != nil {
 		return nil, fmt.Errorf("sftp: URL %q: %w", u.Redacted(), err)
 	}
+	if o.HostKeyPolicy == HostKeyAcceptNew {
+		// Only Go code may record unknown keys without asking the
+		// application; the session's text decoder accepts the word.
+		return nil, fmt.Errorf("%w: URL %q: host key policy \"accept-new\" cannot be set from the URL; use WithHostKeyPolicy", errInvalidOption, u.Redacted())
+	}
 	for _, v := range cfg.ProtocolOptions("sftp") {
 		opt, ok := v.(Option)
 		if !ok {
@@ -63,6 +68,7 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 	if o.agentSock == "" {
 		o.agentSock = os.Getenv("SSH_AUTH_SOCK")
 	}
+	o.appKnownHosts = appKnownHosts(cfg.ConfigDir())
 	var dialAddr string
 	if a := cfg.Address(); a.IsValid() {
 		dialAddr = net.JoinHostPort(a.String(), port)

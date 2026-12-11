@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -21,6 +22,9 @@ type Server struct {
 	ln      net.Listener
 	cfg     *ssh.ServerConfig
 	hostKey ssh.Signer
+
+	hang atomic.Int32 // a [Hang]
+	hung atomic.Int32 // requests that the hang swallowed
 
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
@@ -87,6 +91,31 @@ func NewServer(t testing.TB, root fs.FS, opts *Options) *Server {
 	t.Cleanup(s.Close)
 	return s
 }
+
+// Hang says where the server stops answering after a client has logged in.
+type Hang int32
+
+// Hang points. The zero value is [HangNone].
+const (
+	// HangNone answers everything.
+	HangNone Hang = iota
+
+	// HangChannel never accepts or rejects a request to open a channel.
+	HangChannel
+
+	// HangSubsystem accepts the channel but never replies to the "subsystem"
+	// request.
+	HangSubsystem
+)
+
+// SetHang changes where the server stops answering. It applies to requests
+// that arrive later, on new and on open connections.
+func (s *Server) SetHang(h Hang) { s.hang.Store(int32(h)) }
+
+// Hung returns how many requests the server has swallowed because of
+// [Server.SetHang]. A test can wait for it to grow to know that a client has
+// reached the point where the server stops answering.
+func (s *Server) Hung() int { return int(s.hung.Load()) }
 
 // Addr returns the listening address, host:port.
 func (s *Server) Addr() string { return s.ln.Addr().String() }
@@ -185,6 +214,10 @@ func (s *Server) serveConn(c net.Conn) {
 			_ = nc.Reject(ssh.UnknownChannelType, "only session channels")
 			continue
 		}
+		if Hang(s.hang.Load()) == HangChannel {
+			s.hung.Add(1)
+			continue
+		}
 		ch, creqs, err := nc.Accept()
 		if err != nil {
 			continue
@@ -208,6 +241,10 @@ func (s *Server) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			if r.WantReply {
 				_ = r.Reply(false, nil)
 			}
+			continue
+		}
+		if Hang(s.hang.Load()) == HangSubsystem {
+			s.hung.Add(1)
 			continue
 		}
 		if r.WantReply {

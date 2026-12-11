@@ -82,10 +82,10 @@ func (c *Client) Init(ctx context.Context) (*Info, error) {
 		case err == nil:
 			info.Limits = l
 			info.MaxOpenHandles = int(min(l.MaxOpenHandles, 1<<30)) //nolint:gosec // clamped
-			if l.MaxRead > 0 {
+			if l.MaxRead >= minServerRead {
 				readCap = int(min(uint64(readCap), l.MaxRead)) //nolint:gosec // readCap is positive
 			}
-			if l.MaxPacket > dataOverhead {
+			if l.MaxPacket >= minServerRead+dataOverhead {
 				readCap = int(min(uint64(readCap), l.MaxPacket-dataOverhead)) //nolint:gosec // readCap is positive
 			}
 		case errors.Is(err, ErrProtocol) || isStatus(err):
@@ -225,12 +225,15 @@ func (c *Client) Read(ctx context.Context, h Handle, off uint64, n int) ([]byte,
 	return nil, fmt.Errorf("%w: read: unexpected %v reply", ErrProtocol, msg.Type())
 }
 
+// dirEntryOverhead is the bytes counted per listed entry besides its name.
+const dirEntryOverhead = 128
+
 // ReadDir lists the directory at p. It drops "." and ".." and rejects empty
 // names and names containing '/' or NUL with [ErrBadName]. A server that
-// keeps sending empty pages gives [ErrNoProgress]; more than
-// [Config.MaxDirEntries] entries gives [ErrTooManyEntries]. Attrs can be
-// empty in an entry (some servers omit them); the caller decides whether to
-// [Client.LStat] it.
+// keeps sending pages without entries gives [ErrNoProgress]; more than
+// [Config.MaxDirEntries] entries, or more than [Config.MaxDirBytes] bytes
+// of names, gives [ErrTooManyEntries]. Attrs can be empty in an entry (some
+// servers omit them); the caller decides whether to [Client.LStat] it.
 func (c *Client) ReadDir(ctx context.Context, p string) ([]DirEntry, error) {
 	r, err := expect[*wire.HandleReply](ctx, c, "opendir", &wire.PathRequest{Kind: wire.TypeOpenDir, Path: p})
 	if err != nil {
@@ -241,6 +244,7 @@ func (c *Client) ReadDir(ctx context.Context, p string) ([]DirEntry, error) {
 
 	var out []DirEntry
 	empty := 0
+	used := 0
 	for {
 		msg, err := c.roundTrip(ctx, &wire.HandleRequest{Kind: wire.TypeReadDir, Handle: string(h)})
 		if err != nil {
@@ -256,13 +260,7 @@ func (c *Client) ReadDir(ctx context.Context, p string) ([]DirEntry, error) {
 			}
 			return nil, fmt.Errorf("%w: readdir: OK status", ErrProtocol)
 		case *wire.NameReply:
-			if len(m.Entries) == 0 {
-				if empty++; empty >= maxEmpty {
-					return nil, fmt.Errorf("%w: %d empty readdir replies in a row", ErrNoProgress, empty)
-				}
-				continue
-			}
-			empty = 0
+			before := len(out)
 			for _, e := range m.Entries {
 				if e.Filename == "." || e.Filename == ".." {
 					continue
@@ -273,7 +271,21 @@ func (c *Client) ReadDir(ctx context.Context, p string) ([]DirEntry, error) {
 				if len(out) >= c.cfg.MaxDirEntries {
 					return nil, fmt.Errorf("%w: more than %d", ErrTooManyEntries, c.cfg.MaxDirEntries)
 				}
-				out = append(out, DirEntry{Name: e.Filename, Longname: e.Longname, Attrs: e.Attrs})
+				if used += len(e.Filename) + dirEntryOverhead; used > c.cfg.MaxDirBytes {
+					return nil, fmt.Errorf("%w: more than %d bytes", ErrTooManyEntries, c.cfg.MaxDirBytes)
+				}
+				attrs := e.Attrs
+				attrs.Extended = nil
+				out = append(out, DirEntry{Name: e.Filename, Attrs: attrs})
+			}
+			// A page that adds nothing, such as one with only "." and
+			// "..", is no progress either.
+			if len(out) == before {
+				if empty++; empty >= maxEmpty {
+					return nil, fmt.Errorf("%w: %d readdir replies without entries in a row", ErrNoProgress, empty)
+				}
+			} else {
+				empty = 0
 			}
 		default:
 			return nil, fmt.Errorf("%w: readdir: unexpected %v reply", ErrProtocol, msg.Type())

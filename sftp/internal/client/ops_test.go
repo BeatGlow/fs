@@ -31,8 +31,8 @@ func TestInit(t *testing.T) {
 			Config{}, 4096, true, 7,
 		},
 		{
-			"server packet cap", &sftptest.Options{Limits: &wire.ServerLimits{MaxPacket: 1000, MaxRead: 0}},
-			Config{}, 1000 - dataOverhead, true, 0,
+			"server packet cap", &sftptest.Options{Limits: &wire.ServerLimits{MaxPacket: 8000, MaxRead: 0}},
+			Config{}, 8000 - dataOverhead, true, 0,
 		},
 		{
 			"config cap", nil, Config{MaxReadSize: 1000}, 1000, true, 0,
@@ -332,9 +332,6 @@ func TestReadDir(t *testing.T) {
 				noAttrs := tc.so != nil && tc.so.NoAttrs
 				if noAttrs != (e.Attrs.Flags == 0) {
 					t.Fatalf("%s: attrs %+v", e.Name, e.Attrs)
-				}
-				if e.Longname == "" {
-					t.Fatalf("%s: no longname", e.Name)
 				}
 			}
 			slices.Sort(names)

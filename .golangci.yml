@@ -45,6 +45,8 @@ linters:
             - $gostd
             - github.com/BeatGlow/fs
             - golang.org/x
+            # Locates the XDG config directory for fs.ConfigDir (root package only).
+            - github.com/adrg/xdg
 
   exclusions:
     generated: lax

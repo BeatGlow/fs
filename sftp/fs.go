@@ -123,6 +123,10 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, rootPath str
 	rctx, rcancel := context.WithTimeout(ctx, o.CallTimeout)
 	defer rcancel()
 	abs, err := cn.Client.RealPath(rctx, rootPath)
+	if err == nil && !validRoot(abs) {
+		c.shutdown()
+		return nil, fmt.Errorf("sftp: root %q: %w: server returned the path %q, which is not absolute and clean", rootPath, ErrProtocol, abs)
+	}
 	if err == nil {
 		var a wire.Attrs
 		if a, err = cn.Client.Stat(rctx, abs); err == nil && a.HasPerm() && !a.IsDir() {
@@ -130,8 +134,11 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, rootPath str
 		}
 	}
 	if err != nil {
+		// Convert before shutdown: a closed core reports every error as
+		// fs.ErrClosed.
+		perr := c.pathError("realpath", rootPath, err).(*gofs.PathError) //nolint:errorlint,forcetypeassert // pathError always returns a *PathError
 		c.shutdown()
-		return nil, fmt.Errorf("sftp: root %q: %w", rootPath, c.pathError("realpath", rootPath, err).(*gofs.PathError).Err) //nolint:errorlint,forcetypeassert // pathError always returns a *PathError
+		return nil, fmt.Errorf("sftp: root %q: %w", rootPath, perr.Err)
 	}
 	f.root = abs
 	c.log.Debug(ctx, "sftp ready", slog.String(logx.KeyPath, abs))
@@ -436,14 +443,20 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	buf := make([]byte, 0, min(file.info.size, limit, readFilePrealloc-1)+1)
 	for {
 		if len(buf) == cap(buf) {
-			if int64(len(buf)) > limit {
-				return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errTooBig}
-			}
 			buf = slices.Grow(buf, 512)
 		}
-		p := buf[len(buf):min(cap(buf), len(buf)+readFileChunk)]
+		// Read at most one byte past the limit, so a server that
+		// under-reports the size cannot make us return more than limit.
+		want := min(cap(buf)-len(buf), readFileChunk)
+		if remaining := limit - int64(len(buf)); remaining < int64(want) {
+			want = int(remaining) + 1
+		}
+		p := buf[len(buf) : len(buf)+want]
 		n, err := file.readAt(ctx, p, int64(len(buf)))
 		buf = buf[:len(buf)+n]
+		if int64(len(buf)) > limit {
+			return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errTooBig}
+		}
 		if errors.Is(err, io.EOF) {
 			return buf, nil
 		}
@@ -496,4 +509,11 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// validRoot reports whether p, the server's answer to REALPATH for the root,
+// is absolute and already clean. Anything else is not a canonical path, and
+// the walk below it would not stay where the server says.
+func validRoot(p string) bool {
+	return path.IsAbs(p) && path.Clean(p) == p
 }

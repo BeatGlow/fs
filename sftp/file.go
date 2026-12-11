@@ -25,7 +25,12 @@ import (
 // [File.Close]. When the connection is lost and dialed again, the handle is
 // gone; the next read opens the file again by its resolved path and checks
 // that size and modification time are what Open saw, and fails with
-// [ErrChanged] if not.
+// [ErrChanged] if not. It also resolves the name again and fails with
+// [ErrChanged] when the path leads somewhere else than it did at Open or is
+// no longer a regular file. A directory is resolved again before its
+// listing is read, with the same rule. If the
+// server sent no size or modification time at Open, the content is not
+// compared, and the check covers only the path.
 //
 // Read stops at the size that Open reported, and so does Seek relative to
 // the end. ReadAt asks the server and so sees a file that grew.
@@ -149,6 +154,11 @@ func (f *File) handle(ctx context.Context, cn *session.Conn) (client.Handle, err
 		return f.h, nil
 	}
 	f.c.log.Debug(ctx, "sftp reopening file after reconnect")
+	// Resolve the name again: a link swapped into a path component while
+	// the connection was down must not redirect the read.
+	if err := f.recheck(ctx, cn.Client, false); err != nil {
+		return "", err
+	}
 	h, err := cn.Client.Open(ctx, f.real)
 	if err != nil {
 		return "", err
@@ -163,6 +173,29 @@ func (f *File) handle(ctx context.Context, cn *session.Conn) (client.Handle, err
 	}
 	f.h, f.gen = h, cn.Gen
 	return h, nil
+}
+
+// recheck resolves the file's name again and fails with an error wrapping
+// [ErrChanged] unless it still leads to the real path seen at Open, and that
+// is a directory when dir is set and a regular file otherwise. Other errors,
+// such as a dead connection, pass through so the caller can retry.
+func (f *File) recheck(ctx context.Context, cl *client.Client, dir bool) error {
+	r, err := f.fsys.resolve(ctx, cl, f.name)
+	switch {
+	case errors.Is(err, gofs.ErrInvalid), errors.Is(err, gofs.ErrNotExist):
+		return fmt.Errorf("%w: path no longer resolves inside the root: %w", ErrChanged, err)
+	case err != nil:
+		return err
+	case r.real != f.real:
+		return fmt.Errorf("%w: path now resolves elsewhere", ErrChanged)
+	case !r.attrs.HasPerm():
+		return nil
+	case dir && !r.attrs.IsDir():
+		return fmt.Errorf("%w: path is no longer a directory", ErrChanged)
+	case !dir && !newInfo(baseName(f.name), r.attrs).mode.IsRegular():
+		return fmt.Errorf("%w: path is no longer a regular file", ErrChanged)
+	}
+	return nil
 }
 
 // sameFile reports whether a still describes the file seen at Open.
@@ -352,6 +385,11 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 	if !f.listed {
 		var ents []fs.DirEntry
 		err := f.c.call(ctx, func(ctx context.Context, cn *session.Conn) (err error) {
+			// Resolve the name again: a path component swapped for a
+			// link since Open must not lead the listing elsewhere.
+			if err := f.recheck(ctx, cn.Client, true); err != nil {
+				return err
+			}
 			ents, err = f.c.list(ctx, cn.Client, f.real)
 			return err
 		})
