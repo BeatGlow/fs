@@ -10,8 +10,8 @@ import (
 const maxCachedListings = 1024
 
 // listingCache keeps recent container listings, bounded by the number of
-// listings, the total number of entries and the total bytes of DIDL-Lite
-// they came from, evicting the least recently used. Fetches of the same container share one request.
+// listings, the total number of entries and their total estimated memory,
+// evicting the least recently used. Fetches of the same container share one request.
 type listingCache struct {
 	maxEntries int
 	maxBytes   int64
@@ -31,11 +31,11 @@ type flight struct {
 }
 
 // newListingCache returns a cache for listings of at most maxChildren
-// entries and maxListing bytes each; it keeps four times the entries and
-// twice the bytes of one such listing.
+// entries and maxListing estimated bytes each; it keeps twice the entries
+// and twice the bytes of one such listing.
 func newListingCache(maxChildren int, maxListing int64) *listingCache {
 	return &listingCache{
-		maxEntries: max(4*maxChildren, 1),
+		maxEntries: max(2*maxChildren, 1),
 		maxBytes:   max(2*maxListing, 1),
 		m:          map[string]*listing{},
 		flights:    map[string]*flight{},

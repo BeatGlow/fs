@@ -461,6 +461,16 @@ func (c *core) newInfo(o *didl.Object) *fileInfo {
 		}
 	}
 	fi.base, fi.ext = nameParts(o, fi.resURL, fi.mime)
+	// Keep only the chosen resource: a listing holds every object, and a
+	// server can give each of them dozens of resources. The decoded object
+	// may be shared, so trim a copy.
+	trimmed := *o
+	trimmed.Res = nil
+	if fi.res >= 0 {
+		trimmed.Res = []didl.Res{o.Res[fi.res]}
+		fi.res = 0
+	}
+	fi.obj = &trimmed
 	return fi
 }
 
@@ -511,11 +521,16 @@ func drain(b io.ReadCloser) {
 	_ = b.Close()
 }
 
+// entryOverhead estimates what an entry of a listing keeps besides its
+// object: the fileInfo with its name, URLs and MIME type, and the slot in
+// the name map.
+const entryOverhead = 200
+
 // listing is the named children of one container.
 type listing struct {
 	entries  []*fileInfo // sorted by name
 	byName   map[string]*fileInfo
-	bytes    int64 // DIDL-Lite text received for it
+	bytes    int64 // estimated memory it keeps, for the cache budget
 	updateID uint32
 	hasID    bool
 	fetched  time.Time
@@ -568,14 +583,16 @@ func (c *core) fetchListing(ctx context.Context, id string) (*listing, error) {
 		}
 		return nil, err
 	}
-	l := &listing{byName: make(map[string]*fileInfo, len(raw.Objects)), bytes: raw.Bytes, updateID: raw.UpdateID, hasID: raw.HasUpdateID, fetched: time.Now()}
+	l := &listing{byName: make(map[string]*fileInfo, len(raw.Objects)), updateID: raw.UpdateID, hasID: raw.HasUpdateID, fetched: time.Now()}
 	seen := make(map[string]bool, len(raw.Objects))
 	for _, o := range raw.Objects {
 		if o.ID == "" || o.ID == id || seen[o.ID] {
 			continue // no ID, the container itself, or a duplicate from paging
 		}
 		seen[o.ID] = true
-		l.entries = append(l.entries, c.newInfo(o))
+		fi := c.newInfo(o)
+		l.entries = append(l.entries, fi)
+		l.bytes += int64(fi.obj.Size() + entryOverhead)
 	}
 	assignNames(l.entries)
 	slices.SortFunc(l.entries, func(a, b *fileInfo) int { return strings.Compare(a.name, b.name) })

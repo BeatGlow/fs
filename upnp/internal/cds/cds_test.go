@@ -91,7 +91,7 @@ func TestListLimits(t *testing.T) {
 		wantErr  bool
 	}{
 		{"within both", 100, 1 << 20, 1 << 20, "", false},
-		{"bytes over", 100, 1000, 1 << 20, "more than 1000 bytes", true},
+		{"bytes over", 100, 1000, 1 << 20, "more than 1000 bytes of memory", true},
 		{"children over", 5, 1 << 20, 1 << 20, "more than 5 children", true},
 		{"document over on a later page", 100, 1 << 20, 1200, "longer than 1200 bytes", true}, // another limit, not a child count
 	} {

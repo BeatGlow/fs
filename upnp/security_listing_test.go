@@ -138,6 +138,57 @@ func TestMaxListingSize(t *testing.T) {
 	}
 }
 
+// TestMaxListingSizeMinimalItems lists items whose DIDL text is tiny but
+// whose objects are not: 20000 bare items are about 340 KB of Result, a few
+// MiB of heap.
+func TestMaxListingSizeMinimalItems(t *testing.T) {
+	t.Parallel()
+	var doc strings.Builder
+	doc.WriteString(`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">`)
+	for i := range 20000 {
+		fmt.Fprintf(&doc, `<item id="%d"/>`, i)
+	}
+	doc.WriteString("</DIDL-Lite>")
+	s := newServer(t, &upnptest.Node{})
+	s.RawResult, s.ZeroTotal = doc.String(), true
+	f := dialT(t, s, WithMaxListingSize(1<<20), WithPageSize(5000))
+	_, err := f.ReadDir(".")
+	if !errors.Is(err, ErrLimit) {
+		t.Fatalf("ReadDir error = %v, want one matching ErrLimit", err)
+	}
+}
+
+// TestListingKeepsOneResource checks that a cached entry keeps only the
+// resource it reads, however many the server listed.
+func TestListingKeepsOneResource(t *testing.T) {
+	t.Parallel()
+	root := &upnptest.Node{Children: []*upnptest.Node{{
+		ID: "it", Title: "song", Content: []byte("x"),
+	}}}
+	s := newServer(t, root)
+	s.Lock()
+	root.Children[0].RawRes = strings.Repeat(`<res protocolInfo="http-get:*:audio/mpeg:*">`+s.URL+`/media/1.mp3</res>`, 32)
+	s.Unlock()
+	f := dialT(t, s)
+	if _, err := f.ReadDir("."); err != nil {
+		t.Fatal(err)
+	}
+	l, _, ok := f.c.cache.get(f.rootID)
+	if !ok || len(l.entries) != 1 {
+		t.Fatalf("listing cached = %v", ok)
+	}
+	if n := len(l.entries[0].obj.Res); n != 1 {
+		t.Errorf("entry keeps %d resources, want 1", n)
+	}
+	fi, err := f.Stat("song.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it, _ := ItemOf(fi); it.ProtocolInfo == "" || it.URL == "" {
+		t.Errorf("Item lost its resource: %+v", it)
+	}
+}
+
 // TestMaxListingSizeOption checks the option's validation and default.
 func TestMaxListingSizeOption(t *testing.T) {
 	t.Parallel()
@@ -169,7 +220,10 @@ func TestMaxListingSizeOption(t *testing.T) {
 // TestCacheByteBudget puts listings into a cache that keeps 200 bytes.
 func TestCacheByteBudget(t *testing.T) {
 	t.Parallel()
-	c := newListingCache(1000, 100) // budget 2 x 100 bytes
+	c := newListingCache(1000, 100) // budget 2 x 100 estimated bytes
+	if c.maxEntries != 2000 {
+		t.Errorf("entry cap = %d, want twice the children limit", c.maxEntries)
+	}
 	put := func(id string, n int64) {
 		c.mu.Lock()
 		defer c.mu.Unlock()

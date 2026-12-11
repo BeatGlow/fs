@@ -19,7 +19,7 @@ const (
 	DefaultMaxResponseSize = 8 << 20
 	DefaultMaxDIDLSize     = 4 << 20
 	DefaultMaxChildren     = defaults.MaxEntries
-	DefaultMaxListingSize  = 64 << 20 // 640 bytes for each of the default 100000 children; a real library is far below
+	DefaultMaxListingSize  = 64 << 20 // about 500 bytes of estimated memory for each of the default 100000 children, plus headroom
 	DefaultMaxDepth        = 64
 	DefaultMaxConns        = 4
 	DefaultDialTimeout     = 5 * time.Second  // shorter than defaults.DialTimeout: media servers are on the LAN
@@ -71,13 +71,16 @@ type Options struct {
 	// Query parameter: maxchildren.
 	MaxChildren int `url:"maxchildren"`
 
-	// MaxListingSize bounds the DIDL-Lite text one container listing may
-	// receive, all its pages together, in bytes, at most 1 GiB. MaxChildren
-	// bounds the count of entries; this bounds their weight, so a server
-	// cannot send a few huge objects per page for ever. A listing over it
-	// fails with an error matching [ErrLimit]. It may be smaller than
-	// MaxDIDLSize. The listing cache holds at most twice this much. Default
-	// 64 MiB. Query parameter: maxlisting.
+	// MaxListingSize bounds the estimated memory one container listing may
+	// need, in bytes, at most 1 GiB. The estimate counts the text of every
+	// property plus a fixed overhead of about 300 bytes per object and per
+	// resource and extra property, because a hostile server can make a tiny
+	// document cost many times its length. MaxChildren bounds the count of
+	// entries; this bounds their weight, so a server cannot send fat
+	// objects for ever. A listing over it fails with an error matching
+	// [ErrLimit]. It may be smaller than MaxDIDLSize. The listing cache
+	// holds at most twice this much. Default 64 MiB, room for roughly
+	// 100000 typical music items. Query parameter: maxlisting.
 	MaxListingSize int64 `url:"maxlisting"`
 
 	// MaxDepth bounds the number of components of a path. Default 64.

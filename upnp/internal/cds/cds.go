@@ -153,8 +153,9 @@ type ListArgs struct {
 	PageSize     int
 	MaxChildren  int
 
-	// MaxBytes bounds the Result documents of all pages together, in bytes.
-	// Zero means no bound.
+	// MaxBytes bounds the estimated memory of the listing, in bytes: for each
+	// page the larger of the Result document and the [didl.Object.Size] of
+	// its objects, summed. Zero means no bound.
 	MaxBytes int64
 }
 
@@ -164,7 +165,7 @@ type Listing struct {
 	UpdateID    uint32 // SystemUpdateID at the time of the first page
 	HasUpdateID bool
 
-	// Bytes is the length of the Result documents of all pages together.
+	// Bytes is what List charged against MaxBytes.
 	Bytes int64
 }
 
@@ -208,9 +209,15 @@ func (c *Client) List(ctx context.Context, a ListArgs) (*Listing, error) {
 				return nil, fmt.Errorf("upnp: container %q: %w: %d children, limit %d", a.ObjectID, xmlx.ErrLimit, p.TotalMatches, a.MaxChildren)
 			}
 		}
-		l.Bytes += int64(p.Bytes)
+		// A document of bare elements keeps many times its length on the
+		// heap, so charge the larger of the two.
+		heap := 0
+		for _, o := range p.Objects {
+			heap += o.Size()
+		}
+		l.Bytes += int64(max(p.Bytes, heap))
 		if a.MaxBytes > 0 && l.Bytes > a.MaxBytes {
-			return nil, fmt.Errorf("upnp: container %q: %w: listing is more than %d bytes", a.ObjectID, xmlx.ErrLimit, a.MaxBytes)
+			return nil, fmt.Errorf("upnp: container %q: %w: listing needs more than %d bytes of memory", a.ObjectID, xmlx.ErrLimit, a.MaxBytes)
 		}
 		if len(p.Objects) == 0 {
 			return l, nil
