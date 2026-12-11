@@ -5,6 +5,13 @@ set -e
 
 export_dir="${1:-.}"
 
+# A restarted container keeps its tree. TESTTREE_MARKER overrides the path
+# for a local run of this script.
+marker="${TESTTREE_MARKER:-/.testtree-done}"
+if [ -e "$marker" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+
 # Create test files
 echo "hello, world" > "$export_dir/hello.txt"
 
@@ -39,3 +46,23 @@ done
 
 # Create file with unicode name
 echo "unicode" > "$export_dir/ünïcödé.txt"
+
+# Create a large directory for listing-size tests: 50000 files f000000 ... f049999,
+# each holding its own name. One shell, no fork per file.
+mkdir -p "$export_dir/large"
+for ((i = 0; i < 50000; i++)); do
+    printf -v name 'f%06d' "$i"
+    printf '%s' "$name" > "$export_dir/large/$name"
+done
+
+# Create files whose names need escaping in URLs and listings
+names_dir="$export_dir/names"
+mkdir -p "$names_dir/sub %+# dir"
+echo "percent" > "$names_dir/100%.txt"
+echo "plus" > "$names_dir/a+b.txt"
+echo "hash" > "$names_dir/c#d.txt"
+echo "space" > "$names_dir/with space.txt"
+echo "non-ascii" > "$names_dir/ñandú 日本.txt"
+echo "inner" > "$names_dir/sub %+# dir/inner.txt"
+
+touch "$marker"

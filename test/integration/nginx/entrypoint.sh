@@ -18,6 +18,8 @@ for dir in json xml html; do
     ln -sf ../link "$test_root/$dir/link" || true
     ln -sf ../escape "$test_root/$dir/escape" || true
     ln -sf ../many "$test_root/$dir/many" || true
+    ln -sf ../large "$test_root/$dir/large" || true
+    ln -sf ../names "$test_root/$dir/names" || true
     ln -sf ../ünïcödé.txt "$test_root/$dir/ünïcödé.txt" || true
 done
 
