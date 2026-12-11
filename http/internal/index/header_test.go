@@ -154,3 +154,80 @@ func TestParseHTML_RegionChoice(t *testing.T) {
 		})
 	}
 }
+
+// Custom templates (Caddy's browse template, nginx fancyindex themes) and
+// Apache without FancyIndexing list files in a <ul> or <ol>, which competes
+// with a header's blocks like a <pre> or <table> does.
+func TestParseHTML_ListTemplates(t *testing.T) {
+	t.Parallel()
+	const header = `<table><tr><td><a href="cover.jpg">Cover</a></td><td><a href="notes.txt">Notes</a></td></tr></table>`
+	tests := []struct {
+		name string
+		page string
+		want []string
+	}{
+		{
+			name: "caddy template with a header table",
+			page: `<html><head><title>My Music</title></head><body>` + header +
+				`<ul><li><a href="./sub/">sub/</a></li><li><a href="./a.flac">a.flac</a></li><li><a href="./b.flac">b.flac</a></li></ul></body></html>`,
+			want: []string{"sub", "a.flac", "b.flac"},
+		},
+		{
+			name: "ordered list",
+			page: header + `<ol><li><a href="a.flac">a.flac</a></li><li><a href="b.flac">b.flac</a></li><li><a href="c.flac">c.flac</a></li></ol>`,
+			want: []string{"a.flac", "b.flac", "c.flac"},
+		},
+		{
+			name: "nav menu of other pages",
+			page: `<ul class="nav"><li><a href="/">Home</a></li><li><a href="#top">Top</a></li><li><a href="https://example.org/">Blog</a></li><li><a href="mailto:admin@example.org">Mail</a></li></ul>` +
+				`<ul><li><a href="a.flac">a.flac</a></li></ul>`,
+			want: []string{"a.flac"},
+		},
+		{
+			name: "nested lists are one block",
+			page: header + `<ul><li><a href="a/">a/</a><ul><li><a href="b.flac">b.flac</a></li></ul></li><li><a href="c.flac">c.flac</a></li></ul>`,
+			want: []string{"a", "b.flac", "c.flac"},
+		},
+		{
+			name: "a header list as long as the listing comes first",
+			page: `<ul><li><a href="cover.jpg">Cover</a></li></ul><ul><li><a href="a.flac">a.flac</a></li></ul>`,
+			want: []string{"cover.jpg"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, _, err := index.ParseHTML(strings.NewReader(tt.page), "/", nil, index.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, e := range got {
+				names = append(names, e.Name)
+			}
+			if strings.Join(names, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("names = %v, want %v", names, tt.want)
+			}
+		})
+	}
+}
+
+// Python's http.server lists in a <ul>; a header table with fewer links must
+// not replace it.
+func TestParseHTML_PythonWithHeader(t *testing.T) {
+	t.Parallel()
+	page := fixture(t, "python.html")
+	want, wantFlavor, err := index.ParseHTML(strings.NewReader(page), "/", nil, index.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := wrapBody(page, `<table><tr><td><a href="cover.jpg">Cover</a></td><td><a href="notes.txt">Notes</a></td></tr></table>`, "")
+	got, flavor, err := index.ParseHTML(strings.NewReader(in), "/", nil, index.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flavor != wantFlavor {
+		t.Errorf("flavor = %v, want %v", flavor, wantFlavor)
+	}
+	equalEntries(t, got, want)
+}

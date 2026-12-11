@@ -59,10 +59,10 @@ const (
 // if nil). It returns the entries and the flavor it recognized, or
 // ErrNotListing when the page has no recognizable structure and no entries.
 //
-// Links are taken from one <pre> or <table>, otherwise from the whole page. A
-// header or readme the server adds can hold its own, so the one chosen has a
-// listing marker, else the most links with a time or size, else the most
-// links. The href, never the link text, gives the name.
+// Links are taken from one <pre>, <table>, <ul> or <ol>, otherwise from the
+// whole page. A header or readme the server adds can hold its own, so the
+// block chosen has a listing marker, else the most links with a time or size,
+// else the most links. The href, never the link text, gives the name.
 func ParseHTML(r io.Reader, dirPath string, loc *time.Location, lim Limits) ([]Entry, Flavor, error) {
 	lim = lim.resolved()
 	if loc == nil {
@@ -91,7 +91,8 @@ type htmlParser struct {
 	records []htmlRecord
 	err     error // first fatal problem found outside run's return paths
 
-	// Region tracking: a region is a <pre> or <table> at depth zero.
+	// Region tracking: a region is a <pre>, <table>, <ul> or <ol> at depth
+	// zero.
 	regionID    int
 	region      int // current region id, 0 outside
 	regionDepth int // nesting of pre/table inside the region
@@ -228,15 +229,15 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 	switch string(tag) {
 	case "title":
 		p.inTitle = true
+	case "ul", "ol":
+		// Custom templates (Caddy's browse template, nginx fancyindex
+		// themes) and Apache without FancyIndexing list files in a <ul>.
+		p.flush()
+		p.openRegion(false)
 	case "pre", "table":
 		a := readAttrs(z, hasAttr)
 		p.flush()
-		if p.region == 0 {
-			p.regionID++
-			p.region = p.regionID
-			p.regions = append(p.regions, regionInfo{pre: string(tag) == "pre"})
-		}
-		p.regionDepth++
+		p.openRegion(string(tag) == "pre")
 		if string(tag) == "pre" {
 			p.inPre, p.sawPre = true, true
 			p.lead = p.lead[:0]
@@ -312,7 +313,7 @@ func (p *htmlParser) end(tag []byte) {
 			p.tail = append(p.tail, ' ')
 		}
 		p.inTDClassN = false
-	case "pre", "table":
+	case "pre", "table", "ul", "ol":
 		p.flush()
 		if p.inListing && string(tag) == "table" && p.regionDepth == p.listingDepth {
 			p.inListing = false
@@ -442,7 +443,18 @@ func (p *htmlParser) flush() {
 	p.records = append(p.records, htmlRecord{entry: e, region: p.region, listing: listing})
 }
 
-// regionInfo describes a <pre> or <table> at depth zero.
+// openRegion enters a block: a new region at depth zero, else one level
+// deeper in the current region.
+func (p *htmlParser) openRegion(pre bool) {
+	if p.region == 0 {
+		p.regionID++
+		p.region = p.regionID
+		p.regions = append(p.regions, regionInfo{pre: pre})
+	}
+	p.regionDepth++
+}
+
+// regionInfo describes a <pre>, <table>, <ul> or <ol> at depth zero.
 type regionInfo struct {
 	// marked reports a listing marker in the region: Apache's indexlist
 	// table, column-sort links or icons, a lighttpd listing table or name
@@ -461,7 +473,7 @@ func (p *htmlParser) mark() {
 // pickRegion chooses the region that holds the listing, or 0 for the whole
 // page when no region has a usable link. A server's own header or readme
 // (Apache HeaderName, lighttpd show-header, nginx add_before_body) can put
-// another <pre> or <table> of links before the listing, so the first region is
+// another block of links before the listing, so the first region is
 // not enough. The listing is the region with a marker, then the one with the
 // most links that carry a time or size, then the one with the most links; an
 // earlier region wins a tie.

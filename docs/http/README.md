@@ -54,11 +54,14 @@ Apache `IndexOptions` variants) get the generic HTML fallback.
 
 A header or readme the admin adds (Apache `HeaderName` and `ReadmeName`, lighttpd `show-header` and
 `show-readme`, nginx `add_before_body` and `add_after_body`, IIS and Caddy templates) is arbitrary
-HTML and may hold its own `<pre>` or `<table>` of links. The parser reads the block with a listing
-marker (Apache's `indexlist` table, sort links or icons, lighttpd's `class="n"` cells, IIS's parent
-link and lines), else the one with the most links that carry a time or size, else the one with the
-most links. A header that imitates a listing, with dates and sizes and more rows than the
-directory, can still win.
+HTML and may hold its own `<pre>`, `<table>`, `<ul>` or `<ol>` of links; custom listing templates
+(Caddy's `browse` template, nginx fancyindex themes) often list files in a `<ul>`. The parser reads
+the block with a listing marker (Apache's `indexlist` table, sort links or icons, lighttpd's
+`class="n"` cells, IIS's parent link and lines), else the one with the most links that carry a time
+or size, else the one with the most links, the earlier one on a tie. A header that imitates a
+listing, with dates and sizes and more rows than the directory, can still win. Caddy answers the
+client's JSON request whatever its template, so a templated Caddy is read in full unless HTML is
+forced.
 
 ### What the vendor documentation says
 
