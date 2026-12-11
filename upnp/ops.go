@@ -138,8 +138,10 @@ func (f *FS) ReadFile(name string) ([]byte, error) {
 }
 
 // ReadFileContext reads the whole file with one GET. It fails with an error
-// matching [io/fs.ErrInvalid] when the file is larger than
-// Options.MaxReadFile.
+// matching [github.com/BeatGlow/fs.ErrFileTooLarge] when the file is larger
+// than Options.MaxReadFile, and with one matching
+// [github.com/BeatGlow/fs.ErrChanged] when the server sends a different
+// number of bytes than the listing gave.
 func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	if err := check("readfile", name); err != nil {
 		return nil, err
@@ -172,6 +174,11 @@ func (c *core) readAll(ctx context.Context, info *fileInfo) ([]byte, error) {
 	if info.size > limit {
 		return nil, fmt.Errorf("upnp: %w: file is %d bytes, Options.MaxReadFile is %d", fs.ErrFileTooLarge, info.size, limit)
 	}
+	known := info.size >= 0
+	if known && info.size < limit {
+		// One byte more than listed is enough to see the body is longer.
+		limit = info.size + 1
+	}
 	body, err := c.openBody(ctx, info.resURL, 0)
 	if err != nil {
 		return nil, err
@@ -179,12 +186,14 @@ func (c *core) readAll(ctx context.Context, info *fileInfo) ([]byte, error) {
 	defer func() { _ = body.Close() }()
 	b, err := io.ReadAll(httpx.LimitBody(body, limit))
 	switch {
+	case errors.Is(err, httpx.ErrTooLarge) && known:
+		return nil, fmt.Errorf("upnp: %w: the server listed %d bytes and sent more", fs.ErrChanged, info.size)
 	case errors.Is(err, httpx.ErrTooLarge):
-		return nil, fmt.Errorf("%w: file is longer than %d bytes", gofs.ErrInvalid, limit)
+		return nil, fmt.Errorf("upnp: %w: file is longer than %d bytes, Options.MaxReadFile", fs.ErrFileTooLarge, limit)
 	case err != nil:
 		return nil, err
-	case info.size >= 0 && int64(len(b)) != info.size:
-		return nil, fmt.Errorf("%w: read %d bytes, the server listed %d", io.ErrUnexpectedEOF, len(b), info.size)
+	case known && int64(len(b)) != info.size:
+		return nil, fmt.Errorf("upnp: %w: read %d bytes, the server listed %d", fs.ErrChanged, len(b), info.size)
 	}
 	return b, nil
 }
