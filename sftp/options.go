@@ -35,6 +35,7 @@ const (
 const (
 	maxInFlightLimit = 256
 	maxReadSizeLimit = 1 << 20
+	minReadSize      = 4096
 	maxReadAhead     = 64 << 20
 )
 
@@ -134,10 +135,12 @@ type Options struct {
 	// strict accepts only keys in known_hosts, accept-new always records an
 	// unknown host and rejects a changed key, insecure checks nothing.
 	// Fingerprints pinned with fs.TrustFingerprints are accepted first. A
-	// key that known_hosts marks @revoked is refused, also when it was
-	// pinned or recorded earlier and on reconnect. A file system pins the host key accepted on the first connect: a
+	// file system pins the host key accepted on the first connect: a
 	// reconnect that sees a different key fails with [ErrHostKey] (Changed)
-	// without asking the trust provider or sending credentials.
+	// without asking the trust provider or sending credentials. When the
+	// known_hosts files decide (no [WithTrust] provider and no
+	// HostKeyCallback), a key they mark @revoked is refused, also when it
+	// was pinned or recorded earlier and on reconnect.
 	// Query parameter: hostkey (default or strict); it refuses accept-new
 	// and insecure, which only [WithHostKeyPolicy] and [WithInsecureHostKey]
 	// set.
@@ -149,9 +152,11 @@ type Options struct {
 	// is read but never created or written. A missing file is skipped. When
 	// the list is set from Go (WithKnownHosts), the first file is created if
 	// missing and receives new and changed keys, and the others are only
-	// read. Host names match case-insensitively (ASCII) and ignore one
-	// trailing dot; new entries are recorded lowercased. Go only: it has no
-	// URL parameter.
+	// read. A host is looked up as the URL spells it, in ASCII lowercase,
+	// and with or without one trailing dot, so a plain entry matches when
+	// written in one of those forms and a hashed entry when hashed from
+	// one. New entries are recorded lowercased without the dot. Go only: it
+	// has no URL parameter.
 	KnownHosts []string
 
 	// HostKeyCallback replaces the host key policy, the known_hosts files
@@ -196,7 +201,8 @@ type Options struct {
 	MaxInFlight int `url:"maxinflight"`
 
 	// ReadSize caps the bytes asked for in one READ request. The server's
-	// limits lower it further. Default 262144 (256 KiB), at most 1 MiB;
+	// limits lower it further, except that a server limit under 4096 bytes
+	// is ignored. Default 262144 (256 KiB), at least 4096, at most 1 MiB;
 	// 32768 against a server that announces no limits. Query parameter:
 	// rsize.
 	ReadSize int `url:"rsize"`
@@ -410,6 +416,11 @@ func (o *Options) resolved() (Options, error) {
 		if *n.v == 0 {
 			*n.v = n.def
 		}
+	}
+	if r.ReadSize != 0 && r.ReadSize < minReadSize {
+		// A tiny read size splits every ReadAt into a huge number of
+		// segments, each allocated up front.
+		return r, fmt.Errorf("%w: ReadSize %d is below %d", errInvalidOption, r.ReadSize, minReadSize)
 	}
 	if r.ReadAhead == 0 {
 		r.ReadAhead = DefaultReadAhead

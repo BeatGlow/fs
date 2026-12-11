@@ -167,6 +167,7 @@ func TestResolvedErrors(t *testing.T) {
 		{"inflight too big", Options{User: "u", MaxInFlight: 257}, "MaxInFlight"},
 		{"negative rsize", Options{User: "u", ReadSize: -1}, "ReadSize"},
 		{"rsize too big", Options{User: "u", ReadSize: 2 << 20}, "ReadSize"},
+		{"rsize too small", Options{User: "u", ReadSize: 4095}, "ReadSize"},
 		{"negative maxopen", Options{User: "u", MaxOpenFiles: -1}, "MaxOpenFiles"},
 		{"readahead too big", Options{User: "u", ReadAhead: 65 << 20}, "ReadAhead"},
 		{"negative maxreadfile", Options{User: "u", MaxReadFile: -1}, "MaxReadFile"},
