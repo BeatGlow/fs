@@ -411,23 +411,30 @@ func heapNow() int64 {
 // and that the charge is not more than three times the heap.
 func TestEntryChargeTracksHeap(t *testing.T) {
 	// Not parallel: it measures the process heap.
-	const n = 800
 	art := strings.Repeat("é", 2048) // 4096 bytes, three times that escaped
 	for _, tc := range []struct {
 		name string
+		n    int
 		item func(i int) string
 	}{
-		{"escaped album art", func(i int) string {
+		{"escaped album art", 800, func(i int) string {
 			return fmt.Sprintf(`<item id="%d" parentID="0"><dc:title>Track %d</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><upnp:albumArtURI>/art/%s</upnp:albumArtURI><res protocolInfo="http-get:*:audio/mpeg:*" size="9">/media/%d.mp3?x=%s</res></item>`, i, i, art[:4000], i, strings.Repeat("y", 100))
 		}},
-		{"plain", func(i int) string {
+		{"padded text", 200, func(i int) string {
+			pad := strings.Repeat(" ", 4000)
+			return fmt.Sprintf(`<item id="%d" parentID="0"><dc:title>%sTrack %d%s</dc:title><upnp:class>%sobject.item.audioItem.musicTrack%s</upnp:class><upnp:artist>%sA%s</upnp:artist><dc:k>%sv%s</dc:k><res protocolInfo="http-get:*:audio/mpeg:*" size="9">%s/media/%d.mp3%s</res></item>`, i, pad, i, pad, pad, pad, pad, pad, pad, pad, pad, i, pad)
+		}},
+		{"padded protocolInfo", 100, func(i int) string {
+			return fmt.Sprintf(`<item id="%d" parentID="0"><dc:title>Track %d</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="%shttp-get:*:audio/mpeg:*" size="9">/media/%d.mp3</res></item>`, i, i, strings.Repeat(" ", 60000), i)
+		}},
+		{"plain", 800, func(i int) string {
 			return fmt.Sprintf(`<item id="%d" parentID="0"><dc:title>Track %d</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/mpeg:*" size="9">/media/%d.mp3</res></item>`, i, i, i)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var b strings.Builder
 			b.WriteString(`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">`)
-			for i := range n {
+			for i := range tc.n {
 				b.WriteString(tc.item(i))
 			}
 			b.WriteString("</DIDL-Lite>")
@@ -436,7 +443,7 @@ func TestEntryChargeTracksHeap(t *testing.T) {
 
 			before := heapNow()
 			var entries []*fileInfo
-			if err := didl.Decode(doc, didl.Limits{MaxObjects: n}, func(o *didl.Object) error {
+			if err := didl.Decode(doc, didl.Limits{MaxObjects: tc.n}, func(o *didl.Object) error {
 				entries = append(entries, c.newInfo(o))
 				return nil
 			}); err != nil {
@@ -489,6 +496,39 @@ func TestEntryChargeLimit(t *testing.T) {
 				t.Error("no Browse call was made")
 			}
 		})
+	}
+}
+
+// TestListingHeapPaddedResources lists several containers of items whose
+// protocolInfo is mostly spaces, and checks that the heap the cache keeps is
+// close to what it says it holds.
+func TestListingHeapPaddedResources(t *testing.T) {
+	// Not parallel: it measures the process heap.
+	pad := strings.Repeat(" ", 60000)
+	root := &upnptest.Node{}
+	for d := range 10 {
+		dir := &upnptest.Node{ID: fmt.Sprintf("d%d", d), Title: fmt.Sprintf("dir%d", d), Container: true}
+		for i := range 50 {
+			dir.Children = append(dir.Children, &upnptest.Node{ID: fmt.Sprintf("d%di%d", d, i), Title: fmt.Sprintf("t%d", i), Content: []byte("x"),
+				RawRes: `<res protocolInfo="` + pad + `http-get:*:audio/mpeg:*" size="1">/media/x.mp3</res>`})
+		}
+		root.Children = append(root.Children, dir)
+	}
+	s := newServer(t, root)
+	f := dialT(t, s, WithPageSize(60))
+	before := heapNow()
+	for d := range 10 {
+		if _, err := f.ReadDir(fmt.Sprintf("dir%d", d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := heapNow()
+	f.c.cache.mu.Lock()
+	cached := f.c.cache.bytes
+	f.c.cache.mu.Unlock()
+	t.Logf("cache charged %d bytes, heap grew %d", cached, after-before)
+	if grown := after - before; grown > 2*cached {
+		t.Errorf("heap grew %d bytes, more than twice the %d the cache is charged", grown, cached)
 	}
 }
 

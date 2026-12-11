@@ -497,7 +497,7 @@ func (c *core) newInfo(o *didl.Object) *fileInfo {
 			r := &o.Res[fi.res]
 			fi.size = r.Size
 			if pi, err := didl.ParseProtocolInfo(r.ProtocolInfo); err == nil {
-				fi.mime = pi.MIME()
+				fi.mime = strings.Clone(pi.MIME()) // not a slice of ProtocolInfo
 			}
 			fi.resURL, fi.resErr = c.resolveRef(r.URL)
 			if fi.resErr != nil {

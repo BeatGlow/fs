@@ -197,7 +197,9 @@ func decode(r io.Reader, lim Limits, lenient bool, fn func(*Object) error) error
 func newObject(t xml.StartElement) *Object {
 	o := &Object{Container: t.Name.Local == "container", ChildCount: -1}
 	for _, a := range t.Attr {
-		v := xmlx.TruncateString(a.Value, MaxProperty)
+		// Clone: a cut or trimmed string would keep the whole attribute
+		// value, up to the tag limit, alive.
+		v := strings.Clone(xmlx.TruncateString(a.Value, MaxProperty))
 		switch a.Name.Local {
 		case "id":
 			o.ID = v
@@ -225,7 +227,8 @@ func (o *Object) property(x *xmlx.Reader, t xml.StartElement) error {
 	if err != nil {
 		return fmt.Errorf("didl: %w", err)
 	}
-	v = strings.TrimSpace(v)
+	// Clone: x.Text allocates for the whole limit, and TrimSpace slices it.
+	v = strings.Clone(strings.TrimSpace(v))
 	switch t.Name.Space {
 	case NSDC:
 		switch t.Name.Local {
@@ -309,7 +312,7 @@ func (o *Object) res(x *xmlx.Reader, t xml.StartElement) error {
 		v := strings.TrimSpace(a.Value)
 		switch a.Name.Local {
 		case "protocolInfo":
-			r.ProtocolInfo = xmlx.TruncateString(v, MaxProperty)
+			r.ProtocolInfo = strings.Clone(xmlx.TruncateString(v, MaxProperty))
 		case "size":
 			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
 				r.Size = n
@@ -332,7 +335,7 @@ func (o *Object) res(x *xmlx.Reader, t xml.StartElement) error {
 	if err != nil {
 		return fmt.Errorf("didl: %w", err)
 	}
-	r.URL = strings.TrimSpace(v)
+	r.URL = strings.Clone(strings.TrimSpace(v))
 	if len(o.Res) < MaxRes {
 		o.Res = append(o.Res, r)
 	}
