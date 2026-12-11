@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -378,7 +379,8 @@ func TestShareListFaults(t *testing.T) {
 
 // TestShareListPending checks that a share list the server keeps pending
 // fails within CallTimeout, not the eight times CallTimeout a pending
-// request gets, and that the shares still open afterwards.
+// request gets, and that the shares still open afterwards. It runs in a
+// synctest bubble, so the timeouts and the pending delays are exact.
 func TestShareListPending(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -390,42 +392,40 @@ func TestShareListPending(t *testing.T) {
 		{name: "never answered", pend: -1, timeout: true},
 		{name: "answered after CallTimeout", pend: 600 * time.Millisecond, timeout: true},
 	}
-	// CallTimeout bounds the whole share-list exchange. The answered case
-	// gets room for a busy CI runner; the others time out at 300ms.
+	const callTimeout = 300 * time.Millisecond
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			srv := hostServer(t, func(o *smbtest.Options) {
-				o.Pend = func(r smbtest.Request) time.Duration {
-					if r.Command == smbtest.CommandIoctl && r.IPC {
-						return tt.pend
+			synctest.Test(t, func(t *testing.T) {
+				srv, dial := authPipeServer(t, func(o *smbtest.Options) {
+					o.Shares = map[string]gofs.FS{"music": plainTree(), "share": plainTree(), "private": plainTree()}
+					o.Pend = func(r smbtest.Request) time.Duration {
+						if r.Command == smbtest.CommandIoctl && r.IPC {
+							return tt.pend
+						}
+						return 0
 					}
-					return 0
+				})
+				f := dialHostPipe(t, srv, dial, "?timeout=300ms")
+				start := time.Now()
+				ents, err := f.ReadDir(".")
+				took := time.Since(start)
+				if !tt.timeout {
+					if err != nil || len(ents) != 3 {
+						t.Fatalf("ReadDir = %d entries, %v", len(ents), err)
+					}
+					return
+				}
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "share list") {
+					t.Errorf("ReadDir = %v, want a share-list timeout", err)
+				}
+				if took != callTimeout {
+					t.Errorf("ReadDir took %v, want CallTimeout (%v)", took, callTimeout)
+				}
+				if _, err := f.ReadDir("music"); err != nil {
+					t.Errorf("ReadDir(music) after the timeout: %v", err)
 				}
 			})
-			query := "?timeout=300ms"
-			if !tt.timeout {
-				query = "?timeout=5s"
-			}
-			f := dialHost(t, srv, query)
-			start := time.Now()
-			ents, err := f.ReadDir(".")
-			took := time.Since(start)
-			if !tt.timeout {
-				if err != nil || len(ents) != 3 {
-					t.Fatalf("ReadDir = %d entries, %v", len(ents), err)
-				}
-				return
-			}
-			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "share list") {
-				t.Errorf("ReadDir = %v, want a share-list timeout", err)
-			}
-			if took > 2*time.Second {
-				t.Errorf("ReadDir took %v, want about CallTimeout (300ms)", took)
-			}
-			if _, err := f.ReadDir("music"); err != nil {
-				t.Errorf("ReadDir(music) after the timeout: %v", err)
-			}
 		})
 	}
 }

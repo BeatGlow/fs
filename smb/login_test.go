@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -78,6 +79,16 @@ func (l *logBuffer) String() string {
 
 func authServer(t *testing.T, mod func(*smbtest.Options)) *smbtest.Server {
 	t.Helper()
+	srv, err := smbtest.NewServer(authOptions(mod))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	return srv
+}
+
+// authOptions returns the options authServer starts its server with.
+func authOptions(mod func(*smbtest.Options)) smbtest.Options {
 	opts := smbtest.Options{
 		Credits:    64,
 		Users:      map[string]string{"alice": alicePassword, "bob": bobPassword},
@@ -87,12 +98,7 @@ func authServer(t *testing.T, mod func(*smbtest.Options)) *smbtest.Server {
 	if mod != nil {
 		mod(&opts)
 	}
-	srv, err := smbtest.NewServer(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = srv.Close() })
-	return srv
+	return opts
 }
 
 func TestLoginMatrix(t *testing.T) {
@@ -358,32 +364,35 @@ func (c *stallConn) Close() error {
 }
 
 // TestCallTimeout checks that a server that stops answering cannot hang
-// an operation past CallTimeout.
+// an operation past CallTimeout. It runs in a synctest bubble, so the
+// operation must end exactly at CallTimeout.
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
-	srv := authServer(t, nil)
-	var stalled atomic.Bool
-	dial := WithDialer(func(ctx context.Context, network, addr string) (net.Conn, error) {
-		var d net.Dialer
-		c, err := d.DialContext(ctx, network, addr)
+	synctest.Test(t, func(t *testing.T) {
+		const callTimeout = 200 * time.Millisecond
+		srv, pipe := authPipeServer(t, nil)
+		var stalled atomic.Bool
+		dial := WithDialer(func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := pipe(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &stallConn{Conn: c, stalled: &stalled, done: make(chan struct{})}, nil
+		})
+		f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share?timeout=200ms", dial, WithAllowUnsigned())
 		if err != nil {
-			return nil, err
+			t.Fatal(err)
 		}
-		return &stallConn{Conn: c, stalled: &stalled, done: make(chan struct{})}, nil
+		defer func() { _ = f.Close() }()
+		stalled.Store(true)
+		start := time.Now()
+		if _, err := f.Stat("hello.txt"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Stat on a stalled server = %v, want DeadlineExceeded", err)
+		}
+		if d := time.Since(start); d != callTimeout {
+			t.Errorf("Stat took %v, want the %v CallTimeout", d, callTimeout)
+		}
 	})
-	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share?timeout=200ms", dial, WithAllowUnsigned())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	stalled.Store(true)
-	start := time.Now()
-	if _, err := f.Stat("hello.txt"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Stat on a stalled server = %v, want DeadlineExceeded", err)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("Stat took %v with a 200ms CallTimeout", d)
-	}
 }
 
 func TestEncryptedLogin(t *testing.T) {

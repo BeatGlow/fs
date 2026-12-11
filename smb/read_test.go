@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -176,6 +177,8 @@ func TestMaxOpenFiles(t *testing.T) {
 	_ = b.Close()
 }
 
+// TestPendingRead runs in a synctest bubble: the 200ms CallTimeout and the
+// pending delays are exact, and a loaded machine can't change the outcome.
 func TestPendingRead(t *testing.T) {
 	t.Parallel()
 	tree := fstest.MapFS{"a": {Data: []byte("hello")}}
@@ -202,85 +205,81 @@ func TestPendingRead(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f, srv := dialOpts(t, smbtest.Options{Pend: pendReads(tt.pend)}, tree, "?timeout=200ms&readahead=-1")
-			file, err := f.OpenContext(t.Context(), "a")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = file.Close() }()
-			ctx := t.Context()
-			if tt.stop > 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, tt.stop)
-				defer cancel()
-			}
-			buf := make([]byte, 16)
-			n, err := file.(*File).ReadContext(ctx, buf)
-			if !errors.Is(err, tt.wantErr) || (err == nil && string(buf[:n]) != "hello") {
-				t.Fatalf("Read = %d %q, %v; want %v", n, buf[:n], err, tt.wantErr)
-			}
-			if tt.wantErr == nil {
-				return
-			}
-			// The client cancelled the read by its AsyncId, and the
-			// connection still works.
-			deadline := time.Now().Add(5 * time.Second)
-			for countCommand(srv, smbtest.CommandCancel) == 0 && time.Now().Before(deadline) {
-				time.Sleep(5 * time.Millisecond)
-			}
-			for _, r := range srv.Requests() {
-				if r.Command == smbtest.CommandCancel && r.AsyncID == 0 {
-					t.Errorf("CANCEL without AsyncId: %+v", r)
+			synctest.Test(t, func(t *testing.T) {
+				f, srv := dialPipe(t, smbtest.Options{Pend: pendReads(tt.pend)}, tree, "?timeout=200ms&readahead=-1")
+				file, err := f.OpenContext(t.Context(), "a")
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if countCommand(srv, smbtest.CommandCancel) != 1 {
-				t.Errorf("%d CANCEL requests, want 1", countCommand(srv, smbtest.CommandCancel))
-			}
-			// A loaded race runner can miss the 200ms CallTimeout once, so
-			// retry; the single NEGOTIATE proves it is the same connection.
-			for {
-				_, err := f.Stat("a")
-				if err == nil {
-					break
+				defer func() { _ = file.Close() }()
+				ctx := t.Context()
+				if tt.stop > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tt.stop)
+					defer cancel()
 				}
-				if time.Now().After(deadline) {
+				buf := make([]byte, 16)
+				n, err := file.(*File).ReadContext(ctx, buf)
+				if !errors.Is(err, tt.wantErr) || (err == nil && string(buf[:n]) != "hello") {
+					t.Fatalf("Read = %d %q, %v; want %v", n, buf[:n], err, tt.wantErr)
+				}
+				if tt.wantErr == nil {
+					return
+				}
+				// The client cancelled the read by its AsyncId, and the
+				// connection still works.
+				synctest.Wait() // the server has handled the CANCEL
+				for _, r := range srv.Requests() {
+					if r.Command == smbtest.CommandCancel && r.AsyncID == 0 {
+						t.Errorf("CANCEL without AsyncId: %+v", r)
+					}
+				}
+				if countCommand(srv, smbtest.CommandCancel) != 1 {
+					t.Errorf("%d CANCEL requests, want 1", countCommand(srv, smbtest.CommandCancel))
+				}
+				// The single NEGOTIATE below proves it is the same connection.
+				if _, err := f.Stat("a"); err != nil {
 					t.Fatalf("Stat after cancel: %v", err)
 				}
-			}
-			if n := countCommand(srv, smbtest.CommandNegotiate); n != 1 {
-				t.Errorf("%d NEGOTIATE requests, want 1: the cancel cost the connection", n)
-			}
+				if n := countCommand(srv, smbtest.CommandNegotiate); n != 1 {
+					t.Errorf("%d NEGOTIATE requests, want 1: the cancel cost the connection", n)
+				}
+			})
 		})
 	}
 }
 
+// TestCloseDoesNotWait runs in a synctest bubble: a Close that waited for
+// the server would move the fake clock, so it must take no time at all.
 func TestCloseDoesNotWait(t *testing.T) {
 	t.Parallel()
-	tree := fstest.MapFS{"a": {Data: []byte("a")}}
-	never := func(r smbtest.Request) time.Duration {
-		if r.Command == smbtest.CommandClose {
-			return -1
+	synctest.Test(t, func(t *testing.T) {
+		tree := fstest.MapFS{"a": {Data: []byte("a")}}
+		never := func(r smbtest.Request) time.Duration {
+			if r.Command == smbtest.CommandClose {
+				return -1
+			}
+			return 0
 		}
-		return 0
-	}
-	f, srv := dialOpts(t, smbtest.Options{Pend: never}, tree, "?timeout=5s", WithConnLimits(0, 1))
-	for range 3 {
-		file, err := f.Open("a")
-		if err != nil {
-			t.Fatal(err)
+		f, srv := dialPipe(t, smbtest.Options{Pend: never}, tree, "?timeout=5s", WithConnLimits(0, 1))
+		for range 3 {
+			file, err := f.Open("a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			if err := file.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if d := time.Since(start); d > time.Second {
+				t.Errorf("Close took %v with the server never answering", d)
+			}
 		}
-		start := time.Now()
-		if err := file.Close(); err != nil {
-			t.Fatalf("Close: %v", err)
+		if n := countCommand(srv, smbtest.CommandClose); n < 3 {
+			t.Errorf("%d CLOSE requests, want at least 3", n)
 		}
-		if d := time.Since(start); d > time.Second {
-			t.Errorf("Close took %v with the server never answering", d)
+		if _, err := f.Stat("a"); err != nil {
+			t.Errorf("Stat after detached closes: %v", err)
 		}
-	}
-	if n := countCommand(srv, smbtest.CommandClose); n < 3 {
-		t.Errorf("%d CLOSE requests, want at least 3", n)
-	}
-	if _, err := f.Stat("a"); err != nil {
-		t.Errorf("Stat after detached closes: %v", err)
-	}
+	})
 }

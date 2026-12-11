@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
@@ -235,20 +236,22 @@ func TestDroppedIsNotClosed(t *testing.T) {
 }
 
 // TestReconnectGivesUp checks that a server that stays away fails the
-// operation once RetryTimeout has passed.
+// operation once RetryTimeout has passed. It runs in a synctest bubble.
 func TestReconnectGivesUp(t *testing.T) {
 	t.Parallel()
-	f, srv := dialOpts(t, smbtest.Options{}, testTree(), "?retrytimeout=300ms")
-	_ = srv.Close()
-	<-f.c.cur.conn.Done()
-	start := time.Now()
-	_, err := f.Stat("hello.txt")
-	if err == nil || !strings.Contains(err.Error(), "reconnect") {
-		t.Fatalf("Stat = %v, want a reconnect error", err)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("gave up after %v", d)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, srv := dialPipe(t, smbtest.Options{}, testTree(), "?retrytimeout=300ms")
+		_ = srv.Close()
+		<-f.c.cur.conn.Done()
+		start := time.Now()
+		_, err := f.Stat("hello.txt")
+		if err == nil || !strings.Contains(err.Error(), "reconnect") {
+			t.Fatalf("Stat = %v, want a reconnect error", err)
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("gave up after %v", d)
+		}
+	})
 }
 
 // TestReconnectChanged replaces an open file while the connection is down:
@@ -340,137 +343,151 @@ func TestGoneStatus(t *testing.T) {
 }
 
 // TestTimeoutsTearDown stalls READs: two timeouts in a row drop the
-// connection, so the next read runs on a new one.
+// connection, so the next read runs on a new one. It runs in a synctest
+// bubble.
 func TestTimeoutsTearDown(t *testing.T) {
 	t.Parallel()
-	var stall atomic.Bool
-	f, srv := dialOpts(t, smbtest.Options{Pend: func(r smbtest.Request) time.Duration {
-		if r.Command == uint16(wire.CmdRead) && stall.Load() {
-			return -1 // until cancelled
+	synctest.Test(t, func(t *testing.T) {
+		var stall atomic.Bool
+		f, srv := dialPipe(t, smbtest.Options{Pend: func(r smbtest.Request) time.Duration {
+			if r.Command == uint16(wire.CmdRead) && stall.Load() {
+				return -1 // until cancelled
+			}
+			return 0
+		}}, testTree(), "?timeout=200ms&readahead=-1&keepalive=-1s")
+		file, err := f.Open("hello.txt")
+		if err != nil {
+			t.Fatal(err)
 		}
-		return 0
-	}}, testTree(), "?timeout=200ms&readahead=-1&keepalive=-1s")
-	file, err := f.Open("hello.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = file.Close() }()
-	ra := file.(io.ReaderAt)
-	stall.Store(true)
-	first := f.c.cur
-	for i := range 2 {
-		if _, err := ra.ReadAt(make([]byte, 4), 0); !errors.Is(err, session.ErrTimeout) {
-			t.Fatalf("ReadAt %d = %v, want a timeout", i, err)
+		defer func() { _ = file.Close() }()
+		ra := file.(io.ReaderAt)
+		stall.Store(true)
+		first := f.c.cur
+		for i := range 2 {
+			if _, err := ra.ReadAt(make([]byte, 4), 0); !errors.Is(err, session.ErrTimeout) {
+				t.Fatalf("ReadAt %d = %v, want a timeout", i, err)
+			}
+			if i == 0 && first.dead() {
+				t.Fatal("one timeout dropped the connection")
+			}
 		}
-		if i == 0 && first.dead() {
-			t.Fatal("one timeout dropped the connection")
+		if !first.dead() {
+			t.Fatal("two timeouts in a row left the connection up")
 		}
-	}
-	if !first.dead() {
-		t.Fatal("two timeouts in a row left the connection up")
-	}
-	stall.Store(false)
-	b := make([]byte, 5)
-	if _, err := ra.ReadAt(b, 0); err != nil || string(b) != "hello" {
-		t.Fatalf("ReadAt after the teardown = %q, %v", b, err)
-	}
-	if got := connCount(srv); got != 2 {
-		t.Errorf("%d connections, want 2", got)
-	}
+		stall.Store(false)
+		b := make([]byte, 5)
+		if _, err := ra.ReadAt(b, 0); err != nil || string(b) != "hello" {
+			t.Fatalf("ReadAt after the teardown = %q, %v", b, err)
+		}
+		if got := connCount(srv); got != 2 {
+			t.Errorf("%d connections, want 2", got)
+		}
+	})
 }
 
 // TestKeepAlive checks that an idle connection sends ECHO, and that a
 // session the server has expired is noticed by the keepalive and replaced.
+// It runs in a synctest bubble, with a fake clock.
 func TestKeepAlive(t *testing.T) {
 	t.Parallel()
-	var expire atomic.Bool
-	f, srv := dialOpts(t, smbtest.Options{Fail: func(r smbtest.Request) uint32 {
-		if r.Command == uint16(wire.CmdEcho) && expire.Load() {
-			return uint32(wire.StatusNetworkSessionExpired)
+	synctest.Test(t, func(t *testing.T) {
+		var expire atomic.Bool
+		f, srv := dialPipe(t, smbtest.Options{Fail: func(r smbtest.Request) uint32 {
+			if r.Command == uint16(wire.CmdEcho) && expire.Load() {
+				return uint32(wire.StatusNetworkSessionExpired)
+			}
+			return 0
+		}}, testTree(), "?keepalive=20ms")
+		deadline := time.Now().Add(10 * time.Second)
+		for countCommand(srv, uint16(wire.CmdEcho)) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("no ECHO on an idle connection")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		return 0
-	}}, testTree(), "?keepalive=20ms")
-	deadline := time.Now().Add(10 * time.Second)
-	for countCommand(srv, uint16(wire.CmdEcho)) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no ECHO on an idle connection")
+		if f.c.cur.dead() {
+			t.Fatal("a successful ECHO dropped the connection")
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if f.c.cur.dead() {
-		t.Fatal("a successful ECHO dropped the connection")
-	}
-	first := f.c.cur
-	expire.Store(true)
-	select {
-	case <-first.conn.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("the keepalive did not drop an expired session")
-	}
-	expire.Store(false)
-	if _, err := f.Stat("hello.txt"); err != nil {
-		t.Fatalf("Stat after the keepalive dropped the connection: %v", err)
-	}
+		first := f.c.cur
+		expire.Store(true)
+		select {
+		case <-first.conn.Done():
+		case <-time.After(10 * time.Second):
+			t.Fatal("the keepalive did not drop an expired session")
+		}
+		expire.Store(false)
+		if _, err := f.Stat("hello.txt"); err != nil {
+			t.Fatalf("Stat after the keepalive dropped the connection: %v", err)
+		}
+	})
 }
 
 // TestKeepAliveSlowEcho checks that an ECHO answered after more than a
 // keepalive interval, but within CallTimeout, keeps the connection: a slow
-// server or device is not a dead link.
+// server or device is not a dead link. It runs in a synctest bubble.
 func TestKeepAliveSlowEcho(t *testing.T) {
 	t.Parallel()
-	f, srv := dialOpts(t, smbtest.Options{Pend: func(r smbtest.Request) time.Duration {
-		if r.Command == uint16(wire.CmdEcho) {
-			return 150 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		f, srv := dialPipe(t, smbtest.Options{Pend: func(r smbtest.Request) time.Duration {
+			if r.Command == uint16(wire.CmdEcho) {
+				return 150 * time.Millisecond
+			}
+			return 0
+		}}, testTree(), "?keepalive=20ms&timeout=5s")
+		first := f.c.cur
+		deadline := time.Now().Add(10 * time.Second)
+		for countCommand(srv, uint16(wire.CmdEcho)) < 2 {
+			if time.Now().After(deadline) {
+				t.Fatal("fewer than two ECHOs")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		return 0
-	}}, testTree(), "?keepalive=20ms&timeout=5s")
-	first := f.c.cur
-	deadline := time.Now().Add(10 * time.Second)
-	for countCommand(srv, uint16(wire.CmdEcho)) < 2 {
-		if time.Now().After(deadline) {
-			t.Fatal("fewer than two ECHOs")
+		if first.dead() {
+			t.Error("a slow ECHO dropped the connection")
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if first.dead() {
-		t.Error("a slow ECHO dropped the connection")
-	}
+	})
 }
 
-// TestKeepAliveOff checks that keepalive=-1s sends no ECHO.
+// TestKeepAliveOff checks that keepalive=-1s sends no ECHO. It runs in a
+// synctest bubble, so the wait is fake time.
 func TestKeepAliveOff(t *testing.T) {
 	t.Parallel()
-	_, srv := dialOpts(t, smbtest.Options{}, testTree(), "?keepalive=-1s")
-	time.Sleep(100 * time.Millisecond)
-	if n := countCommand(srv, uint16(wire.CmdEcho)); n != 0 {
-		t.Errorf("%d ECHO requests with the keepalive off", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, srv := dialPipe(t, smbtest.Options{}, testTree(), "?keepalive=-1s")
+		time.Sleep(100 * time.Millisecond)
+		if n := countCommand(srv, uint16(wire.CmdEcho)); n != 0 {
+			t.Errorf("%d ECHO requests with the keepalive off", n)
+		}
+	})
 }
 
 // TestCloseDuringReconnect closes the FS while an operation waits for a
-// server that does not come back: the operation must end at once.
+// server that does not come back: the operation must end at once. It runs
+// in a synctest bubble.
 func TestCloseDuringReconnect(t *testing.T) {
 	t.Parallel()
-	f, srv := dialOpts(t, smbtest.Options{}, testTree(), "?retrytimeout=1m")
-	_ = srv.Close()
-	<-f.c.cur.conn.Done()
-	errc := make(chan error, 1)
-	go func() {
-		_, err := f.Stat("hello.txt")
-		errc <- err
-	}()
-	time.Sleep(50 * time.Millisecond) // let the redial start
-	if err := f.Close(); err != nil {
-		t.Errorf("Close = %v", err)
-	}
-	select {
-	case err := <-errc:
-		if !errors.Is(err, gofs.ErrClosed) {
-			t.Errorf("Stat = %v, want ErrClosed", err)
+	synctest.Test(t, func(t *testing.T) {
+		f, srv := dialPipe(t, smbtest.Options{}, testTree(), "?retrytimeout=1m")
+		_ = srv.Close()
+		<-f.c.cur.conn.Done()
+		errc := make(chan error, 1)
+		go func() {
+			_, err := f.Stat("hello.txt")
+			errc <- err
+		}()
+		synctest.Wait() // the redial is waiting to try again
+		if err := f.Close(); err != nil {
+			t.Errorf("Close = %v", err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("Stat still waits after Close")
-	}
+		select {
+		case err := <-errc:
+			if !errors.Is(err, gofs.ErrClosed) {
+				t.Errorf("Stat = %v, want ErrClosed", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Stat still waits after Close")
+		}
+	})
 }
 
 // TestFileCloseAfterReconnect checks that closing a file whose handle died

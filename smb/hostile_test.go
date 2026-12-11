@@ -60,43 +60,46 @@ func dropAfterLogin(srv **smbtest.Server, armed *atomic.Bool) func(*smbtest.Opti
 // the credentials in reloginWindow.
 func TestReloginBounded(t *testing.T) {
 	t.Parallel()
-	var (
-		srv   *smbtest.Server
-		armed atomic.Bool
-	)
-	srv = authServer(t, dropAfterLogin(&srv, &armed))
-	f, err := Dial(t.Context(), "smb://alice:"+alicePassword+"@"+srv.Addr()+"/private")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	if n := countLogins(srv); n != 1 {
-		t.Fatalf("%d logins after Dial, want 1", n)
-	}
-	armed.Store(true)
-	for i := 1; i <= maxRelogins+3; i++ {
-		srv.DropConnections()
-		f.c.mu.Lock()
-		cur := f.c.cur
-		f.c.mu.Unlock()
-		<-cur.conn.Done()
-		start := time.Now()
-		_, err := f.Stat("hello.txt")
-		if d := time.Since(start); d > 10*time.Second {
-			t.Errorf("Stat %d took %v; a lost relogin must not be retried until RetryTimeout", i, d)
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			srv   *smbtest.Server
+			dial  pipeDialer
+			armed atomic.Bool
+		)
+		srv, dial = authPipeServer(t, dropAfterLogin(&srv, &armed))
+		f, err := Dial(t.Context(), "smb://alice:"+alicePassword+"@"+srv.Addr()+"/private", WithDialer(dial))
+		if err != nil {
+			t.Fatal(err)
 		}
-		switch {
-		case i <= maxRelogins:
-			if !errors.Is(err, errReloginLost) {
-				t.Errorf("Stat %d = %v, want a lost relogin", i, err)
+		defer func() { _ = f.Close() }()
+		if n := countLogins(srv); n != 1 {
+			t.Fatalf("%d logins after Dial, want 1", n)
+		}
+		armed.Store(true)
+		for i := 1; i <= maxRelogins+3; i++ {
+			srv.DropConnections()
+			f.c.mu.Lock()
+			cur := f.c.cur
+			f.c.mu.Unlock()
+			<-cur.conn.Done()
+			start := time.Now()
+			_, err := f.Stat("hello.txt")
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("Stat %d took %v; a lost relogin must not be retried until RetryTimeout", i, d)
 			}
-		case !errors.Is(err, ErrReloginLimit) || !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), "try again later"):
-			t.Errorf("Stat %d = %v, want ErrAuth telling to try again later", i, err)
+			switch {
+			case i <= maxRelogins:
+				if !errors.Is(err, errReloginLost) {
+					t.Errorf("Stat %d = %v, want a lost relogin", i, err)
+				}
+			case !errors.Is(err, ErrReloginLimit) || !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), "try again later"):
+				t.Errorf("Stat %d = %v, want ErrAuth telling to try again later", i, err)
+			}
 		}
-	}
-	if n, want := countLogins(srv), 1+maxRelogins; n != want {
-		t.Errorf("%d logins as alice, want %d (the first and %d reconnects)", n, want, maxRelogins)
-	}
+		if n, want := countLogins(srv), 1+maxRelogins; n != want {
+			t.Errorf("%d logins as alice, want %d (the first and %d reconnects)", n, want, maxRelogins)
+		}
+	})
 }
 
 // TestReloginLostIsPermanent checks the first rule alone, with a single
@@ -198,53 +201,55 @@ func TestUnsignedFSFollowsChangedServer(t *testing.T) {
 	}
 }
 
-// TestUpgradeBounded checks that a session upgrade waiting behind another
+// TestUpgradeBounded runs in a synctest bubble. It checks that a session upgrade waiting behind another
 // one's prompt gives up at DialTimeout instead of waiting for the prompt.
 func TestUpgradeBounded(t *testing.T) {
 	t.Parallel()
-	srv := authServer(t, func(o *smbtest.Options) {
-		o.Shares = map[string]gofs.FS{"private": plainTree(), "private2": plainTree()}
-		o.ShareUsers = map[string][]string{"private": {"alice"}, "private2": {"alice"}}
-	})
-	prompting, release := make(chan struct{}), make(chan struct{})
-	var asked atomic.Int32
-	creds := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
-		if asked.Add(1) == 1 {
-			close(prompting)
+	synctest.Test(t, func(t *testing.T) {
+		srv, dial := authPipeServer(t, func(o *smbtest.Options) {
+			o.Shares = map[string]gofs.FS{"private": plainTree(), "private2": plainTree()}
+			o.ShareUsers = map[string][]string{"private": {"alice"}, "private2": {"alice"}}
+		})
+		prompting, release := make(chan struct{}), make(chan struct{})
+		var asked atomic.Int32
+		creds := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			if asked.Add(1) == 1 {
+				close(prompting)
+			}
+			<-release // a prompt that ignores its context
+			return fs.Credentials{Username: "alice", Password: alicePassword}, nil
+		})
+		// The dial timeout bounds the second upgrade. The clock is fake, so it
+		// can't run out during the first login.
+		f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?dialtimeout=2s", fs.WithCredentials(creds), WithAllowUnsigned(), WithDialer(dial))
+		if err != nil {
+			t.Fatal(err)
 		}
-		<-release // a prompt that ignores its context
-		return fs.Credentials{Username: "alice", Password: alicePassword}, nil
-	})
-	// The dial timeout bounds the second upgrade. It also covers the first
-	// login, which a loaded race runner can take a while over.
-	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?dialtimeout=2s", fs.WithCredentials(creds), WithAllowUnsigned())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = f.ReadFile("private/hello.txt")
-	}()
-	t.Cleanup(func() { close(release); <-done })
-	<-prompting
-	res := make(chan error, 1)
-	go func() {
-		_, err := f.ReadFile("private2/hello.txt")
-		res <- err
-	}()
-	select {
-	case err := <-res:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("ReadFile behind a prompt = %v, want DeadlineExceeded", err)
+		defer func() { _ = f.Close() }()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = f.ReadFile("private/hello.txt")
+		}()
+		t.Cleanup(func() { close(release); <-done })
+		<-prompting
+		res := make(chan error, 1)
+		go func() {
+			_, err := f.ReadFile("private2/hello.txt")
+			res <- err
+		}()
+		select {
+		case err := <-res:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("ReadFile behind a prompt = %v, want DeadlineExceeded", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the second upgrade waits for the first one's prompt")
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the second upgrade waits for the first one's prompt")
-	}
-	if n := asked.Load(); n != 1 {
-		t.Errorf("provider asked %d times, want 1", n)
-	}
+		if n := asked.Load(); n != 1 {
+			t.Errorf("provider asked %d times, want 1", n)
+		}
+	})
 }
 
 // fakeMech is a spnego.Mechanism whose Continue returns a fixed token.
@@ -520,35 +525,37 @@ func (p *slowPrompt) Credentials(ctx context.Context, req fs.CredentialRequest) 
 	return fs.Credentials{Username: "alice", Password: "wrong"}, nil
 }
 
-// TestUpgradeTimeoutIsNotRemembered checks that a prompt that outlasts
+// TestUpgradeTimeoutIsNotRemembered runs in a synctest bubble. It checks that a prompt that outlasts
 // DialTimeout is not remembered as a refusal by the server: the next
 // upgrade asks again instead of returning the stored error.
 func TestUpgradeTimeoutIsNotRemembered(t *testing.T) {
 	t.Parallel()
-	srv := authServer(t, nil)
-	p := &slowPrompt{}
-	f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?unsigned=true&dialtimeout=300ms", fs.WithCredentials(p))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	if _, err := f.ReadFile("private/hello.txt"); err == nil {
-		t.Fatal("ReadFile succeeded with a wrong password")
-	}
-	f.c.mu.Lock()
-	remembered := f.c.upErr
-	f.c.mu.Unlock()
-	if remembered != nil {
-		t.Fatalf("a timed out prompt was remembered as a refusal: %v", remembered)
-	}
-	p.mu.Lock()
-	before := len(p.calls)
-	p.mu.Unlock()
-	_, _ = f.ReadFile("private/hello.txt")
-	p.mu.Lock()
-	after := len(p.calls)
-	p.mu.Unlock()
-	if after == before {
-		t.Error("the next upgrade did not ask the provider")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		srv, dial := authPipeServer(t, nil)
+		p := &slowPrompt{}
+		f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/?unsigned=true&dialtimeout=300ms", fs.WithCredentials(p), WithDialer(dial))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if _, err := f.ReadFile("private/hello.txt"); err == nil {
+			t.Fatal("ReadFile succeeded with a wrong password")
+		}
+		f.c.mu.Lock()
+		remembered := f.c.upErr
+		f.c.mu.Unlock()
+		if remembered != nil {
+			t.Fatalf("a timed out prompt was remembered as a refusal: %v", remembered)
+		}
+		p.mu.Lock()
+		before := len(p.calls)
+		p.mu.Unlock()
+		_, _ = f.ReadFile("private/hello.txt")
+		p.mu.Lock()
+		after := len(p.calls)
+		p.mu.Unlock()
+		if after == before {
+			t.Error("the next upgrade did not ask the provider")
+		}
+	})
 }
