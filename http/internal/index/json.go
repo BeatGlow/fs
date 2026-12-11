@@ -25,8 +25,10 @@ const maxJSONDepth = 8
 // produce: "dir" as a type, a trailing "/" on directory names, epoch seconds
 // or RFC 3339 for "mtime", and Caddy's "mod_time" (RFC 3339 with fractional
 // seconds) and "is_dir" (before Caddy 2.6, directory names have no trailing
-// "/"). A bare null is an empty listing: Caddy 2.7 and later answer that for
-// an empty directory. Unknown keys are ignored.
+// "/"). Keys are matched without regard to case, so Caddy 1's "Name",
+// "ModTime" and "IsDir" work too. A bare null is an empty listing: Caddy 1,
+// and Caddy 2.7 and later, answer that for an empty directory. Unknown keys
+// are ignored.
 func ParseJSON(r io.Reader, lim Limits) ([]Entry, error) {
 	lim = lim.resolved()
 	dec := jsontext.NewDecoder(&limitReader{r: r, n: lim.MaxBytes},
@@ -116,23 +118,9 @@ func readJSONEntry(dec *jsontext.Decoder) (Entry, error) {
 		// Keys are plain ASCII in practice; one with escapes is decoded.
 		var key string
 		if bytes.IndexByte(kv, '\\') < 0 {
-			switch string(kv) {
-			case `"name"`:
-				key = "name"
-			case `"type"`:
-				key = "type"
-			case `"mtime"`, `"mod_time"`:
-				key = "mtime"
-			case `"is_dir"`:
-				key = "is_dir"
-			case `"size"`:
-				key = "size"
-			}
+			key = jsonKey(kv[1 : len(kv)-1])
 		} else if k, err := decodeJSONString(kv); err == nil {
-			key = k
-			if key == "mod_time" {
-				key = "mtime"
-			}
+			key = jsonKey([]byte(k))
 		}
 		switch k := dec.PeekKind(); k {
 		case '{', '[':
@@ -202,6 +190,38 @@ func readJSONEntry(dec *jsontext.Decoder) (Entry, error) {
 		e.Size, e.SizeExact = size, true
 	}
 	return e, nil
+}
+
+// Object keys ParseJSON reads, compared without regard to case.
+var (
+	keyName    = []byte("name")
+	keyType    = []byte("type")
+	keySize    = []byte("size")
+	keyMtime   = []byte("mtime")
+	keyModTime = []byte("mod_time")
+	keyModtime = []byte("modtime")
+	keyIsDir   = []byte("is_dir")
+	keyIsdir   = []byte("isdir")
+)
+
+// jsonKey returns the field the object key k names: "name", "type",
+// "size", "mtime" or "is_dir", or "" for any other key. Case is ignored,
+// and "mod_time" and "ModTime" mean "mtime", "IsDir" means "is_dir": Caddy 2
+// writes snake case and Caddy 1 Go's field names.
+func jsonKey(k []byte) string {
+	switch {
+	case bytes.EqualFold(k, keyName):
+		return "name"
+	case bytes.EqualFold(k, keyType):
+		return "type"
+	case bytes.EqualFold(k, keySize):
+		return "size"
+	case bytes.EqualFold(k, keyMtime), bytes.EqualFold(k, keyModTime), bytes.EqualFold(k, keyModtime):
+		return "mtime"
+	case bytes.EqualFold(k, keyIsDir), bytes.EqualFold(k, keyIsdir):
+		return "is_dir"
+	}
+	return ""
 }
 
 // skipJSON consumes tokens until the container opened at depth closes.

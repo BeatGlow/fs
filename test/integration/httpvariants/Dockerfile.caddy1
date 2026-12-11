@@ -1,0 +1,18 @@
+# Caddy 1.0.5, the last Caddy 1 release (April 2020), built from its official
+# module source. No official image has it, and the quic-go of its time
+# builds only with the Go of its time, hence golang:1.14.
+FROM golang:1.14-alpine AS build
+RUN apk add --no-cache git
+ENV GO111MODULE=on CGO_ENABLED=0 GOFLAGS=-mod=mod
+WORKDIR /src
+RUN go mod init caddyv1 \
+    && go get github.com/caddyserver/caddy/caddy@v1.0.5 \
+    && go build -o /caddy github.com/caddyserver/caddy/caddy
+
+FROM alpine:3.20
+COPY --from=build /caddy /usr/bin/caddy
+COPY mktree.sh /mktree.sh
+COPY Caddyfile.v1 /etc/Caddyfile
+RUN /mktree.sh /srv
+EXPOSE 80
+CMD ["caddy", "-conf", "/etc/Caddyfile", "-agree", "-disable-http-challenge", "-disable-tls-alpn-challenge"]

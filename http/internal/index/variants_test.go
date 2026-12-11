@@ -13,9 +13,10 @@ import (
 // output, and nginx_inexact.html from nginx's autoindex_exact_size off
 // format; scripts/capture-http-fixtures.sh records the real_* ones.
 
-// real_caddy.json is Caddy 2.10's listing (2.6 to 2.9 send the same bytes)
-// and real_caddy_2.4.json Caddy 2.4.6's, whose directory names have no
-// trailing slash, so only "is_dir" marks them.
+// real_caddy.json is Caddy 2.10's listing (2.6 to 2.9 send the same bytes),
+// real_caddy_2.4.json Caddy 2.4.6's, whose directory names have no trailing
+// slash, so only "is_dir" marks them, and real_caddy_1.json Caddy 1.0.5's,
+// whose keys are Go field names ("Name", "ModTime", "IsDir").
 func TestParseJSON_Caddy(t *testing.T) {
 	t.Parallel()
 	dmod := utc(2024, 1, 3, 10, 0, 0)
@@ -38,6 +39,12 @@ func TestParseJSON_Caddy(t *testing.T) {
 	}{
 		{name: "caddy 2.10", in: fixture(t, "real_caddy.json"), want: root},
 		{name: "caddy 2.4", in: fixture(t, "real_caddy_2.4.json"), want: root},
+		{name: "caddy 1", in: fixture(t, "real_caddy_1.json"), want: root},
+		{
+			name: "keys in any case",
+			in:   `[{"NAME":"d","SIZE":4096,"MOD_TIME":"2024-01-03T10:00:00Z","IS_DIR":true},{"Name":"f","Size":13,"MTime":"2024-01-03T10:01:02Z"}]`,
+			want: []index.Entry{dir("d"), file("f", 13)},
+		},
 		{name: "empty directory is null", in: "null", want: nil},
 		{
 			name: "fractional seconds and an offset",

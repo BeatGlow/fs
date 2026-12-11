@@ -386,6 +386,8 @@ against a server that refuses a fifth session. `ftp-scenarios` removes every con
 
 `make http-fixtures` re-records `http/internal/index/testdata/real_*` from running containers with `scripts/capture-http-fixtures.sh`. Start them first with `make http-up webdav-up http-variants-up`.
 
+`make http-caddy1-integration` runs the Caddy variant tests against Caddy 1.0.5 (`fs-caddy1`, port 20089, compose profile `caddy1`). No image ships it, so `Dockerfile.caddy1` builds it from the official v1.0.5 module source with Go 1.14, which takes a few minutes the first time. Caddy 1's JSON keys are Go field names (`Name`, `ModTime`, `IsDir`).
+
 ### WebDAV scenarios
 
 `make webdav-integration` starts the Apache container of `webdav-up`, then two more containers, and runs

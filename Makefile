@@ -236,6 +236,18 @@ http-integration: http-up webdav-up http-variants-up
 http-fixtures:
 	$(HTTP_VARIANTS_ENV) scripts/capture-http-fixtures.sh
 
+# The Caddy variant tests against Caddy 1.0.5 (fs-caddy1, 127.0.0.1:20089),
+# which is built from source and so is left out of http-variants-up.
+.PHONY: http-caddy1-integration
+http-caddy1-integration:
+	$(HTTP_VARIANTS_COMPOSE) --profile caddy1 up -d --build caddy1
+	@exit_code=0; \
+	for i in $$(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:20089/ && break; sleep 1; done; \
+	HTTP_TEST_CADDY_URL=http://127.0.0.1:20089/ \
+	go test -tags integration -count=1 -run '^TestIntegration_Variants' ./http/ || exit_code=$$?; \
+	$(HTTP_VARIANTS_COMPOSE) --profile caddy1 rm --stop --force caddy1; \
+	exit $$exit_code
+
 .PHONY: sftp-up
 sftp-up:
 	docker build -t beatglow/fs-sftp:latest test/integration/sftp
