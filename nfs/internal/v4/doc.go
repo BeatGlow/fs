@@ -2,8 +2,8 @@
 //
 // # Minor versions
 //
-// NFSv4.0 needs no session: reads use the anonymous stateid, so the client
-// sets up no client ID and runs no lease renewal.
+// NFSv4.0 has no session: the client sets up a client ID with SETCLIENTID
+// and renews the lease with RENEW.
 //
 // NFSv4.1 and 4.2 run over a session (package session): [Dial] exchanges a
 // client ID, creates a session without a back channel and sends

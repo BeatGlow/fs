@@ -131,6 +131,48 @@ follows the same conventions:
 - Use the `logx.Key*` attribute keys. Never log secrets, credentials, URL userinfo or
   `Authorization` headers.
 
+## Cross-protocol rules
+
+Credentials:
+
+- Ask the provider lazily, only when the server demands authentication. `Attempt` counts per host
+  and realm, starting at 1. Stop with an authentication error on `fs.ErrNoCredentials` or after 3
+  attempts.
+- Keep accepted credentials per host and realm for the life of the FS only. Never write them anywhere.
+  Drop them when a redirect changes origin.
+- A password in the URL userinfo is a static fallback, used only when no provider is set.
+- SSH key passphrases come from a `fs.CredentialRequest` with `Realm: "key:<fingerprint>"`; the
+  answer's `Password` is the passphrase. Host-key trust goes through `fs.TrustProvider`.
+- Requests carry `fs.RequestURL(u)` (password removed, user kept). Logs and errors about URLs the
+  server chose (redirect targets, retries) use `logx.URL(u)`. Errors about the URL the caller passed
+  may use `u.Redacted()`.
+
+TLS trust (`internal/httpx`, so `http` and `webdav`), in order:
+
+1. Normal verification, with the roots of `WithTLSConfig`, else `fs.WithRootCAs`, else the system
+   roots.
+2. Fingerprints from `fs.TrustFingerprints`.
+3. The credentials helper's `fs.TrustProvider`, if it has one. An accepted fingerprint is
+   remembered for the life of that FS.
+4. Fail with the verification error.
+
+A handshake has no context, so the trust provider runs under the transport's TLS handshake timeout.
+A `tls.Config` with its own `VerifyConnection`, or `WithInsecure`, skips this.
+
+Context:
+
+- A nil `context.Context` is valid everywhere and means no cancellation and no deadline. The plain
+  `io/fs` and `io` methods call the `*Context` variant with a nil context.
+- An operation that doesn't apply returns a `*PathError` wrapping `ErrInvalid` (`ReadAtContext` and
+  `SeekContext` on a directory, `ReadDirContext` on a regular file).
+- Check `ctx.Err()` before starting, and interrupt in-flight network I/O. Errors wrap `ctx.Err()`
+  inside a `*PathError`, so `errors.Is(err, context.Canceled)` holds.
+- Don't store a caller's context in a struct. The exceptions are `fs.Reader` and the lifetime
+  context each network FS creates at open and `Close` cancels, which stops dials and calls in flight
+  (annotate it `//nolint:containedctx` with the reason where the linter fires).
+- `DirEntry.Info` takes no context. An entry whose `Info` makes a request implements
+  `InfoContext(ctx)`; `fs.EntryInfoContext` calls it.
+
 ## Package layout
 
 - Reusable building blocks that are not NFS-specific go in `internal/` (e.g. `internal/xdr`,

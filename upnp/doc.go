@@ -21,14 +21,22 @@
 // not marked as transcoded (DLNA.ORG_CI=1), then the largest, then the first.
 //
 // Entry names come from dc:title. "/" becomes U+2215 (∕), control characters
-// are dropped, invalid UTF-8 becomes U+FFFD, and names are cut to 255 bytes.
-// An empty title uses the object ID. Items get an extension from the
-// resource URL or MIME type unless the title already ends with it; audio
-// items labelled as MP4 or QuickTime video get ".m4a". Titles
-// repeat within a container (two tracks named "Intro"), so names are made
-// unique: the entry with the lowest object ID keeps the name, the others get
-// " (2)", " (3)" before the extension. A suffix can move when the server
-// adds a sibling.
+// are dropped, invalid UTF-8 becomes U+FFFD and surrounding spaces are
+// trimmed. An empty title, "." and ".." use the object ID instead, and a
+// title that starts with "~id=" gets U+FF5E (～) for its "~", so it is never
+// read as an ID component.
+//
+// Items get an extension from the resource URL (up to five letters or digits)
+// or else from the MIME type, unless the title already ends with it. An audio
+// item whose extension comes out as .mov, .qt, .mp4 or .m4v gets ".m4a"
+// instead, because Jellyfin serves M4A as video/quicktime.
+//
+// Titles repeat within a container (two tracks named "Intro"), so names are
+// made unique: entries are sorted by name and object ID, the first keeps the
+// name, and the others get " (2)", " (3)" before the extension, skipping
+// names already taken. A suffix can move when the server adds a sibling.
+// Names are cut to 255 bytes on a rune boundary, keeping the suffix and the
+// extension.
 //
 // Titles and suffixes are not stable keys. [io/fs.FileInfo] values implement
 // [github.com/BeatGlow/fs.IdentityInfo]: FileID is "<device UDN>/<object ID>",
@@ -42,14 +50,19 @@
 // The Sys method of every FileInfo returns an [*Item] with the
 // ContentDirectory metadata (artist, album, track number, duration, sample
 // rate and more), so an indexer can show a library before reading any
-// bytes. [ItemOf] is a shortcut.
+// bytes. [ItemOf] is a shortcut. Vendor properties are in Item.Extra; there is
+// no disc number, because ContentDirectory defines none.
 //
 // # Listing and caching
 //
 // A directory is listed with Browse, page by page, and the whole listing is
 // kept: names depend on all siblings. Listings are cached for
 // Options.ListingTTL and reused after that while GetSystemUpdateID returns
-// the same value. [FS.SystemUpdateID] exposes that value for indexers.
+// the same value. [FS.SystemUpdateID] exposes that value for indexers. A zero
+// ListingTTL means the default of 30 seconds, and a negative one disables the
+// cache. Browse asks for the properties the package uses; if the server
+// rejects that list with fault 402, 501, 600, 601 or 720, the client retries
+// once with "*" and keeps using it (Options.FilterAll starts there).
 //
 // # Reading
 //
@@ -59,6 +72,25 @@
 // fails with an error matching [errors.ErrUnsupported]. Items with no size
 // in the listing get one HEAD request on Stat and Open; live streams have no
 // size, report 0 and can only be read sequentially.
+//
+// # Server quirks
+//
+// The client copes with servers that:
+//
+//   - report TotalMatches as 0 (unknown): it pages until an empty page;
+//   - ignore RequestedCount: it advances by the objects decoded, and a page
+//     that repeats the previous one fails with an error instead of looping;
+//   - answer a fault with HTTP 200, or answer 200 with an empty envelope,
+//     which is an error;
+//   - put HTML entities or a stray "&" in the DIDL-Lite: the document is
+//     parsed again leniently when a strict parse fails before the first object;
+//   - give no res@size: Stat and Open send a HEAD request, or a one-byte ranged
+//     GET when the server rejects HEAD;
+//   - send no Content-Length (live streams): the size is unknown;
+//   - ignore Range or send a Content-Range that does not match: see Reading;
+//   - serve the resource from another host: see Security.
+//
+// No DLNA request headers (transferMode.dlna.org) are sent.
 //
 // # Security
 //
@@ -77,7 +109,8 @@
 // Each [Options] field with a url tag has a query parameter of that name.
 // Unknown and repeated parameters are errors. Without desc a few common
 // description paths are tried. A UPnP server has no password. A host that is
-// a bare UDN is not resolved here; use package discover, whose upnp results
+// a bare UDN (upnp://<uuid>/) is refused with an error matching
+// [errors.ErrUnsupported] and a hint; use package discover, whose upnp results
 // open with this package.
 //
 // # Options and logging

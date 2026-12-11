@@ -44,6 +44,78 @@
 // nfs://host/projects/x?export=/srv/data the path /projects/x is a
 // directory inside /srv/data.
 //
+// # Versions
+//
+// The vers parameter (or [WithVersions]) lists the protocol versions to try,
+// most preferred first; the default is "4.2,4.1,4.0". [Dial] uses the first
+// one the server accepts. A server that rejects a minor version (a minor
+// version mismatch or an RPC program mismatch) makes Dial try the next
+// entry; any other failure is returned at once. NFSv3 is not built: "3" is
+// rejected, and the backend interface leaves room for it.
+//
+// NFSv4.1 and 4.2 run over a session with a bounded slot table of
+// [Options.MaxInFlight] slots and a lease renewed while the client is idle.
+// NFSv4.0 uses a client ID with RENEW instead. Security flavors are AUTH_NONE
+// ([Options.Anonymous]) and AUTH_SYS.
+//
+// # Reads and state
+//
+// [FS.ReadFile] reads with the anonymous stateid and opens the file with
+// OPEN only when the server refuses that. [FS.Open] opens with OPEN, so a
+// read uses the open stateid; on 4.0 a handle that did not come from this
+// client's LOOKUP or READDIR (no directory and name to open by) reads
+// statelessly. When the server loses open state (new client ID, expired
+// lease, restart, revoked state), the next read of an open file opens it
+// again if its change attribute is unchanged, and otherwise fails with an
+// error that matches [io/fs.ErrClosed]. A broken connection is replaced
+// within [Options.RetryTimeout]. On 4.2 reads use READ_PLUS and fall back to
+// READ when the server lacks it or answers it with no data.
+//
+// The first read of a file is one READ sized to the request, capped at the
+// negotiated read size. From the second sequential read, up to
+// [Options.ReadAhead] chunks are kept in flight, never past the size the file
+// had when it was opened; a read at another offset or a seek drops them. A
+// ReadAt larger than the read size is split into pieces sent concurrently,
+// at most [Options.MaxInFlight] at a time. [File.PreferredReadSize] returns
+// the negotiated read size.
+//
+// A directory listing that the server invalidates (NFS4ERR_BAD_COOKIE or
+// NFS4ERR_NOT_SAME) restarts from the beginning and skips names already
+// returned, at most three times per open directory. Entries that vanish
+// between listing and attribute lookup are skipped. File infos
+// implement the identity interface of package [github.com/BeatGlow/fs]: the
+// file ID is the NFS fileid (prefixed with the fsid when the file is on
+// another file system than the export root) and the version is the change
+// attribute.
+//
+// # Views
+//
+// [FS.Sub] returns a view that shares the connection and confines symlinks
+// to its subtree; closing a view does nothing. A URL with the export
+// parameter returns a view that owns the connection.
+//
+// # Servers that require a privileged port
+//
+// Linux knfsd exports with the default "secure" option (also TrueNAS SCALE
+// unless "Allow non-root mount" is set) refuse source ports above 1023 with
+// NFS4ERR_PERM. The pseudo-root still lists, so the error appears only
+// when a path crosses into the export. [Options.PrivilegedPort] (URL
+// parameter privilegedport) dials from 1023 down to 600. macOS lets any
+// user bind those ports; Linux and the BSDs need root or
+// CAP_NET_BIND_SERVICE.
+//
+// # Layering
+//
+// Package nfs holds paths, symlink resolution, limits and the [io/fs]
+// semantics. It talks to a version-neutral Backend interface in
+// nfs/internal/proto. The only implementation is nfs/internal/v4, which uses
+// nfs/internal/v4/session for NFSv4.1 and 4.2 sessions and
+// nfs/internal/nfs4 for the generated wire types and the COMPOUND builder.
+// nfs4 sits on internal/sunrpc (ONC RPC over TCP), which sits on
+// internal/xdr; internal/xdrgen generates the nfs4 types from docs/nfs/xdr.
+// nfs/internal/nfstest is a fake NFSv4 server for tests. Dependencies point
+// downward, and nothing under internal/ imports package nfs.
+//
 // # Contexts
 //
 // [FS] and [File] implement the context-aware interfaces of package
