@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -35,24 +37,34 @@ func TestStaticCredentials(t *testing.T) {
 func TestOpenPassesConfig(t *testing.T) {
 	t.Parallel()
 	var got *OpenConfig
-	Register("cfgprobe", func(_ context.Context, _ *url.URL, cfg *OpenConfig) (FS, error) {
+	kind := probeKind("cfgprobe")
+	Register(kind, func(_ context.Context, _ *url.URL, cfg *OpenConfig) (FS, error) {
 		got = cfg
 		return NewMemory(nil), nil
 	})
 	creds := StaticCredentials(Credentials{Username: "u"})
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if _, err := Open(context.Background(), "cfgprobe://host/x", WithCredentials(creds), WithLogger(logger)); err != nil {
+	if _, err := Open(context.Background(), kind+"://host/x", WithCredentials(creds), WithLogger(logger)); err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
 	if got == nil || got.Credentials == nil || got.Logger != logger {
 		t.Fatalf("Open() passed config %+v, want credentials and logger set", got)
 	}
-	if _, err := Open(context.Background(), "cfgprobe://host/y"); err != nil {
+	if _, err := Open(context.Background(), kind+"://host/y"); err != nil {
 		t.Fatalf("Open() without options error = %v", err)
 	}
 	if got == nil || got.Credentials != nil || got.Logger != nil {
 		t.Errorf("Open() without options passed %+v, want empty non-nil config", got)
 	}
+}
+
+// probeSeq numbers the kinds the tests register, since a kind can be
+// registered only once per process and -count runs a test again.
+var probeSeq atomic.Int64
+
+// probeKind returns a kind that no other test run has registered.
+func probeKind(prefix string) string {
+	return prefix + strconv.FormatInt(probeSeq.Add(1), 10)
 }
 
 type probeOption struct {
@@ -65,20 +77,21 @@ func (p probeOption) ApplyOpen(c *OpenConfig) { c.AddProtocolOption(p, p.kinds..
 func TestOpenProtocolOptions(t *testing.T) {
 	t.Parallel()
 	var got []any
-	Register("optprobe", func(_ context.Context, _ *url.URL, cfg *OpenConfig) (FS, error) {
-		got = cfg.ProtocolOptions("OptProbe")
+	kind := probeKind("optprobe")
+	Register(kind, func(_ context.Context, _ *url.URL, cfg *OpenConfig) (FS, error) {
+		got = cfg.ProtocolOptions(strings.ToUpper(kind[:1]) + kind[1:])
 		return NewMemory(nil), nil
 	})
-	a := probeOption{n: 1, kinds: []string{"optprobe", "optprobes"}}
-	b := probeOption{n: 2, kinds: []string{"OPTPROBE"}}
-	if _, err := Open(context.Background(), "optprobe://h/", a, nil, b); err != nil {
+	a := probeOption{n: 1, kinds: []string{kind, kind + "s"}}
+	b := probeOption{n: 2, kinds: []string{strings.ToUpper(kind)}}
+	if _, err := Open(context.Background(), kind+"://h/", a, nil, b); err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
 	if len(got) != 2 || got[0].(probeOption).n != 1 || got[1].(probeOption).n != 2 {
 		t.Errorf("ProtocolOptions() = %v, want options 1 and 2 in order", got)
 	}
 	wrong := probeOption{n: 3, kinds: []string{"nfs"}}
-	if _, err := Open(context.Background(), "optprobe://h/", wrong); !errors.Is(err, ErrOptionKind) {
+	if _, err := Open(context.Background(), kind+"://h/", wrong); !errors.Is(err, ErrOptionKind) {
 		t.Errorf("Open() with foreign option error = %v, want ErrOptionKind", err)
 	}
 }
