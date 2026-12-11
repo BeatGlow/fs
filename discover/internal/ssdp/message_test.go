@@ -37,6 +37,8 @@ func TestParseMessage(t *testing.T) {
 		{"oversized line", "NOTIFY * HTTP/1.1\r\n" + strings.Repeat("a", maxLine+1) + ": b\r\n", message{}, true},
 		{"oversized start line", "NOTIFY " + strings.Repeat("a", maxLine+1) + "\r\n", message{}, true},
 		{"too many headers", many, message{}, true},
+		{"bare CR in a header", "NOTIFY 00\nLOCATION:0\r00", message{}, true},
+		{"bare CR in an unknown header", "NOTIFY * HTTP/1.1\r\nFoo: a\rb\r\nNT: a\r\n", message{}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -168,6 +170,7 @@ func FuzzSSDPResponse(f *testing.F) {
 	f.Add([]byte(notify("ssdp:byebye", mediaServer1, devUSN, devLoc, 0)))
 	f.Add([]byte("M-SEARCH * HTTP/1.1\r\nST: ssdp:all\r\n\r\n"))
 	f.Add([]byte("HTTP/1.1 200 OK\nLOCATION: http://[fe80::1%25en0]:80/\nCACHE-CONTROL: max-age=1\n"))
+	f.Add([]byte("NOTIFY 00\nLOCATION:0\r00"))
 	f.Fuzz(func(t *testing.T, p []byte) {
 		m, err := parseMessage(p)
 		if err != nil {

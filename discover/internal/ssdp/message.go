@@ -74,7 +74,9 @@ func parseMessage(p []byte) (message, error) {
 		if line == "" {
 			break
 		}
-		if len(line) > maxLine {
+		// A CR anywhere else is a bare CR, which HTTP does not allow in a
+		// header line (RFC 9112 section 2.2).
+		if len(line) > maxLine || strings.Contains(line, "\r") {
 			return m, errMalformed
 		}
 		name, val, ok := strings.Cut(line, ":")
