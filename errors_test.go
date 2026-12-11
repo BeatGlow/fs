@@ -7,6 +7,7 @@ import (
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 	"github.com/BeatGlow/fs/sftp"
+	"github.com/BeatGlow/fs/smb"
 	"github.com/BeatGlow/fs/webdav"
 )
 
@@ -24,6 +25,7 @@ func TestSharedErrors(t *testing.T) {
 		{"ErrFileTooLarge is ErrInvalid", fs.ErrFileTooLarge, fs.ErrInvalid},
 		{"http.ErrChanged", http.ErrChanged, fs.ErrChanged},
 		{"sftp.ErrChanged", sftp.ErrChanged, fs.ErrChanged},
+		{"smb.ErrChanged", smb.ErrChanged, fs.ErrChanged},
 		{"webdav.ErrChanged", webdav.ErrChanged, fs.ErrChanged},
 	}
 	for _, tt := range tests {

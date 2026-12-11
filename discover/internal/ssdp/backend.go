@@ -2,6 +2,8 @@ package ssdp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"math/rand/v2"
@@ -91,7 +93,8 @@ type run struct {
 	mu      sync.Mutex
 	known   map[string]*entry    // by lower-case UDN
 	pending map[string]struct{}  // fetches in flight, by UDN
-	failed  map[string]time.Time // key -> retry-not-before
+	failed  map[string]time.Time // source and location hash -> retry-not-before; at most MaxDevices
+	failedN map[string]int       // source -> entries of failed; at most maxFailedPerSource
 }
 
 // Run implements registry.Backend.
@@ -116,6 +119,7 @@ func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) err
 		known:   make(map[string]*entry),
 		pending: make(map[string]struct{}),
 		failed:  make(map[string]time.Time),
+		failedN: make(map[string]int),
 	}
 	stop := context.AfterFunc(ctx, func() {
 		for _, ep := range eps {
@@ -220,11 +224,7 @@ func (r *run) sweepLoop() {
 				gone = append(gone, goneOf(e.ann))
 			}
 		}
-		for k, t := range r.failed {
-			if !t.After(now) {
-				delete(r.failed, k)
-			}
-		}
+		r.sweepFailed(now)
 		r.mu.Unlock()
 		for _, a := range gone {
 			r.emit(a)
@@ -294,6 +294,53 @@ func (r *run) byebye(m message, ip netip.Addr) {
 	r.emit(goneOf(e.ann))
 }
 
+// sweepFailed forgets failures whose time has passed. r.mu must be held.
+func (r *run) sweepFailed(now time.Time) {
+	for k, t := range r.failed {
+		if !t.After(now) {
+			r.forgetFailed(k)
+		}
+	}
+}
+
+// maxFailedPerSource bounds the failure memory one source address may take,
+// so a host that sends many distinct locations cannot crowd out the failures
+// of every other host and keep their devices from being fetched.
+const maxFailedPerSource = 8
+
+// failSource returns the source address part of a failure key.
+func failSource(failKey string) string {
+	src, _, _ := strings.Cut(failKey, " ")
+	return src
+}
+
+// rememberFailed records a failed fetch until until. It reports false, and
+// records nothing, if the memory or the source's share of it is full. r.mu
+// must be held.
+func (r *run) rememberFailed(failKey string, until time.Time) bool {
+	if _, seen := r.failed[failKey]; !seen {
+		src := failSource(failKey)
+		if len(r.failed) >= r.o.MaxDevices || r.failedN[src] >= maxFailedPerSource {
+			return false
+		}
+		r.failedN[src]++
+	}
+	r.failed[failKey] = until
+	return true
+}
+
+// forgetFailed drops a failure. r.mu must be held.
+func (r *run) forgetFailed(failKey string) {
+	if _, ok := r.failed[failKey]; !ok {
+		return
+	}
+	delete(r.failed, failKey)
+	src := failSource(failKey)
+	if r.failedN[src]--; r.failedN[src] <= 0 {
+		delete(r.failedN, src)
+	}
+}
+
 func (r *run) alive(m message, src netip.AddrPort, iface string) {
 	udn, ok := udnFromUSN(m.usn)
 	if !ok {
@@ -305,7 +352,8 @@ func (r *run) alive(m message, src netip.AddrPort, iface string) {
 		return
 	}
 	key := strings.ToLower(udn)
-	failKey := src.Addr().WithZone("").String() + " " + m.location
+	sum := sha256.Sum256([]byte(m.location))
+	failKey := src.Addr().WithZone("").String() + " " + hex.EncodeToString(sum[:16])
 	now := r.o.Now()
 	expires := now.Add(ttl(m.maxAge))
 	r.mu.Lock()
@@ -318,7 +366,19 @@ func (r *run) alive(m message, src netip.AddrPort, iface string) {
 		return
 	}
 	_, busy := r.pending[key]
-	if t, bad := r.failed[failKey]; busy || (bad && t.After(now)) || len(r.known)+len(r.pending) >= r.o.MaxDevices {
+	t, bad := r.failed[failKey]
+	// The failure memory is bounded too: one host can send any number of
+	// distinct locations. When it is full, expired entries go first, and
+	// then no new fetch starts until some entry expires.
+	// One source may hold only maxFailedPerSource entries; at that cap no
+	// fetch starts for it, so the other hosts still get theirs.
+	if !bad && (len(r.failed) >= r.o.MaxDevices || r.failedN[failSource(failKey)] >= maxFailedPerSource) {
+		r.sweepFailed(now)
+		if len(r.failed) >= r.o.MaxDevices || r.failedN[failSource(failKey)] >= maxFailedPerSource {
+			busy = true
+		}
+	}
+	if busy || (bad && t.After(now)) || len(r.known)+len(r.pending) >= r.o.MaxDevices {
 		r.mu.Unlock()
 		return
 	}
@@ -342,7 +402,7 @@ func (r *run) fetchAndAnnounce(key, failKey string, m message, src netip.AddrPor
 	r.mu.Lock()
 	delete(r.pending, key)
 	if err != nil {
-		r.failed[failKey] = r.o.Now().Add(r.o.FailTTL)
+		r.rememberFailed(failKey, r.o.Now().Add(r.o.FailTTL))
 		r.mu.Unlock()
 		if r.ctx.Err() == nil {
 			r.o.Log.Debug(r.ctx, "ssdp description failed", slog.String(logx.KeyHost, src.Addr().String()), slog.Any(logx.KeyErr, err))

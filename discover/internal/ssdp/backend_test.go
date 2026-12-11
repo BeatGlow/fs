@@ -3,6 +3,7 @@ package ssdp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -290,6 +291,52 @@ func TestRunMaxDevices(t *testing.T) {
 		}
 		if got := col.all(); len(got) != 1 || got[0].Name != "10.0.0.1" {
 			t.Errorf("announcements = %+v, want only the first device", got)
+		}
+		_ = stop()
+	})
+}
+
+func TestRunFailedFetchesAreBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const maxDevices = 3
+		conn, col, rt, stop := setup(t, Options{MaxDevices: maxDevices, FailTTL: time.Minute, PacketsPerSecond: 1000}, nil)
+		for i := range 20 {
+			// One host, a new location and device each time; none can be fetched.
+			conn.push(response(mediaServer1, fmt.Sprintf("uuid:d%d::%s", i, mediaServer1), fmt.Sprintf("http://10.0.0.1/d%d", i), 1800), "10.0.0.1:1900")
+			synctest.Wait()
+		}
+		if n := len(rt.requests()); n != maxDevices {
+			t.Errorf("%d fetches, want %d: the failure memory is full after that", n, maxDevices)
+		}
+		// Once the entries expire, fetching resumes.
+		time.Sleep(2 * time.Minute)
+		conn.push(response(mediaServer1, "uuid:late::"+mediaServer1, "http://10.0.0.1/late", 1800), "10.0.0.1:1900")
+		synctest.Wait()
+		if n := len(rt.requests()); n != maxDevices+1 {
+			t.Errorf("%d fetches after expiry, want %d", n, maxDevices+1)
+		}
+		if got := col.all(); len(got) != 0 {
+			t.Errorf("announced %+v", got)
+		}
+		_ = stop()
+	})
+}
+
+func TestRunOneSourceCannotFillFailureMemory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pages := map[string]string{"http://10.0.0.2:80/d": descXML("uuid:good", "Good", true)}
+		conn, col, rt, stop := setup(t, Options{MaxDevices: 1000, FailTTL: time.Minute, PacketsPerSecond: 1000}, pages)
+		for i := range 50 {
+			conn.push(response(mediaServer1, fmt.Sprintf("uuid:d%d::%s", i, mediaServer1), fmt.Sprintf("http://10.0.0.1/d%d", i), 1800), "10.0.0.1:1900")
+			synctest.Wait()
+		}
+		if n := len(rt.requests()); n != maxFailedPerSource {
+			t.Errorf("%d fetches for the flooding source, want %d", n, maxFailedPerSource)
+		}
+		conn.push(response(mediaServer1, "uuid:good::"+mediaServer1, "http://10.0.0.2/d", 1800), "10.0.0.2:1900")
+		synctest.Wait()
+		if got := col.all(); len(got) != 1 || got[0].Name != "Good" {
+			t.Errorf("announcements = %+v, want the second source's device", got)
 		}
 		_ = stop()
 	})

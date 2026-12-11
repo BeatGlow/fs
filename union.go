@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -36,7 +36,7 @@ type unionFS struct {
 
 var (
 	_ TypedStatFS = (*unionFS)(nil)
-	_ iofs.SubFS  = (*unionFS)(nil)
+	_ fs.SubFS    = (*unionFS)(nil)
 	_ ReadFileFS  = (*unionFS)(nil)
 	_ ReadDirFS   = (*unionFS)(nil)
 	_ StatFS      = (*unionFS)(nil)
@@ -48,7 +48,7 @@ var (
 func (u *unionFS) Type() string { return "union" }
 
 func (u *unionFS) validate(op, name string) error {
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return &PathError{Op: op, Path: name, Err: ErrInvalid}
 	}
 	return nil
@@ -78,7 +78,7 @@ func shadowed(ctx context.Context, l FS, name string) (bool, error) {
 
 // Open opens the named file from the first layer that has it. Directories
 // are returned as a merged view of all layers holding a directory at name.
-func (u *unionFS) Open(name string) (iofs.File, error) { return openPlain(u, name) }
+func (u *unionFS) Open(name string) (fs.File, error) { return openPlain(u, name) }
 
 // OpenContext is like Open but returns a File and passes ctx to the layers.
 func (u *unionFS) OpenContext(ctx context.Context, name string) (File, error) {
@@ -319,7 +319,7 @@ func mergeSorted(a, b []DirEntry) []DirEntry {
 // dir is a directory; the returned FS is itself a union. A layer holding dir
 // as a file hides dir in later layers, so Sub then fails with ErrNotExist if
 // no earlier layer had it as a directory. It also fails if dir is invalid.
-func (u *unionFS) Sub(dir string) (iofs.FS, error) {
+func (u *unionFS) Sub(dir string) (fs.FS, error) {
 	if err := u.validate("sub", dir); err != nil {
 		return nil, err
 	}

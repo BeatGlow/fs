@@ -1,11 +1,11 @@
 package sftp
 
 import (
-	"io/fs"
+	gofs "io/fs"
 	"strconv"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
@@ -34,13 +34,13 @@ type fileInfo struct {
 	name  string
 	size  int64
 	mod   time.Time
-	mode  fs.FileMode
+	mode  gofs.FileMode
 	attrs wire.Attrs
 }
 
 var (
-	_ pfs.IdentityInfo  = (*fileInfo)(nil)
-	_ pfs.TypedFileInfo = (*fileInfo)(nil)
+	_ fs.IdentityInfo  = (*fileInfo)(nil)
+	_ fs.TypedFileInfo = (*fileInfo)(nil)
 )
 
 func newInfo(name string, a wire.Attrs) *fileInfo {
@@ -56,45 +56,45 @@ func newInfo(name string, a wire.Attrs) *fileInfo {
 
 // modeOf maps the permissions word to an fs.FileMode. Without a word the
 // entry is a regular file that nobody can write.
-func modeOf(a wire.Attrs) fs.FileMode {
+func modeOf(a wire.Attrs) gofs.FileMode {
 	if !a.HasPerm() {
 		return 0o444
 	}
-	m := fs.FileMode(a.Perm & 0o777)
+	m := gofs.FileMode(a.Perm & 0o777)
 	if a.Perm&0o4000 != 0 {
-		m |= fs.ModeSetuid
+		m |= gofs.ModeSetuid
 	}
 	if a.Perm&0o2000 != 0 {
-		m |= fs.ModeSetgid
+		m |= gofs.ModeSetgid
 	}
 	if a.Perm&0o1000 != 0 {
-		m |= fs.ModeSticky
+		m |= gofs.ModeSticky
 	}
 	switch a.Perm & wire.ModeTypeMask {
 	case wire.ModeDir:
-		m |= fs.ModeDir
+		m |= gofs.ModeDir
 	case wire.ModeSymlink:
-		m |= fs.ModeSymlink
+		m |= gofs.ModeSymlink
 	case wire.ModeFIFO:
-		m |= fs.ModeNamedPipe
+		m |= gofs.ModeNamedPipe
 	case wire.ModeSocket:
-		m |= fs.ModeSocket
+		m |= gofs.ModeSocket
 	case wire.ModeChar:
-		m |= fs.ModeDevice | fs.ModeCharDevice
+		m |= gofs.ModeDevice | gofs.ModeCharDevice
 	case wire.ModeBlock:
-		m |= fs.ModeDevice
+		m |= gofs.ModeDevice
 	case wire.ModeRegular, 0:
 	default:
-		m |= fs.ModeIrregular
+		m |= gofs.ModeIrregular
 	}
 	return m
 }
 
-func (fi *fileInfo) Name() string       { return fi.name }
-func (fi *fileInfo) Size() int64        { return fi.size }
-func (fi *fileInfo) ModTime() time.Time { return fi.mod }
-func (fi *fileInfo) Mode() fs.FileMode  { return fi.mode }
-func (fi *fileInfo) IsDir() bool        { return fi.mode.IsDir() }
+func (fi *fileInfo) Name() string        { return fi.name }
+func (fi *fileInfo) Size() int64         { return fi.size }
+func (fi *fileInfo) ModTime() time.Time  { return fi.mod }
+func (fi *fileInfo) Mode() gofs.FileMode { return fi.mode }
+func (fi *fileInfo) IsDir() bool         { return fi.mode.IsDir() }
 
 // Sys returns the raw attributes as *Attr.
 func (fi *fileInfo) Sys() any {
@@ -127,13 +127,13 @@ func (fi *fileInfo) Version() string {
 // FSType returns "sftp".
 func (fi *fileInfo) FSType() string { return "sftp" }
 
-func (fi *fileInfo) String() string { return pfs.FormatFileInfo(fi) }
+func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
 
 // dirEntry adapts a fileInfo to fs.DirEntry.
 type dirEntry struct{ info *fileInfo }
 
-func (e dirEntry) Name() string               { return e.info.name }
-func (e dirEntry) IsDir() bool                { return e.info.IsDir() }
-func (e dirEntry) Type() fs.FileMode          { return e.info.mode.Type() }
-func (e dirEntry) Info() (fs.FileInfo, error) { return e.info, nil }
-func (e dirEntry) String() string             { return pfs.FormatDirEntry(e) }
+func (e dirEntry) Name() string                 { return e.info.name }
+func (e dirEntry) IsDir() bool                  { return e.info.IsDir() }
+func (e dirEntry) Type() gofs.FileMode          { return e.info.mode.Type() }
+func (e dirEntry) Info() (gofs.FileInfo, error) { return e.info, nil }
+func (e dirEntry) String() string               { return fs.FormatDirEntry(e) }

@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/sftp/internal/session"
@@ -144,7 +144,7 @@ type Options struct {
 
 	// trust, from [WithTrust], decides about every host key and replaces
 	// the known_hosts handling.
-	trust pfs.TrustProvider
+	trust fs.TrustProvider
 
 	// pins are the fingerprints from fs.TrustFingerprints.
 	pins []string
@@ -207,7 +207,7 @@ type Options struct {
 	agentSock string
 
 	// creds comes from fs.WithCredentials.
-	creds pfs.CredentialsProvider
+	creds fs.CredentialsProvider
 
 	// log is built from fs.WithLogger; the nil Logger logs nothing.
 	log logx.Logger
@@ -221,7 +221,7 @@ type Options struct {
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
@@ -259,7 +259,7 @@ func WithKnownHosts(paths ...string) Option {
 // [KnownHosts] to build a provider over a file and keep it for listing and
 // removing entries. It overrides [WithKnownHosts] and the host key policy
 // except [HostKeyInsecure]. It has no URL parameter.
-func WithTrust(p pfs.TrustProvider) Option {
+func WithTrust(p fs.TrustProvider) Option {
 	return func(o *Options) { o.trust = p }
 }
 
@@ -328,7 +328,7 @@ func WithMaxReadFile(n int64) Option {
 }
 
 // errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
-var errInvalidOption = fmt.Errorf("sftp: invalid option: %w", pfs.ErrInvalid)
+var errInvalidOption = fmt.Errorf("sftp: invalid option: %w", fs.ErrInvalid)
 
 // resolved returns a copy of o with every default applied and every value
 // checked. It is the only place where defaults are chosen.
@@ -423,7 +423,7 @@ func (o *Options) sessionConfig(addr, host string) session.Config {
 		AgentSock:       o.agentSock,
 		Logger:          o.log,
 	}
-	if k, ok := o.creds.(pfs.KeyProvider); ok {
+	if k, ok := o.creds.(fs.KeyProvider); ok {
 		cfg.Keys = k
 	}
 	cfg.Client.MaxInFlight = o.MaxInFlight
@@ -433,18 +433,18 @@ func (o *Options) sessionConfig(addr, host string) session.Config {
 
 // trustProvider returns the provider that decides about host keys: the one
 // from WithTrust, or known_hosts with the ask the policy selects.
-func (o *Options) trustProvider() pfs.TrustProvider {
+func (o *Options) trustProvider() fs.TrustProvider {
 	if o.trust != nil {
 		return o.trust
 	}
-	var ask pfs.TrustProvider
+	var ask fs.TrustProvider
 	switch o.HostKeyPolicy {
 	case HostKeyStrict:
 	case HostKeyAcceptNew:
 		ask = AcceptNew
 	default:
 		ask = AcceptNew
-		if tp, ok := o.creds.(pfs.TrustProvider); ok {
+		if tp, ok := o.creds.(fs.TrustProvider); ok {
 			ask = tp
 		}
 	}

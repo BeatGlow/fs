@@ -6,8 +6,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/BeatGlow/fs"
@@ -33,7 +35,7 @@ type Trust struct {
 	Provider fs.TrustProvider
 
 	mu       sync.Mutex
-	accepted map[string]bool // fingerprints accepted by Provider, for this client
+	accepted map[string]bool // host and fingerprint accepted by Provider, for this client
 }
 
 // NewTrust returns the Trust for a file system opened with cfg at u, and the
@@ -71,11 +73,17 @@ func (t *Trust) verify(cs tls.ConnectionState, roots *x509.CertPool) error {
 		return errors.New("httpx: server presented no certificate")
 	}
 	leaf := cs.PeerCertificates[0]
-	opts := x509.VerifyOptions{DNSName: cs.ServerName, Roots: roots, Intermediates: x509.NewCertPool()}
+	host, herr := t.verifyHost(cs)
+	opts := x509.VerifyOptions{DNSName: host, Roots: roots, Intermediates: x509.NewCertPool()}
 	for _, c := range cs.PeerCertificates[1:] {
 		opts.Intermediates.AddCert(c)
 	}
-	_, verr := leaf.Verify(opts)
+	var verr error
+	if herr != nil {
+		verr = herr
+	} else {
+		_, verr = leaf.Verify(opts)
+	}
 	if verr == nil {
 		return nil
 	}
@@ -83,8 +91,9 @@ func (t *Trust) verify(cs tls.ConnectionState, roots *x509.CertPool) error {
 	if slices.Contains(t.Pins, fp) {
 		return nil
 	}
+	key := t.acceptKey(cs, fp)
 	t.mu.Lock()
-	ok := t.accepted[fp]
+	ok := t.accepted[key]
 	t.mu.Unlock()
 	if ok {
 		return nil
@@ -114,9 +123,39 @@ func (t *Trust) verify(cs tls.ConnectionState, roots *x509.CertPool) error {
 		return verr
 	}
 	t.mu.Lock()
-	t.accepted[fp] = true
+	t.accepted[key] = true
 	t.mu.Unlock()
 	return nil
+}
+
+// acceptKey keys the accepted cache by the host name being verified and the
+// fingerprint, so accepting a certificate for one host does not accept it
+// for another.
+func (t *Trust) acceptKey(cs tls.ConnectionState, fp string) string {
+	host := cs.ServerName
+	if host == "" && t.URL != nil {
+		host = t.URL.Hostname()
+	}
+	return strings.ToLower(host) + "\x00" + fp
+}
+
+// verifyHost returns the name the certificate must be valid for. For a DNS
+// name that is the SNI, which Go sets from the dialed host. Go sends no SNI
+// for an IP literal, and x509 skips the name check for an empty DNSName, so
+// the IP literal of the URL being opened is used instead (x509 matches an IP
+// string against the IP SANs). With neither it returns an error, so the
+// certificate is not accepted without a name check and falls through to the
+// pins and the provider.
+func (t *Trust) verifyHost(cs tls.ConnectionState) (string, error) {
+	if cs.ServerName != "" {
+		return cs.ServerName, nil
+	}
+	if t.URL != nil {
+		if h := t.URL.Hostname(); net.ParseIP(h) != nil {
+			return h, nil
+		}
+	}
+	return "", errors.New("httpx: cannot determine the host name to verify the server certificate against")
 }
 
 // reason names a verification failure for fs.TrustRequest.Reason.

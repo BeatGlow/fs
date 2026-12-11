@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -91,7 +91,7 @@ var (
 // Mount panics if path does not satisfy [iofs.ValidPath] or if base or other
 // is nil.
 func Mount(base FS, path string, other FS) FS {
-	if !iofs.ValidPath(path) {
+	if !fs.ValidPath(path) {
 		panic(fmt.Sprintf("fs: Mount: invalid mount path %q", path))
 	}
 	if base == nil || other == nil {
@@ -173,7 +173,7 @@ func invalid(op, name string) error {
 }
 
 // Open opens the named file.
-func (m *mountFS) Open(name string) (iofs.File, error) { return openPlain(m, name) }
+func (m *mountFS) Open(name string) (fs.File, error) { return openPlain(m, name) }
 
 // OpenContext is like Open but returns a File and passes ctx to the file
 // system that serves name.
@@ -181,7 +181,7 @@ func (m *mountFS) OpenContext(ctx context.Context, name string) (File, error) {
 	if err := checkCtx(ctx, "open", name); err != nil {
 		return nil, err
 	}
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return nil, invalid("open", name)
 	}
 	target, rel, ok := m.route(name)
@@ -237,7 +237,7 @@ func (m *mountFS) StatContext(ctx context.Context, name string) (FileInfo, error
 	if err := checkCtx(ctx, "stat", name); err != nil {
 		return nil, err
 	}
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return nil, invalid("stat", name)
 	}
 	if len(m.childNames(name)) > 0 {
@@ -277,7 +277,7 @@ func (m *mountFS) StatTypedContext(ctx context.Context, name string) (TypedFileI
 	if err := checkCtx(ctx, "stat", name); err != nil {
 		return nil, err
 	}
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return nil, invalid("stat", name)
 	}
 	target, rel, ok := m.route(name)
@@ -323,7 +323,7 @@ func (m *mountFS) ReadFileContext(ctx context.Context, name string) ([]byte, err
 	if err := checkCtx(ctx, "readfile", name); err != nil {
 		return nil, err
 	}
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return nil, invalid("readfile", name)
 	}
 	if len(m.childNames(name)) > 0 {
@@ -346,7 +346,7 @@ func (m *mountFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, 
 	if err := checkCtx(ctx, "readdir", name); err != nil {
 		return nil, err
 	}
-	if !iofs.ValidPath(name) {
+	if !fs.ValidPath(name) {
 		return nil, invalid("readdir", name)
 	}
 	if len(m.childNames(name)) == 0 {
@@ -368,8 +368,8 @@ func (m *mountFS) ReadDirContext(ctx context.Context, name string) ([]DirEntry, 
 
 // Sub returns an FS rooted at dir. The result keeps the type of m and the
 // mount points below dir.
-func (m *mountFS) Sub(dir string) (iofs.FS, error) {
-	if !iofs.ValidPath(dir) {
+func (m *mountFS) Sub(dir string) (fs.FS, error) {
+	if !fs.ValidPath(dir) {
 		return nil, invalid("sub", dir)
 	}
 	if dir == "." {
@@ -517,7 +517,7 @@ func (d *mountDir) load(ctx context.Context) error {
 		if err != nil {
 			info = synthDirInfo{name: c}
 		}
-		ents = append(ents, iofs.FileInfoToDirEntry(info))
+		ents = append(ents, fs.FileInfoToDirEntry(info))
 	}
 	slices.SortFunc(ents, func(a, b DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	d.entries, d.loaded = ents, true

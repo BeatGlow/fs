@@ -571,13 +571,10 @@ func (c *cache) announcement(in *instance, h *host) registry.Announcement {
 			maps.Copy(vols, adiskVolumes(u.txt.kv))
 		}
 	}
+	// The volumes stay attributes and never become the URL path: they are
+	// Time Machine backup targets, and smb://host/ lists every share.
 	if in.typ.kind == "smb" {
 		maps.Copy(a.Attrs, vols)
-		if len(vols) == 1 && a.Path == "" {
-			for _, v := range vols {
-				a.Path = "/" + v
-			}
-		}
 	}
 	a.Addrs = c.addrPorts(h, in.srv.port)
 	if len(a.Attrs) == 0 {

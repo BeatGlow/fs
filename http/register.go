@@ -6,19 +6,19 @@ import (
 	"net/url"
 	"strings"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
 func init() {
-	pfs.Register("http", openURL)
-	pfs.Register("https", openURL)
+	fs.Register("http", openURL)
+	fs.Register("https", openURL)
 }
 
 // openURL is the registry opener.
-func openURL(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+func openURL(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 	f, err := open(ctx, u, cfg)
 	if err != nil {
 		return nil, err // not f: a nil *FS in an interface is not nil
@@ -29,7 +29,7 @@ func openURL(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, erro
 // open is the code path of the registry opener and of Dial. The query
 // parameters become Options, and the rest of the URL is the directory to
 // serve.
-func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, error) {
+func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error) {
 	kind := strings.ToLower(u.Scheme)
 	var o Options
 	if err := urlopt.Decode(&o, u.Query()); err != nil {
@@ -44,9 +44,10 @@ func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, error) {
 	// Credentials and the logger come from the fs options, after the
 	// Option values, which cannot touch them.
 	o.creds = cfg.Credentials
-	o.reqURL = pfs.RequestURL(u)
+	o.reqURL = fs.RequestURL(u)
 	o.reqURL.RawQuery = ""
 	o.trust, o.roots = httpx.NewTrust(cfg, o.reqURL, "")
+	o.addr = cfg.Address()
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "http", logx.KeyHost, u.Host)
 	base := *u
 	base.RawQuery = ""

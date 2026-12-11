@@ -47,6 +47,7 @@ probe and the servers themselves.
 | NFS 4.2, 4.1, 4.0 | TrueNAS SCALE 25.10 (Linux knfsd) | All three versions negotiate and list the pseudo-root. With the default `secure` export, `mnt/rust/media` failed with `NFS4ERR_PERM`. Fixed by `?privilegedport` (`ba9da74`) or by ticking "Allow non-root mount" on the server. Both paths verified. |
 | SFTP | OpenSSH on macOS (this Mac) | ssh-agent key and `hostkey=accept-new` into a temporary known_hosts both work. Open 236 ms; a 266-entry walk takes 104 ms cold and 51 ms warm. Version is stable; FileID is empty, as SFTP v3 has no inode. |
 | SFTP | TrueNAS SCALE 25.10 (OpenSSH) | ssh-agent key as the NAS account `wijnand` works. Results below. |
+| SMB 3.1.1 | TrueNAS SCALE 25.10 (Samba) | User login as `wijnand`, signed and encrypted; share listing works. Results below. |
 | WebDAV, HTTP | none on the LAN | Not tested. |
 
 ### The privileged-port finding
@@ -142,6 +143,113 @@ Two FLACs were read in full over both protocols. The SHA-256 sums match:
 Both reads come from the same server, so this checks the two clients against each
 other rather than against an independent copy.
 
+## SMB on TrueNAS (`smb://nas/media`)
+
+`make live-smb` on branch `smb` (D8, `4c550d7`), as the NAS account `wijnand`.
+Default options.
+
+| Measure | Result |
+|---|---|
+| Connect | TCP to `10.42.23.90:445` in 6 ms; dial with login 48 ms |
+| Negotiate | SMB 3.1.1, AES-128-GCM, AES-GMAC signing. The server doesn't require signing; max read, write and transact 8 MiB |
+| Session | Signed, encrypted by the server's choice; the `media` share doesn't ask for encryption itself |
+| Anonymous | Refused at TREE_CONNECT with `STATUS_ACCESS_DENIED`, so the guest check was skipped |
+| Share list (`smb://nas/`) | `cctv`, `git`, `home`, `media`, `timemachine` in 15 to 20 ms. Without a user in the URL the NAS refused the anonymous session, the client asked for credentials and listed as the user; with the user in the URL the list is the same. Listing `cctv` itself answers `STATUS_ACCESS_DENIED` |
+| Walk | 451 directories and 4,549 files in 469 ms |
+| Full reads | 8,957,867 bytes in 95 ms; 24,267,676 bytes in 253 ms (about 96 MB/s) |
+| Wrong password | `ErrAuth` (`STATUS_LOGON_FAILURE`) after two credential requests: the wrong answer, then the provider giving up |
+
+The walk skipped 33 directories that answered `STATUS_ACCESS_DENIED`: one dot
+directory, album and release folders under `download/lidarr` and `download/tv-sonarr`,
+and six under `movies`. This is probably the same group 3001 permission gap the SFTP
+walk hit, since both log in as `wijnand`. Not checked on the NAS.
+
+The two files summed are Alan Parsons Project tracks under `download/lidarr`:
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `01 - Sirius (Instr).flac` | 8,957,867 | `07a29157…64b0fc59` |
+| `02 - Eye in the Sky.flac` | 24,267,676 | `d2f8a0f7…38fd397c` |
+
+These are other files than the ones read over NFS and SFTP, so the sums have nothing
+to be compared with yet.
+
+Reconnects were not tested live: the servers are in production and can't be
+restarted for a test. `TestIntegrationRestartMidRead` restarts the Samba container
+halfway through a read instead, and the read finishes with the right checksum.
+
+### SMB servers from `discover`
+
+`TestLiveDiscoverShares` (`SMB_LIVE_DISCOVER=1`), run without `SMB_LIVE_USER`, so
+every server was opened anonymously. The scan found three SMB servers; none listed
+its shares, and the run took 73 s.
+
+| Server | URL from `discover` | Result |
+|---|---|---|
+| VOLUMIO (Samba 4.17.12, Debian) | `smb://volumio.local/` | The login worked, but the share list waited until the test's one-minute deadline |
+| dragon (macOS) | `smb://dragon.local/` | Anonymous login refused, `STATUS_LOGON_FAILURE`, as expected without credentials |
+| nas (TrueNAS) | `smb://nas.local/timemachine` | Anonymous `TREE_CONNECT` refused, as expected without credentials |
+
+After both fixes below, and with space freed on Volumio, a second run gave:
+
+| Server | URL from `discover` | Result |
+|---|---|---|
+| VOLUMIO | `smb://volumio.local/` | Guest session; `Internal Storage`, `NAS` and `USB` in 5.2 s, all with the remark "Volumio Internal Music Folder". `Internal Storage` lists 1 entry. The 5 s is probably Samba starting its RPC service on demand |
+| dragon | `smb://dragon.local/` | Anonymous login refused, as before |
+| nas | `smb://nas.local/` | The host URL now. Anonymous `TREE_CONNECT` on `IPC$` refused, as expected without credentials |
+
+The live test now logs a server that refuses a run without credentials instead
+of failing.
+
+**Volumio's share list.** Volumio's Samba log shows `samba-dcerpcd` starting on demand
+at the moment of the request. `rpcd_classic` then failed to set up its endpoints
+because `registry.tdb` could not grow ("expansion failed"). `df` on Volumio showed
+why: the root overlay, which holds `/var/lib/samba`, is 100% full (265 MB). The
+client sent the share-list request and got no answer. Most likely the server
+answered `STATUS_PENDING`, and the client then allowed eight times `CallTimeout`,
+four minutes by default. That is far longer than a player should wait for a share
+list. Not confirmed with a capture. Fixed: the whole share-list exchange now has to
+finish within `CallTimeout` (30 s), and `TestShareListPending` covers a server that
+never answers.
+
+**The NAS URL.** `discover` puts the one Time Machine volume from the NAS's `_adisk`
+record in the URL path. That choice was made before `smb://host/` could list
+shares. A music player wants the host, where it can see `media`, not the backup
+share. Fixed: `discover` now gives `smb://nas.local/` and keeps the volume name
+only as the attribute `adisk.dk0`.
+
+## SMB on the macOS host (`smb://dragon.local/Music`)
+
+`make live-smb` against this Mac's own SMB server, as the local account, over `[::1]`.
+The share is `/Volumes/External/Music` on an external disk.
+
+| Measure | Result |
+|---|---|
+| Negotiate | SMB 3.0.2 (the highest macOS offers), AES-128-CCM, AES-CMAC signing; the server requires signing |
+| Session | Signed and encrypted; the share doesn't ask for encryption itself |
+| Anonymous | Refused at SESSION_SETUP with `STATUS_LOGON_FAILURE` |
+| Share list | `Music` and the home share `wijnand` (type `0x40000000`, a temporary share) in 37 to 196 ms |
+| Walk | 97 directories and 6 files in 69 ms; dial 57 ms |
+| Wrong password | `ErrAuth` after two credential requests |
+
+Three things had to be fixed before it passed:
+
+- **Client bug.** macOS completes the SPNEGO exchange without a `mechListMIC`, and
+  the client rejected that as a protocol violation. RFC 4178 section 5 c) III
+  allows it, so the client now requires a server `mechListMIC` only after
+  `request-mic` (`c8440fe`).
+- **Windows File Sharing.** Until the account was ticked under File Sharing →
+  Options → Windows File Sharing, macOS refused every NTLM login, Apple's own
+  `smbutil` included.
+- **Disk access.** The `Music` share answered `STATUS_OBJECT_NAME_NOT_FOUND` to
+  every open, Apple's `mount_smbfs` included, although the folder existed. Turning
+  File Sharing off and on fixed it, presumably because smbd then picked up its Full
+  Disk Access grant for the external disk.
+
+The disk has no music on it, so the two files summed are a `desktop.ini` and a
+`.DS_Store`. One entry the walk found, `Music`, answered `STATUS_OBJECT_NAME_NOT_FOUND`
+when listed; the walk skipped it and went on. Not looked into.
+
 ## Music over UPnP (Jellyfin DLNA on `tv`)
 
 SSDP found Jellyfin's DLNA server at `10.42.23.14:8096`, and the URL `discover`
@@ -183,6 +291,9 @@ file's own content, not something the client changes.
   none.
 - A SHA-256 comparison against a copy held outside the NAS.
 - UPnP against MiniDLNA with a real music library, and a server without range support.
+- SMB from `discover` with the user given, and a macOS share that holds music files.
+- SMB SHA-256 sums of the Sting and Genesis files above, to compare with NFS and SFTP.
+- Whether the 33 directories SMB can't list are the group 3001 ones.
 
 ## FTP against public mirrors
 

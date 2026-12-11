@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
 
@@ -60,7 +60,7 @@ func TestLoggerRouting(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("DAV", "1") }))
 	defer srv.Close()
 
-	dial := func(opts ...pfs.OpenOption) {
+	dial := func(opts ...fs.OpenOption) {
 		t.Helper()
 		f, err := Dial(t.Context(), srv.URL+"/", append(opts, WithInsecure())...)
 		if err != nil {
@@ -74,7 +74,7 @@ func TestLoggerRouting(t *testing.T) {
 		t.Errorf("no fs.WithLogger: default logger received %q", got)
 	}
 
-	dial(pfs.WithLogger(nil))
+	dial(fs.WithLogger(nil))
 	got := def.String()
 	for _, want := range []string{"TLS certificate verification is disabled", "fs.kind=webdav", "host=127.0.0.1:"} {
 		if !strings.Contains(got, want) {
@@ -83,7 +83,7 @@ func TestLoggerRouting(t *testing.T) {
 	}
 
 	def.Reset()
-	dial(pfs.WithLogger(debugLogger(&own)))
+	dial(fs.WithLogger(debugLogger(&own)))
 	if got := def.String(); got != "" {
 		t.Errorf("fs.WithLogger(l) also wrote to the default logger: %q", got)
 	}
@@ -95,8 +95,8 @@ func TestLoggerRouting(t *testing.T) {
 func TestInsecureAuthWarning(t *testing.T) {
 	t.Parallel()
 	var own syncBuf
-	creds := pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "secret"})
-	fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{AllowInsecureAuth: true}, pfs.WithCredentials(creds), pfs.WithLogger(debugLogger(&own)))
+	creds := fs.StaticCredentials(fs.Credentials{Username: "user", Password: "secret"})
+	fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{AllowInsecureAuth: true}, fs.WithCredentials(creds), fs.WithLogger(debugLogger(&own)))
 	if !strings.Contains(own.String(), "level=WARN") || !strings.Contains(own.String(), "plain http") {
 		t.Errorf("no insecure-auth warning: %s", own.String())
 	}
@@ -108,8 +108,8 @@ func TestNoSecretsInLogs(t *testing.T) {
 	t.Parallel()
 	var out syncBuf
 	l := debugLogger(&out)
-	creds := pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "secret"})
-	f, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{AllowInsecureAuth: true}, pfs.WithCredentials(creds), pfs.WithLogger(l))
+	creds := fs.StaticCredentials(fs.Credentials{Username: "user", Password: "secret"})
+	f, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{AllowInsecureAuth: true}, fs.WithCredentials(creds), fs.WithLogger(l))
 	if _, err := f.ReadFile("a.txt"); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestNoSecretsInLogs(t *testing.T) {
 	withUser := strings.Replace(srv.URL(), "://", "://user:secret@", 1)
 	wrong := strings.Replace(srv.URL(), "://", "://user:wrongPW9@", 1)
 	for _, u := range []string{withUser, wrong} {
-		g, err := Dial(context.Background(), u, WithInsecureAuth(), pfs.WithLogger(l))
+		g, err := Dial(context.Background(), u, WithInsecureAuth(), fs.WithLogger(l))
 		if err == nil {
 			_ = g.Close()
 		}
@@ -145,4 +145,4 @@ func TestDialRejectsOptionOfAnotherKind(t *testing.T) {
 
 type otherKind struct{}
 
-func (otherKind) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption("x", "nfs") }
+func (otherKind) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption("x", "nfs") }

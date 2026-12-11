@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -13,7 +13,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
@@ -23,12 +23,12 @@ type swapFS struct{ p atomic.Pointer[fstest.MapFS] }
 
 func newSwapFS(m fstest.MapFS) *swapFS { s := &swapFS{}; s.p.Store(&m); return s }
 
-func (s *swapFS) set(m fstest.MapFS)                      { s.p.Store(&m) }
-func (s *swapFS) Open(n string) (fs.File, error)          { return s.p.Load().Open(n) }
-func (s *swapFS) ReadLink(n string) (string, error)       { return s.p.Load().ReadLink(n) }
-func (s *swapFS) Lstat(n string) (fs.FileInfo, error)     { return s.p.Load().Lstat(n) }
-func (s *swapFS) ReadDir(n string) ([]fs.DirEntry, error) { return s.p.Load().ReadDir(n) }
-func (s *swapFS) Stat(n string) (fs.FileInfo, error)      { return s.p.Load().Stat(n) }
+func (s *swapFS) set(m fstest.MapFS)                        { s.p.Store(&m) }
+func (s *swapFS) Open(n string) (gofs.File, error)          { return s.p.Load().Open(n) }
+func (s *swapFS) ReadLink(n string) (string, error)         { return s.p.Load().ReadLink(n) }
+func (s *swapFS) Lstat(n string) (gofs.FileInfo, error)     { return s.p.Load().Lstat(n) }
+func (s *swapFS) ReadDir(n string) ([]gofs.DirEntry, error) { return s.p.Load().ReadDir(n) }
+func (s *swapFS) Stat(n string) (gofs.FileInfo, error)      { return s.p.Load().Stat(n) }
 
 func TestReconnectAfterDrop(t *testing.T) {
 	t.Parallel()
@@ -139,7 +139,7 @@ func TestFileChangedAcrossReconnect(t *testing.T) {
 	sw.set(fstest.MapFS{"x": {Data: bytes.Repeat([]byte("b"), 6000), Mode: 0o644, ModTime: modTime}}) // another size
 	dropAndWait(t, f, srv)
 	_, err = file.(io.ReaderAt).ReadAt(buf, 0)
-	if !errors.Is(err, ErrChanged) || !errors.Is(err, fs.ErrInvalid) {
+	if !errors.Is(err, ErrChanged) || !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrChanged", err)
 	}
 	// A changed modification time counts as well.
@@ -155,7 +155,7 @@ func TestFileChangedAcrossReconnect(t *testing.T) {
 	// A deleted file is not found.
 	dropAndWait(t, f, srv)
 	sw.set(fstest.MapFS{})
-	if _, err = file.(io.ReaderAt).ReadAt(buf, 0); !errors.Is(err, fs.ErrNotExist) {
+	if _, err = file.(io.ReaderAt).ReadAt(buf, 0); !errors.Is(err, gofs.ErrNotExist) {
 		t.Fatalf("deleted file: err = %v", err)
 	}
 }
@@ -191,7 +191,7 @@ func TestCallTimeout(t *testing.T) {
 	for i := range 2 {
 		start := time.Now()
 		_, err := f.Stat("hello.txt")
-		var pe *fs.PathError
+		var pe *gofs.PathError
 		if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &pe) {
 			t.Fatalf("call %d: err = %v, want a PathError wrapping DeadlineExceeded", i, err)
 		}
@@ -248,7 +248,7 @@ func TestProtocolViolationsAreNotRetried(t *testing.T) {
 			if err == nil {
 				t.Fatal("hostile server accepted")
 			}
-			var pe *fs.PathError
+			var pe *gofs.PathError
 			if !errors.As(err, &pe) {
 				t.Fatalf("err = %v, not a PathError", err)
 			}
@@ -360,7 +360,7 @@ func TestCloseDuringPipelinedReads(t *testing.T) {
 			buf := make([]byte, 900_000)
 			for range 20 {
 				if _, err := ra.ReadAt(buf, 0); err != nil {
-					if !errors.Is(err, fs.ErrClosed) && !errors.Is(err, fs.ErrInvalid) && !errors.Is(err, fs.ErrNotExist) {
+					if !errors.Is(err, gofs.ErrClosed) && !errors.Is(err, gofs.ErrInvalid) && !errors.Is(err, gofs.ErrNotExist) {
 						var se *Error
 						if !errors.As(err, &se) {
 							t.Errorf("unexpected error: %v", err)
@@ -408,7 +408,7 @@ func TestPreferredReadSizeWithCopy(t *testing.T) {
 		t.Fatalf("PreferredReadSize = %d", got)
 	}
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, pfs.NewReader(context.Background(), file)); err != nil {
+	if _, err := io.Copy(&buf, fs.NewReader(context.Background(), file)); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(buf.Bytes(), content(1, 1<<20+12345)) {
@@ -436,7 +436,7 @@ func TestSizelessServerFiles(t *testing.T) {
 	defer func() { _ = file.Close() }()
 	ff := file.(*File)
 	ff.info.attrs.Flags &^= wire.AttrSize
-	if _, err := ff.Seek(0, io.SeekEnd); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := ff.Seek(0, io.SeekEnd); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("Seek end = %v", err)
 	}
 	b, err := io.ReadAll(ff)

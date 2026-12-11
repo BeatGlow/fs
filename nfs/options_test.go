@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -18,7 +19,7 @@ import (
 	"context"
 	"errors"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 func TestOptionsDefaults(t *testing.T) {
@@ -188,14 +189,14 @@ func TestOpenURL(t *testing.T) {
 func TestRegistered(t *testing.T) {
 	t.Parallel()
 	found := false
-	for _, k := range pfs.Kinds() {
+	for _, k := range fs.Kinds() {
 		found = found || k == "nfs"
 	}
 	if !found {
 		t.Fatal(`"nfs" is not registered`)
 	}
-	_, err := pfs.Open(t.Context(), "nfs:///x")
-	if err == nil || errors.Is(err, pfs.ErrUnknownKind) {
+	_, err := fs.Open(t.Context(), "nfs:///x")
+	if err == nil || errors.Is(err, fs.ErrUnknownKind) {
 		t.Errorf("Open error = %v, want the opener's error", err)
 	}
 }
@@ -287,5 +288,49 @@ func TestOpenURLNewParameters(t *testing.T) {
 	defer fsys.Close() //nolint:errcheck // test
 	if !cfg.Anonymous || len(cfg.GIDs) != 2 || cfg.DialTimeout != 2*time.Second || cfg.RetryTimeout != 7*time.Second || cfg.MaxRecordSize != 2<<20 {
 		t.Errorf("config = %+v", cfg)
+	}
+}
+
+func TestOpenConfigWithAddress(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		url  string
+		addr string
+		want string
+	}{
+		{"default port", "nfs://nas.invalid/export", "127.0.0.1", "127.0.0.1:2049"},
+		{"url port", "nfs://nas.invalid:3049/export", "127.0.0.1", "127.0.0.1:3049"},
+		{"ipv6 zone", "nfs://nas.invalid/export", "fe80::1%en0", "[fe80::1%en0]:2049"},
+		{"unset", "nfs://nas.invalid/export", "", "nas.invalid:2049"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := url.Parse(tt.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var opts []fs.OpenOption
+			if tt.addr != "" {
+				opts = append(opts, fs.WithAddress(netip.MustParseAddr(tt.addr)))
+			}
+			cfg, err := fs.NewOpenConfig("nfs", opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got proto.Config
+			fsys, err := openConfig(t.Context(), u, cfg, func(_ context.Context, c proto.Config, _ string) (proto.Backend, error) {
+				got = c
+				return newFake(), nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fsys.Close() //nolint:errcheck // test
+			if got.Addr != tt.want {
+				t.Errorf("dial address = %q, want %q", got.Addr, tt.want)
+			}
+		})
 	}
 }

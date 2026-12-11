@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 	"github.com/BeatGlow/fs/http/internal/idxtest"
 )
@@ -59,7 +59,7 @@ func TestLoggerRouting(t *testing.T) {
 	srv := idxtest.NewTLS(tree(), idxtest.Options{})
 	t.Cleanup(srv.Close)
 
-	dial := func(opts ...pfs.OpenOption) {
+	dial := func(opts ...fs.OpenOption) {
 		t.Helper()
 		f, err := http.Dial(t.Context(), srv.URL+"/", append(opts, http.WithInsecure())...)
 		if err != nil {
@@ -73,7 +73,7 @@ func TestLoggerRouting(t *testing.T) {
 		t.Errorf("no fs.WithLogger: default logger received %q", got)
 	}
 
-	dial(pfs.WithLogger(nil))
+	dial(fs.WithLogger(nil))
 	got := def.String()
 	for _, want := range []string{"TLS certificate verification is disabled", "fs.kind=http", "host=127.0.0.1:"} {
 		if !strings.Contains(got, want) {
@@ -82,7 +82,7 @@ func TestLoggerRouting(t *testing.T) {
 	}
 
 	def.Reset()
-	dial(pfs.WithLogger(debugLogger(&own)))
+	dial(fs.WithLogger(debugLogger(&own)))
 	if got := def.String(); got != "" {
 		t.Errorf("fs.WithLogger(l) also wrote to the default logger: %q", got)
 	}
@@ -95,8 +95,8 @@ func TestInsecureAuthWarning(t *testing.T) {
 	t.Parallel()
 	srv := basicServer(t)
 	var own syncBuf
-	creds := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
-	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecureAuth(), pfs.WithCredentials(creds), pfs.WithLogger(debugLogger(&own)))
+	creds := fs.StaticCredentials(fs.Credentials{Username: "test", Password: "secret"})
+	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecureAuth(), fs.WithCredentials(creds), fs.WithLogger(debugLogger(&own)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,9 +113,9 @@ func TestNoSecretsInLogs(t *testing.T) {
 	srv := basicServer(t)
 	var out syncBuf
 	l := debugLogger(&out)
-	creds := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
+	creds := fs.StaticCredentials(fs.Credentials{Username: "test", Password: "secret"})
 
-	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecureAuth(), pfs.WithCredentials(creds), pfs.WithLogger(l))
+	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecureAuth(), fs.WithCredentials(creds), fs.WithLogger(l))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestNoSecretsInLogs(t *testing.T) {
 	u, _ := url.Parse(srv.URL + "/")
 	u.User = url.UserPassword("test", "secret")
 	for _, uu := range []string{u.String(), strings.Replace(u.String(), "secret", "wrongPW9", 1)} {
-		g, err := http.Dial(t.Context(), uu, http.WithInsecureAuth(), pfs.WithLogger(l))
+		g, err := http.Dial(t.Context(), uu, http.WithInsecureAuth(), fs.WithLogger(l))
 		if err == nil {
 			_ = g.Close()
 		}

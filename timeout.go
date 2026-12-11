@@ -3,7 +3,7 @@ package fs
 import (
 	"context"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"time"
 )
 
@@ -53,7 +53,7 @@ var (
 
 func (t *timeoutFS) Type() string { return t.f.Type() }
 
-func (t *timeoutFS) Open(name string) (iofs.File, error) { return openPlain(t, name) }
+func (t *timeoutFS) Open(name string) (fs.File, error) { return openPlain(t, name) }
 
 func (t *timeoutFS) OpenContext(ctx context.Context, name string) (File, error) {
 	ctx, cancel := withDeadline(ctx, t.d)
@@ -105,7 +105,7 @@ func (t *timeoutFS) ReadFileContext(ctx context.Context, name string) ([]byte, e
 }
 
 // Sub returns a view of the subtree rooted at dir that keeps the timeout.
-func (t *timeoutFS) Sub(dir string) (iofs.FS, error) {
+func (t *timeoutFS) Sub(dir string) (fs.FS, error) {
 	sub, err := Sub(t.f, dir)
 	if err != nil {
 		return nil, err

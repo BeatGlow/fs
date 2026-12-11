@@ -282,3 +282,42 @@ Env vars for `go test -tags integration`: `SFTP_TEST_ADDR=127.0.0.1:20022`, `SFT
 `SFTP_TEST_PASSWORD=test`, `SFTP_TEST_KEY=<abs path to the key>`,
 `SFTP_TEST_KNOWN_HOSTS=<abs path to known_hosts>`, `SFTP_TEST_ROOT=/home/test/export`.
 `make integration-all` sets them.
+
+## SMB (Samba)
+
+`make smb-up` builds `test/integration/samba` (Debian bookworm, Samba 4.17) and publishes it on
+`127.0.0.1:14450`. Samba is a black-box server here: the SMB client is clean-room (see `AGENTS.md`).
+`make smb-down` stops it. `SMB_MAX_PROTOCOL=SMB3_02 make smb-up` lowers `server max protocol`.
+
+`make integration-smb` runs the `integration`-tagged tests in `./smb/...` once per server variant
+in `SMB_VARIANTS`: every `server max protocol` from `SMB2_02` to `SMB3_11`, `server signing =
+mandatory`, and `server smb encrypt = required` with AES-128-CCM on 3.0 and each of the four
+ciphers on 3.1.1. It sets `SMB_TEST_ADDR`, `SMB_TEST_MAX_DIALECT`, `SMB_TEST_SIGNING`,
+`SMB_TEST_ENCRYPT`, `SMB_TEST_CIPHER` and `SMB_TEST_CONTAINER`. With `SMB_TEST_CONTAINER` set,
+`TestIntegrationRestartMidRead` runs `docker restart` on that container halfway through a read and
+checks that the read finishes with the right checksum. The tests that need a guest session skip
+themselves when the server requires encryption. The readiness check connects to port 445 from
+inside the container, because Docker Desktop's port proxy accepts connections before `smbd`
+listens. Don't run `make smb-up` while the matrix runs: it replaces the container, and open files
+then fail with `ErrChanged`, as they should.
+
+| Share | Access | Root |
+|---|---|---|
+| `public` | guest, read-only | `/srv/smb/public`, the shared test tree |
+| `private` | user `alice`, password `alice`, read-only | `/srv/smb/private`, a copy of the tree |
+| `music` | any user may connect; only `alice` may enter the directory, like a NAS share | part of the tree |
+| `secure` | `alice`, encrypted connections only | the `private` tree |
+| `fruit` | `alice`; `vfs objects = catia fruit streams_xattr`, like a NAS that serves Macs | the `dir` tree, a name with a colon (Samba lists an 8.3 name for it) and a 255-byte name |
+| `secret$` | guest; listed only with `hidden=true` | the `public` tree |
+
+The server offers SMB 2.0.2 to 3.1.1, the ciphers AES-128/256 in GCM and CCM, and HMAC-SHA256,
+AES-CMAC and AES-GMAC signing. `alice` and `bob` (password `bob`, `public` only) are throwaway test
+accounts that exist only in this container.
+
+`make live-smb` runs the live checks in `smb/live_test.go` against the servers in `SMB_LIVE_URLS`
+(comma-separated `smb://` URLs). Those are real servers on your network, so it runs only by hand,
+never in automation. To try the harness on this container:
+
+```bash
+SMB_LIVE_URLS=smb://127.0.0.1:14450/public make live-smb
+```

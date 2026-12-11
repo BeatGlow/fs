@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -21,7 +21,7 @@ type errFS struct{}
 var errBoom = errors.New("boom")
 
 func (errFS) Type() string { return "err" }
-func (errFS) Open(name string) (iofs.File, error) {
+func (errFS) Open(name string) (fs.File, error) {
 	if name == "bad" {
 		return nil, &PathError{Op: "open", Path: name, Err: errBoom}
 	}
@@ -83,7 +83,7 @@ func TestUnionShadowing(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
 			t.Parallel()
-			got, err := iofs.ReadFile(u, tt.path)
+			got, err := fs.ReadFile(u, tt.path)
 			if err != nil || string(got) != tt.want {
 				t.Fatalf("ReadFile = %q, %v; want %q", got, err, tt.want)
 			}
@@ -106,7 +106,7 @@ func TestUnionMergedReadDir(t *testing.T) {
 		memLayer(fstest.MapFS{"d/b": file("1"), "d/d": file("1")}),
 		memLayer(fstest.MapFS{"d/a": file("2"), "d/b/inner": file("2"), "d/c": file("2")}),
 	)
-	es, err := iofs.ReadDir(u, "d")
+	es, err := fs.ReadDir(u, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestUnionMergedReadDir(t *testing.T) {
 	if es[1].IsDir() {
 		t.Fatal("entry b should be the first layer's file")
 	}
-	root, err := iofs.ReadDir(u, ".")
+	root, err := fs.ReadDir(u, ".")
 	if err != nil || !slices.Equal(names(root), []string{"d"}) {
 		t.Fatalf("root = %v, %v", names(root), err)
 	}
@@ -136,21 +136,21 @@ func TestUnionFileDirConflict(t *testing.T) {
 	)
 	t.Run("file wins", func(t *testing.T) {
 		t.Parallel()
-		info, err := iofs.Stat(fileFirst, "p")
+		info, err := fs.Stat(fileFirst, "p")
 		if err != nil || info.IsDir() {
 			t.Fatalf("Stat = %v, %v; want file", info, err)
 		}
-		if _, err := iofs.ReadDir(fileFirst, "p"); err == nil {
+		if _, err := fs.ReadDir(fileFirst, "p"); err == nil {
 			t.Fatal("ReadDir on file should fail")
 		}
 		// A file hides everything below it in later layers.
-		if _, err := iofs.Stat(fileFirst, "p/x"); !errors.Is(err, ErrNotExist) {
+		if _, err := fs.Stat(fileFirst, "p/x"); !errors.Is(err, ErrNotExist) {
 			t.Fatalf("p/x err = %v", err)
 		}
 	})
 	t.Run("dir wins", func(t *testing.T) {
 		t.Parallel()
-		es, err := iofs.ReadDir(dirFirst, "p")
+		es, err := fs.ReadDir(dirFirst, "p")
 		if err != nil || !slices.Equal(names(es), []string{"x"}) { // the file in layer 2 hides layer 3
 			t.Fatalf("ReadDir = %v, %v", names(es), err)
 		}
@@ -165,8 +165,8 @@ func TestUnionLayerError(t *testing.T) {
 		call func() error
 	}{
 		{"open", func() error { _, err := u.Open("bad"); return err }},
-		{"stat", func() error { _, err := iofs.Stat(u, "bad"); return err }},
-		{"readfile", func() error { _, err := iofs.ReadFile(u, "bad"); return err }},
+		{"stat", func() error { _, err := fs.Stat(u, "bad"); return err }},
+		{"readfile", func() error { _, err := fs.ReadFile(u, "bad"); return err }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -176,7 +176,7 @@ func TestUnionLayerError(t *testing.T) {
 			}
 		})
 	}
-	if b, err := iofs.ReadFile(u, "ok"); err != nil || string(b) != "ok" {
+	if b, err := fs.ReadFile(u, "ok"); err != nil || string(b) != "ok" {
 		t.Fatalf("ok = %q, %v", b, err)
 	}
 	if _, err := u.Open("missing"); !errors.Is(err, ErrNotExist) {
@@ -247,9 +247,9 @@ func TestUnionInvalidPaths(t *testing.T) {
 			t.Parallel()
 			calls := map[string]func() error{
 				"open":     func() error { _, err := u.Open(p); return err },
-				"stat":     func() error { _, err := iofs.Stat(u, p); return err },
-				"readfile": func() error { _, err := iofs.ReadFile(u, p); return err },
-				"readdir":  func() error { _, err := iofs.ReadDir(u, p); return err },
+				"stat":     func() error { _, err := fs.Stat(u, p); return err },
+				"readfile": func() error { _, err := fs.ReadFile(u, p); return err },
+				"readdir":  func() error { _, err := fs.ReadDir(u, p); return err },
 			}
 			for name, call := range calls {
 				if err := call(); !errors.Is(err, ErrInvalid) {
@@ -263,11 +263,11 @@ func TestUnionInvalidPaths(t *testing.T) {
 func TestUnionEmpty(t *testing.T) {
 	t.Parallel()
 	u := Union()
-	es, err := iofs.ReadDir(u, ".")
+	es, err := fs.ReadDir(u, ".")
 	if err != nil || len(es) != 0 {
 		t.Fatalf("ReadDir = %v, %v", es, err)
 	}
-	info, err := iofs.Stat(u, ".")
+	info, err := fs.Stat(u, ".")
 	if err != nil || !info.IsDir() {
 		t.Fatalf("Stat = %v, %v", info, err)
 	}
@@ -293,7 +293,7 @@ func TestUnionSub(t *testing.T) {
 	if err := fstest.TestFS(sub, "a", "b", "s/x"); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := iofs.ReadFile(sub, "a"); string(b) != "a1" {
+	if b, _ := fs.ReadFile(sub, "a"); string(b) != "a1" {
 		t.Fatalf("a = %q", b)
 	}
 	tests := []struct {
@@ -370,10 +370,10 @@ func TestUnionFileShadowsBelow(t *testing.T) {
 			t.Parallel()
 			calls := map[string]func() error{
 				"open":     func() error { _, err := u.Open(p); return err },
-				"stat":     func() error { _, err := iofs.Stat(u, p); return err },
+				"stat":     func() error { _, err := fs.Stat(u, p); return err },
 				"statt":    func() error { _, err := StatTyped(u, p); return err },
-				"readfile": func() error { _, err := iofs.ReadFile(u, p); return err },
-				"readdir":  func() error { _, err := iofs.ReadDir(u, p); return err },
+				"readfile": func() error { _, err := fs.ReadFile(u, p); return err },
+				"readdir":  func() error { _, err := fs.ReadDir(u, p); return err },
 			}
 			for name, call := range calls {
 				if err := call(); !errors.Is(err, ErrNotExist) {
@@ -390,11 +390,11 @@ func TestUnionFileShadowsBelow(t *testing.T) {
 		t.Fatalf("Sub(a/b) err = %v", err)
 	}
 	// Unrelated merging still works.
-	es, err := iofs.ReadDir(u, "q")
+	es, err := fs.ReadDir(u, "q")
 	if err != nil || !slices.Equal(names(es), []string{"r", "s"}) {
 		t.Fatalf("q = %v, %v", names(es), err)
 	}
-	if _, ok := u.(iofs.SubFS); !ok {
+	if _, ok := u.(fs.SubFS); !ok {
 		t.Fatal("union does not implement SubFS")
 	}
 }
@@ -445,8 +445,8 @@ func TestUnionL8ReadDirDoesNotMutateLayerError(t *testing.T) {
 
 type statErrFS struct{ err error }
 
-func (s statErrFS) Open(string) (iofs.File, error)     { return nil, s.err }
-func (s statErrFS) Stat(string) (iofs.FileInfo, error) { return nil, s.err }
+func (s statErrFS) Open(string) (fs.File, error)     { return nil, s.err }
+func (s statErrFS) Stat(string) (fs.FileInfo, error) { return nil, s.err }
 
 // unsortedFS lists its root in reverse name order and repeats the first entry,
 // which the Union must tolerate from a misbehaving layer.

@@ -267,14 +267,31 @@ func dedupe(qs []question) []question {
 
 // send multicasts qs out of every interface. Where an interface has both
 // an ephemeral and a listening link it uses the ephemeral one, whose
-// replies arrive by unicast.
+// replies arrive by unicast. Queries from an ephemeral link are one-shot
+// queries (RFC 6762 section 5.1), answered as conventional unicast DNS: a
+// responder may cut such a reply at 512 bytes without setting TC, and
+// avahi does not answer one that lists known answers. So each carries one
+// question and no known answers. Only a listening link, used when no
+// ephemeral one could be opened, sends full queries with known answers.
 func (s *session) send(qs []question, now time.Time) {
-	msgs := buildQueries(qs, s.cache.knownAnswers(now))
+	var oneShot, full [][]byte
 	for k, ls := range s.links {
 		if k.listen {
 			if _, ok := s.links[linkKey{k.name, k.v6, false}]; ok {
 				continue
 			}
+		}
+		var msgs [][]byte
+		if k.listen {
+			if full == nil {
+				full = buildQueries(qs, s.cache.knownAnswers(now))
+			}
+			msgs = full
+		} else {
+			if oneShot == nil {
+				oneShot = oneShotQueries(qs)
+			}
+			msgs = oneShot
 		}
 		dst := group4
 		if ls.v6 {

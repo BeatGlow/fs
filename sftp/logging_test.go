@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
@@ -46,9 +46,9 @@ func swapDefault(t *testing.T, buf *syncBuf) {
 }
 
 // exercise runs enough operations to log connects, retries and reconnects.
-func exercise(t *testing.T, srv *sftptest.Server, opts ...pfs.OpenOption) {
+func exercise(t *testing.T, srv *sftptest.Server, opts ...fs.OpenOption) {
 	t.Helper()
-	f, err := Dial(context.Background(), urlFor(srv, "/"), append([]pfs.OpenOption{WithAgent(AgentOff)}, opts...)...)
+	f, err := Dial(context.Background(), urlFor(srv, "/"), append([]fs.OpenOption{WithAgent(AgentOff)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestLoggerRouting(t *testing.T) {
 		t.Fatalf("logged without fs.WithLogger:\n%s", got)
 	}
 
-	exercise(t, srv, WithInsecureHostKey(), pfs.WithLogger(nil))
+	exercise(t, srv, WithInsecureHostKey(), fs.WithLogger(nil))
 	got := def.String()
 	for _, want := range []string{"sftp connected", "host key verification is disabled", "level=WARN", "reconnected", "retry after lost connection"} {
 		if !strings.Contains(got, want) {
@@ -86,7 +86,7 @@ func TestLoggerRouting(t *testing.T) {
 	}
 
 	def = syncBuf{}
-	exercise(t, srv, WithInsecureHostKey(), pfs.WithLogger(debugLogger(&own)))
+	exercise(t, srv, WithInsecureHostKey(), fs.WithLogger(debugLogger(&own)))
 	if def.String() != "" {
 		t.Fatalf("explicit logger leaked to the default:\n%s", def.String())
 	}
@@ -102,7 +102,7 @@ func TestNoSecretsInLogsOrErrors(t *testing.T) {
 	var buf syncBuf
 	u := url.URL{Scheme: "sftp", User: url.UserPassword("alice", secret), Host: srv.Addr(), Path: "/"}
 
-	f, err := Dial(context.Background(), u.String(), WithInsecureHostKey(), WithAgent(AgentOff), pfs.WithLogger(debugLogger(&buf)))
+	f, err := Dial(context.Background(), u.String(), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithLogger(debugLogger(&buf)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,14 +114,14 @@ func TestNoSecretsInLogsOrErrors(t *testing.T) {
 	_ = f.Close()
 
 	// A provider's answer is just as secret, wrong or right.
-	prov := pfs.StaticCredentials(pfs.Credentials{Username: "alice", Password: secret + "-wrong"})
+	prov := fs.StaticCredentials(fs.Credentials{Username: "alice", Password: secret + "-wrong"})
 	_, err = Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(AgentOff),
-		pfs.WithCredentials(prov), pfs.WithLogger(debugLogger(&buf)))
+		fs.WithCredentials(prov), fs.WithLogger(debugLogger(&buf)))
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("err = %v", err)
 	}
 	// Bad URLs do not echo the password either.
-	_, err = Dial(context.Background(), "sftp://alice:"+secret+"@"+srv.Addr()+"/?bogus=1", pfs.WithLogger(debugLogger(&buf)))
+	_, err = Dial(context.Background(), "sftp://alice:"+secret+"@"+srv.Addr()+"/?bogus=1", fs.WithLogger(debugLogger(&buf)))
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("bad URL error = %v", err)
 	}

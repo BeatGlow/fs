@@ -1,13 +1,15 @@
 package discover
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 )
 
@@ -79,11 +81,33 @@ type Options struct {
 	// others expire. Default 1024; limit 65536.
 	MaxServers int
 
+	// DiscoveredCredentials passes the fs.WithCredentials provider given
+	// to discover on to the servers it finds. Default false: discovered
+	// servers open without a provider, so they get no credentials and a
+	// server that insists on a login fails.
+	//
+	// Any machine on the network can announce a server, so enabling this
+	// hands the provider to hosts nobody has vetted. Every request the
+	// provider then sees carries CredentialRequest.Name (the advertised
+	// name) and CredentialRequest.Source ("mdns", "netbios", "wsd" or
+	// "ssdp"; the mechanism that announced the server). A provider must
+	// check Source and Addr, and answer only for servers it already
+	// trusts, never with a blanket secret.
+	DiscoveredCredentials bool
+
 	// OpenOptions are passed to fs.Open for every server, after the
-	// credentials and logger discover inherited. An option meant for
-	// another kind than the server's is left out for that server, so
-	// WithOpenOptions(nfs.WithReadAhead(8)) affects only NFS servers.
-	OpenOptions []pfs.OpenOption
+	// logger, root CAs and fingerprint pins discover inherited. An option
+	// meant for another kind than the server's is left out for that server,
+	// so WithOpenOptions(nfs.WithReadAhead(8)) affects only NFS servers.
+	//
+	// OpenOptions must not carry fs.WithCredentials: discover refuses it,
+	// because it would replace the provider discover wraps (the
+	// DiscoveredCredentials gate, the Name and Source of each request and
+	// the trust decisions). Give fs.WithCredentials to discover itself and
+	// set DiscoveredCredentials. It must not carry fs.WithAddress either:
+	// discover sets the address of each server, and a shared one would
+	// send every server to the same machine.
+	OpenOptions []fs.OpenOption
 
 	// backends replaces the registered backends in tests.
 	backends []registry.Backend
@@ -115,6 +139,18 @@ func (o Options) resolved() (Options, error) {
 	if o.MinTTL < 0 || o.MaxTTL < o.MinTTL {
 		return o, errors.New("discover: TTL limits need 0 <= min <= max")
 	}
+	for _, oo := range o.OpenOptions {
+		if oo == nil {
+			continue
+		}
+		if touchesCredentials(oo) {
+			return o, errors.New("discover: OpenOptions must not carry fs.WithCredentials, which would replace the provider discover wraps; " +
+				"pass fs.WithCredentials to discover itself and set WithDiscoveredCredentials")
+		}
+		if touchesAddress(oo) {
+			return o, errors.New("discover: OpenOptions must not carry fs.WithAddress: discover sets the address of each server itself")
+		}
+	}
 	if o.MaxServers == 0 {
 		o.MaxServers = DefaultMaxServers
 	}
@@ -124,6 +160,42 @@ func (o Options) resolved() (Options, error) {
 	return o, nil
 }
 
+// credentialsSentinel marks an OpenConfig preset in touchesCredentials.
+var credentialsSentinel fs.CredentialsProvider = &sentinelProvider{}
+
+// sentinelProvider is a comparable CredentialsProvider that answers nothing.
+type sentinelProvider struct{ _ byte }
+
+func (*sentinelProvider) Credentials(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+	return fs.Credentials{}, fs.ErrNoCredentials
+}
+
+// touchesCredentials reports whether o sets the credentials provider, to
+// any value including nil.
+func touchesCredentials(o fs.OpenOption) bool {
+	c := fs.OpenConfig{Credentials: credentialsSentinel}
+	o.ApplyOpen(&c)
+	return c.Credentials != credentialsSentinel
+}
+
+// addressSentinels mark OpenConfig presets in touchesAddress. Two values, so
+// an option that sets one of them is still caught by the other.
+var addressSentinels = [...]netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")}
+
+// touchesAddress reports whether o sets the address to dial, to any value
+// including the zero Addr.
+func touchesAddress(o fs.OpenOption) bool {
+	for _, sentinel := range addressSentinels {
+		c := fs.OpenConfig{}
+		fs.WithAddress(sentinel).ApplyOpen(&c)
+		o.ApplyOpen(&c)
+		if c.Address() != sentinel {
+			return true
+		}
+	}
+	return false
+}
+
 // Option configures discovery. It implements fs.OpenOption, so it is passed
 // to [Open], [Servers] and [Scan] next to fs.WithCredentials and
 // fs.WithLogger. The defaults apply first, then the options in the order
@@ -131,14 +203,14 @@ func (o Options) resolved() (Options, error) {
 type Option func(*Options)
 
 // ApplyOpen implements [pfs.OpenOption]. A nil Option does nothing.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
 	c.AddProtocolOption(o, optionKind)
 }
 
-var _ pfs.OpenOption = Option(nil)
+var _ fs.OpenOption = Option(nil)
 
 // WithSources sets Options.Sources.
 func WithSources(sources ...Source) Option {
@@ -178,8 +250,15 @@ func WithMaxServers(n int) Option {
 	return func(o *Options) { o.MaxServers = n }
 }
 
+// WithDiscoveredCredentials sets Options.DiscoveredCredentials: the
+// fs.WithCredentials provider also serves the discovered servers. The
+// provider must check CredentialRequest.Source and Addr before it answers.
+func WithDiscoveredCredentials() Option {
+	return func(o *Options) { o.DiscoveredCredentials = true }
+}
+
 // WithOpenOptions appends to Options.OpenOptions.
-func WithOpenOptions(opts ...pfs.OpenOption) Option {
+func WithOpenOptions(opts ...fs.OpenOption) Option {
 	return func(o *Options) { o.OpenOptions = append(o.OpenOptions, opts...) }
 }
 
@@ -191,8 +270,8 @@ func withBackends(b ...registry.Backend) Option {
 // settings applies opts to a new OpenConfig for discover and returns the
 // resolved Options with the config, which carries the credentials and logger
 // the servers inherit. Options of other kinds are an error.
-func settings(opts []pfs.OpenOption) (Options, *pfs.OpenConfig, error) {
-	cfg, err := pfs.NewOpenConfig(optionKind, opts...)
+func settings(opts []fs.OpenOption) (Options, *fs.OpenConfig, error) {
+	cfg, err := fs.NewOpenConfig(optionKind, opts...)
 	if err != nil {
 		return Options{}, nil, err
 	}

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"net"
 	"net/url"
 	"path"
@@ -14,7 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 	v4 "github.com/BeatGlow/fs/nfs/internal/v4"
 )
@@ -43,14 +43,14 @@ const (
 )
 
 var (
-	errEscape   = fmt.Errorf("%w: symbolic link leaves the file system root", fs.ErrInvalid)
-	errTooMany  = fmt.Errorf("%w: too many symbolic links", fs.ErrInvalid)
-	errLongLink = fmt.Errorf("%w: symbolic link target too long", fs.ErrInvalid)
-	errLongWalk = fmt.Errorf("%w: path too long after expanding symbolic links", fs.ErrInvalid)
-	errNotDir   = fmt.Errorf("%w: not a directory", fs.ErrInvalid)
-	errIsDir    = fmt.Errorf("%w: is a directory", fs.ErrInvalid)
-	errNotRegul = fmt.Errorf("%w: not a regular file or directory", fs.ErrInvalid)
-	errBigFile  = fmt.Errorf("nfs: %w", pfs.ErrFileTooLarge)
+	errEscape   = fmt.Errorf("%w: symbolic link leaves the file system root", gofs.ErrInvalid)
+	errTooMany  = fmt.Errorf("%w: too many symbolic links", gofs.ErrInvalid)
+	errLongLink = fmt.Errorf("%w: symbolic link target too long", gofs.ErrInvalid)
+	errLongWalk = fmt.Errorf("%w: path too long after expanding symbolic links", gofs.ErrInvalid)
+	errNotDir   = fmt.Errorf("%w: not a directory", gofs.ErrInvalid)
+	errIsDir    = fmt.Errorf("%w: is a directory", gofs.ErrInvalid)
+	errNotRegul = fmt.Errorf("%w: not a regular file or directory", gofs.ErrInvalid)
+	errBigFile  = fmt.Errorf("nfs: %w", fs.ErrFileTooLarge)
 )
 
 // core is the state shared by an [FS] and its Sub views.
@@ -87,28 +87,31 @@ type FS struct {
 }
 
 var (
-	_ pfs.FS          = (*FS)(nil)
-	_ pfs.TypedStatFS = (*FS)(nil)
-	_ pfs.File        = (*File)(nil)
-	_ fs.ReadFileFS   = (*FS)(nil)
-	_ fs.ReadDirFS    = (*FS)(nil)
-	_ fs.StatFS       = (*FS)(nil)
-	_ fs.SubFS        = (*FS)(nil)
+	_ fs.FS           = (*FS)(nil)
+	_ fs.TypedStatFS  = (*FS)(nil)
+	_ fs.File         = (*File)(nil)
+	_ gofs.ReadFileFS = (*FS)(nil)
+	_ gofs.ReadDirFS  = (*FS)(nil)
+	_ gofs.StatFS     = (*FS)(nil)
+	_ gofs.SubFS      = (*FS)(nil)
 )
 
 // Dial connects to the NFS server named by rawURL and mounts its export. The
-// URL has the form accepted by [pfs.Open] (see the package documentation):
+// URL has the form accepted by [fs.Open] (see the package documentation):
 // "nfs://host[:port]/export[?param=value...]". It tries the versions of
 // [WithVersions] (default 4.2, 4.1, 4.0) in order and uses the first one the
 // server supports.
 //
-// opts mix the root package's options ([pfs.WithLogger], [pfs.WithCredentials])
-// with this package's [Option] values. Dial treats them as [pfs.Open] does: URL
+// opts mix the root package's options ([fs.WithLogger], [fs.WithCredentials])
+// with this package's [Option] values. Dial treats them as [fs.Open] does: URL
 // parameters first, then options in order, and an option for another kind of
-// file system fails with [pfs.ErrOptionKind].
+// file system fails with [fs.ErrOptionKind].
+//
+// With [fs.WithAddress] the connection goes to that address (with the URL's
+// port) instead of the resolved URL host, through a custom Dialer too.
 //
 // ctx bounds connecting only. Call [FS.Close] to release the connection.
-func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {
+func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		var ue *url.Error
@@ -120,7 +123,7 @@ func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, erro
 	if !strings.EqualFold(u.Scheme, "nfs") {
 		return nil, fmt.Errorf("nfs: URL scheme %q, want nfs", u.Scheme)
 	}
-	cfg, err := pfs.NewOpenConfig("nfs", opts...)
+	cfg, err := fs.NewOpenConfig("nfs", opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +211,7 @@ func (c *core) acquire(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		if c.closed.Load() {
-			return fs.ErrClosed
+			return gofs.ErrClosed
 		}
 		return ctx.Err()
 	}
@@ -219,13 +222,13 @@ func (c *core) acquire(ctx context.Context) error {
 // fails without doing work when the file system is closed or ctx is done.
 func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
 	if c.closed.Load() {
-		return nil, nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+		return nil, nil, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
+		return nil, nil, &gofs.PathError{Op: op, Path: name, Err: err}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(c.ctx, cancel)
@@ -242,8 +245,8 @@ type resolved struct {
 
 // resolve walks name from the root of the view, following symlinks.
 func (f *FS) resolve(ctx context.Context, name string) (resolved, error) {
-	if !fs.ValidPath(name) {
-		return resolved{}, fs.ErrInvalid
+	if !gofs.ValidPath(name) {
+		return resolved{}, gofs.ErrInvalid
 	}
 	stack := []proto.Entry{f.root}
 	var todo []string
@@ -313,7 +316,7 @@ func (f *FS) resolve(ctx context.Context, name string) (resolved, error) {
 // a target outside the export, or outside the view, is an escape.
 func (f *FS) expandTarget(target string) (elems []string, abs bool, err error) {
 	if target == "" {
-		return nil, false, fmt.Errorf("%w: empty symbolic link", fs.ErrInvalid)
+		return nil, false, fmt.Errorf("%w: empty symbolic link", gofs.ErrInvalid)
 	}
 	clean := func(p string) []string {
 		var out []string
@@ -356,10 +359,10 @@ func hasPrefix(s, prefix []string) bool {
 }
 
 // Stat returns the file info of name, following symlinks.
-func (f *FS) Stat(name string) (fs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil means no cancellation
+func (f *FS) Stat(name string) (gofs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil means no cancellation
 
 // StatContext is like Stat and honours ctx.
-func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
+func (f *FS) StatContext(ctx context.Context, name string) (gofs.FileInfo, error) {
 	ctx, done, err := f.c.begin(ctx, "stat", name)
 	if err != nil {
 		return nil, err
@@ -379,17 +382,17 @@ func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) 
 }
 
 // StatTyped is like Stat but also reports the file system type, "nfs".
-func (f *FS) StatTyped(name string) (pfs.TypedFileInfo, error) {
+func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
 // StatTypedContext is like StatTyped and honours ctx.
-func (f *FS) StatTypedContext(ctx context.Context, name string) (pfs.TypedFileInfo, error) {
+func (f *FS) StatTypedContext(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	fi, err := f.StatContext(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return pfs.WithFSType(fi, f.Type()), nil
+	return fs.WithFSType(fi, f.Type()), nil
 }
 
 func baseName(name string) string {
@@ -401,7 +404,7 @@ func baseName(name string) string {
 
 // Open opens a regular file or directory. It implements [io/fs.FS]; the
 // dynamic type of the file is [*File].
-func (f *FS) Open(name string) (fs.File, error) {
+func (f *FS) Open(name string) (gofs.File, error) {
 	file, err := f.OpenContext(nil, name) //nolint:staticcheck // nil means no cancellation
 	if err != nil {
 		return nil, err
@@ -411,7 +414,7 @@ func (f *FS) Open(name string) (fs.File, error) {
 
 // OpenContext is like Open and honours ctx while resolving and opening. The
 // file itself outlives ctx.
-func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	ctx, done, err := f.c.begin(ctx, "open", name)
 	if err != nil {
 		return nil, err
@@ -445,7 +448,7 @@ func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
 		file.ra.init(f.c, of, e.Attr.Size)
 		return file, nil
 	default:
-		return nil, &fs.PathError{Op: "open", Path: name, Err: errNotRegul}
+		return nil, &gofs.PathError{Op: "open", Path: name, Err: errNotRegul}
 	}
 }
 
@@ -466,9 +469,9 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	switch r.entry.Attr.Type {
 	case proto.TypeRegular:
 	case proto.TypeDir:
-		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errIsDir}
+		return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errIsDir}
 	default:
-		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errNotRegul}
+		return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errNotRegul}
 	}
 	// Whole-file reads try the stateless path first: no OPEN, no CLOSE and
 	// no open-file slot. A server that refuses the anonymous stateid gets
@@ -530,7 +533,7 @@ func refusedAnonymous(err error) bool {
 	if !errors.As(err, &se) {
 		return false
 	}
-	return !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrInvalid)
+	return !errors.Is(err, gofs.ErrNotExist) && !errors.Is(err, gofs.ErrInvalid)
 }
 
 // readFileSlack is how far past the size reported by the server readAll goes
@@ -578,15 +581,15 @@ func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk int, max
 
 // ReadDir reads the named directory and returns its entries sorted by
 // file name.
-func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) { return f.ReadDirContext(nil, name) } //nolint:staticcheck // nil means no cancellation
+func (f *FS) ReadDir(name string) ([]gofs.DirEntry, error) { return f.ReadDirContext(nil, name) } //nolint:staticcheck // nil means no cancellation
 
 // ReadDirContext is like ReadDir and honours ctx.
-func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
+func (f *FS) ReadDirContext(ctx context.Context, name string) ([]gofs.DirEntry, error) {
 	d, err := f.OpenContext(ctx, name)
 	if err != nil {
-		var pe *fs.PathError
+		var pe *gofs.PathError
 		if errors.As(err, &pe) {
-			return nil, &fs.PathError{Op: "readdir", Path: pe.Path, Err: pe.Err}
+			return nil, &gofs.PathError{Op: "readdir", Path: pe.Path, Err: pe.Err}
 		}
 		return nil, err
 	}
@@ -595,14 +598,14 @@ func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, er
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	slices.SortFunc(ents, func(a, b gofs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return ents, nil
 }
 
 // Sub returns a view of the file system rooted at dir. The view shares the
 // connection with f, confines symlinks to dir, and closing it does nothing:
 // close f instead. The returned value is an [*FS].
-func (f *FS) Sub(dir string) (fs.FS, error) {
+func (f *FS) Sub(dir string) (gofs.FS, error) {
 	return f.subFS(dir)
 }
 
@@ -612,8 +615,8 @@ func (f *FS) subFS(dir string) (*FS, error) {
 		return nil, err
 	}
 	defer done()
-	if !fs.ValidPath(dir) {
-		return nil, &fs.PathError{Op: "sub", Path: dir, Err: fs.ErrInvalid}
+	if !gofs.ValidPath(dir) {
+		return nil, &gofs.PathError{Op: "sub", Path: dir, Err: gofs.ErrInvalid}
 	}
 	if dir == "." {
 		return &FS{c: f.c, root: f.root, rel: f.rel, sub: true}, nil
@@ -623,7 +626,7 @@ func (f *FS) subFS(dir string) (*FS, error) {
 		return nil, f.c.pathError("sub", dir, err)
 	}
 	if r.entry.Attr.Type != proto.TypeDir {
-		return nil, &fs.PathError{Op: "sub", Path: dir, Err: errNotDir}
+		return nil, &gofs.PathError{Op: "sub", Path: dir, Err: errNotDir}
 	}
 	return &FS{c: f.c, root: r.entry, rel: r.rel, sub: true}, nil
 }

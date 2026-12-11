@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 	"github.com/BeatGlow/fs/internal/logx"
 )
@@ -73,7 +73,7 @@ func domainPriority(s registry.Source) int {
 // table merges the announcements of all backends into servers.
 type table struct {
 	opts Options
-	cfg  *pfs.OpenConfig
+	cfg  *fs.OpenConfig
 	log  logx.Logger
 
 	mu      sync.RWMutex
@@ -85,7 +85,7 @@ type table struct {
 	wake    chan struct{}        // nudges the reaper
 }
 
-func newTable(opts Options, cfg *pfs.OpenConfig) *table {
+func newTable(opts Options, cfg *fs.OpenConfig) *table {
 	return &table{
 		opts:    opts,
 		cfg:     cfg,
@@ -128,19 +128,28 @@ func (t *table) notify() {
 	t.changed = make(chan struct{})
 }
 
-// openOptions returns the options for opening a server of kind: the
-// credentials and logger discover was given, then OpenOptions that apply to
-// that kind.
-func (t *table) openOptions(kind string) []pfs.OpenOption {
-	var out []pfs.OpenOption
-	if t.cfg.Credentials != nil {
-		out = append(out, pfs.WithCredentials(t.cfg.Credentials))
+// openOptions returns the options for opening s: the credentials provider
+// (see Server.provider; it always carries the trust decisions), the
+// fingerprint pins and root CAs discover was given, the logger, then
+// OpenOptions that apply to its kind.
+func (t *table) openOptions(s *Server) []fs.OpenOption {
+	out := []fs.OpenOption{
+		fs.WithCredentials(s.provider(t.cfg.Credentials, t.opts.DiscoveredCredentials)),
+	}
+	if addr := s.pinnedAddr(); addr.IsValid() {
+		out = append(out, fs.WithAddress(addr))
+	}
+	if pins := t.cfg.TrustedFingerprints(); len(pins) > 0 {
+		out = append(out, fs.TrustFingerprints(pins...))
+	}
+	if pool := t.cfg.RootCAs(); pool != nil {
+		out = append(out, fs.WithRootCAs(pool))
 	}
 	if t.cfg.Logger != nil {
-		out = append(out, pfs.WithLogger(t.cfg.Logger))
+		out = append(out, fs.WithLogger(t.cfg.Logger))
 	}
 	for _, o := range t.opts.OpenOptions {
-		if _, err := pfs.NewOpenConfig(kind, o); err == nil {
+		if _, err := fs.NewOpenConfig(s.kind, o); err == nil {
 			out = append(out, o)
 		}
 	}
@@ -327,13 +336,12 @@ func cleanUser(u string) string {
 }
 
 // identities returns the keys by which two observations of the same kind
-// are recognised as one host: the first label of the host name and each
-// address.
+// are recognised as one host: the full host name and each address. The first
+// label alone is not enough: any machine can announce "nas.evil.local".
 func identities(a registry.Announcement) []string {
 	var out []string
 	if a.Host != "" {
-		label, _, _ := strings.Cut(strings.ToLower(a.Host), ".")
-		out = append(out, "n:"+label)
+		out = append(out, "n:"+strings.ToLower(a.Host))
 	}
 	for _, ap := range a.Addrs {
 		out = append(out, "a:"+ap.Addr().WithZone("").Unmap().String())
@@ -471,7 +479,7 @@ func (t *table) newServer(o *observation) *Server {
 	for i := 2; t.entries[entry] != nil; i++ {
 		entry = entryName(name, a.Kind) + " (" + strconv.Itoa(i) + ")"
 	}
-	s := &Server{tbl: t, kind: a.Kind, entry: entry, obs: map[obsKey]*observation{}}
+	s := &Server{tbl: t, kind: a.Kind, entry: entry, origin: Source(o.key.src), obs: map[obsKey]*observation{}}
 	s.info.FirstSeen = time.Now()
 	t.servers = append(t.servers, s)
 	t.entries[entry] = s
@@ -502,6 +510,7 @@ func (t *table) refresh(s *Server) {
 		return cmp.Or(cmp.Compare(priority(a.key.src), priority(b.key.src)), cmp.Compare(a.key.src, b.key.src), cmp.Compare(a.key.id, b.key.id))
 	})
 	next := ServerInfo{Kind: s.kind, FirstSeen: s.info.FirstSeen, Version: s.info.Version}
+	var hostSrc registry.Source // the source of next.Host
 	var domains []*observation
 	domains = append(domains, obs...)
 	slices.SortStableFunc(domains, func(a, b *observation) int {
@@ -515,7 +524,9 @@ func (t *table) refresh(s *Server) {
 	for _, o := range obs {
 		a := o.a
 		next.Name = cmp.Or(next.Name, a.Name)
-		next.Host = cmp.Or(next.Host, a.Host)
+		if next.Host == "" && a.Host != "" {
+			next.Host, hostSrc = a.Host, o.key.src
+		}
 		next.Path = cmp.Or(next.Path, a.Path)
 		next.User = cmp.Or(next.User, a.User)
 		next.Model = cmp.Or(next.Model, a.Model)
@@ -547,12 +558,71 @@ func (t *table) refresh(s *Server) {
 	} else {
 		next.ID = serverID(next)
 	}
+	if s.pin == nil {
+		s.pin = &urlPin{host: next.Host, name: next.Name, port: next.Port, path: next.Path, user: next.User, domain: next.Domain}
+		if len(next.Addrs) > 0 {
+			if !pinnableHost(hostSrc, next.Host) {
+				s.pin.host = "" // the URL uses an observed address, never a bare name
+			}
+			s.pin.addr = next.Addrs[0]
+			for _, ap := range next.Addrs {
+				if next.Port == 0 || ap.Port() == next.Port {
+					s.pin.addr = ap
+					break
+				}
+			}
+		}
+	}
+	s.pin.apply(&next)
 	if s.url != nil && next.equalContent(s.info) {
 		return
 	}
 	next.Version++
-	s.info, s.url = next, buildURL(next)
+	urlInfo := next
+	if s.pin.host == "" {
+		urlInfo.Host = "" // the URL uses the pinned address
+	}
+	s.info, s.url = next, buildURL(urlInfo)
 	t.notify()
+}
+
+// pinnableHost reports whether a server may be opened by the host name h
+// that source src announced. Only an mDNS ".local" name qualifies: it names
+// the server for known_hosts, certificate and NTLM checks, and the
+// connection itself goes to the observed address (fs.WithAddress), so the
+// name is never resolved through unicast DNS. A bare NetBIOS or WS-Discovery
+// name is not a safe identity, so such a server is opened by the address it
+// answered from. A later mDNS name does not replace that: any host on the
+// link can send it.
+func pinnableHost(src registry.Source, h string) bool {
+	return src == registry.MDNS && strings.HasSuffix(strings.ToLower(h), ".local")
+}
+
+// urlPin holds the fields of a server's URL as its first observation set
+// them. Later observations, which any machine on the network can send, must
+// not redirect the URL of a server the application already knows, so refresh
+// puts these back over whatever it merged.
+type urlPin struct {
+	host, name, path, user, domain string
+	port                           uint16
+	addr                           netip.AddrPort // the observed address: the URL host when host is empty, else the connection target
+}
+
+// apply overwrites the URL fields of next with the pinned ones. The domain
+// is part of the URL only with a user name; without one it stays a hint that
+// later observations may fill in.
+func (p *urlPin) apply(next *ServerInfo) {
+	next.Port, next.Path, next.User = p.port, p.path, p.user
+	if p.host != "" {
+		next.Host = p.host
+	}
+	if p.user != "" {
+		next.Domain = p.domain
+	}
+	if p.addr.IsValid() {
+		next.Addrs = slices.DeleteFunc(next.Addrs, func(ap netip.AddrPort) bool { return ap == p.addr })
+		next.Addrs = slices.Insert(next.Addrs, 0, p.addr)
+	}
 }
 
 // serverID names a server by kind, host identity and path.

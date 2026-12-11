@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"strings"
 	"testing"
 	"testing/synctest"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
@@ -222,7 +222,7 @@ func TestReadContextCancelMidRead(t *testing.T) {
 		synctest.Wait()
 		cancel()
 		err = <-errc
-		var pe *fs.PathError
+		var pe *gofs.PathError
 		if !errors.Is(err, context.Canceled) || !errors.As(err, &pe) {
 			t.Errorf("error = %v, want PathError wrapping Canceled", err)
 		}
@@ -260,7 +260,7 @@ func TestPreferredReadSize(t *testing.T) {
 	fsys := mount(t, f)
 	file, _ := fsys.Open("big")
 	defer file.Close() //nolint:errcheck // test
-	if got := pfs.NewReader(t.Context(), file.(pfs.File)); got == nil {
+	if got := fs.NewReader(t.Context(), file.(fs.File)); got == nil {
 		t.Fatal("NewReader returned nil")
 	}
 	if p := file.(interface{ PreferredReadSize() int }).PreferredReadSize(); p != 10 {
@@ -312,7 +312,7 @@ func TestReadDirRestartsOnStaleCookie(t *testing.T) {
 			defer d.Close() //nolint:errcheck // test
 			var names []string
 			for {
-				ents, err := d.(fs.ReadDirFile).ReadDir(tt.chunk)
+				ents, err := d.(gofs.ReadDirFile).ReadDir(tt.chunk)
 				for _, e := range ents {
 					names = append(names, e.Name())
 				}

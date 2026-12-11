@@ -41,6 +41,28 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzDecodeAttrs -fuzztime 30s -parallel 2 ./nfs/internal/nfs4
 	go test -run '^$$' -fuzz FuzzReplyDecode -fuzztime 30s -parallel 2 ./internal/sunrpc
 	go test -run '^$$' -fuzz FuzzDecode -fuzztime 30s -parallel 2 ./internal/urlopt
+	go test -run '^$$' -fuzz FuzzHeader -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzNegotiateResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzFrameReader -fuzztime 30s -parallel 2 ./smb/internal/session
+	go test -run '^$$' -fuzz FuzzCompound -fuzztime 30s -parallel 2 ./smb/internal/session
+	go test -run '^$$' -fuzz FuzzDirectoryInfo -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzNegTokenResp -fuzztime 30s -parallel 2 ./internal/spnego
+	go test -run '^$$' -fuzz FuzzHintMechs -fuzztime 30s -parallel 2 ./internal/spnego
+	go test -run '^$$' -fuzz FuzzChallenge -fuzztime 30s -parallel 2 ./internal/ntlm
+	go test -run '^$$' -fuzz FuzzAVPairs -fuzztime 30s -parallel 2 ./internal/ntlm
+	go test -run '^$$' -fuzz FuzzIoctlResponse -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzTransform -fuzztime 30s -parallel 2 ./smb/internal/wire
+	go test -run '^$$' -fuzz FuzzDecrypt -fuzztime 30s -parallel 2 ./smb/internal/smbcrypto
+	go test -run '^$$' -fuzz FuzzOpen -fuzztime 30s -parallel 2 ./internal/ccm
+	go test -run '^$$' -fuzz FuzzOpenURL -fuzztime 30s -parallel 2 ./smb
+	go test -run '^$$' -fuzz FuzzPDU -fuzztime 30s -parallel 2 ./internal/dcerpc
+	go test -run '^$$' -fuzz FuzzShareEnumResponse -fuzztime 30s -parallel 2 ./smb/internal/client
+	go test -run '^$$' -fuzz FuzzAuthTokens -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz FuzzFrame$$ -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz FuzzTransform -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz FuzzCCM -fuzztime 30s -parallel 2 ./smb/internal/smbtest
+	go test -run '^$$' -fuzz FuzzRPC -fuzztime 30s -parallel 2 ./smb/internal/smbtest
 	go test -run '^$$' -fuzz '^FuzzDIDL$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
 	go test -run '^$$' -fuzz '^FuzzDuration$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
 	go test -run '^$$' -fuzz '^FuzzProtocolInfo$$' -fuzztime 30s -parallel 2 ./upnp/internal/didl
@@ -203,8 +225,78 @@ ftp-integration: ftp-up
 	$(MAKE) ftp-down; \
 	exit $$exit_code
 
+# Samba for the smb package on 127.0.0.1:14450: public (guest), private
+# (alice/alice), music (only alice can enter) and secure (alice, encrypted
+# only) shares, and a second user bob/bob. SMB_MAX_PROTOCOL lowers server max
+# protocol; SMB_SIGNING=mandatory makes the server require signing;
+# SMB_ENCRYPT=required makes it require encryption with SMB_CIPHERS.
+SMB_MAX_PROTOCOL ?=
+SMB_SIGNING ?=
+SMB_ENCRYPT ?=
+SMB_CIPHERS ?=
+
+.PHONY: smb-up
+smb-up:
+	docker build -t beatglow/fs-samba:latest test/integration/samba
+	docker rm -f fs-samba >/dev/null 2>&1 || true
+	docker run -d --name fs-samba -e SMB_MAX_PROTOCOL=$(SMB_MAX_PROTOCOL) -e SMB_SIGNING=$(SMB_SIGNING) -e SMB_ENCRYPT=$(SMB_ENCRYPT) -e SMB_CIPHERS=$(SMB_CIPHERS) -p 127.0.0.1:14450:445/tcp beatglow/fs-samba:latest
+	@echo "Waiting for Samba to be ready..."
+	@for i in {1..60}; do \
+		if docker exec fs-samba bash -c ': </dev/tcp/127.0.0.1/445' >/dev/null 2>&1; then \
+			echo "Samba is ready!"; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "Timeout waiting for Samba"; \
+	docker logs fs-samba; \
+	exit 1
+
+.PHONY: smb-down
+smb-down:
+	docker stop fs-samba 2>/dev/null || true
+	docker rm fs-samba 2>/dev/null || true
+
+# Runs the smb integration tests once per Samba server max protocol, once
+# with server signing = mandatory, and with encryption required: AES-128-CCM
+# on 3.0 and each cipher on 3.1.1. Each variant is
+# protocol=dialect=signing=encrypt=cipher, with - for the default ciphers.
+SMB_VARIANTS = SMB2_02=2.0.2=auto=default=- SMB2_10=2.1=auto=default=- \
+	SMB3_00=3.0=auto=default=- SMB3_02=3.0.2=auto=default=- SMB3_11=3.1.1=auto=default=- \
+	SMB3_11=3.1.1=mandatory=default=- SMB3_00=3.0=auto=required=AES-128-CCM \
+	SMB3_11=3.1.1=auto=required=AES-128-CCM SMB3_11=3.1.1=auto=required=AES-128-GCM \
+	SMB3_11=3.1.1=auto=required=AES-256-CCM SMB3_11=3.1.1=auto=required=AES-256-GCM
+
+.PHONY: integration-smb
+integration-smb:
+	@exit_code=0; \
+	for p in $(SMB_VARIANTS); do \
+		proto=$$(echo $$p | cut -d= -f1); dialect=$$(echo $$p | cut -d= -f2); signing=$$(echo $$p | cut -d= -f3); \
+		encrypt=$$(echo $$p | cut -d= -f4); cipher=$$(echo $$p | cut -d= -f5); \
+		[ "$$cipher" = "-" ] && cipher=; \
+		echo "== server max protocol = $$proto, signing = $$signing, encrypt = $$encrypt $$cipher"; \
+		$(MAKE) smb-up SMB_MAX_PROTOCOL=$$proto SMB_SIGNING=$$signing SMB_ENCRYPT=$$encrypt SMB_CIPHERS=$$cipher >/dev/null || { exit_code=1; break; }; \
+		SMB_TEST_ADDR=127.0.0.1:14450 SMB_TEST_CONTAINER=fs-samba SMB_TEST_MAX_DIALECT=$$dialect SMB_TEST_SIGNING=$$signing \
+		SMB_TEST_ENCRYPT=$$encrypt SMB_TEST_CIPHER=$$cipher \
+			go test -tags integration -count=1 -run '^TestIntegration' ./smb/... || exit_code=1; \
+	done; \
+	$(MAKE) smb-down; \
+	exit $$exit_code
+
+# Downloads the SMB spec PDFs into docs/smb/ms and docs/smb/opengroup (not
+# committed; see docs/smb/README.md).
+.PHONY: smb-specs
+smb-specs:
+	scripts/fetch-smb-specs.sh
+
+# Checks against real SMB servers. Run by hand, never by automation:
+#   SMB_LIVE_URLS=smb://nas/music,smb://volumio/ make live-smb
+.PHONY: live-smb
+live-smb:
+	go test -tags live -count=1 -v -run '^TestLive' ./smb/
+
 .PHONY: integration-all
-integration-all: integration-up webdav-up http-up sftp-up ftp-up
+integration-all: integration-up webdav-up http-up sftp-up smb-up ftp-up
 	@exit_code=0; \
 	NFS_TEST_ADDR=127.0.0.1:20490 NFS_TEST_EXPORT=/export \
 	WEBDAV_TEST_URL=http://127.0.0.1:20080/dav/ \
@@ -221,8 +313,9 @@ integration-all: integration-up webdav-up http-up sftp-up ftp-up
 	SFTP_TEST_KNOWN_HOSTS=$(CURDIR)/test/integration/sftp/known_hosts_dir/known_hosts \
 	SFTP_TEST_ROOT=/home/test/export \
 	$(FTP_TEST_ENV) \
+	SMB_TEST_ADDR=127.0.0.1:14450 SMB_TEST_CONTAINER=fs-samba \
 	go test -tags integration -count=1 ./... || exit_code=$$?; \
-	$(MAKE) integration-down webdav-down http-down sftp-down ftp-down; \
+	$(MAKE) integration-down webdav-down http-down sftp-down smb-down ftp-down; \
 	exit $$exit_code
 
 # End-to-end test of package discover inside a Docker network (multicast does
@@ -234,7 +327,7 @@ discover-integration:
 	$(DISCOVER_COMPOSE) build
 	GOMAXPROCS=2 GOOS=linux GOARCH=$$(go env GOARCH) CGO_ENABLED=0 go test -c -tags integration -o test/integration/discover/discover.test ./discover/
 	@exit_code=0; \
-	$(DISCOVER_COMPOSE) up -d nfs dav sftp ftp avahi minidlna wsdd nmbd || exit_code=$$?; \
+	$(DISCOVER_COMPOSE) up -d nfs dav sftp smb ftp avahi minidlna wsdd nmbd || exit_code=$$?; \
 	if [ $$exit_code -eq 0 ]; then \
 		sleep 10; \
 		DISCOVER_TEST_WSD=1 DISCOVER_TEST_NETBIOS=1 $(DISCOVER_COMPOSE) run runner /discover.test -test.v -test.run TestDiscoverCompose || exit_code=$$?; \

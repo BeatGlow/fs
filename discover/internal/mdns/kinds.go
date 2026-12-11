@@ -29,7 +29,10 @@ const (
 )
 
 var allTypes = []svcType{
-	{name: "_smb._tcp.local.", kind: "smb", path: true, user: true},
+	// An SMB URL names the host only: smb://host/ lists every share, and a
+	// TXT path= from an unauthenticated responder must not pick the share
+	// or folder the user lands in. The key stays an attribute.
+	{name: "_smb._tcp.local.", kind: "smb", user: true},
 	{name: "_nfs._tcp.local.", kind: "nfs", path: true},
 	{name: "_webdav._tcp.local.", kind: "webdav", path: true, user: true},
 	{name: "_webdavs._tcp.local.", kind: "webdavs", path: true, user: true},

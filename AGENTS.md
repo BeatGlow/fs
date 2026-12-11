@@ -10,7 +10,7 @@ Guidance for AI agents and contributors working on `github.com/BeatGlow/fs`.
 
 These rules are enforced by the `pure-go` pre-commit hook (`scripts/check-pure-go.sh`) and the `depguard` linter in `.golangci.yml`.
 
-## Clean-room rule (NFS, SFTP and FTP clients)
+## Clean-room rule (NFS, SFTP, SMB and FTP clients)
 
 The NFSv4 client (`nfs/`, `internal/xdr`, `internal/xdrgen`, `internal/sunrpc`) is a clean-room
 implementation. Allowed references: `docs/nfs/**` (RFCs and extracted XDR),
@@ -23,6 +23,13 @@ Go standard library, and the `golang.org/x/crypto/ssh` documentation. `x/crypto/
 `agent`) is allowed as the SSH transport, but the SFTP subsystem protocol is ours. Do **not** read, search for
 or copy from other SFTP implementations (`pkg/sftp`, OpenSSH `sftp-client.c` and `sftp-server.c`, libssh2,
 etc.). Running OpenSSH `sshd` as a black-box test server is allowed.
+
+The SMB client (`smb/`, its `internal` packages, and `internal/spnego`, `internal/ntlm`, `internal/cmac`,
+`internal/ccm` and `internal/dcerpc`) is clean-room too. Allowed references: `docs/smb/**` and the RFCs and
+specifications it indexes, the Go standard library, and the `golang.org/x/...` documentation. Do **not** read,
+search for or copy from other SMB, CIFS, NTLM, SPNEGO or DCE/RPC implementations (Samba source, smbclient,
+cifs-utils, go-smb2, Impacket, Wireshark dissectors, etc.). Running Samba as a black-box test server is
+allowed, and so are packet captures of our own client talking to it.
 
 The FTP client (`ftp/`, its `internal` packages, `internal/portrange`) is clean-room too. Allowed references:
 `docs/ftp/**`, the shared RFCs at the top of `docs/`, the Go standard library, and this repository's own code.
@@ -41,6 +48,21 @@ protocol folders link to them instead of keeping copies.
 
 All Go code follows [`docs/go-style.md`](docs/go-style.md), an extract of the Google Go Style
 Guide. Read it before writing or reviewing Go code.
+
+## Formatting
+
+Format Go code with `goimports -local github.com/BeatGlow/fs` (or `make fmt`), not `gofmt`.
+It formats as gofmt does and also sorts imports into three groups: standard library, other
+modules, then this module. The `goimports-check` pre-commit hook and golangci-lint reject
+files formatted any other way.
+
+Name an import only when two imports in the same file would otherwise have the same name.
+Then rename the upstream package and keep this module's own name: `io/fs` next to
+`github.com/BeatGlow/fs` becomes `gofs`, and `net/http` next to our `http` package becomes
+`gohttp`. When both come from outside the module, name the one that reads better
+(`crand "crypto/rand"` next to `math/rand/v2`). The one exception is a path whose last
+element looks like a major version, such as `nfs/internal/v4`: goimports names those imports
+itself, so keep the name it writes.
 
 ## Go rules
 

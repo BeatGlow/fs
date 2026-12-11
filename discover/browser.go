@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 	"github.com/BeatGlow/fs/internal/logx"
 )
@@ -33,7 +33,7 @@ type browser struct {
 
 // startBrowser resolves opts and starts the backends. Their lifetime is ctx's
 // children: stop, or cancelling ctx, ends them.
-func startBrowser(ctx context.Context, opts []pfs.OpenOption) (*browser, error) {
+func startBrowser(ctx context.Context, opts []fs.OpenOption) (*browser, error) {
 	o, cfg, err := settings(opts)
 	if err != nil {
 		return nil, err
@@ -96,9 +96,9 @@ func (b *browser) stop() {
 //
 // The yielded servers belong to the caller, who closes them with
 // Server.Close; they stay usable after the loop ends. Options are those of
-// [Open]; fs.WithCredentials and fs.WithLogger apply to discovery and are
-// inherited by the servers.
-func Servers(ctx context.Context, opts ...pfs.OpenOption) iter.Seq2[*Server, error] {
+// [Open]; fs.WithLogger is inherited by the servers; fs.WithCredentials
+// only with WithDiscoveredCredentials.
+func Servers(ctx context.Context, opts ...fs.OpenOption) iter.Seq2[*Server, error] {
 	return func(yield func(*Server, error) bool) {
 		b, err := startBrowser(ctx, opts)
 		if err != nil {
@@ -135,7 +135,7 @@ func Servers(ctx context.Context, opts ...pfs.OpenOption) iter.Seq2[*Server, err
 // sorted by neighbourhood name. If every source failed it returns the error
 // with whatever was found. The servers belong to the caller, who closes
 // them.
-func Scan(ctx context.Context, d time.Duration, opts ...pfs.OpenOption) ([]*Server, error) {
+func Scan(ctx context.Context, d time.Duration, opts ...fs.OpenOption) ([]*Server, error) {
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	var out []*Server

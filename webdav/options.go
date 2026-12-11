@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
@@ -47,7 +48,7 @@ type Options struct {
 	// for each host and realm, and the result is cached for the life of the
 	// FS. The client gives up after fs.ErrNoCredentials or 3 attempts.
 	// Default: none; a password in the URL is the static alternative.
-	creds pfs.CredentialsProvider
+	creds fs.CredentialsProvider
 
 	// reqURL is the opened URL without its password, for credentials and
 	// trust requests; name is the advertised server name. roots and trust
@@ -55,7 +56,10 @@ type Options struct {
 	reqURL *url.URL
 	name   string
 	roots  *x509.CertPool
-	trust  *httpx.Trust
+
+	// addr is the address from fs.WithAddress, or invalid.
+	addr  netip.Addr
+	trust *httpx.Trust
 
 	// BearerToken returns the token for "Authorization: Bearer". It is
 	// called again after a 401 on a request that used a cached token, so
@@ -183,7 +187,7 @@ type Options struct {
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
@@ -420,6 +424,7 @@ func (o *Options) httpConfig() httpx.Config {
 	return httpx.Config{
 		TLSConfig:             o.tlsConfig(),
 		Trust:                 o.trust,
+		Address:               o.addr,
 		Proxy:                 o.Proxy,
 		Transport:             o.Transport,
 		DialTimeout:           o.DialTimeout,
@@ -447,6 +452,6 @@ func (o *Options) httpConfig() httpx.Config {
 const maxReadAheadBytes = 64 << 20
 
 // errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
-var errInvalidOption = fmt.Errorf("webdav: invalid option: %w", pfs.ErrInvalid)
+var errInvalidOption = fmt.Errorf("webdav: invalid option: %w", fs.ErrInvalid)
 
 var errNoHost = errors.New("webdav: URL has no host")

@@ -5,14 +5,14 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
 
@@ -32,7 +32,7 @@ func fakeTree() fstest.MapFS {
 }
 
 // fakeFS starts a fake server serving fakeTree at /dav and dials it.
-func fakeFS(t *testing.T, so *davtest.Options, o *Options, extra ...pfs.OpenOption) (*FS, *davtest.Server) {
+func fakeFS(t *testing.T, so *davtest.Options, o *Options, extra ...fs.OpenOption) (*FS, *davtest.Server) {
 	t.Helper()
 	if so == nil {
 		so = &davtest.Options{}
@@ -42,7 +42,7 @@ func fakeFS(t *testing.T, so *davtest.Options, o *Options, extra ...pfs.OpenOpti
 	if o == nil {
 		o = &Options{}
 	}
-	f, err := Dial(context.Background(), srv.URL(), append([]pfs.OpenOption{use(o)}, extra...)...)
+	f, err := Dial(context.Background(), srv.URL(), append([]fs.OpenOption{use(o)}, extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,19 +68,19 @@ func TestFakeStat(t *testing.T) {
 	if fi.Name() != "a.txt" || fi.Size() != 10 || fi.IsDir() || fi.Mode() != 0o444 || !fi.ModTime().Equal(fakeMod) {
 		t.Errorf("a.txt = %v", fi)
 	}
-	id, ok := fi.(pfs.IdentityInfo)
+	id, ok := fi.(fs.IdentityInfo)
 	if !ok || id.Version() == "" || !strings.HasPrefix(id.Version(), `"`) {
 		t.Errorf("identity = %v %v", id, ok)
 	}
 	if a, ok := fi.Sys().(*Attr); !ok || a.ETag != id.Version() || a.ContentType == "" {
 		t.Errorf("Sys = %#v", fi.Sys())
 	}
-	if v := pfs.Version(fi); v != id.Version() {
+	if v := fs.Version(fi); v != id.Version() {
 		t.Errorf("fs.Version = %q", v)
 	}
 	for _, name := range []string{"music", "music/sub", "music/empty", "."} {
 		d, err := f.Stat(name)
-		if err != nil || !d.IsDir() || d.Mode() != fs.ModeDir|0o555 {
+		if err != nil || !d.IsDir() || d.Mode() != gofs.ModeDir|0o555 {
 			t.Errorf("Stat(%q) = %v, %v", name, d, err)
 		}
 	}
@@ -96,10 +96,10 @@ func TestFakeStat(t *testing.T) {
 	if fi, err := f.Stat("plus+and%pct.txt"); err != nil || fi.Size() != 3 {
 		t.Errorf("odd name: %v %v", fi, err)
 	}
-	if _, err := f.Stat("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.Stat("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("missing: %v", err)
 	}
-	var pe *fs.PathError
+	var pe *gofs.PathError
 	var we *Error
 	_, err = f.Stat("nope")
 	if !errors.As(err, &pe) || pe.Op != "stat" || pe.Path != "nope" || !errors.As(err, &we) || we.Status != 404 || we.Op != "PROPFIND" {
@@ -119,10 +119,10 @@ func TestFakeStatTyped(t *testing.T) {
 	if err != nil || ti.FSType() != "webdav" || ti.Size() != 10 {
 		t.Errorf("StatTyped = %v %v", ti, err)
 	}
-	if _, ok := ti.(pfs.IdentityInfo); !ok {
+	if _, ok := ti.(fs.IdentityInfo); !ok {
 		t.Error("identity lost")
 	}
-	if _, err := pfs.StatTypedContext(context.Background(), f, "nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := fs.StatTypedContext(context.Background(), f, "nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestFakeReadDir(t *testing.T) {
 		t.Errorf("names = %s", got)
 	}
 	for _, e := range ents {
-		if e.IsDir() != (e.Type() == fs.ModeDir) {
+		if e.IsDir() != (e.Type() == gofs.ModeDir) {
 			t.Errorf("%s: IsDir/Type disagree", e.Name())
 		}
 	}
@@ -158,7 +158,7 @@ func TestFakeReadDir(t *testing.T) {
 	if err != nil || len(root) != 5 {
 		t.Errorf("root: %d entries, %v", len(root), err)
 	}
-	if _, err := f.ReadDir("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.ReadDir("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("missing dir: %v", err)
 	}
 	empty, err := f.ReadDir("music/empty")
@@ -216,7 +216,7 @@ func TestFakeOpenAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, pfs.NewReader(context.Background(), file)); err != nil || !bytes.Equal(buf.Bytes(), want) {
+	if _, err := io.Copy(&buf, fs.NewReader(context.Background(), file)); err != nil || !bytes.Equal(buf.Bytes(), want) {
 		t.Errorf("Copy: %d bytes, %v", buf.Len(), err)
 	}
 }
@@ -224,7 +224,7 @@ func TestFakeOpenAndRead(t *testing.T) {
 func TestFakeOpenErrors(t *testing.T) {
 	t.Parallel()
 	f, _ := fakeFS(t, nil, nil)
-	if _, err := f.Open("nope.txt"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.Open("nope.txt"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Open missing: %v", err)
 	}
 	d, err := f.Open("music")
@@ -235,19 +235,19 @@ func TestFakeOpenErrors(t *testing.T) {
 	if _, err := d.Read(make([]byte, 1)); err == nil {
 		t.Error("Read on a directory succeeded")
 	}
-	df := d.(pfs.File)
-	if _, err := df.ReadAtContext(nil, make([]byte, 1), 0); !errors.Is(err, fs.ErrInvalid) { //nolint:staticcheck // nil ctx is valid
+	df := d.(fs.File)
+	if _, err := df.ReadAtContext(nil, make([]byte, 1), 0); !errors.Is(err, gofs.ErrInvalid) { //nolint:staticcheck // nil ctx is valid
 		t.Errorf("ReadAt on dir: %v", err)
 	}
-	if _, err := df.SeekContext(nil, 0, 0); !errors.Is(err, fs.ErrInvalid) { //nolint:staticcheck // nil ctx is valid
+	if _, err := df.SeekContext(nil, 0, 0); !errors.Is(err, gofs.ErrInvalid) { //nolint:staticcheck // nil ctx is valid
 		t.Errorf("Seek on dir: %v", err)
 	}
-	if _, err := d.(fs.ReadDirFile).ReadDir(-1); err != nil {
+	if _, err := d.(gofs.ReadDirFile).ReadDir(-1); err != nil {
 		t.Errorf("ReadDir: %v", err)
 	}
 	a, _ := f.Open("a.txt")
 	defer func() { _ = a.Close() }()
-	if _, err := a.(fs.ReadDirFile).ReadDir(-1); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := a.(gofs.ReadDirFile).ReadDir(-1); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadDir on file: %v", err)
 	}
 }
@@ -260,7 +260,7 @@ func TestFakeDirFilePaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = d.Close() }()
-	rd := d.(fs.ReadDirFile)
+	rd := d.(gofs.ReadDirFile)
 	var names []string
 	for {
 		ents, err := rd.ReadDir(4)
@@ -295,14 +295,14 @@ func TestFakeReadFile(t *testing.T) {
 	if err != nil || string(b) != "0123456789" {
 		t.Errorf("ReadFile = %q, %v", b, err)
 	}
-	if _, err := f.ReadFile("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.ReadFile("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("missing: %v", err)
 	}
 	if _, err := f.ReadFile("music"); err == nil {
 		t.Error("ReadFile on a directory succeeded")
 	}
 	small, _ := fakeFS(t, nil, &Options{MaxReadFile: 100})
-	if _, err := small.ReadFile("big.bin"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := small.ReadFile("big.bin"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("over limit: %v", err)
 	}
 	if b, err := small.ReadFile("a.txt"); err != nil || len(b) != 10 {
@@ -317,17 +317,17 @@ func TestFakeSub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, err := fs.ReadFile(sub, "Björk #1.flac"); err != nil || string(b) != "flacdata" {
+	if b, err := gofs.ReadFile(sub, "Björk #1.flac"); err != nil || string(b) != "flacdata" {
 		t.Errorf("ReadFile = %q %v", b, err)
 	}
-	if _, err := fs.Stat(sub, "sub/deep.mp3"); err != nil {
+	if _, err := gofs.Stat(sub, "sub/deep.mp3"); err != nil {
 		t.Error(err)
 	}
-	subsub, err := sub.(fs.SubFS).Sub("sub")
+	subsub, err := sub.(gofs.SubFS).Sub("sub")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ents, err := fs.ReadDir(subsub, "."); err != nil || len(ents) != 1 || ents[0].Name() != "deep.mp3" {
+	if ents, err := gofs.ReadDir(subsub, "."); err != nil || len(ents) != 1 || ents[0].Name() != "deep.mp3" {
 		t.Errorf("ReadDir = %v %v", ents, err)
 	}
 	if err := fstest.TestFS(sub, "Björk #1.flac", "sub/deep.mp3"); err != nil {
@@ -339,19 +339,19 @@ func TestFakeSub(t *testing.T) {
 	if _, err := f.Sub("a.txt"); err == nil {
 		t.Error("Sub of a file succeeded")
 	}
-	if _, err := f.Sub("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.Sub("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Sub missing: %v", err)
 	}
 	// Closing a view does nothing; closing the FS ends everything.
 	_ = sub.(*FS).Close()
-	if _, err := fs.Stat(sub, "."); err != nil {
+	if _, err := gofs.Stat(sub, "."); err != nil {
 		t.Errorf("after view Close: %v", err)
 	}
 	_ = f.Close()
-	if _, err := fs.Stat(sub, "."); !errors.Is(err, fs.ErrClosed) {
+	if _, err := gofs.Stat(sub, "."); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("after FS Close: %v", err)
 	}
-	if _, err := f.Sub("music"); !errors.Is(err, fs.ErrClosed) {
+	if _, err := f.Sub("music"); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Sub after Close: %v", err)
 	}
 }
@@ -366,7 +366,7 @@ func TestFakeChangedETag(t *testing.T) {
 	defer func() { _ = file.Close() }()
 	srv.Faults().Add(davtest.Fault{Kind: davtest.FaultETagChange, Method: "GET", Count: -1})
 	_, err = file.(io.ReaderAt).ReadAt(make([]byte, 10), 0)
-	if !errors.Is(err, ErrChanged) || !errors.Is(err, fs.ErrInvalid) {
+	if !errors.Is(err, ErrChanged) || !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -375,7 +375,7 @@ func TestFakeWeakETag(t *testing.T) {
 	t.Parallel()
 	f, _ := fakeFS(t, &davtest.Options{WeakETags: true}, nil)
 	fi, err := f.Stat("a.txt")
-	if err != nil || !strings.HasPrefix(fi.(pfs.IdentityInfo).Version(), "W/") {
+	if err != nil || !strings.HasPrefix(fi.(fs.IdentityInfo).Version(), "W/") {
 		t.Fatalf("version = %v %v", fi, err)
 	}
 	b, err := f.ReadFile("a.txt")
@@ -396,12 +396,12 @@ func TestFakeOCExtension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, ok := pfs.FileID(fi); !ok || id == "" {
+	if id, ok := fs.FileID(fi); !ok || id == "" {
 		t.Errorf("FileID = %q %v", id, ok)
 	}
 	plain, _ := fakeFS(t, &davtest.Options{OC: true}, nil)
 	fi, _ = plain.Stat("a.txt")
-	if id, ok := pfs.FileID(fi); ok {
+	if id, ok := fs.FileID(fi); ok {
 		t.Errorf("FileID without the extension = %q", id)
 	}
 }
@@ -412,7 +412,7 @@ func TestFakeStatusMapping(t *testing.T) {
 		status int
 		is     error
 	}{
-		{403, fs.ErrPermission}, {404, fs.ErrNotExist}, {405, errors.ErrUnsupported}, {501, errors.ErrUnsupported}, {410, fs.ErrNotExist},
+		{403, gofs.ErrPermission}, {404, gofs.ErrNotExist}, {405, errors.ErrUnsupported}, {501, errors.ErrUnsupported}, {410, gofs.ErrNotExist},
 	}
 	for _, tc := range tests {
 		f, srv := fakeFS(t, nil, &Options{RetryTimeout: -1})
@@ -456,7 +456,7 @@ func TestFakeContext(t *testing.T) {
 	}
 	d, _ := f.Open(".")
 	defer func() { _ = d.Close() }()
-	if _, err := d.(pfs.File).ReadDirContext(ctx, -1); !errors.Is(err, context.Canceled) {
+	if _, err := d.(fs.File).ReadDirContext(ctx, -1); !errors.Is(err, context.Canceled) {
 		t.Errorf("File.ReadDir: %v", err)
 	}
 }
@@ -518,14 +518,14 @@ func TestFakeAuth(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
 			var calls int
-			prov := pfs.CredentialsFunc(func(_ context.Context, r pfs.CredentialRequest) (pfs.Credentials, error) {
+			prov := fs.CredentialsFunc(func(_ context.Context, r fs.CredentialRequest) (fs.Credentials, error) {
 				calls++
 				if r.Realm != "davtest" || r.URL == nil || r.URL.User != nil && func() bool { _, ok := r.URL.User.Password(); return ok }() {
 					t.Errorf("request = %+v", r)
 				}
-				return pfs.Credentials{Username: "user", Password: "secret"}, nil
+				return fs.Credentials{Username: "user", Password: "secret"}, nil
 			})
-			f, srv := fakeFS(t, &davtest.Options{Auth: mode.auth, DigestAlgorithm: mode.alg}, &Options{AllowInsecureAuth: true}, pfs.WithCredentials(prov))
+			f, srv := fakeFS(t, &davtest.Options{Auth: mode.auth, DigestAlgorithm: mode.alg}, &Options{AllowInsecureAuth: true}, fs.WithCredentials(prov))
 			for i := 0; i < 3; i++ {
 				if b, err := f.ReadFile("a.txt"); err != nil || string(b) != "0123456789" {
 					t.Fatalf("ReadFile = %q %v", b, err)
@@ -539,8 +539,8 @@ func TestFakeAuth(t *testing.T) {
 			}
 		})
 	}
-	_, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{AllowInsecureAuth: true}, pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "secret"})))
-	if _, err := Dial(context.Background(), srv.URL(), use(&Options{AllowInsecureAuth: true}), pfs.WithCredentials(pfs.StaticCredentials(pfs.Credentials{Username: "user", Password: "wrong"}))); !errors.Is(err, fs.ErrPermission) {
+	_, srv := fakeFS(t, &davtest.Options{Auth: davtest.AuthBasic}, &Options{AllowInsecureAuth: true}, fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "user", Password: "secret"})))
+	if _, err := Dial(context.Background(), srv.URL(), use(&Options{AllowInsecureAuth: true}), fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "user", Password: "wrong"}))); !errors.Is(err, gofs.ErrPermission) {
 		t.Errorf("wrong password: %v", err)
 	}
 }

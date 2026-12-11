@@ -3,7 +3,7 @@ package index_test
 import (
 	"fmt"
 	"io"
-	nethttp "net/http"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -28,7 +28,7 @@ func genListing(tb testing.TB, flavor idxtest.Flavor, n int) string {
 	}
 	srv := idxtest.New(fsys, idxtest.Options{Flavor: flavor})
 	tb.Cleanup(srv.Close)
-	resp, err := nethttp.Get(srv.URL + "/d/")
+	resp, err := http.Get(srv.URL + "/d/")
 	if err != nil {
 		tb.Fatal(err)
 	}

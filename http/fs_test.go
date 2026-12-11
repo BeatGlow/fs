@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	iofs "io/fs"
-	nethttp "net/http"
+	gofs "io/fs"
+	gohttp "net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,7 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 	"github.com/BeatGlow/fs/http/internal/idxtest"
 	"github.com/BeatGlow/fs/internal/urlopt"
@@ -157,10 +157,10 @@ func TestStat(t *testing.T) {
 		{name: "a b.txt", size: 12},
 		{name: "docs/readme.txt", size: 5},
 		{name: "zero.txt"},
-		{name: "nope", wantErr: iofs.ErrNotExist},
-		{name: "docs/nope.txt", wantErr: iofs.ErrNotExist},
-		{name: "../x", wantErr: iofs.ErrInvalid},
-		{name: "/abs", wantErr: iofs.ErrInvalid},
+		{name: "nope", wantErr: gofs.ErrNotExist},
+		{name: "docs/nope.txt", wantErr: gofs.ErrNotExist},
+		{name: "../x", wantErr: gofs.ErrInvalid},
+		{name: "/abs", wantErr: gofs.ErrInvalid},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -169,7 +169,7 @@ func TestStat(t *testing.T) {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tc.wantErr)
 				}
-				var pe *iofs.PathError
+				var pe *gofs.PathError
 				if !errors.As(err, &pe) {
 					t.Errorf("err %T is not a *PathError", err)
 				}
@@ -184,7 +184,7 @@ func TestStat(t *testing.T) {
 			if !tc.dir && !fi.ModTime().Equal(mod) {
 				t.Errorf("ModTime = %v, want %v", fi.ModTime(), mod)
 			}
-			if tc.dir && fi.Mode() != pfs.ModeDir|0o555 {
+			if tc.dir && fi.Mode() != fs.ModeDir|0o555 {
 				t.Errorf("Mode = %v", fi.Mode())
 			}
 		})
@@ -201,7 +201,7 @@ func TestStat_IdentityAndAttr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, ok := fi.(pfs.IdentityInfo)
+	id, ok := fi.(fs.IdentityInfo)
 	if !ok {
 		t.Fatal("FileInfo does not implement IdentityInfo")
 	}
@@ -212,7 +212,7 @@ func TestStat_IdentityAndAttr(t *testing.T) {
 	if !ok || !a.SizeExact || a.ETag != id.Version() || a.Format != http.FormatAuto {
 		t.Errorf("Attr = %+v", fi.Sys())
 	}
-	tfi, err := pfs.StatTyped(f, "a b.txt")
+	tfi, err := fs.StatTyped(f, "a b.txt")
 	if err != nil || tfi.FSType() != "http" {
 		t.Errorf("StatTyped = %v, %v", tfi, err)
 	}
@@ -223,7 +223,7 @@ func TestStat_IdentityAndAttr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := pfs.Version(gi); v == "" || gi.(pfs.IdentityInfo).Version() == "" {
+	if v := fs.Version(gi); v == "" || gi.(fs.IdentityInfo).Version() == "" {
 		t.Errorf("Version = %q", v)
 	}
 	// Entries from a listing keep their Attr.Format.
@@ -231,7 +231,7 @@ func TestStat_IdentityAndAttr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ents[0].(pfs.FileInfo).Sys().(*http.Attr).Format; got != http.FormatJSON {
+	if got := ents[0].(fs.FileInfo).Sys().(*http.Attr).Format; got != http.FormatJSON {
 		t.Errorf("entry Format = %v, want json", got)
 	}
 }
@@ -285,10 +285,10 @@ func TestOpen_ReadAtSeekRead(t *testing.T) {
 			if err != nil || !bytes.Equal(tail, want[bigSize-10:]) {
 				t.Fatalf("tail = %d, %v", len(tail), err)
 			}
-			if _, err := sk.Seek(-1, io.SeekStart); !errors.Is(err, iofs.ErrInvalid) {
+			if _, err := sk.Seek(-1, io.SeekStart); !errors.Is(err, gofs.ErrInvalid) {
 				t.Errorf("Seek(-1) = %v", err)
 			}
-			if _, err := sk.Seek(0, 9); !errors.Is(err, iofs.ErrInvalid) {
+			if _, err := sk.Seek(0, 9); !errors.Is(err, gofs.ErrInvalid) {
 				t.Errorf("Seek(whence 9) = %v", err)
 			}
 		})
@@ -327,9 +327,9 @@ func TestFile_ConcurrentReadAt(t *testing.T) {
 func TestFile_ChangedWhileReading(t *testing.T) {
 	t.Parallel()
 	var changed atomic.Bool
-	f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
-		if r.Method == nethttp.MethodGet && r.Header.Get("Range") != "" && changed.Load() {
-			nethttp.Error(w, "changed", nethttp.StatusPreconditionFailed)
+	f, _ := dial(t, idxtest.Options{Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
+		if r.Method == gohttp.MethodGet && r.Header.Get("Range") != "" && changed.Load() {
+			gohttp.Error(w, "changed", gohttp.StatusPreconditionFailed)
 			return true
 		}
 		return false
@@ -352,13 +352,13 @@ func TestOpen_DirectoryFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.ReadContext(t.Context(), make([]byte, 1)); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := h.ReadContext(t.Context(), make([]byte, 1)); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Read on dir = %v", err)
 	}
-	if _, err := h.ReadAtContext(t.Context(), make([]byte, 1), 0); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := h.ReadAtContext(t.Context(), make([]byte, 1), 0); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadAt on dir = %v", err)
 	}
-	if _, err := h.SeekContext(t.Context(), 0, 0); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := h.SeekContext(t.Context(), 0, 0); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Seek on dir = %v", err)
 	}
 	first, err := h.ReadDirContext(t.Context(), 1)
@@ -379,10 +379,10 @@ func TestOpen_DirectoryFile(t *testing.T) {
 	if err := h.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Close(); !errors.Is(err, iofs.ErrClosed) {
+	if err := h.Close(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("second Close = %v", err)
 	}
-	if _, err := h.ReadDirContext(t.Context(), 1); !errors.Is(err, iofs.ErrClosed) {
+	if _, err := h.ReadDirContext(t.Context(), 1); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("ReadDir after Close = %v", err)
 	}
 
@@ -390,14 +390,14 @@ func TestOpen_DirectoryFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := file.ReadDirContext(t.Context(), 1); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := file.ReadDirContext(t.Context(), 1); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadDir on file = %v", err)
 	}
 	_ = file.Close()
-	if _, err := file.Stat(); !errors.Is(err, iofs.ErrClosed) {
+	if _, err := file.Stat(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after Close = %v", err)
 	}
-	if _, err := file.ReadContext(t.Context(), make([]byte, 1)); !errors.Is(err, iofs.ErrClosed) {
+	if _, err := file.ReadContext(t.Context(), make([]byte, 1)); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Read after Close = %v", err)
 	}
 }
@@ -413,7 +413,7 @@ func TestReadFile(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatalf("ReadFile(zero) = %q, %v", got, err)
 	}
-	if _, err := f.ReadFile("nope"); !errors.Is(err, iofs.ErrNotExist) {
+	if _, err := f.ReadFile("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Fatalf("ReadFile(nope) = %v", err)
 	}
 	if _, err := f.ReadFile("docs"); err == nil {
@@ -427,7 +427,7 @@ func TestReadFileMaxReadFile(t *testing.T) {
 	t.Parallel()
 	f, srv := dial(t, idxtest.Options{}, &http.Options{MaxReadFile: bigSize - 1})
 	before := srv.Count("GET /big.bin")
-	if _, err := f.ReadFile("big.bin"); !errors.Is(err, iofs.ErrInvalid) || !strings.Contains(err.Error(), "MaxReadFile") {
+	if _, err := f.ReadFile("big.bin"); !errors.Is(err, gofs.ErrInvalid) || !strings.Contains(err.Error(), "MaxReadFile") {
 		t.Fatalf("ReadFile over the limit = %v, want ErrInvalid naming MaxReadFile", err)
 	}
 	if n := srv.Count("GET /big.bin") - before; n != 0 {
@@ -440,10 +440,10 @@ func TestReadFileMaxReadFile(t *testing.T) {
 	if got, err := f.ReadFile("big.bin"); err != nil || len(got) != bigSize {
 		t.Errorf("file at the limit: %d bytes, %v", len(got), err)
 	}
-	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithMaxReadFile(-1)); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", http.WithMaxReadFile(-1)); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("negative MaxReadFile: %v", err)
 	}
-	if _, err := pfs.Open(t.Context(), srv.URL+"/?maxreadfile=5"); err != nil {
+	if _, err := fs.Open(t.Context(), srv.URL+"/?maxreadfile=5"); err != nil {
 		t.Errorf("maxreadfile from a URL: %v", err)
 	}
 }
@@ -455,15 +455,15 @@ func TestSub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := iofs.ReadFile(sub, "readme.txt")
+	b, err := gofs.ReadFile(sub, "readme.txt")
 	if err != nil || string(b) != "hello" {
 		t.Fatalf("ReadFile = %q, %v", b, err)
 	}
-	ents, err := iofs.ReadDir(sub, ".")
+	ents, err := gofs.ReadDir(sub, ".")
 	if err != nil || len(ents) != 2 {
 		t.Fatalf("ReadDir = %v, %v", ents, err)
 	}
-	if _, err := f.Sub("../x"); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := f.Sub("../x"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Sub(../x) = %v", err)
 	}
 	if same, err := f.Sub("."); err != nil || same.(*http.FS).Type() != "http" {
@@ -478,10 +478,10 @@ func TestSub(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Stat("a b.txt"); !errors.Is(err, iofs.ErrClosed) {
+	if _, err := f.Stat("a b.txt"); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after Close = %v", err)
 	}
-	if _, err := sub.(*http.FS).ReadDir("."); !errors.Is(err, iofs.ErrClosed) {
+	if _, err := sub.(*http.FS).ReadDir("."); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("view after Close = %v", err)
 	}
 }
@@ -520,8 +520,8 @@ func TestContextCancelled(t *testing.T) {
 
 	// A context cancelled in flight interrupts the request.
 	block := make(chan struct{})
-	slow, _ := dial(t, idxtest.Options{Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
-		if r.Method == nethttp.MethodGet && r.URL.Path == "/docs/" {
+	slow, _ := dial(t, idxtest.Options{Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+		if r.Method == gohttp.MethodGet && r.URL.Path == "/docs/" {
 			select {
 			case <-block:
 			case <-r.Context().Done():
@@ -542,7 +542,7 @@ func TestRegistry(t *testing.T) {
 	t.Parallel()
 	srv := idxtest.New(tree(), idxtest.Options{Flavor: idxtest.NginxHTML})
 	t.Cleanup(srv.Close)
-	fsys, err := pfs.Open(t.Context(), srv.URL+"/docs?format=html&tz=UTC&maxentries=50")
+	fsys, err := fs.Open(t.Context(), srv.URL+"/docs?format=html&tz=UTC&maxentries=50")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,11 +554,11 @@ func TestRegistry(t *testing.T) {
 		t.Fatalf("ReadFile = %q, %v", b, err)
 	}
 	for _, uri := range []string{srv.URL + "/?bogus=1", srv.URL + "/?format=yaml", srv.URL + "/?tz=Mars/Base", srv.URL + "/?maxentries=-1"} {
-		if _, err := pfs.Open(t.Context(), uri); err == nil {
+		if _, err := fs.Open(t.Context(), uri); err == nil {
 			t.Errorf("Open(%q) succeeded", uri)
 		}
 	}
-	kinds := pfs.Kinds()
+	kinds := fs.Kinds()
 	var have int
 	for _, k := range kinds {
 		if k == "http" || k == "https" {
@@ -574,7 +574,7 @@ func TestDial_Errors(t *testing.T) {
 	t.Parallel()
 	denied := idxtest.New(tree(), idxtest.Options{Flavor: idxtest.NoListing})
 	t.Cleanup(denied.Close)
-	spa := idxtest.New(tree(), idxtest.Options{Intercept: func(w nethttp.ResponseWriter, _ *nethttp.Request) bool {
+	spa := idxtest.New(tree(), idxtest.Options{Intercept: func(w gohttp.ResponseWriter, _ *gohttp.Request) bool {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, `<html><head><title>app</title></head><body><div id=root></div></body></html>`)
 		return true
@@ -588,12 +588,12 @@ func TestDial_Errors(t *testing.T) {
 		opts *http.Options
 		want error
 	}{
-		{"scheme", "ftp://h/", nil, iofs.ErrInvalid},
-		{"no host", "http:///x/", nil, iofs.ErrInvalid},
+		{"scheme", "ftp://h/", nil, gofs.ErrInvalid},
+		{"no host", "http:///x/", nil, gofs.ErrInvalid},
 		{"unknown query parameter", plain.URL + "/?nope=1", nil, urlopt.ErrUnknown},
-		{"bad options", plain.URL + "/", &http.Options{MaxEntries: -1}, iofs.ErrInvalid},
-		{"listing disabled", denied.URL + "/", nil, iofs.ErrPermission},
-		{"not found", plain.URL + "/nope/", nil, iofs.ErrNotExist},
+		{"bad options", plain.URL + "/", &http.Options{MaxEntries: -1}, gofs.ErrInvalid},
+		{"listing disabled", denied.URL + "/", nil, gofs.ErrPermission},
+		{"not found", plain.URL + "/nope/", nil, gofs.ErrNotExist},
 		{"a file", plain.URL + "/a%20b.txt", nil, http.ErrNotListing},
 		{"spa", spa.URL + "/", nil, http.ErrNotListing},
 		{"too many entries", plain.URL + "/", &http.Options{MaxEntries: 2}, http.ErrTooManyEntries},
@@ -621,8 +621,8 @@ func TestListing_Negotiation(t *testing.T) {
 	t.Run("accept header", func(t *testing.T) {
 		t.Parallel()
 		var accept atomic.Value
-		f, _ := dial(t, idxtest.Options{Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
-			if r.Method == nethttp.MethodGet && r.URL.Path == "/docs/" {
+		f, _ := dial(t, idxtest.Options{Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method == gohttp.MethodGet && r.URL.Path == "/docs/" {
 				accept.Store(r.Header.Get("Accept"))
 			}
 			return false
@@ -662,7 +662,7 @@ func TestListing_Negotiation(t *testing.T) {
 	t.Run("probe json query", func(t *testing.T) {
 		t.Parallel()
 		var probed atomic.Int32
-		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Lighttpd, Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Lighttpd, Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
 			if r.URL.RawQuery == "json" {
 				probed.Add(1)
 				w.Header().Set("Content-Type", "application/json")
@@ -681,8 +681,8 @@ func TestListing_Negotiation(t *testing.T) {
 	})
 	t.Run("other entries hidden", func(t *testing.T) {
 		t.Parallel()
-		f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
-			if r.Method == nethttp.MethodGet && r.URL.Path == "/docs/" {
+		f, _ := dial(t, idxtest.Options{Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method == gohttp.MethodGet && r.URL.Path == "/docs/" {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, `[{"name":"pipe","type":"other"},{"name":"f","type":"file","size":1}]`)
 				return true
@@ -700,9 +700,9 @@ func TestStat_ServerQuirks(t *testing.T) {
 	t.Parallel()
 	t.Run("HEAD not allowed", func(t *testing.T) {
 		t.Parallel()
-		f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
-			if r.Method == nethttp.MethodHead && r.URL.Path != "/" {
-				nethttp.Error(w, "no", nethttp.StatusMethodNotAllowed)
+		f, _ := dial(t, idxtest.Options{Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method == gohttp.MethodHead && r.URL.Path != "/" {
+				gohttp.Error(w, "no", gohttp.StatusMethodNotAllowed)
 				return true
 			}
 			return false
@@ -715,15 +715,15 @@ func TestStat_ServerQuirks(t *testing.T) {
 		if err != nil || !di.IsDir() {
 			t.Fatalf("Stat(docs) = %v, %v", di, err)
 		}
-		if _, err := f.Stat("nope"); !errors.Is(err, iofs.ErrNotExist) {
+		if _, err := f.Stat("nope"); !errors.Is(err, gofs.ErrNotExist) {
 			t.Fatalf("Stat(nope) = %v", err)
 		}
 	})
 	t.Run("server ignores Range on the size probe", func(t *testing.T) {
 		t.Parallel()
-		f, _ := dial(t, idxtest.Options{IgnoreRange: true, Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
-			if r.Method == nethttp.MethodHead && r.URL.Path != "/" {
-				nethttp.Error(w, "no", nethttp.StatusNotImplemented)
+		f, _ := dial(t, idxtest.Options{IgnoreRange: true, Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method == gohttp.MethodHead && r.URL.Path != "/" {
+				gohttp.Error(w, "no", gohttp.StatusNotImplemented)
 				return true
 			}
 			return false
@@ -737,7 +737,7 @@ func TestStat_ServerQuirks(t *testing.T) {
 		t.Parallel()
 		// A server answering 200 text/html for a name, and 404 for name/,
 		// serves a file.
-		f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		f, _ := dial(t, idxtest.Options{Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
 			if r.URL.Path == "/page.html" {
 				w.Header().Set("Content-Type", "text/html")
 				w.Header().Set("Content-Length", "7")
@@ -752,14 +752,14 @@ func TestStat_ServerQuirks(t *testing.T) {
 	})
 	t.Run("forbidden", func(t *testing.T) {
 		t.Parallel()
-		f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+		f, _ := dial(t, idxtest.Options{Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
 			if r.URL.Path == "/secret" {
-				nethttp.Error(w, "no", nethttp.StatusForbidden)
+				gohttp.Error(w, "no", gohttp.StatusForbidden)
 				return true
 			}
 			return false
 		}}, nil)
-		if _, err := f.Stat("secret"); !errors.Is(err, iofs.ErrPermission) {
+		if _, err := f.Stat("secret"); !errors.Is(err, gofs.ErrPermission) {
 			t.Fatalf("Stat = %v", err)
 		}
 		var he *http.Error
@@ -779,7 +779,7 @@ func TestReaderAdapter(t *testing.T) {
 	}
 	defer func() { _ = h.Close() }()
 	var buf bytes.Buffer
-	n, err := io.Copy(&buf, pfs.NewReader(t.Context(), h))
+	n, err := io.Copy(&buf, fs.NewReader(t.Context(), h))
 	if err != nil || n != bigSize || !bytes.Equal(buf.Bytes(), content(bigSize)) {
 		t.Fatalf("Copy = %d, %v", n, err)
 	}
@@ -803,9 +803,9 @@ func TestReadAt_RangeIgnoredFarOffset(t *testing.T) {
 // client refuses that redirect and still recognizes the directory.
 func TestStat_DirectoryRedirectToOtherOrigin(t *testing.T) {
 	t.Parallel()
-	f, _ := dial(t, idxtest.Options{Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
+	f, _ := dial(t, idxtest.Options{Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
 		if r.URL.Path == "/docs" {
-			nethttp.Redirect(w, r, "http://example.invalid/docs/", nethttp.StatusMovedPermanently)
+			gohttp.Redirect(w, r, "http://example.invalid/docs/", gohttp.StatusMovedPermanently)
 			return true
 		}
 		return false
@@ -821,7 +821,7 @@ func TestStat_DirectoryRedirectToOtherOrigin(t *testing.T) {
 
 func TestStatMissing(t *testing.T) {
 	t.Parallel()
-	entry := func(t *testing.T, ents []pfs.DirEntry, name string) pfs.DirEntry {
+	entry := func(t *testing.T, ents []fs.DirEntry, name string) fs.DirEntry {
 		t.Helper()
 		for _, e := range ents {
 			if e.Name() == name {
@@ -879,8 +879,8 @@ func TestStatMissing(t *testing.T) {
 	})
 	t.Run("fs.EntryInfoContext cancels the HEAD", func(t *testing.T) {
 		t.Parallel()
-		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
-			if r.Method != nethttp.MethodHead {
+		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method != gohttp.MethodHead {
 				return false
 			}
 			// Answer only after the client gives up, or much later
@@ -898,7 +898,7 @@ func TestStatMissing(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
 		start := time.Now()
-		_, err = pfs.EntryInfoContext(ctx, entry(t, ents, "zero.txt"))
+		_, err = fs.EntryInfoContext(ctx, entry(t, ents, "zero.txt"))
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("EntryInfoContext = %v; want context.DeadlineExceeded", err)
 		}
@@ -910,9 +910,9 @@ func TestStatMissing(t *testing.T) {
 		t.Parallel()
 		var fail atomic.Bool
 		fail.Store(true)
-		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(w nethttp.ResponseWriter, r *nethttp.Request) bool {
-			if r.Method == nethttp.MethodHead && r.URL.Path == "/zero.txt" && fail.Load() {
-				nethttp.Error(w, "gone", nethttp.StatusForbidden)
+		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(w gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method == gohttp.MethodHead && r.URL.Path == "/zero.txt" && fail.Load() {
+				gohttp.Error(w, "gone", gohttp.StatusForbidden)
 				return true
 			}
 			return false
@@ -923,14 +923,14 @@ func TestStatMissing(t *testing.T) {
 		}
 		e := entry(t, ents, "zero.txt")
 		lazy := e.(interface {
-			InfoContext(context.Context) (pfs.FileInfo, error)
+			InfoContext(context.Context) (fs.FileInfo, error)
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := lazy.InfoContext(ctx); !errors.Is(err, context.Canceled) {
 			t.Errorf("cancelled InfoContext = %v", err)
 		}
-		if _, err := e.Info(); !errors.Is(err, iofs.ErrPermission) {
+		if _, err := e.Info(); !errors.Is(err, gofs.ErrPermission) {
 			t.Errorf("Info = %v, want ErrPermission", err)
 		}
 		fail.Store(false)
@@ -944,10 +944,10 @@ func TestReadAheadCapped(t *testing.T) {
 	t.Parallel()
 	srv := idxtest.New(tree(), idxtest.Options{})
 	t.Cleanup(srv.Close)
-	if _, err := http.Dial(t.Context(), srv.URL+"/", with(http.Options{ReadAheadBytes: 1 << 40})); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", with(http.Options{ReadAheadBytes: 1 << 40})); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid", err)
 	}
-	if _, err := pfs.Open(t.Context(), srv.URL+"/?readahead=1099511627776"); !errors.Is(err, iofs.ErrInvalid) {
+	if _, err := fs.Open(t.Context(), srv.URL+"/?readahead=1099511627776"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("Open err = %v, want ErrInvalid", err)
 	}
 }
@@ -960,8 +960,8 @@ func TestStatMissingSingleFlight(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var heads atomic.Int32
-	f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
-		if r.Method == nethttp.MethodHead && r.URL.Path == "/zero.txt" {
+	f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+		if r.Method == gohttp.MethodHead && r.URL.Path == "/zero.txt" {
 			if heads.Add(1) == 1 {
 				close(entered)
 			}
@@ -977,12 +977,12 @@ func TestStatMissingSingleFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	var lazy interface {
-		InfoContext(context.Context) (pfs.FileInfo, error)
+		InfoContext(context.Context) (fs.FileInfo, error)
 	}
 	for _, e := range ents {
 		if e.Name() == "zero.txt" {
 			lazy = e.(interface {
-				InfoContext(context.Context) (pfs.FileInfo, error)
+				InfoContext(context.Context) (fs.FileInfo, error)
 			})
 		}
 	}
@@ -991,7 +991,7 @@ func TestStatMissingSingleFlight(t *testing.T) {
 	}
 
 	type result struct {
-		fi  pfs.FileInfo
+		fi  fs.FileInfo
 		err error
 	}
 	leader := make(chan result, 1)
@@ -1043,8 +1043,8 @@ func TestStatMissingLeaderCancelDoesNotFailWaiters(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{})
 	var heads atomic.Int32
-	f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
-		if r.Method == nethttp.MethodHead && r.URL.Path == "/zero.txt" && heads.Add(1) == 1 {
+	f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+		if r.Method == gohttp.MethodHead && r.URL.Path == "/zero.txt" && heads.Add(1) == 1 {
 			close(entered)
 			<-r.Context().Done() // the first HEAD hangs until its caller cancels
 			return true
@@ -1055,14 +1055,14 @@ func TestStatMissingLeaderCancelDoesNotFailWaiters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var e pfs.DirEntry
+	var e fs.DirEntry
 	for _, x := range ents {
 		if x.Name() == "zero.txt" {
 			e = x
 		}
 	}
 	lazy := e.(interface {
-		InfoContext(context.Context) (pfs.FileInfo, error)
+		InfoContext(context.Context) (fs.FileInfo, error)
 	})
 	leaderCtx, cancelLeader := context.WithCancel(t.Context())
 	leaderErr := make(chan error, 1)

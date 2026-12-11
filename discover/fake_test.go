@@ -2,6 +2,7 @@ package discover
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"net/url"
 	"sync"
@@ -9,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover/internal/registry"
 	"github.com/BeatGlow/fs/internal/logx"
 )
@@ -50,21 +51,22 @@ var (
 	fakeMu     sync.Mutex
 	fakeOpens  = map[string]int{}
 	fakeClosed = map[string]int{}
-	fakeCreds  atomic.Value // pfs.CredentialsProvider seen by the last open
-	fakeLog    atomic.Value // *slog.Logger seen by the last open
-	fakeOpts   atomic.Value // []string, the option names the last open received
+	fakeAddrs  = map[string]netip.Addr{} // fs.WithAddress seen by the last open of each URL
+	fakeCreds  atomic.Value              // pfs.CredentialsProvider seen by the last open
+	fakeLog    atomic.Value              // *slog.Logger seen by the last open
+	fakeOpts   atomic.Value              // []string, the option names the last open received
 )
 
 type testOpt string
 
-func (o testOpt) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, testKind) }
+func (o testOpt) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption(o, testKind) }
 
 type otherOpt string
 
-func (o otherOpt) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, "othertest") }
+func (o otherOpt) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption(o, "othertest") }
 
 type fakeFS struct {
-	*pfs.Memory
+	*fs.Memory
 	key string
 }
 
@@ -78,13 +80,43 @@ func (f fakeFS) Close() error {
 }
 
 func init() {
-	pfs.Register(testKind, func(_ context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+	fs.Register(testKind, func(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 		key := u.String()
+		// The address the connection goes to: fs.WithAddress, else the host.
+		host := u.Hostname()
+		if a := cfg.Address(); a.IsValid() {
+			host = a.String()
+		}
 		fakeMu.Lock()
 		fakeOpens[key]++
+		fakeAddrs[key] = cfg.Address()
 		fakeMu.Unlock()
-		if u.Hostname() == "broken.local" {
-			return nil, pfs.ErrPermission
+		if host == "192.168.1.50" {
+			return nil, fs.ErrPermission
+		}
+		if host == loginHost {
+			if cfg.Credentials == nil {
+				return nil, fs.ErrPermission
+			}
+			if _, err := cfg.Credentials.Credentials(ctx, fs.CredentialRequest{URL: u, Attempt: 1}); err != nil {
+				return nil, err
+			}
+		}
+		if host == stallAddr {
+			// Takes the credentials, then says nothing until the caller gives up.
+			if _, err := cfg.Credentials.Credentials(ctx, fs.CredentialRequest{URL: u, Attempt: 1}); err != nil {
+				return nil, err
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if host == dyingAddr || host == flakyAddr {
+			files := map[string][]byte{"hello.txt": []byte("hello\n")}
+			f := fakeFS{Memory: fs.NewMemory(files), key: key}
+			if fakeOpensOf(key) == 1 { // only the first connection is bad
+				return flakyFS{fakeFS: f, err: errFlaky(host)}, nil
+			}
+			return f, nil
 		}
 		fakeCreds.Store(&cfg.Credentials)
 		fakeLog.Store(cfg.Logger)
@@ -94,12 +126,38 @@ func init() {
 		}
 		fakeOpts.Store(names)
 		files := map[string][]byte{
-			"hello.txt":       []byte("hello from " + u.Hostname() + "\n"),
+			"hello.txt":       []byte("hello from " + host + "\n"),
 			"Albums/a.mp3":    []byte("a"),
 			"Albums/b/c.flac": []byte("cc"),
 		}
-		return fakeFS{Memory: pfs.NewMemory(files), key: key}, nil
+		return fakeFS{Memory: fs.NewMemory(files), key: key}, nil
 	})
+}
+
+// flakyFS fails every read with err.
+type flakyFS struct {
+	fakeFS
+	err error
+}
+
+func (f flakyFS) ReadFileContext(context.Context, string) ([]byte, error) {
+	return nil, &fs.PathError{Op: "readfile", Path: "x", Err: f.err}
+}
+
+// errFlaky returns what a dead connection reports: fs.ErrClosed for
+// dyingAddr, another error (one that says the server changed, say) for
+// flakyAddr.
+func errFlaky(host string) error {
+	if host == dyingAddr {
+		return fs.ErrClosed
+	}
+	return errors.New("server changed")
+}
+
+func fakeOpensOf(key string) int {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	return fakeOpens[key]
 }
 
 func opens(u string) int {
@@ -124,9 +182,9 @@ func ann(src registry.Source, id, name, host string, addr string) registry.Annou
 }
 
 // browse starts discovery with the given fake backends and extra options.
-func browse(t *testing.T, bs []*fakeBackend, opts ...pfs.OpenOption) *FS {
+func browse(t *testing.T, bs []*fakeBackend, opts ...fs.OpenOption) *FS {
 	t.Helper()
-	var all []pfs.OpenOption
+	var all []fs.OpenOption
 	for _, b := range bs {
 		all = append(all, withBackends(b))
 	}

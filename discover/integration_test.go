@@ -4,20 +4,21 @@ package discover_test
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/discover"
 	_ "github.com/BeatGlow/fs/ftp"
 	_ "github.com/BeatGlow/fs/nfs"
 	"github.com/BeatGlow/fs/sftp"
+	"github.com/BeatGlow/fs/smb"
 	_ "github.com/BeatGlow/fs/upnp"
 	_ "github.com/BeatGlow/fs/webdav"
 )
@@ -35,13 +36,13 @@ func TestDiscoverCompose(t *testing.T) {
 
 	var (
 		mu     sync.Mutex
-		trusts []pfs.TrustRequest
+		trusts []fs.TrustRequest
 	)
-	helper := pfs.NewHelper(pfs.Helper{
-		Credentials: func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-			return pfs.Credentials{Username: "test", Password: "test"}, nil
+	helper := fs.NewHelper(fs.Helper{
+		Credentials: func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+			return fs.Credentials{Username: "test", Password: "test"}, nil
 		},
-		Trust: func(_ context.Context, req pfs.TrustRequest) (bool, error) {
+		Trust: func(_ context.Context, req fs.TrustRequest) (bool, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			trusts = append(trusts, req)
@@ -49,13 +50,16 @@ func TestDiscoverCompose(t *testing.T) {
 		},
 	})
 	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
-	opts := []pfs.OpenOption{
-		pfs.WithCredentials(helper),
-		discover.WithOpenOptions(sftp.WithKnownHosts(knownHosts)),
+	opts := []fs.OpenOption{
+		fs.WithCredentials(helper),
+		// Discovered servers get no credentials unless asked.
+		discover.WithDiscoveredCredentials(),
+		// The Samba test share is a guest share, which is unsigned.
+		discover.WithOpenOptions(sftp.WithKnownHosts(knownHosts), smb.WithAllowUnsigned()),
 	}
 
 	if os.Getenv("DISCOVER_TEST_DEBUG") == "1" {
-		opts = append(opts, pfs.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+		opts = append(opts, fs.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	}
 
 	servers, err := discover.Scan(ctx, 8*time.Second, opts...)
@@ -81,15 +85,19 @@ func TestDiscoverCompose(t *testing.T) {
 		return nil
 	}
 
+	// mDNS servers keep their .local name in the URL, so host keys and
+	// certificates stay bound to it; the connection goes to the address
+	// that answered (compose.yml fixes them) through fs.WithAddress.
 	cases := []struct {
-		typ, name, url string
-		supported      bool
+		typ, name, url, host string
+		supported            bool
 	}{
-		{"nfs", "Test NFS", "nfs://nfs.local/export", true},
-		{"webdav", "Test WebDAV", "webdav://dav.local/dav/", true},
-		{"sftp", "Test SFTP", "sftp://test@sftp.local/home/test/export", true},
-		{"ftp", "Test FTP", "ftp://ftp.local/", true},
-		{"smb", "Fake SMB", "smb://fakesmb.local/", false},
+		{"nfs", "Test NFS", "nfs://nfs.local/export", "nfs.local", true},
+		{"webdav", "Test WebDAV", "webdav://dav.local/dav/", "dav.local", true},
+		{"sftp", "Test SFTP", "sftp://test@sftp.local/home/test/export", "sftp.local", true},
+		{"smb", "Test SMB", "smb://smb.local/", "smb.local", true},
+		{"ftp", "Test FTP", "ftp://ftp.local/", "ftp.local", true},
+		{"smb", "Fake SMB", "smb://fakesmb.local/", "fakesmb.local", true},
 	}
 	for _, c := range cases {
 		t.Run("found/"+c.typ, func(t *testing.T) {
@@ -99,6 +107,9 @@ func TestDiscoverCompose(t *testing.T) {
 			}
 			if got := s.URL().String(); got != c.url {
 				t.Errorf("URL = %q, want %q", got, c.url)
+			}
+			if got := s.Info().Host; got != c.host {
+				t.Errorf("Info.Host = %q, want %q", got, c.host)
 			}
 			if got := s.Supported(); got != c.supported {
 				t.Errorf("Supported = %v, want %v", got, c.supported)
@@ -126,10 +137,10 @@ func TestDiscoverCompose(t *testing.T) {
 		}
 		// The image holds one small WAV-like file under Music.
 		var wav string
-		err = pfs.WalkDir(s, ".", func(name string, d pfs.DirEntry, err error) error {
+		err = fs.WalkDir(s, ".", func(name string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), "silence") {
 				wav = name
-				return pfs.SkipAll
+				return fs.SkipAll
 			}
 			return err
 		})
@@ -155,14 +166,27 @@ func TestDiscoverCompose(t *testing.T) {
 		}
 	})
 
-	t.Run("smb unsupported", func(t *testing.T) {
-		s := find("smb", "Fake SMB")
+	// The Samba entry has no share in its URL: its root lists the shares
+	// (anonymously, as smb.conf allows), hidden ones left out.
+	t.Run("smb shares", func(t *testing.T) {
+		s := find("smb", "Test SMB")
 		if s == nil {
-			t.Skip("smb server not found")
+			t.Fatal(`no smb server named "Test SMB"`)
 		}
-		_, err := s.ReadDir(".")
-		if !errors.Is(err, errors.ErrUnsupported) {
-			t.Errorf("ReadDir error = %v, want ErrUnsupported", err)
+		ents, err := s.ReadDir(".")
+		if err != nil {
+			t.Fatalf("ReadDir: %v", err)
+		}
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		if want := []string{"fruit", "music", "private", "public", "secure"}; !slices.Equal(names, want) {
+			t.Errorf("shares = %q, want %q", names, want)
+		}
+		data, err := s.ReadFile("public/hello.txt")
+		if err != nil || string(data) != "hello, world\n" {
+			t.Errorf("ReadFile(public/hello.txt) = %q, %v", data, err)
 		}
 	})
 

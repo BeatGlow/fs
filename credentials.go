@@ -75,6 +75,19 @@ type CredentialRequest struct {
 	// Attempt counts calls for the same host and realm, starting at 1. A
 	// value above 1 means the previous answer was rejected.
 	Attempt int
+
+	// Addr is the network address ("ip:port") the client is connected to
+	// when it asks, or empty when the protocol does not know it. A host
+	// name in URL can be answered by any machine on the network; Addr says
+	// which one did, so a provider can bind credentials to a known address.
+	Addr string
+
+	// Source names the discovery mechanism that announced the server
+	// ("mdns", "netbios", "wsd", "ssdp"), or is empty when the URL did not
+	// come from discovery. An announcement can come from any machine on the
+	// network, so a provider should not hand out credentials for a
+	// discovered server it does not already trust.
+	Source string
 }
 
 // RequestURL returns a copy of u that is safe to hand to application

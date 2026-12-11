@@ -5,14 +5,14 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"math"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
@@ -44,19 +44,19 @@ func TestStat(t *testing.T) {
 		{name: "link", want: "link", size: 13}, // follows the link
 		{name: "dirlink", want: "dirlink", dir: true},
 		{name: "dirlink/a.flac", want: "a.flac", size: 4},
-		{name: "nope", err: fs.ErrNotExist},
-		{name: "hello.txt/x", err: fs.ErrNotExist},
-		{name: "../x", err: fs.ErrInvalid},
-		{name: "/abs", err: fs.ErrInvalid},
-		{name: "a//b", err: fs.ErrInvalid},
-		{name: "", err: fs.ErrInvalid},
+		{name: "nope", err: gofs.ErrNotExist},
+		{name: "hello.txt/x", err: gofs.ErrNotExist},
+		{name: "../x", err: gofs.ErrInvalid},
+		{name: "/abs", err: gofs.ErrInvalid},
+		{name: "a//b", err: gofs.ErrInvalid},
+		{name: "", err: gofs.ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fi, err := f.Stat(tt.name)
 			if tt.err != nil {
-				var pe *fs.PathError
+				var pe *gofs.PathError
 				if !errors.Is(err, tt.err) || !errors.As(err, &pe) || pe.Op != "stat" || pe.Path != tt.name {
 					t.Fatalf("err = %#v, want PathError matching %v", err, tt.err)
 				}
@@ -86,22 +86,22 @@ func TestFileInfoAttributes(t *testing.T) {
 	if !ok || a.UID != 1000 || a.GID != 100 || a.Perm&0o777 != 0o644 || !a.MTime.Equal(modTime) || !a.ATime.Equal(modTime) {
 		t.Fatalf("Sys = %#v", fi.Sys())
 	}
-	ii, ok := fi.(pfs.IdentityInfo)
+	ii, ok := fi.(fs.IdentityInfo)
 	if !ok {
 		t.Fatal("FileInfo is not an IdentityInfo")
 	}
 	if ii.FileID() != "" {
 		t.Fatalf("FileID = %q", ii.FileID())
 	}
-	if id, ok := pfs.FileID(fi); ok || id != "" {
+	if id, ok := fs.FileID(fi); ok || id != "" {
 		t.Fatalf("pfs.FileID = %q, %v", id, ok)
 	}
 	v := ii.Version()
-	if v == "" || pfs.Version(fi) != v {
+	if v == "" || fs.Version(fi) != v {
 		t.Fatalf("Version = %q", v)
 	}
 	other, _ := f.Stat("music/a.flac")
-	if pfs.Version(other) == v {
+	if fs.Version(other) == v {
 		t.Fatal("different files share a version")
 	}
 	if !strings.Contains(fi.(interface{ String() string }).String(), "hello.txt") {
@@ -111,10 +111,10 @@ func TestFileInfoAttributes(t *testing.T) {
 	if err != nil || typed.FSType() != "sftp" || typed.Size() != 13 {
 		t.Fatalf("StatTyped = %v, %v", typed, err)
 	}
-	if _, err := f.StatTyped("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.StatTyped("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Fatalf("StatTyped nope = %v", err)
 	}
-	if ti, err := pfs.StatTyped(f, "music"); err != nil || ti.FSType() != "sftp" || !ti.IsDir() {
+	if ti, err := fs.StatTyped(f, "music"); err != nil || ti.FSType() != "sftp" || !ti.IsDir() {
 		t.Fatalf("pfs.StatTyped = %v, %v", ti, err)
 	}
 }
@@ -125,19 +125,19 @@ func TestModeOf(t *testing.T) {
 	tests := []struct {
 		name string
 		a    wire.Attrs
-		want fs.FileMode
+		want gofs.FileMode
 	}{
 		{"no permissions", wire.Attrs{}, 0o444},
 		{"regular", wire.Attrs{Flags: perm, Perm: wire.ModeRegular | 0o640}, 0o640},
 		{"untyped", wire.Attrs{Flags: perm, Perm: 0o600}, 0o600},
-		{"dir", wire.Attrs{Flags: perm, Perm: wire.ModeDir | 0o755}, fs.ModeDir | 0o755},
-		{"symlink", wire.Attrs{Flags: perm, Perm: wire.ModeSymlink | 0o777}, fs.ModeSymlink | 0o777},
-		{"fifo", wire.Attrs{Flags: perm, Perm: wire.ModeFIFO | 0o600}, fs.ModeNamedPipe | 0o600},
-		{"socket", wire.Attrs{Flags: perm, Perm: wire.ModeSocket | 0o600}, fs.ModeSocket | 0o600},
-		{"char", wire.Attrs{Flags: perm, Perm: wire.ModeChar | 0o600}, fs.ModeDevice | fs.ModeCharDevice | 0o600},
-		{"block", wire.Attrs{Flags: perm, Perm: wire.ModeBlock | 0o600}, fs.ModeDevice | 0o600},
-		{"setuid setgid sticky", wire.Attrs{Flags: perm, Perm: wire.ModeRegular | 0o7755}, fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky | 0o755},
-		{"unknown type", wire.Attrs{Flags: perm, Perm: 0o170000 | 0o600}, fs.ModeIrregular | 0o600},
+		{"dir", wire.Attrs{Flags: perm, Perm: wire.ModeDir | 0o755}, gofs.ModeDir | 0o755},
+		{"symlink", wire.Attrs{Flags: perm, Perm: wire.ModeSymlink | 0o777}, gofs.ModeSymlink | 0o777},
+		{"fifo", wire.Attrs{Flags: perm, Perm: wire.ModeFIFO | 0o600}, gofs.ModeNamedPipe | 0o600},
+		{"socket", wire.Attrs{Flags: perm, Perm: wire.ModeSocket | 0o600}, gofs.ModeSocket | 0o600},
+		{"char", wire.Attrs{Flags: perm, Perm: wire.ModeChar | 0o600}, gofs.ModeDevice | gofs.ModeCharDevice | 0o600},
+		{"block", wire.Attrs{Flags: perm, Perm: wire.ModeBlock | 0o600}, gofs.ModeDevice | 0o600},
+		{"setuid setgid sticky", wire.Attrs{Flags: perm, Perm: wire.ModeRegular | 0o7755}, gofs.ModeSetuid | gofs.ModeSetgid | gofs.ModeSticky | 0o755},
+		{"unknown type", wire.Attrs{Flags: perm, Perm: 0o170000 | 0o600}, gofs.ModeIrregular | 0o600},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -202,7 +202,7 @@ func TestReadDir(t *testing.T) {
 	}
 	// A link in a listing reports its own type; Stat shows the target.
 	for _, e := range top {
-		if e.Name() == "link" && e.Type()&fs.ModeSymlink == 0 {
+		if e.Name() == "link" && e.Type()&gofs.ModeSymlink == 0 {
 			t.Fatalf("link entry type = %v", e.Type())
 		}
 	}
@@ -214,7 +214,7 @@ func TestReadDir(t *testing.T) {
 	for _, bad := range []struct {
 		name string
 		want error
-	}{{"nope", fs.ErrNotExist}, {"hello.txt", fs.ErrNotExist}, {"../x", fs.ErrInvalid}} {
+	}{{"nope", gofs.ErrNotExist}, {"hello.txt", gofs.ErrNotExist}, {"../x", gofs.ErrInvalid}} {
 		if _, err := f.ReadDir(bad.name); !errors.Is(err, bad.want) {
 			t.Errorf("ReadDir(%q) = %v, want %v", bad.name, err, bad.want)
 		}
@@ -239,7 +239,7 @@ func TestReadDirAttributeFallback(t *testing.T) {
 	}
 	// A failing LSTAT fails the listing.
 	srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/music/b.flac", HasStatus: true, Status: wire.StatusPermissionDenied})
-	if _, err := f.ReadDir("music"); !errors.Is(err, fs.ErrPermission) {
+	if _, err := f.ReadDir("music"); !errors.Is(err, gofs.ErrPermission) {
 		t.Fatalf("err = %v, want permission denied", err)
 	}
 }
@@ -295,7 +295,7 @@ func TestReadFile(t *testing.T) {
 	for _, bad := range []struct {
 		name string
 		want error
-	}{{"nope", fs.ErrNotExist}, {"../x", fs.ErrInvalid}, {"music", nil}} {
+	}{{"nope", gofs.ErrNotExist}, {"../x", gofs.ErrInvalid}, {"music", nil}} {
 		_, err := f.ReadFile(bad.name)
 		if err == nil || (bad.want != nil && !errors.Is(err, bad.want)) {
 			t.Errorf("ReadFile(%q) = %v", bad.name, err)
@@ -306,7 +306,7 @@ func TestReadFile(t *testing.T) {
 func TestReadFileLimit(t *testing.T) {
 	t.Parallel()
 	f := dialTo(t, start(t, testTree(), nil), "/", WithMaxReadFile(10))
-	if _, err := f.ReadFile("hello.txt"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := f.ReadFile("hello.txt"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid", err)
 	}
 	if b, err := f.ReadFile("music/a.flac"); err != nil || string(b) != "aaaa" {
@@ -317,16 +317,16 @@ func TestReadFileLimit(t *testing.T) {
 	srv := start(t, fstest.MapFS{"x": {Data: bytes.Repeat([]byte{1}, 100), Mode: 0o644}}, nil)
 	srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/x", HasStatus: false})
 	g := dialTo(t, srv, "/", WithMaxReadFile(50))
-	if _, err := g.ReadFile("x"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := g.ReadFile("x"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid", err)
 	}
 }
 
 // hugeFS reports every regular file as math.MaxInt64 bytes long, like a
 // hostile server, while serving its real content.
-type hugeFS struct{ fs.FS }
+type hugeFS struct{ gofs.FS }
 
-func (h hugeFS) Open(name string) (fs.File, error) {
+func (h hugeFS) Open(name string) (gofs.File, error) {
 	f, err := h.FS.Open(name)
 	if err != nil {
 		return nil, err
@@ -337,9 +337,9 @@ func (h hugeFS) Open(name string) (fs.File, error) {
 	return hugeFile{f}, nil
 }
 
-type hugeFile struct{ fs.File }
+type hugeFile struct{ gofs.File }
 
-func (f hugeFile) Stat() (fs.FileInfo, error) {
+func (f hugeFile) Stat() (gofs.FileInfo, error) {
 	fi, err := f.File.Stat()
 	return hugeInfo{fi}, err
 }
@@ -357,7 +357,7 @@ func (f hugeFile) ReadAt(p []byte, off int64) (int, error) {
 	return f.File.(io.ReaderAt).ReadAt(p, off)
 }
 
-type hugeInfo struct{ fs.FileInfo }
+type hugeInfo struct{ gofs.FileInfo }
 
 func (hugeInfo) Size() int64 { return math.MaxInt64 }
 
@@ -382,7 +382,7 @@ func TestOpenFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pf, ok := file.(pfs.File)
+	pf, ok := file.(fs.File)
 	if !ok {
 		t.Fatalf("Open returned %T, not a pfs.File", file)
 	}
@@ -417,25 +417,25 @@ func TestOpenFile(t *testing.T) {
 	if n, err := ra.ReadAt(b, 100); n != 0 || err != io.EOF {
 		t.Fatalf("ReadAt beyond = %d, %v", n, err)
 	}
-	if _, err := ra.ReadAt(b, -1); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := ra.ReadAt(b, -1); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("negative offset: %v", err)
 	}
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Close(); !errors.Is(err, fs.ErrClosed) {
+	if err := file.Close(); !errors.Is(err, gofs.ErrClosed) {
 		t.Fatalf("second Close = %v", err)
 	}
-	if _, err := file.Read(b); !errors.Is(err, fs.ErrClosed) {
+	if _, err := file.Read(b); !errors.Is(err, gofs.ErrClosed) {
 		t.Fatalf("Read after Close = %v", err)
 	}
-	if _, err := file.Stat(); !errors.Is(err, fs.ErrClosed) {
+	if _, err := file.Stat(); !errors.Is(err, gofs.ErrClosed) {
 		t.Fatalf("Stat after Close = %v", err)
 	}
-	if _, err := ra.ReadAt(b, 0); !errors.Is(err, fs.ErrClosed) {
+	if _, err := ra.ReadAt(b, 0); !errors.Is(err, gofs.ErrClosed) {
 		t.Fatalf("ReadAt after Close = %v", err)
 	}
-	if _, err := file.(io.Seeker).Seek(0, 0); !errors.Is(err, fs.ErrClosed) {
+	if _, err := file.(io.Seeker).Seek(0, 0); !errors.Is(err, gofs.ErrClosed) {
 		t.Fatalf("Seek after Close = %v", err)
 	}
 }
@@ -471,7 +471,7 @@ func TestSeek(t *testing.T) {
 		if tt.err != (err != nil) || (!tt.err && pos != tt.pos) {
 			t.Errorf("Seek(%d, %d) = %d, %v", tt.off, tt.whence, pos, err)
 		}
-		if tt.err && !errors.Is(err, fs.ErrInvalid) {
+		if tt.err && !errors.Is(err, gofs.ErrInvalid) {
 			t.Errorf("Seek(%d, %d) error %v does not match ErrInvalid", tt.off, tt.whence, err)
 		}
 	}
@@ -535,7 +535,7 @@ func TestDirectoryFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = d.Close() }()
-	rd, ok := d.(fs.ReadDirFile)
+	rd, ok := d.(gofs.ReadDirFile)
 	if !ok {
 		t.Fatalf("%T is not a ReadDirFile", d)
 	}
@@ -560,10 +560,10 @@ func TestDirectoryFile(t *testing.T) {
 	if _, err := d.Read(make([]byte, 1)); err == nil {
 		t.Fatal("Read on a directory succeeded")
 	}
-	if _, err := d.(io.ReaderAt).ReadAt(make([]byte, 1), 0); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := d.(io.ReaderAt).ReadAt(make([]byte, 1), 0); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("ReadAt on a directory = %v", err)
 	}
-	if _, err := d.(io.Seeker).Seek(0, 0); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := d.(io.Seeker).Seek(0, 0); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("Seek on a directory = %v", err)
 	}
 	if err := d.Close(); err != nil {
@@ -575,10 +575,10 @@ func TestDirectoryFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if _, err := file.(fs.ReadDirFile).ReadDir(1); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := file.(gofs.ReadDirFile).ReadDir(1); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("ReadDir on a file = %v", err)
 	}
-	if _, err := file.(pfs.File).ReadDirContext(canceled(), 1); !errors.Is(err, context.Canceled) {
+	if _, err := file.(fs.File).ReadDirContext(canceled(), 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ReadDirContext with canceled ctx on a file = %v", err)
 	}
 }
@@ -586,19 +586,19 @@ func TestDirectoryFile(t *testing.T) {
 func TestOpenErrors(t *testing.T) {
 	t.Parallel()
 	m := testTree()
-	m["fifo"] = &fstest.MapFile{Mode: fs.ModeNamedPipe | 0o644}
+	m["fifo"] = &fstest.MapFile{Mode: gofs.ModeNamedPipe | 0o644}
 	f := dialTo(t, start(t, m, nil), "/")
-	if _, err := f.Open("nope"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.Open("nope"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Fatalf("missing: %v", err)
 	}
-	if _, err := f.Open("../x"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := f.Open("../x"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("invalid: %v", err)
 	}
-	if _, err := f.Open("fifo"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := f.Open("fifo"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("fifo: %v", err)
 	}
 	fi, err := f.Stat("fifo")
-	if err != nil || fi.Mode()&fs.ModeNamedPipe == 0 {
+	if err != nil || fi.Mode()&gofs.ModeNamedPipe == 0 {
 		t.Fatalf("Stat fifo = %v, %v", fi, err)
 	}
 	// A failed Open frees its slot.
@@ -623,16 +623,16 @@ func TestServerErrorsMapToFSErrors(t *testing.T) {
 		status wire.Status
 		is     error
 	}{
-		{"permission", wire.StatusPermissionDenied, fs.ErrPermission},
-		{"no such file", wire.StatusNoSuchFile, fs.ErrNotExist},
-		{"unsupported", wire.StatusOpUnsupported, fs.ErrInvalid},
+		{"permission", wire.StatusPermissionDenied, gofs.ErrPermission},
+		{"no such file", wire.StatusNoSuchFile, gofs.ErrNotExist},
+		{"unsupported", wire.StatusOpUnsupported, gofs.ErrInvalid},
 		{"failure", wire.StatusFailure, nil},
 	}
 	for _, tt := range tests {
 		srv.Faults().Reset()
 		srv.Faults().Add(sftptest.Fault{Op: wire.TypeLStat, Path: "/hello.txt", HasStatus: true, Status: tt.status})
 		_, err := f.Stat("hello.txt")
-		var pe *fs.PathError
+		var pe *gofs.PathError
 		var se *Error
 		if !errors.As(err, &pe) || !errors.As(err, &se) || se.Code != uint32(tt.status) || se.Op != "lstat" {
 			t.Fatalf("%s: err = %#v", tt.name, err)
@@ -640,7 +640,7 @@ func TestServerErrorsMapToFSErrors(t *testing.T) {
 		if tt.is != nil && !errors.Is(err, tt.is) {
 			t.Errorf("%s: %v does not match %v", tt.name, err, tt.is)
 		}
-		if tt.is == nil && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrInvalid)) {
+		if tt.is == nil && (errors.Is(err, gofs.ErrNotExist) || errors.Is(err, gofs.ErrPermission) || errors.Is(err, gofs.ErrInvalid)) {
 			t.Errorf("%s: %v matches a fs sentinel", tt.name, err)
 		}
 		if !strings.Contains(se.Error(), "lstat") {
@@ -666,20 +666,20 @@ func TestSub(t *testing.T) {
 	if s.Type() != "sftp" {
 		t.Fatalf("Type = %q", s.Type())
 	}
-	if b, err := fs.ReadFile(s, "a.flac"); err != nil || string(b) != "aaaa" {
+	if b, err := gofs.ReadFile(s, "a.flac"); err != nil || string(b) != "aaaa" {
 		t.Fatalf("ReadFile = %q, %v", b, err)
 	}
 	if fi, err := s.Stat("."); err != nil || fi.Name() != "." || !fi.IsDir() {
 		t.Fatalf("Stat . = %v, %v", fi, err)
 	}
-	if _, err := s.Stat("../hello.txt"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := s.Stat("../hello.txt"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Fatalf("escape: %v", err)
 	}
 	sub2, err := s.Sub("sub")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, err := fs.ReadFile(sub2, "c.mp3"); err != nil || string(b) != "c" {
+	if b, err := gofs.ReadFile(sub2, "c.mp3"); err != nil || string(b) != "c" {
 		t.Fatalf("nested: %q, %v", b, err)
 	}
 	if err := s.Close(); err != nil { // does nothing
@@ -694,7 +694,7 @@ func TestSub(t *testing.T) {
 		}
 	}
 	// fs.Sub on the FS goes through the SubFS method.
-	if got, err := fs.Sub(f, "music"); err != nil || got.(*FS).root != "/music" {
+	if got, err := gofs.Sub(f, "music"); err != nil || got.(*FS).root != "/music" {
 		t.Fatalf("fs.Sub = %v, %v", got, err)
 	}
 }
@@ -803,7 +803,7 @@ func TestServerHandleLimitLowersMaxOpenFiles(t *testing.T) {
 	if got := cap(f.c.slots); got != 3 {
 		t.Fatalf("slots = %d, want 3 (server limit 4, one kept for listings)", got)
 	}
-	var files []fs.File
+	var files []gofs.File
 	for range 3 {
 		file, err := f.Open("hello.txt")
 		if err != nil {
@@ -856,7 +856,7 @@ func TestCloseFS(t *testing.T) {
 		"file Stat": func() error { _, err := file.Stat(); return err },
 	}
 	for name, fn := range checks {
-		if err := fn(); !errors.Is(err, fs.ErrClosed) {
+		if err := fn(); !errors.Is(err, gofs.ErrClosed) {
 			t.Errorf("%s after Close = %v, want ErrClosed", name, err)
 		}
 	}
@@ -876,7 +876,7 @@ func TestCloseCancelsInFlightCalls(t *testing.T) {
 	_ = f.Close()
 	select {
 	case err := <-errc:
-		if !errors.Is(err, fs.ErrClosed) {
+		if !errors.Is(err, gofs.ErrClosed) {
 			t.Fatalf("err = %v, want ErrClosed", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -898,7 +898,7 @@ func TestContextContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	pf := file.(pfs.File)
+	pf := file.(fs.File)
 	dir, err := f.Open("music")
 	if err != nil {
 		t.Fatal(err)
@@ -915,11 +915,11 @@ func TestContextContract(t *testing.T) {
 		"ReadContext":     func() error { _, err := pf.ReadContext(ctx, make([]byte, 4)); return err },
 		"ReadAtContext":   func() error { _, err := pf.ReadAtContext(ctx, make([]byte, 4), 0); return err },
 		"SeekContext":     func() error { _, err := pf.SeekContext(ctx, 0, 0); return err },
-		"dir ReadDir":     func() error { _, err := dir.(pfs.File).ReadDirContext(ctx, 1); return err },
+		"dir ReadDir":     func() error { _, err := dir.(fs.File).ReadDirContext(ctx, 1); return err },
 	}
 	for name, op := range ops {
 		err := op()
-		var pe *fs.PathError
+		var pe *gofs.PathError
 		if !errors.Is(err, context.Canceled) || !errors.As(err, &pe) {
 			t.Errorf("%s with a canceled ctx = %v, want a PathError wrapping context.Canceled", name, err)
 		}
@@ -958,14 +958,14 @@ func TestContextCancelDuringCall(t *testing.T) {
 func TestPlainMethodsViaInterfaces(t *testing.T) {
 	t.Parallel()
 	f := dialTo(t, start(t, testTree(), nil), "/")
-	var fsys pfs.FS = f
-	if _, ok := fsys.(fs.StatFS); !ok {
+	var fsys fs.FS = f
+	if _, ok := fsys.(gofs.StatFS); !ok {
 		t.Fatal("not a StatFS")
 	}
-	if _, ok := fsys.(fs.ReadDirFS); !ok {
+	if _, ok := fsys.(gofs.ReadDirFS); !ok {
 		t.Fatal("not a ReadDirFS")
 	}
-	if _, ok := fsys.(fs.ReadFileFS); !ok {
+	if _, ok := fsys.(gofs.ReadFileFS); !ok {
 		t.Fatal("not a ReadFileFS")
 	}
 }

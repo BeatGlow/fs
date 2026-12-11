@@ -14,18 +14,18 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/sftptest"
 )
 
-func trustCfg(srv *sftptest.Server, files []string, ask pfs.TrustProvider) Config {
+func trustCfg(srv *sftptest.Server, files []string, ask fs.TrustProvider) Config {
 	cfg := baseConfig(srv)
 	cfg.Policy = HostKeyDefault
 	cfg.Trust = NewKnownHosts(files, ask)
 	return cfg
 }
 
-var acceptAll = pfs.TrustFunc(func(context.Context, pfs.TrustRequest) (bool, error) { return true, nil })
+var acceptAll = fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) { return true, nil })
 
 func canceledCtx() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -63,7 +63,7 @@ func TestHostKeyTrust(t *testing.T) {
 	})
 	t.Run("listed key is accepted without asking", func(t *testing.T) {
 		t.Parallel()
-		ask := pfs.TrustFunc(func(context.Context, pfs.TrustRequest) (bool, error) { t.Error("asked"); return false, nil })
+		ask := fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) { t.Error("asked"); return false, nil })
 		dial(t, trustCfg(srv, []string{write(t, line(srv.HostKey()))}, ask))
 	})
 	t.Run("changed key, nil ask", func(t *testing.T) {
@@ -89,8 +89,8 @@ func TestHostKeyTrust(t *testing.T) {
 	t.Run("ask sees the request and accept appends a hashed line", func(t *testing.T) {
 		t.Parallel()
 		p := filepath.Join(t.TempDir(), "sub", "known_hosts") // neither directory nor file exist
-		var got pfs.TrustRequest
-		ask := pfs.TrustFunc(func(_ context.Context, req pfs.TrustRequest) (bool, error) { got = req; return true, nil })
+		var got fs.TrustRequest
+		ask := fs.TrustFunc(func(_ context.Context, req fs.TrustRequest) (bool, error) { got = req; return true, nil })
 		s := dial(t, trustCfg(srv, []string{p}, ask))
 		_ = s.Close()
 		if got.Changed || got.Type != "ssh-ed25519" || got.Fingerprint != fp || got.Reason != "unknown host key" ||
@@ -120,8 +120,8 @@ func TestHostKeyTrust(t *testing.T) {
 	t.Run("changed key: ask sees Changed, decline keeps the file", func(t *testing.T) {
 		t.Parallel()
 		p := write(t, "# mine\n"+line(other.PublicKey()))
-		var got pfs.TrustRequest
-		ask := pfs.TrustFunc(func(_ context.Context, req pfs.TrustRequest) (bool, error) { got = req; return false, nil })
+		var got fs.TrustRequest
+		ask := fs.TrustFunc(func(_ context.Context, req fs.TrustRequest) (bool, error) { got = req; return false, nil })
 		_, err := Dial(context.Background(), trustCfg(srv, []string{p}, ask))
 		if !errors.Is(err, ErrHostKey) || !got.Changed || got.Reason != "host key changed" {
 			t.Fatalf("err = %v, request %+v", err, got)
@@ -143,7 +143,7 @@ func TestHostKeyTrust(t *testing.T) {
 	})
 	t.Run("ask error", func(t *testing.T) {
 		t.Parallel()
-		ask := pfs.TrustFunc(func(context.Context, pfs.TrustRequest) (bool, error) { return false, errors.New("no UI") })
+		ask := fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) { return false, errors.New("no UI") })
 		if _, err := Dial(context.Background(), trustCfg(srv, []string{write(t, "")}, ask)); err == nil || !strings.Contains(err.Error(), "no UI") {
 			t.Fatalf("err = %v", err)
 		}
@@ -213,11 +213,11 @@ func TestKnownHostsManagement(t *testing.T) {
 		t.Fatalf("IDs = %q %q %q", es[0].ID, es[2].ID, es[3].ID)
 	}
 	for _, i := range []int{2, 3} {
-		if err := k.RemoveTrust(ctx, es[i].ID); !errors.Is(err, pfs.ErrPermission) {
+		if err := k.RemoveTrust(ctx, es[i].ID); !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("remove read-only %d: err = %v", i, err)
 		}
 	}
-	if err := k.RemoveTrust(ctx, "L99:SHA256:x"); !errors.Is(err, pfs.ErrNotExist) {
+	if err := k.RemoveTrust(ctx, "L99:SHA256:x"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("unknown ID: err = %v", err)
 	}
 	if err := k.RemoveTrust(ctx, es[1].ID); err != nil { // the hashed entry
@@ -231,7 +231,7 @@ func TestKnownHostsManagement(t *testing.T) {
 	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o640 {
 		t.Fatalf("mode changed to %v", fi.Mode())
 	}
-	if err := k.RemoveTrust(ctx, es[1].ID); !errors.Is(err, pfs.ErrNotExist) { // the stale ID
+	if err := k.RemoveTrust(ctx, es[1].ID); !errors.Is(err, fs.ErrNotExist) { // the stale ID
 		t.Fatalf("second remove: err = %v", err)
 	}
 	if err := k.RemoveTrust(ctx, es[0].ID); err != nil {
@@ -250,7 +250,7 @@ func TestKnownHostsManagement(t *testing.T) {
 	if es, err := empty.TrustEntries(ctx); err != nil || len(es) != 0 {
 		t.Fatalf("new file: %v, %v", es, err)
 	}
-	if err := empty.RemoveTrust(ctx, "L1:x"); !errors.Is(err, pfs.ErrNotExist) {
+	if err := empty.RemoveTrust(ctx, "L1:x"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("remove from empty: %v", err)
 	}
 }
@@ -260,7 +260,7 @@ func TestKnownHostsTrustErrors(t *testing.T) {
 	k := NewKnownHosts([]string{filepath.Join(t.TempDir(), "kh")}, nil)
 	signer, _ := newKey(t)
 	ctx := context.Background()
-	for name, req := range map[string]pfs.TrustRequest{
+	for name, req := range map[string]fs.TrustRequest{
 		"bad key": {Raw: []byte("junk"), URL: &url.URL{Host: "h"}},
 		"no URL":  {Raw: signer.PublicKey().Marshal()},
 		"no host": {Raw: signer.PublicKey().Marshal(), URL: &url.URL{Path: "/x"}},
@@ -269,7 +269,7 @@ func TestKnownHostsTrustErrors(t *testing.T) {
 			t.Errorf("%s: Trust = %v, %v", name, ok, err)
 		}
 	}
-	if _, err := k.Trust(canceledCtx(), pfs.TrustRequest{}); !errors.Is(err, context.Canceled) {
+	if _, err := k.Trust(canceledCtx(), fs.TrustRequest{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled: %v", err)
 	}
 }
@@ -302,27 +302,27 @@ func TestKeyProvider(t *testing.T) {
 	_, other := newKey(t)
 
 	var realms []string
-	creds := pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+	creds := fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 		realms = append(realms, req.Realm)
-		return pfs.Credentials{Password: "pw"}, nil
+		return fs.Credentials{Password: "pw"}, nil
 	})
 	tests := []struct {
 		name string
-		keys []pfs.Key
+		keys []fs.Key
 		ok   bool
 	}{
-		{"signer", []pfs.Key{{Signer: priv}}, true},
-		{"pem", []pfs.Key{{PEM: pemBytes}}, true},
-		{"encrypted pem", []pfs.Key{{PEM: encBytes}}, true},
-		{"unknown key then the right one", []pfs.Key{{Signer: other}, {PEM: pemBytes}}, true},
-		{"unknown key only", []pfs.Key{{Signer: other}}, false},
-		{"empty key", []pfs.Key{{}}, false},
-		{"garbage pem", []pfs.Key{{PEM: []byte("junk")}}, false},
+		{"signer", []fs.Key{{Signer: priv}}, true},
+		{"pem", []fs.Key{{PEM: pemBytes}}, true},
+		{"encrypted pem", []fs.Key{{PEM: encBytes}}, true},
+		{"unknown key then the right one", []fs.Key{{Signer: other}, {PEM: pemBytes}}, true},
+		{"unknown key only", []fs.Key{{Signer: other}}, false},
+		{"empty key", []fs.Key{{}}, false},
+		{"garbage pem", []fs.Key{{PEM: []byte("junk")}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := baseConfig(srv)
-			cfg.Password, cfg.Creds, cfg.Keys = "", creds, pfs.StaticKeys(tt.keys...)
+			cfg.Password, cfg.Creds, cfg.Keys = "", creds, fs.StaticKeys(tt.keys...)
 			s, err := Dial(context.Background(), cfg)
 			if tt.ok != (err == nil) {
 				t.Fatalf("Dial: %v", err)
@@ -339,7 +339,7 @@ func TestKeyProvider(t *testing.T) {
 	}
 	// A failing provider is named in the error and the password still gets a turn.
 	cfg := baseConfig(srv)
-	cfg.Keys = pfs.KeysFunc(func(context.Context, *url.URL) ([]pfs.Key, error) { return nil, errors.New("keychain locked") })
+	cfg.Keys = fs.KeysFunc(func(context.Context, *url.URL) ([]fs.Key, error) { return nil, errors.New("keychain locked") })
 	_, err := Dial(context.Background(), cfg)
 	if err == nil || !strings.Contains(err.Error(), "keychain locked") {
 		t.Fatalf("err = %v", err)

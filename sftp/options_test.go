@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
@@ -116,14 +116,14 @@ func TestGroupedOptionsZeroLeavesUnchanged(t *testing.T) {
 
 func TestOptionAppliesOnlyToSFTP(t *testing.T) {
 	t.Parallel()
-	if _, err := pfs.NewOpenConfig("sftp", WithAgent(AgentOff)); err != nil {
+	if _, err := fs.NewOpenConfig("sftp", WithAgent(AgentOff)); err != nil {
 		t.Fatalf("sftp: %v", err)
 	}
-	if _, err := pfs.NewOpenConfig("nfs", WithAgent(AgentOff)); !errors.Is(err, pfs.ErrOptionKind) {
+	if _, err := fs.NewOpenConfig("nfs", WithAgent(AgentOff)); !errors.Is(err, fs.ErrOptionKind) {
 		t.Fatalf("nfs: err = %v, want ErrOptionKind", err)
 	}
 	var nilOpt Option
-	if _, err := pfs.NewOpenConfig("nfs", nilOpt); err != nil {
+	if _, err := fs.NewOpenConfig("nfs", nilOpt); err != nil {
 		t.Fatalf("nil option: %v", err)
 	}
 }
@@ -179,13 +179,13 @@ func TestResolvedErrors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
-			if !errors.Is(err, pfs.ErrInvalid) {
+			if !errors.Is(err, fs.ErrInvalid) {
 				t.Fatalf("err = %v does not match ErrInvalid", err)
 			}
 		})
 	}
 	// A credentials provider can name the user.
-	o := Options{creds: pfs.StaticCredentials(pfs.Credentials{})}
+	o := Options{creds: fs.StaticCredentials(fs.Credentials{})}
 	if _, err := o.resolved(); err != nil {
 		t.Fatalf("provider without user: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestDialURLErrors(t *testing.T) {
 	tests := []struct {
 		name string
 		url  string
-		opts []pfs.OpenOption
+		opts []fs.OpenOption
 		want string
 	}{
 		{"bad URL", "sftp://host:bad/\x00", nil, "parse URL"},
@@ -223,7 +223,7 @@ func TestDialURLErrors(t *testing.T) {
 		{"no host", "sftp:///path", nil, "no host"},
 		{"unknown parameter", "sftp://u:p@127.0.0.1:1/?nope=1", nil, "nope"},
 		{"insecure from URL", "sftp://u:p@127.0.0.1:1/?hostkey=insecure", nil, "cannot be set from text"},
-		{"wrong kind option", "sftp://u:p@127.0.0.1:1/", []pfs.OpenOption{nfsOption{}}, "option does not apply"},
+		{"wrong kind option", "sftp://u:p@127.0.0.1:1/", []fs.OpenOption{nfsOption{}}, "option does not apply"},
 		{"no user", "sftp://127.0.0.1:1/", nil, "no user name"},
 	}
 	for _, tt := range tests {
@@ -243,4 +243,4 @@ func TestDialURLErrors(t *testing.T) {
 // nfsOption is a protocol option of another kind.
 type nfsOption struct{}
 
-func (nfsOption) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(nfsOption{}, "nfs") }
+func (nfsOption) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption(nfsOption{}, "nfs") }

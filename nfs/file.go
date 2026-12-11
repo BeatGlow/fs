@@ -5,14 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"math"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
@@ -31,11 +31,11 @@ func (c *core) newInfo(name string, a proto.Attr) *fileInfo {
 	return &fileInfo{name: name, attr: a, otherFS: a.FSID != c.rootFSID}
 }
 
-func (fi *fileInfo) Name() string       { return fi.name }
-func (fi *fileInfo) Size() int64        { return int64(min(fi.attr.Size, math.MaxInt64)) } //nolint:gosec // clamped
-func (fi *fileInfo) ModTime() time.Time { return fi.attr.MTime }
-func (fi *fileInfo) IsDir() bool        { return fi.attr.Type == proto.TypeDir }
-func (fi *fileInfo) Mode() fs.FileMode  { return fi.attr.Mode | typeBits(fi.attr.Type) }
+func (fi *fileInfo) Name() string        { return fi.name }
+func (fi *fileInfo) Size() int64         { return int64(min(fi.attr.Size, math.MaxInt64)) } //nolint:gosec // clamped
+func (fi *fileInfo) ModTime() time.Time  { return fi.attr.MTime }
+func (fi *fileInfo) IsDir() bool         { return fi.attr.Type == proto.TypeDir }
+func (fi *fileInfo) Mode() gofs.FileMode { return fi.attr.Mode | typeBits(fi.attr.Type) }
 
 // Sys returns a *[Attr] holding a copy of the server's attributes.
 func (fi *fileInfo) Sys() any { a := fi.attr; return &a }
@@ -58,27 +58,27 @@ func (fi *fileInfo) Version() string {
 	return strconv.FormatUint(fi.attr.Change, 10)
 }
 
-func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
+func (fi *fileInfo) String() string { return gofs.FormatFileInfo(fi) }
 
-func typeBits(t proto.FileType) fs.FileMode {
+func typeBits(t proto.FileType) gofs.FileMode {
 	switch t {
 	case proto.TypeDir:
-		return fs.ModeDir
+		return gofs.ModeDir
 	case proto.TypeSymlink:
-		return fs.ModeSymlink
+		return gofs.ModeSymlink
 	case proto.TypeOther:
-		return fs.ModeIrregular
+		return gofs.ModeIrregular
 	}
 	return 0
 }
 
 type dirEntry struct{ info *fileInfo }
 
-func (e dirEntry) Name() string               { return e.info.name }
-func (e dirEntry) IsDir() bool                { return e.info.IsDir() }
-func (e dirEntry) Type() fs.FileMode          { return e.info.Mode().Type() }
-func (e dirEntry) Info() (fs.FileInfo, error) { return e.info, nil }
-func (e dirEntry) String() string             { return fs.FormatDirEntry(e) }
+func (e dirEntry) Name() string                 { return e.info.name }
+func (e dirEntry) IsDir() bool                  { return e.info.IsDir() }
+func (e dirEntry) Type() gofs.FileMode          { return e.info.Mode().Type() }
+func (e dirEntry) Info() (gofs.FileInfo, error) { return e.info, nil }
+func (e dirEntry) String() string               { return gofs.FormatDirEntry(e) }
 
 // dirState is the paging state of an open directory.
 type dirState struct {
@@ -86,7 +86,7 @@ type dirState struct {
 	verf    [8]byte
 	started bool
 	eof     bool
-	pending []fs.DirEntry
+	pending []gofs.DirEntry
 
 	restarts int
 	seen     map[string]struct{} // names already listed, to skip repeats after a restart
@@ -103,7 +103,7 @@ const (
 )
 
 // errDirLimit reports a listing that exceeds [maxDirEntries] or [maxDirPages].
-var errDirLimit = fmt.Errorf("%w: directory listing too large", fs.ErrInvalid)
+var errDirLimit = fmt.Errorf("%w: directory listing too large", gofs.ErrInvalid)
 
 // maxDirRestarts bounds how often one open directory restarts its listing
 // because the server rejected the cookie.
@@ -132,23 +132,23 @@ type File struct {
 func (f *File) PreferredReadSize() int { return int(f.c.b.MaxRead()) }
 
 var (
-	_ fs.ReadDirFile   = (*File)(nil)
-	_ pfs.IdentityInfo = (*fileInfo)(nil)
+	_ gofs.ReadDirFile = (*File)(nil)
+	_ fs.IdentityInfo  = (*fileInfo)(nil)
 	_ io.ReaderAt      = (*File)(nil)
 	_ io.Seeker        = (*File)(nil)
 )
 
 func (f *File) err(op string, err error) error {
 	if f.isClosed() {
-		err = fs.ErrClosed
+		err = gofs.ErrClosed
 	}
 	return f.c.pathError(op, f.name, err)
 }
 
 // Stat returns the file info as of Open.
-func (f *File) Stat() (fs.FileInfo, error) {
+func (f *File) Stat() (gofs.FileInfo, error) {
 	if f.isClosed() {
-		return nil, &fs.PathError{Op: "stat", Path: f.name, Err: fs.ErrClosed}
+		return nil, &gofs.PathError{Op: "stat", Path: f.name, Err: gofs.ErrClosed}
 	}
 	return f.info, nil
 }
@@ -159,7 +159,7 @@ func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //no
 // ReadContext is like Read and honours ctx.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.of == nil {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
 	ctx, done, err := f.c.begin(ctx, "read", f.name)
 	if err != nil {
@@ -167,7 +167,7 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	}
 	defer done()
 	if f.closed.Load() {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrClosed}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: gofs.ErrClosed}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -192,7 +192,7 @@ func (f *File) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext
 // ReadAtContext is like ReadAt and honours ctx.
 func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.of == nil {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
 	ctx, done, err := f.c.begin(ctx, "read", f.name)
 	if err != nil {
@@ -200,10 +200,10 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	}
 	defer done()
 	if f.closed.Load() {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fs.ErrClosed}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: gofs.ErrClosed}
 	}
 	if off < 0 {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", fs.ErrInvalid)}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", gofs.ErrInvalid)}
 	}
 	n, eof, err := f.ra.read(ctx, p, off)
 	switch {
@@ -225,7 +225,7 @@ func (f *File) Seek(offset int64, whence int) (int64, error) {
 // it is already done.
 func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.of == nil {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: errIsDir}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: errIsDir}
 	}
 	_, done, err := f.c.begin(ctx, "seek", f.name)
 	if err != nil {
@@ -233,7 +233,7 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	}
 	done()
 	if f.closed.Load() {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fs.ErrClosed}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: gofs.ErrClosed}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -245,10 +245,10 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	case io.SeekEnd:
 		base = f.info.Size()
 	default:
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: whence %d", fs.ErrInvalid, whence)}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: whence %d", gofs.ErrInvalid, whence)}
 	}
 	if offset > 0 && base > math.MaxInt64-offset || base+offset < 0 {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", fs.ErrInvalid)}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", gofs.ErrInvalid)}
 	}
 	if base+offset != f.pos {
 		f.ra.reset()
@@ -261,7 +261,7 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 // [io/fs.ErrClosed].
 func (f *File) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
-		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
+		return &gofs.PathError{Op: "close", Path: f.name, Err: gofs.ErrClosed}
 	}
 	if f.of != nil {
 		defer f.c.release()
@@ -274,12 +274,12 @@ func (f *File) Close() error {
 }
 
 // ReadDir implements [io/fs.ReadDirFile]. Entries come in server order.
-func (f *File) ReadDir(n int) ([]fs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
+func (f *File) ReadDir(n int) ([]gofs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
 
 // ReadDirContext is like ReadDir and honours ctx.
-func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
+func (f *File) ReadDirContext(ctx context.Context, n int) ([]gofs.DirEntry, error) {
 	if f.dir == nil {
-		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: errNotDir}
+		return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: errNotDir}
 	}
 	ctx, done, err := f.c.begin(ctx, "readdir", f.name)
 	if err != nil {
@@ -287,7 +287,7 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 	}
 	defer done()
 	if f.closed.Load() {
-		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrClosed}
+		return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: gofs.ErrClosed}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -350,7 +350,7 @@ func (f *File) fill(ctx context.Context) error {
 		}
 		fresh++
 		info, err := f.entryInfo(ctx, e)
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, gofs.ErrNotExist) {
 			continue // removed since it was listed
 		}
 		if err != nil {

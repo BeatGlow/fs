@@ -5,14 +5,14 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	iofs "io/fs"
+	gofs "io/fs"
 	"log/slog"
-	nethttp "net/http"
+	gohttp "net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 	"github.com/BeatGlow/fs/http/internal/idxtest"
 	"github.com/BeatGlow/fs/internal/urlopt"
@@ -21,7 +21,7 @@ import (
 func TestOptions_Precedence(t *testing.T) {
 	t.Parallel()
 	var ua atomic.Value
-	srv := idxtest.New(tree(), idxtest.Options{Intercept: func(_ nethttp.ResponseWriter, r *nethttp.Request) bool {
+	srv := idxtest.New(tree(), idxtest.Options{Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
 		ua.Store(r.UserAgent())
 		return false
 	}})
@@ -29,17 +29,17 @@ func TestOptions_Precedence(t *testing.T) {
 	tests := []struct {
 		name string
 		url  string
-		opts []pfs.OpenOption
+		opts []fs.OpenOption
 		want string
 	}{
 		{"default", "/", nil, "github.com/BeatGlow/fs"},
 		{"url over default", "/?useragent=from-url", nil, "from-url"},
-		{"option over url", "/?useragent=from-url", []pfs.OpenOption{http.WithUserAgent("opt")}, "opt"},
-		{"last option wins", "/", []pfs.OpenOption{http.WithUserAgent("first"), http.WithUserAgent("second")}, "second"},
+		{"option over url", "/?useragent=from-url", []fs.OpenOption{http.WithUserAgent("opt")}, "opt"},
+		{"last option wins", "/", []fs.OpenOption{http.WithUserAgent("first"), http.WithUserAgent("second")}, "second"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := pfs.Open(t.Context(), srv.URL+tc.url, tc.opts...); err != nil {
+			if _, err := fs.Open(t.Context(), srv.URL+tc.url, tc.opts...); err != nil {
 				t.Fatal(err)
 			}
 			if got, _ := ua.Load().(string); got != tc.want {
@@ -51,15 +51,15 @@ func TestOptions_Precedence(t *testing.T) {
 
 func TestOptions_WrongKind(t *testing.T) {
 	t.Parallel()
-	_, err := pfs.Open(t.Context(), "file:///tmp", http.WithStatMissing())
-	if !errors.Is(err, pfs.ErrOptionKind) {
+	_, err := fs.Open(t.Context(), "file:///tmp", http.WithStatMissing())
+	if !errors.Is(err, fs.ErrOptionKind) {
 		t.Fatalf("err = %v, want ErrOptionKind", err)
 	}
 }
 
 func TestOptions_ApplyOpenKinds(t *testing.T) {
 	t.Parallel()
-	var c pfs.OpenConfig
+	var c fs.OpenConfig
 	http.WithStatMissing().ApplyOpen(&c)
 	for kind, want := range map[string]int{"http": 1, "https": 1, "HTTPS": 1, "nfs": 0} {
 		if got := len(c.ProtocolOptions(kind)); got != want {
@@ -86,32 +86,32 @@ func TestOptions_DialAppliesInOrder(t *testing.T) {
 func TestDial_CredentialsFromFSOptions(t *testing.T) {
 	t.Parallel()
 	srv := basicServer(t)
-	good := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "secret"})
-	bad := pfs.StaticCredentials(pfs.Credentials{Username: "test", Password: "no"})
-	if _, err := http.Dial(t.Context(), srv.URL+"/", pfs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
+	good := fs.StaticCredentials(fs.Credentials{Username: "test", Password: "secret"})
+	bad := fs.StaticCredentials(fs.Credentials{Username: "test", Password: "no"})
+	if _, err := http.Dial(t.Context(), srv.URL+"/", fs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	if _, err := pfs.Open(t.Context(), srv.URL+"/", pfs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
+	if _, err := fs.Open(t.Context(), srv.URL+"/", fs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	// The last fs.WithCredentials wins.
-	if _, err := http.Dial(t.Context(), srv.URL+"/", pfs.WithCredentials(bad), pfs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", fs.WithCredentials(bad), fs.WithCredentials(good), http.WithInsecureAuth()); err != nil {
 		t.Fatalf("Dial with a later provider: %v", err)
 	}
-	if _, err := http.Dial(t.Context(), srv.URL+"/", pfs.WithCredentials(good), pfs.WithCredentials(bad), http.WithInsecureAuth()); err == nil {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", fs.WithCredentials(good), fs.WithCredentials(bad), http.WithInsecureAuth()); err == nil {
 		t.Fatal("the earlier provider won")
 	}
 }
 
 type otherKindOption struct{}
 
-func (otherKindOption) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption("x", "nfs") }
+func (otherKindOption) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption("x", "nfs") }
 
 func TestDial_RejectsOptionOfAnotherKind(t *testing.T) {
 	t.Parallel()
 	srv := idxtest.New(tree(), idxtest.Options{})
 	t.Cleanup(srv.Close)
-	if _, err := http.Dial(t.Context(), srv.URL+"/", otherKindOption{}); !errors.Is(err, pfs.ErrOptionKind) {
+	if _, err := http.Dial(t.Context(), srv.URL+"/", otherKindOption{}); !errors.Is(err, fs.ErrOptionKind) {
 		t.Errorf("Dial err = %v, want ErrOptionKind", err)
 	}
 }
@@ -130,10 +130,10 @@ func TestOptions_TLSConfigWorks(t *testing.T) {
 	t.Parallel()
 	srv := idxtest.NewTLS(tree(), idxtest.Options{})
 	t.Cleanup(srv.Close)
-	if _, err := pfs.Open(t.Context(), srv.URL+"/"); err == nil {
+	if _, err := fs.Open(t.Context(), srv.URL+"/"); err == nil {
 		t.Fatal("untrusted certificate accepted")
 	}
-	if _, err := pfs.Open(t.Context(), srv.URL+"/", http.WithTLSConfig(srv.TLSConfig())); err != nil {
+	if _, err := fs.Open(t.Context(), srv.URL+"/", http.WithTLSConfig(srv.TLSConfig())); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -147,7 +147,7 @@ func TestWithInsecure(t *testing.T) {
 		t.Fatal("untrusted certificate accepted by default")
 	}
 	var warned atomic.Int32
-	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecure(), pfs.WithLogger(slog.New(countHandler{&warned})))
+	f, err := http.Dial(t.Context(), srv.URL+"/", http.WithInsecure(), fs.WithLogger(slog.New(countHandler{&warned})))
 	if err != nil {
 		t.Fatalf("WithInsecure: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestInsecureNotSettableFromURL(t *testing.T) {
 	srv := idxtest.NewTLS(tree(), idxtest.Options{})
 	t.Cleanup(srv.Close)
 	for _, q := range []string{"?insecure", "?insecure=true", "?insecureskipverify=1"} {
-		_, err := pfs.Open(t.Context(), srv.URL+"/"+q)
+		_, err := fs.Open(t.Context(), srv.URL+"/"+q)
 		if !errors.Is(err, urlopt.ErrUnknown) {
 			t.Errorf("Open(%q) err = %v, want unknown parameter", q, err)
 		}
@@ -190,7 +190,7 @@ func TestInsecureWarningText(t *testing.T) {
 	var log bytes.Buffer
 	l := slog.New(slog.NewTextHandler(&log, nil))
 	u := strings.Replace(srv.URL, "https://", "https://user:hunter2@", 1) + "/"
-	f, err := http.Dial(t.Context(), u, http.WithInsecure(), pfs.WithLogger(l))
+	f, err := http.Dial(t.Context(), u, http.WithInsecure(), fs.WithLogger(l))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestInsecureWarningText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := iofs.ReadDir(sub, "."); err != nil {
+	if _, err := gofs.ReadDir(sub, "."); err != nil {
 		t.Fatal(err)
 	}
 	out := log.String()

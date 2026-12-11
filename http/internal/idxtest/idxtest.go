@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"html"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -72,7 +72,7 @@ type Options struct {
 type Server struct {
 	*httptest.Server
 
-	fsys iofs.FS
+	fsys fs.FS
 	opts Options
 
 	mu       sync.Mutex
@@ -80,7 +80,7 @@ type Server struct {
 }
 
 // New starts a server for fsys. Close it with Close.
-func New(fsys iofs.FS, opts Options) *Server {
+func New(fsys fs.FS, opts Options) *Server {
 	s := &Server{fsys: fsys, opts: opts}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
@@ -88,7 +88,7 @@ func New(fsys iofs.FS, opts Options) *Server {
 
 // NewTLS is like New but serves https with a self-signed certificate. Pass
 // TLSConfig to the client under test.
-func NewTLS(fsys iofs.FS, opts Options) *Server {
+func NewTLS(fsys fs.FS, opts Options) *Server {
 	s := &Server{fsys: fsys, opts: opts}
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
 	return s
@@ -140,7 +140,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "."
 	}
-	info, err := iofs.Stat(s.fsys, name)
+	info, err := fs.Stat(s.fsys, name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -162,7 +162,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.file(w, r, name, info)
 }
 
-func (s *Server) file(w http.ResponseWriter, r *http.Request, name string, info iofs.FileInfo) {
+func (s *Server) file(w http.ResponseWriter, r *http.Request, name string, info fs.FileInfo) {
 	f, err := s.fsys.Open(name)
 	if err != nil {
 		http.NotFound(w, r)
@@ -198,7 +198,7 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request, name string, info 
 }
 
 // ETag returns the strong ETag the server sends for info.
-func ETag(info iofs.FileInfo) string {
+func ETag(info fs.FileInfo) string {
 	return fmt.Sprintf(`"%x-%x"`, info.ModTime().UnixNano(), info.Size())
 }
 
@@ -207,7 +207,7 @@ func (s *Server) listing(w http.ResponseWriter, r *http.Request, dir string) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	ents, err := iofs.ReadDir(s.fsys, dir)
+	ents, err := fs.ReadDir(s.fsys, dir)
 	if err != nil {
 		http.Error(w, "cannot read", http.StatusInternalServerError)
 		return
@@ -249,14 +249,14 @@ func (s *Server) listing(w http.ResponseWriter, r *http.Request, dir string) {
 	_, _ = io.WriteString(w, body)
 }
 
-func entInfo(e iofs.DirEntry) (size int64, mod time.Time) {
+func entInfo(e fs.DirEntry) (size int64, mod time.Time) {
 	if fi, err := e.Info(); err == nil {
 		return fi.Size(), fi.ModTime().UTC()
 	}
 	return 0, time.Time{}
 }
 
-func href(e iofs.DirEntry) string {
+func href(e fs.DirEntry) string {
 	h := (&url.URL{Path: e.Name()}).EscapedPath()
 	if strings.Contains(strings.SplitN(h, "/", 2)[0], ":") {
 		h = "./" + h
@@ -267,7 +267,7 @@ func href(e iofs.DirEntry) string {
 	return h
 }
 
-func jsonListing(ents []iofs.DirEntry) string {
+func jsonListing(ents []fs.DirEntry) string {
 	var b strings.Builder
 	b.WriteString("[\n")
 	for i, e := range ents {
@@ -290,7 +290,7 @@ func jsonListing(ents []iofs.DirEntry) string {
 	return b.String()
 }
 
-func xmlListing(ents []iofs.DirEntry) string {
+func xmlListing(ents []fs.DirEntry) string {
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\"?>\n<list>")
 	for _, e := range ents {
@@ -318,7 +318,7 @@ func humanSize(n int64) string {
 	return fmt.Sprintf("%.1fG", float64(n)/(1<<30))
 }
 
-func nginxHTML(urlPath string, ents []iofs.DirEntry, exact bool) string {
+func nginxHTML(urlPath string, ents []fs.DirEntry, exact bool) string {
 	var b strings.Builder
 	t := html.EscapeString(urlPath)
 	fmt.Fprintf(&b, "<html>\r\n<head><title>Index of %s</title></head>\r\n<body>\r\n<h1>Index of %s</h1><hr><pre><a href=\"../\">../</a>\n", t, t)
@@ -341,7 +341,7 @@ func nginxHTML(urlPath string, ents []iofs.DirEntry, exact bool) string {
 	return b.String()
 }
 
-func apacheTable(urlPath string, ents []iofs.DirEntry) string {
+func apacheTable(urlPath string, ents []fs.DirEntry) string {
 	var b strings.Builder
 	t := html.EscapeString(urlPath)
 	fmt.Fprintf(&b, "<html><head><title>Index of %s</title></head><body>\n<h1>Index of %s</h1>\n<table id=\"indexlist\">\n", t, t)
@@ -360,7 +360,7 @@ func apacheTable(urlPath string, ents []iofs.DirEntry) string {
 	return b.String()
 }
 
-func apachePre(urlPath string, ents []iofs.DirEntry) string {
+func apachePre(urlPath string, ents []fs.DirEntry) string {
 	var b strings.Builder
 	t := html.EscapeString(urlPath)
 	fmt.Fprintf(&b, "<html><head><title>Index of %s</title></head><body>\n<h1>Index of %s</h1>\n<pre>", t, t)
@@ -379,7 +379,7 @@ func apachePre(urlPath string, ents []iofs.DirEntry) string {
 	return b.String()
 }
 
-func lighttpdHTML(urlPath string, ents []iofs.DirEntry) string {
+func lighttpdHTML(urlPath string, ents []fs.DirEntry) string {
 	var b strings.Builder
 	t := html.EscapeString(urlPath)
 	fmt.Fprintf(&b, "<html><head><title>Index of %s</title></head><body>\n<h2>Index of %s</h2>\n<table>\n<thead><tr><th class=\"n\">Name</th><th class=\"m\">Last Modified</th><th class=\"s\">Size</th><th class=\"t\">Type</th></tr></thead>\n<tbody>\n", t, t)
@@ -399,7 +399,7 @@ func lighttpdHTML(urlPath string, ents []iofs.DirEntry) string {
 	return b.String()
 }
 
-func genericHTML(urlPath string, ents []iofs.DirEntry) string {
+func genericHTML(urlPath string, ents []fs.DirEntry) string {
 	var b strings.Builder
 	t := html.EscapeString(urlPath)
 	fmt.Fprintf(&b, "<!DOCTYPE HTML><html><head><title>Directory listing for %s</title></head><body>\n<h1>Directory listing for %s</h1><hr><ul>\n", t, t)

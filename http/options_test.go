@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	nethttp "net/http"
+	"net/http"
 	"net/url"
 	"reflect"
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
@@ -77,7 +77,7 @@ func TestOptions_Invalid(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := tc.o.resolved(); !errors.Is(err, pfs.ErrInvalid) {
+			if _, err := tc.o.resolved(); !errors.Is(err, fs.ErrInvalid) {
 				t.Fatalf("err = %v, want ErrInvalid", err)
 			}
 		})
@@ -152,9 +152,9 @@ func TestOptions_URLTags(t *testing.T) {
 func TestWithOptionsSetFields(t *testing.T) {
 	t.Parallel()
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
-	proxy := func(*nethttp.Request) (*url.URL, error) { return nil, nil }
+	proxy := func(*http.Request) (*url.URL, error) { return nil, nil }
 	token := func(context.Context) (string, error) { return "t", nil }
-	rt := nethttp.DefaultTransport
+	rt := http.DefaultTransport
 	tests := []struct {
 		name string
 		opt  Option

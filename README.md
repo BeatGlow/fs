@@ -14,12 +14,13 @@ It is pure Go (`CGO_ENABLED=0`). Its only dependencies are the standard library 
 | `fs` | `file://`, `memory://` | Core interfaces, `Union`, `Mount`, `Sub`, `WithTimeout`, credentials |
 | `fs/nfs` | `nfs://host/export` | NFSv4.0, 4.1 and 4.2, AUTH_SYS or AUTH_NONE |
 | `fs/sftp` | `sftp://user@host/path` | SFTP v3 over SSH: agent, key files, password, known_hosts |
+| `fs/smb` | `smb://[DOMAIN;]user@host/share/path`, `smb://host/` | SMB 2.0.2 to 3.1.1: NTLMv2, signing, encryption; `smb://host/` lists the shares |
 | `fs/webdav` | `webdav://`, `webdavs://` | PROPFIND and Range reads, Basic, Digest and Bearer auth |
 | `fs/http` | `http://`, `https://` | Directory listings from nginx, Apache, lighttpd and similar servers |
 | `fs/upnp` | `upnp://host:port/?desc=/rootDesc.xml` | UPnP AV / DLNA media servers (MiniDLNA, Jellyfin, NAS boxes); tags from DIDL-Lite |
 | `fs/discover` | (no URL) | Finds servers on the LAN with mDNS, SSDP, WS-Discovery and NetBIOS |
 
-SMB, FTP and S3 file systems are planned.
+An FTP file system is planned.
 
 ## Opening a share
 
@@ -63,6 +64,15 @@ creds := fs.NewHelper(fs.Helper{
 	},
 })
 fsys, err := fs.Open(ctx, "sftp://alice@nas.local/music", fs.WithCredentials(creds))
+```
+
+An SMB URL without a user logs in anonymously (or as guest) first and asks the provider
+only when the server refuses. A URL without a share opens the whole server, with one
+directory per share, which suits the `smb://host/` entries that `fs/discover` reports:
+
+```go
+fsys, err := fs.Open(ctx, "smb://nas.local/", fs.WithCredentials(creds))
+shares, err := fs.ReadDir(fsys, ".") // music, photos, ...
 ```
 
 `fs.Helper` can also supply SSH private keys (`Keys`) and decide on unknown host keys
@@ -146,7 +156,7 @@ and display name of a server, and never becomes a credential or a trust decision
 tests. Integration tests against real servers in Docker use the `integration` build
 tag; see `test/integration/README.md`. Results of testing against real servers on a
 home network are in `docs/live-testing.md`. Rules for contributors, including the
-clean-room rule for the NFS and SFTP clients, are in `AGENTS.md`.
+clean-room rule for the NFS, SFTP and SMB clients, are in `AGENTS.md`.
 
 ## License
 

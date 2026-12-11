@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
@@ -75,8 +75,8 @@ func capture(got *proto.Config) backendDialer {
 func TestOpenOptionPrecedence(t *testing.T) {
 	t.Parallel()
 	u := mustURL(t, "nfs://host/export?timeout=5s&maxopen=3&uid=7&gid=8&retrytimeout=20s")
-	var cfg pfs.OpenConfig
-	for _, o := range []pfs.OpenOption{
+	var cfg fs.OpenConfig
+	for _, o := range []fs.OpenOption{
 		WithTimeouts(0, 9*time.Second, 0), // overrides the URL's timeout=5s only
 		WithIdentity(100, 101),            // overrides uid and gid from the URL
 		WithIdentity(200, 201, 5),         // the later option wins over the earlier
@@ -137,7 +137,7 @@ func TestOpenURLAloneAndOptionsAlone(t *testing.T) {
 	t.Parallel()
 	var got proto.Config
 	u := mustURL(t, "nfs://host/export?timeout=5s&maxopen=3")
-	f, err := openConfig(t.Context(), u, &pfs.OpenConfig{}, capture(&got))
+	f, err := openConfig(t.Context(), u, &fs.OpenConfig{}, capture(&got))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestOpenURLAloneAndOptionsAlone(t *testing.T) {
 	if got.CallTimeout != 5*time.Second || got.MaxOpenFiles != 3 {
 		t.Errorf("URL values lost: CallTimeout %v, MaxOpenFiles %d", got.CallTimeout, got.MaxOpenFiles)
 	}
-	var cfg pfs.OpenConfig
+	var cfg fs.OpenConfig
 	WithAnonymous().ApplyOpen(&cfg)
 	f, err = openConfig(t.Context(), mustURL(t, "nfs://host/export"), &cfg, capture(&got))
 	if err != nil {
@@ -159,7 +159,7 @@ func TestOpenURLAloneAndOptionsAlone(t *testing.T) {
 
 func TestOpenRejectsForeignOptionValue(t *testing.T) {
 	t.Parallel()
-	var cfg pfs.OpenConfig
+	var cfg fs.OpenConfig
 	cfg.AddProtocolOption(42, "nfs")
 	if _, err := openConfig(t.Context(), mustURL(t, "nfs://host/export"), &cfg, nil); err == nil {
 		t.Error("an option value of the wrong type was accepted")
@@ -169,12 +169,12 @@ func TestOpenRejectsForeignOptionValue(t *testing.T) {
 // otherKind is an option meant for http.
 type otherKind struct{}
 
-func (otherKind) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption("x", "http") }
+func (otherKind) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption("x", "http") }
 
 func TestOpenRejectsOptionOfAnotherKind(t *testing.T) {
 	t.Parallel()
-	_, err := pfs.Open(t.Context(), "nfs://host/export", otherKind{})
-	if !errors.Is(err, pfs.ErrOptionKind) {
+	_, err := fs.Open(t.Context(), "nfs://host/export", otherKind{})
+	if !errors.Is(err, fs.ErrOptionKind) {
 		t.Errorf("Open error = %v, want ErrOptionKind", err)
 	}
 }

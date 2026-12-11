@@ -56,15 +56,16 @@ func (c *conn) Close() error { return c.Quit(quitTimeout) }
 
 // core is the state shared by an FS, its views and its files.
 type core struct {
-	opts Options
-	log  logx.Logger
-	addr string // host:port
-	host string
-	user string // login name; "anonymous" for anonymous logins
-	anon bool
-	tls  *tls.Config
-	data data.Config
-	pool *pool.Pool[*conn]
+	opts     Options
+	log      logx.Logger
+	addr     string // host:port of the URL: the identity, for credential requests
+	dialAddr string // host:port to connect to: addr, or the pinned fs.WithAddress
+	host     string
+	user     string // login name; "anonymous" for anonymous logins
+	anon     bool
+	tls      *tls.Config
+	data     data.Config
+	pool     *pool.Pool[*conn]
 
 	ctx    context.Context //nolint:containedctx // cancelled by Close to stop calls in flight
 	cancel context.CancelFunc
@@ -254,14 +255,14 @@ var (
 )
 
 // dialOptions is Dial with the options collected.
-func dialOptions(ctx context.Context, opts Options, addr, host, rootPath string, rootCAs tlsRoots) (*FS, error) {
+func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPath string, rootCAs tlsRoots) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
 		return nil, err
 	}
 	bg, cancel := context.WithCancel(context.Background())
 	c := &core{
-		opts: o, log: o.log, addr: addr, host: host, user: o.User,
+		opts: o, log: o.log, addr: addr, dialAddr: dialAddr, host: host, user: o.User,
 		ctx: bg, cancel: cancel, files: map[*File]struct{}{},
 	}
 	if c.user == "" || strings.EqualFold(c.user, "anonymous") || strings.EqualFold(c.user, "ftp") {
@@ -358,7 +359,7 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, o.DialTimeout)
 	defer cancel()
 	cc, err := ctrl.Dial(dctx, ctrl.Config{
-		Addr:        c.addr,
+		Addr:        c.dialAddr,
 		Host:        c.host,
 		Dialer:      o.Dialer,
 		DialTimeout: o.DialTimeout,
@@ -390,7 +391,7 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 		return fail(fmt.Errorf("%w: set tls=none to allow a plain-text password", ErrPlainLogin))
 	case !cc.Secure() && !c.anon:
 		c.warnOnce.Do(func() {
-			c.log.Warn(ctx, "ftp password login over plain text", slog.String("user", c.user))
+			c.log.Warn(ctx, "ftp password login over plain text")
 		})
 	}
 	if !c.anon {
@@ -1000,6 +1001,9 @@ func readCapped(ctx context.Context, r chunkReader, limit, hint int64, fl *floor
 	if ceiling < math.MaxInt64 {
 		ceiling++
 	}
+	// A slice cannot be longer than MaxInt: on 32-bit builds a limit of
+	// 2 GiB or more would otherwise panic in make instead of failing.
+	ceiling = min(ceiling, int64(math.MaxInt))
 	first := int64(readCappedStart)
 	if hint > 0 {
 		// hint+1 would overflow for a hint of MaxInt64.
@@ -1011,6 +1015,11 @@ func readCapped(ctx context.Context, r chunkReader, limit, hint int64, fl *floor
 	buf := make([]byte, 0, min(first, readFilePrealloc, ceiling))
 	for {
 		if len(buf) == cap(buf) {
+			if int64(cap(buf)) >= ceiling {
+				// Only reachable when the ceiling was clamped to MaxInt:
+				// the buffer cannot grow, so the data is over what fits.
+				return nil, errOverLimit
+			}
 			next := make([]byte, len(buf), min(2*int64(cap(buf)), ceiling))
 			copy(next, buf)
 			buf = next

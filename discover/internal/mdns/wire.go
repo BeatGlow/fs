@@ -203,6 +203,19 @@ func buildQueries(qs []question, known []knownAnswer) [][]byte {
 	return out
 }
 
+// oneShotQueries packs each question into a query of its own, without
+// known answers, for an ephemeral link (see session.send). Names that are
+// not valid DNS names are skipped.
+func oneShotQueries(qs []question) [][]byte {
+	out := make([][]byte, 0, len(qs))
+	for _, q := range qs {
+		if msg := packQuery([]question{q}, nil); msg != nil {
+			out = append(out, msg)
+		}
+	}
+	return out
+}
+
 func packQuery(qs []question, known []knownAnswer) []byte {
 	b := dnsmessage.NewBuilder(make([]byte, 0, 512), dnsmessage.Header{})
 	if b.StartQuestions() != nil {

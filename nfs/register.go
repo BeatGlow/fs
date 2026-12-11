@@ -3,23 +3,23 @@ package nfs
 import (
 	"context"
 	"fmt"
-	"io/fs"
+	gofs "io/fs"
 	"net"
 	"net/url"
 	"strings"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
 func init() {
-	pfs.Register("nfs", open)
+	fs.Register("nfs", open)
 }
 
 // open implements the registry opener; see the package documentation for
 // the URL form.
-func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 	f, err := openConfig(ctx, u, cfg, nil)
 	if err != nil {
 		return nil, err // not f: a nil *FS in an interface is not nil
@@ -32,7 +32,7 @@ func openURL(ctx context.Context, u *url.URL, dial backendDialer) (*FS, error) {
 	return openConfig(ctx, u, nil, dial)
 }
 
-func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, dial backendDialer) (*FS, error) {
+func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig, dial backendDialer) (*FS, error) {
 	host, port := u.Hostname(), u.Port()
 	if host == "" {
 		return nil, fmt.Errorf("nfs: URL %q has no host", u.Redacted())
@@ -44,6 +44,11 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, dial backe
 	addr := net.JoinHostPort(host, port)
 	if cfg != nil {
 		o.log = logx.New(cfg.Logger).With(logx.KeyKind, "nfs", logx.KeyHost, addr)
+		// fs.WithAddress changes only where to connect; the URL host stays
+		// the name in logs.
+		if a := cfg.Address(); a.IsValid() {
+			addr = net.JoinHostPort(a.String(), port)
+		}
 	}
 	q := u.Query()
 	if len(q["export"]) > 1 {
@@ -75,9 +80,9 @@ func openConfig(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig, dial backe
 	if dir == "" {
 		return f, nil
 	}
-	if !fs.ValidPath(dir) {
+	if !gofs.ValidPath(dir) {
 		_ = f.Close()
-		return nil, fmt.Errorf("nfs: URL path %q is not a valid sub-directory: %w", u.Path, fs.ErrInvalid)
+		return nil, fmt.Errorf("nfs: URL path %q is not a valid sub-directory: %w", u.Path, gofs.ErrInvalid)
 	}
 	v, err := f.subFS(dir)
 	if err != nil {

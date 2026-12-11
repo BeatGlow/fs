@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 
 	"github.com/BeatGlow/fs/webdav/internal/davtest"
 )
@@ -34,7 +34,7 @@ func benchTree() fstest.MapFS {
 	return tree
 }
 
-func benchFS(b *testing.B, so *davtest.Options, opts ...pfs.OpenOption) (*FS, *davtest.Server) {
+func benchFS(b *testing.B, so *davtest.Options, opts ...fs.OpenOption) (*FS, *davtest.Server) {
 	b.Helper()
 	if so == nil {
 		so = &davtest.Options{}

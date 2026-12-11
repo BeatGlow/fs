@@ -3,17 +3,19 @@ package discover
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
-	iofs "io/fs"
+	gofs "io/fs"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // ServerInfo describes a discovered server. It is a snapshot; Server.Info
@@ -30,8 +32,13 @@ type ServerInfo struct {
 	// Name is the advertised service name.
 	Name string
 
-	// Host is the host name used in the URL, or "" if only addresses are
-	// known.
+	// Host is the host name the server announced, or "" if only addresses
+	// are known. The URL uses an mDNS ".local" name, so host keys and
+	// certificates stay bound to it, and the connection goes to the first
+	// observed address through fs.WithAddress, never through unicast DNS,
+	// which a rogue DHCP or DNS server controls. Any other name (NetBIOS,
+	// WS-Discovery) is for display only: the URL holds the first observed
+	// address.
 	Host string
 
 	// Addrs are the known addresses with their ports, most preferred first.
@@ -158,9 +165,15 @@ func hostOfAddr(a netip.Addr) string {
 
 // Server is a discovered service. It is a file system of its own kind: its
 // methods connect on first use through fs.Open with the options discover
-// was given, and cache the connection. A Server of a kind that no package
+// was given (credentials only with WithDiscoveredCredentials), and cache the connection. A Server of a kind that no package
 // has registered reports Supported false and fails every file operation with
 // an error wrapping errors.ErrUnsupported.
+//
+// A Server whose open fails is not retried without limit: after three failed
+// opens within ten minutes, file operations return an error wrapping the
+// last one ("retry later") without contacting the server, until the oldest
+// failure is ten minutes old. A successful open clears the count. A caller's
+// context cancellation does not count as a failure.
 //
 // A Server stays usable after it disappears from the network, until Close.
 // A Server is safe for concurrent use.
@@ -173,18 +186,72 @@ type Server struct {
 	info ServerInfo
 	url  *url.URL
 	obs  map[obsKey]*observation
+	pin  *urlPin // URL fields fixed by the first observation
+
+	// origin is the source whose observation created the server and so set
+	// its URL.
+	origin Source
 
 	omu     sync.Mutex
-	fsys    pfs.FS
+	cur     *connection   // the open file system, if any
 	opening chan struct{} // non-nil while one caller connects
 	closed  bool
+	failed  []time.Time // times of recent failed opens, oldest first
+	lastErr error       // the error of the latest failed open
+
+	// handedOut is set when the credentials provider returned credentials
+	// during the current connect attempt. connect clears it; attempts are
+	// serialised by opening, so it belongs to one attempt (a goroutine
+	// left over from an earlier attempt can at worst set it early, which
+	// makes a failure count that might not have).
+	handedOut atomic.Bool
+}
+
+const (
+	// maxFailedOpens is how many failed opens a Server tolerates within
+	// failedOpenWindow before it stops calling fs.Open.
+	maxFailedOpens   = 3
+	failedOpenWindow = 10 * time.Minute
+)
+
+// backoff returns an error once the server has failed maxFailedOpens opens
+// within failedOpenWindow, so a hostile machine that refuses every login
+// cannot collect one credential response per application operation.
+// s.omu must be held.
+func (s *Server) backoff(now time.Time) error {
+	s.failed = slices.DeleteFunc(s.failed, func(t time.Time) bool { return now.Sub(t) >= failedOpenWindow })
+	if len(s.failed) < maxFailedOpens {
+		return nil
+	}
+	return fmt.Errorf("discover: %d failed opens in the last %v, retry later: %w", len(s.failed), failedOpenWindow, s.lastErr)
+}
+
+// noteOpenFailure remembers a failed open. A caller's own cancellation and a
+// closed Server say nothing about the remote machine and do not count. An
+// expired caller deadline does count once the attempt handed credentials
+// to the server: a machine that takes them and then stalls until the
+// deadline would otherwise collect one response per operation. A cancel
+// (the user navigated away) never counts, so it cannot lock out a good
+// server.
+// s.omu must be held.
+func (s *Server) noteOpenFailure(ctx context.Context, err error) {
+	if errors.Is(err, fs.ErrClosed) {
+		return
+	}
+	if cerr := ctx.Err(); cerr != nil && errors.Is(err, cerr) {
+		if errors.Is(cerr, context.Canceled) || !s.handedOut.Load() {
+			return
+		}
+	}
+	s.failed = append(s.failed, time.Now())
+	s.lastErr = err
 }
 
 var (
-	_ pfs.FS         = (*Server)(nil)
-	_ pfs.ReadDirFS  = (*Server)(nil)
-	_ pfs.ReadFileFS = (*Server)(nil)
-	_ pfs.StatFS     = (*Server)(nil)
+	_ fs.FS         = (*Server)(nil)
+	_ fs.ReadDirFS  = (*Server)(nil)
+	_ fs.ReadFileFS = (*Server)(nil)
+	_ fs.StatFS     = (*Server)(nil)
 )
 
 // Type returns the file system kind of the server: "nfs", "smb", ...
@@ -198,6 +265,9 @@ func (s *Server) Info() ServerInfo {
 }
 
 // URL returns the URL fs.Open is given to connect. It never has a password.
+// Once a server has a URL, later announcements do not change its host, port,
+// path, user name or the address it uses; a conflicting announcement becomes
+// a server of its own.
 func (s *Server) URL() *url.URL {
 	s.tbl.mu.RLock()
 	defer s.tbl.mu.RUnlock()
@@ -211,7 +281,7 @@ func (s *Server) URL() *url.URL {
 
 // Supported reports whether a file system of the server's kind is registered,
 // so file operations can succeed.
-func (s *Server) Supported() bool { return slices.Contains(pfs.Kinds(), s.kind) }
+func (s *Server) Supported() bool { return slices.Contains(fs.Kinds(), s.kind) }
 
 // Close closes the connection, if one was opened. Later file operations fail
 // with an error wrapping fs.ErrClosed. Closing twice is not an error.
@@ -222,24 +292,62 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.closed = true
-	f := s.fsys
-	s.fsys = nil
+	c := s.cur
+	s.cur = nil
 	s.omu.Unlock()
 	s.tbl.forgetOpened(s)
-	if c, ok := f.(io.Closer); ok {
-		return c.Close()
+	if c != nil {
+		return c.close()
 	}
 	return nil
 }
 
+// connection is one opened file system. Server keeps it until it is closed
+// or an operation shows it is dead.
+type connection struct{ fs.FS }
+
+func (c *connection) close() error {
+	if cl, ok := c.FS.(io.Closer); ok {
+		return cl.Close()
+	}
+	return nil
+}
+
+// result passes err through after dropping c when it says the file system
+// is closed: a closed file system never comes back, so the next operation
+// connects again instead of failing for good. Other errors, including the
+// ones about a server that changed, leave c alone; the file system itself
+// reconnects when it can, and a changed server is for the application to
+// decide.
+func (s *Server) result(c *connection, err error) error {
+	if err == nil || !errors.Is(err, fs.ErrClosed) {
+		return err
+	}
+	s.omu.Lock()
+	dropped := s.cur == c
+	if dropped {
+		s.cur = nil
+		s.tbl.forgetOpened(s)
+	}
+	s.omu.Unlock()
+	if dropped {
+		_ = c.close()
+	}
+	return err
+}
+
 // fs returns the connected file system, connecting if needed. The first
 // caller connects with its ctx; others wait for the result or their own ctx.
-// A failed connection is not cached.
-func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
+// A failed connection is not cached, but after maxFailedOpens failures
+// within failedOpenWindow the server returns the last error without opening
+// again until the oldest failure ages out.
+func (s *Server) fs(ctx context.Context, op, name string) (*connection, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	fail := func(err error) (pfs.FS, error) { return nil, &pfs.PathError{Op: op, Path: name, Err: err} }
+	fail := func(err error) (*connection, error) {
+		return nil, &fs.PathError{Op: op, Path: name, Err: err}
+	}
 	if !s.Supported() {
 		return fail(errors.ErrUnsupported)
 	}
@@ -248,36 +356,43 @@ func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
 		switch {
 		case s.closed:
 			s.omu.Unlock()
-			return fail(pfs.ErrClosed)
-		case s.fsys != nil:
-			f := s.fsys
+			return fail(fs.ErrClosed)
+		case s.cur != nil:
+			c := s.cur
 			s.omu.Unlock()
-			return f, nil
+			return c, nil
 		case s.opening == nil:
+			if err := s.backoff(time.Now()); err != nil {
+				s.omu.Unlock()
+				return fail(err)
+			}
 			ch := make(chan struct{})
 			s.opening = ch
 			s.omu.Unlock()
 			f, err := s.connect(ctx)
+			var c *connection
 			s.omu.Lock()
 			s.opening = nil
 			if err == nil && s.closed {
-				err = pfs.ErrClosed
+				err = fs.ErrClosed
 			}
 			if err == nil {
-				s.fsys = f
+				c = &connection{f}
+				s.cur = c
+				s.failed, s.lastErr = nil, nil
+				s.tbl.noteOpened(s)
+			} else {
+				s.noteOpenFailure(ctx, err)
 			}
 			s.omu.Unlock()
 			close(ch)
 			if err != nil {
-				if f != nil && errors.Is(err, pfs.ErrClosed) {
-					if c, ok := f.(io.Closer); ok {
-						_ = c.Close()
-					}
+				if f != nil && errors.Is(err, fs.ErrClosed) {
+					_ = (&connection{f}).close()
 				}
 				return fail(err)
 			}
-			s.tbl.noteOpened(s)
-			return f, nil
+			return c, nil
 		default:
 			ch := s.opening
 			s.omu.Unlock()
@@ -290,22 +405,86 @@ func (s *Server) fs(ctx context.Context, op, name string) (pfs.FS, error) {
 	}
 }
 
+// pinnedName returns the name a credentials or trust prompt shows: the one
+// the server's first observation carried. A later announcement from any
+// machine on the network can replace Info().Name, and a prompt must not
+// change under a user who already decided about this server.
+func (s *Server) pinnedName() string {
+	s.tbl.mu.RLock()
+	defer s.tbl.mu.RUnlock()
+	if s.pin != nil && s.pin.name != "" {
+		return s.pin.name
+	}
+	return s.info.Name
+}
+
+// pinnedAddr returns the address the server's first observation pinned, with
+// its IPv6 zone, or the zero Addr.
+func (s *Server) pinnedAddr() netip.Addr {
+	s.tbl.mu.RLock()
+	defer s.tbl.mu.RUnlock()
+	if s.pin == nil || !s.pin.addr.IsValid() {
+		return netip.Addr{}
+	}
+	return s.pin.addr.Addr().Unmap()
+}
+
+// provider returns the credentials provider for opening this server. It
+// names the server in every request: Name is the advertised name and Source
+// the mechanism that announced it.
+//
+// With share set, p also answers logins and keeps its KeyProvider method, if
+// it has one. Without it the provider answers every login with
+// fs.ErrNoCredentials. Either way it is a fs.TrustProvider: a file system
+// that finds none decides about unknown host keys by itself (SFTP appends
+// them to known_hosts), and a discovered server is not one the user chose.
+// Trust goes to p if p is a TrustProvider and declines otherwise.
+func (s *Server) provider(p fs.CredentialsProvider, share bool) fs.CredentialsProvider {
+	name := s.pinnedName()
+	source := string(s.origin)
+	var h fs.Helper
+	if share && p != nil {
+		h.Credentials = func(ctx context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
+			req.Name, req.Source = name, source
+			c, err := p.Credentials(ctx, req)
+			if err == nil && c != (fs.Credentials{}) {
+				s.handedOut.Store(true)
+			}
+			return c, err
+		}
+		if kp, ok := p.(fs.KeyProvider); ok {
+			h.Keys = kp.Keys
+		}
+	}
+	tp, _ := p.(fs.TrustProvider)
+	h.Trust = func(ctx context.Context, req fs.TrustRequest) (bool, error) {
+		if tp == nil {
+			return false, nil
+		}
+		req.Name = name
+		return tp.Trust(ctx, req)
+	}
+	return fs.NewHelper(h)
+}
+
 // connect opens the file system for the server's URL.
-func (s *Server) connect(ctx context.Context) (pfs.FS, error) {
-	return pfs.Open(ctx, s.URL().String(), s.tbl.openOptions(s.kind)...)
+func (s *Server) connect(ctx context.Context) (fs.FS, error) {
+	s.handedOut.Store(false)
+	return fs.Open(ctx, s.URL().String(), s.tbl.openOptions(s)...)
 }
 
 // OpenContext opens the named file, connecting first if needed.
-func (s *Server) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+func (s *Server) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	f, err := s.fs(ctx, "open", name)
 	if err != nil {
 		return nil, err
 	}
-	return f.OpenContext(ctx, name)
+	file, err := f.OpenContext(ctx, name)
+	return file, s.result(f, err)
 }
 
 // Open opens the named file.
-func (s *Server) Open(name string) (iofs.File, error) {
+func (s *Server) Open(name string) (gofs.File, error) {
 	f, err := s.OpenContext(nil, name) //nolint:staticcheck // a nil context is valid in this module
 	if err != nil {
 		return nil, err
@@ -314,28 +493,30 @@ func (s *Server) Open(name string) (iofs.File, error) {
 }
 
 // StatContext returns the FileInfo of the named file, connecting first if needed.
-func (s *Server) StatContext(ctx context.Context, name string) (pfs.FileInfo, error) {
+func (s *Server) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
 	f, err := s.fs(ctx, "stat", name)
 	if err != nil {
 		return nil, err
 	}
-	return f.StatContext(ctx, name)
+	info, err := f.StatContext(ctx, name)
+	return info, s.result(f, err)
 }
 
 // Stat returns the FileInfo of the named file.
-func (s *Server) Stat(name string) (pfs.FileInfo, error) { return s.StatContext(nil, name) } //nolint:staticcheck // nil context is valid
+func (s *Server) Stat(name string) (fs.FileInfo, error) { return s.StatContext(nil, name) } //nolint:staticcheck // nil context is valid
 
 // ReadDirContext reads the named directory, connecting first if needed.
-func (s *Server) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
+func (s *Server) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	f, err := s.fs(ctx, "readdir", name)
 	if err != nil {
 		return nil, err
 	}
-	return f.ReadDirContext(ctx, name)
+	entries, err := f.ReadDirContext(ctx, name)
+	return entries, s.result(f, err)
 }
 
 // ReadDir reads the named directory.
-func (s *Server) ReadDir(name string) ([]pfs.DirEntry, error) { return s.ReadDirContext(nil, name) } //nolint:staticcheck // nil context is valid
+func (s *Server) ReadDir(name string) ([]fs.DirEntry, error) { return s.ReadDirContext(nil, name) } //nolint:staticcheck // nil context is valid
 
 // ReadFileContext reads the named file, connecting first if needed.
 func (s *Server) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
@@ -343,7 +524,8 @@ func (s *Server) ReadFileContext(ctx context.Context, name string) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	return f.ReadFileContext(ctx, name)
+	data, err := f.ReadFileContext(ctx, name)
+	return data, s.result(f, err)
 }
 
 // ReadFile reads the named file.

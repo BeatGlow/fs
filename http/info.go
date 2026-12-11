@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http/internal/index"
 )
 
@@ -36,37 +36,37 @@ type Attr struct {
 }
 
 const (
-	modeDir  = pfs.ModeDir | 0o555
-	modeFile = pfs.FileMode(0o444)
+	modeDir  = fs.ModeDir | 0o555
+	modeFile = fs.FileMode(0o444)
 )
 
 // fileInfo implements fs.FileInfo, fs.DirEntry and fs.IdentityInfo.
 type fileInfo struct {
 	name string
 	size int64
-	mode pfs.FileMode
+	mode fs.FileMode
 	mod  time.Time
 	attr Attr
 }
 
 var (
-	_ pfs.FileInfo     = (*fileInfo)(nil)
-	_ pfs.DirEntry     = (*fileInfo)(nil)
-	_ pfs.IdentityInfo = (*fileInfo)(nil)
+	_ fs.FileInfo     = (*fileInfo)(nil)
+	_ fs.DirEntry     = (*fileInfo)(nil)
+	_ fs.IdentityInfo = (*fileInfo)(nil)
 )
 
 func (i *fileInfo) Name() string       { return i.name }
 func (i *fileInfo) Size() int64        { return i.size }
-func (i *fileInfo) Mode() pfs.FileMode { return i.mode }
+func (i *fileInfo) Mode() fs.FileMode  { return i.mode }
 func (i *fileInfo) ModTime() time.Time { return i.mod }
 func (i *fileInfo) IsDir() bool        { return i.mode.IsDir() }
 func (i *fileInfo) Sys() any           { a := i.attr; return &a }
 
 // Type implements fs.DirEntry.
-func (i *fileInfo) Type() pfs.FileMode { return i.mode.Type() }
+func (i *fileInfo) Type() fs.FileMode { return i.mode.Type() }
 
 // Info implements fs.DirEntry.
-func (i *fileInfo) Info() (pfs.FileInfo, error) { return i, nil }
+func (i *fileInfo) Info() (fs.FileInfo, error) { return i, nil }
 
 // FileID is always empty: HTTP has no file identity.
 func (i *fileInfo) FileID() string { return "" }
@@ -83,7 +83,7 @@ func (i *fileInfo) Version() string {
 	return ""
 }
 
-func (i *fileInfo) String() string { return pfs.FormatFileInfo(i) }
+func (i *fileInfo) String() string { return fs.FormatFileInfo(i) }
 
 // fillInfo sets the zero fileInfo fi from a listing entry.
 func fillInfo(fi *fileInfo, e index.Entry, kind index.Kind) {
@@ -92,7 +92,7 @@ func fillInfo(fi *fileInfo, e index.Entry, kind index.Kind) {
 		fi.mode = modeDir
 	}
 	if e.Other {
-		fi.mode = pfs.ModeIrregular | 0o444
+		fi.mode = fs.ModeIrregular | 0o444
 	}
 	fi.size = e.Size
 	fi.attr.SizeExact = e.SizeExact
@@ -125,14 +125,14 @@ type infoFlight struct {
 	retry bool // the caller that ran it gave up: waiters must fetch again
 }
 
-var _ pfs.DirEntry = (*lazyEntry)(nil)
+var _ fs.DirEntry = (*lazyEntry)(nil)
 
-func (e *lazyEntry) Name() string       { return e.listed.name }
-func (e *lazyEntry) IsDir() bool        { return false }
-func (e *lazyEntry) Type() pfs.FileMode { return e.listed.mode.Type() }
+func (e *lazyEntry) Name() string      { return e.listed.name }
+func (e *lazyEntry) IsDir() bool       { return false }
+func (e *lazyEntry) Type() fs.FileMode { return e.listed.mode.Type() }
 
 // Info returns the entry's file info, fetching it on the first call.
-func (e *lazyEntry) Info() (pfs.FileInfo, error) { return e.InfoContext(noCtx) }
+func (e *lazyEntry) Info() (fs.FileInfo, error) { return e.InfoContext(noCtx) }
 
 // InfoContext is Info under ctx. A failed fetch is not cached, so a later
 // call tries again. If the name has turned into a directory or vanished, the
@@ -142,7 +142,7 @@ func (e *lazyEntry) Info() (pfs.FileInfo, error) { return e.InfoContext(noCtx) }
 // returns as soon as its own ctx ends. If the call that runs the HEAD is
 // cancelled, the others do not inherit its error; one of them runs the HEAD
 // again under its own ctx.
-func (e *lazyEntry) InfoContext(ctx context.Context) (pfs.FileInfo, error) {
+func (e *lazyEntry) InfoContext(ctx context.Context) (fs.FileInfo, error) {
 	if ctx == nil {
 		ctx = context.Background() // Info passes noCtx
 	}
@@ -158,7 +158,7 @@ func (e *lazyEntry) InfoContext(ctx context.Context) (pfs.FileInfo, error) {
 			select {
 			case <-f.done:
 			case <-ctx.Done():
-				return nil, &pfs.PathError{Op: "stat", Path: e.path, Err: ctx.Err()}
+				return nil, &fs.PathError{Op: "stat", Path: e.path, Err: ctx.Err()}
 			}
 			if f.retry {
 				continue
@@ -177,7 +177,7 @@ func (e *lazyEntry) InfoContext(ctx context.Context) (pfs.FileInfo, error) {
 
 // runFlight performs the HEAD for f and publishes the result, also when the
 // fetch panics.
-func (e *lazyEntry) runFlight(ctx context.Context, f *infoFlight) (pfs.FileInfo, error) {
+func (e *lazyEntry) runFlight(ctx context.Context, f *infoFlight) (fs.FileInfo, error) {
 	var fi *fileInfo
 	err := errors.New("http: stat did not finish")
 	defer func() {
@@ -206,7 +206,7 @@ func (e *lazyEntry) fetch(ctx context.Context) (*fileInfo, error) {
 	}
 	rf, ok := info.(*fileInfo)
 	if !ok || rf.IsDir() {
-		return nil, &pfs.PathError{Op: "stat", Path: e.path, Err: pfs.ErrInvalid}
+		return nil, &fs.PathError{Op: "stat", Path: e.path, Err: fs.ErrInvalid}
 	}
 	return rf, nil
 }

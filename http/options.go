@@ -5,11 +5,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	nethttp "net/http"
+	"net/http"
+	"net/netip"
 	"net/url"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http/internal/index"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/httpx"
@@ -67,7 +68,7 @@ type Options struct {
 	// creds answers authentication challenges. It comes from
 	// fs.WithCredentials; nil means only the user name and password in the
 	// URL, if any, are used.
-	creds pfs.CredentialsProvider
+	creds fs.CredentialsProvider
 
 	// reqURL is the opened URL without its password, for credentials and
 	// trust requests; name is the advertised server name. roots and trust
@@ -75,7 +76,10 @@ type Options struct {
 	reqURL *url.URL
 	name   string
 	roots  *x509.CertPool
-	trust  *httpx.Trust
+
+	// addr is the address from fs.WithAddress, or invalid.
+	addr  netip.Addr
+	trust *httpx.Trust
 
 	// BearerToken returns a token for servers that ask for Bearer
 	// authentication. Default nil: Bearer is not offered. Not settable
@@ -105,12 +109,12 @@ type Options struct {
 
 	// Proxy chooses the proxy for a request. Nil means
 	// net/http.ProxyFromEnvironment. Not settable from a URL.
-	Proxy func(*nethttp.Request) (*url.URL, error)
+	Proxy func(*http.Request) (*url.URL, error)
 
 	// Transport replaces the transport the client would build, and with
 	// it the timeout, TLS and proxy fields above. Default nil. Not
 	// settable from a URL.
-	Transport nethttp.RoundTripper
+	Transport http.RoundTripper
 
 	// log is built from fs.WithLogger; the nil Logger logs nothing.
 	log logx.Logger
@@ -193,7 +197,7 @@ type Options struct {
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
@@ -256,13 +260,13 @@ func WithTLSConfig(c *tls.Config) Option { return func(o *Options) { o.TLSConfig
 
 // WithProxy sets Proxy, the per-request proxy chooser. It has no URL
 // parameter.
-func WithProxy(proxy func(*nethttp.Request) (*url.URL, error)) Option {
+func WithProxy(proxy func(*http.Request) (*url.URL, error)) Option {
 	return func(o *Options) { o.Proxy = proxy }
 }
 
 // WithTransport sets Transport, which replaces the transport the client would
 // build. It has no URL parameter.
-func WithTransport(rt nethttp.RoundTripper) Option { return func(o *Options) { o.Transport = rt } }
+func WithTransport(rt http.RoundTripper) Option { return func(o *Options) { o.Transport = rt } }
 
 // WithTimeouts sets DialTimeout, TLSHandshakeTimeout, ResponseHeaderTimeout
 // and StallTimeout. A zero argument leaves that field as it was; a negative
@@ -329,7 +333,7 @@ func (s settings) limits() index.Limits {
 }
 
 // errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
-var errInvalidOption = fmt.Errorf("http: invalid option: %w", pfs.ErrInvalid)
+var errInvalidOption = fmt.Errorf("http: invalid option: %w", fs.ErrInvalid)
 
 // resolved validates o and returns it with defaults filled in. It does not
 // change o.
