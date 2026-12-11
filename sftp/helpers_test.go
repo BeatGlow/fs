@@ -76,7 +76,7 @@ func urlFor(srv *sftptest.Server, p string) string {
 // which most tests do not care about, and registers Close with t.Cleanup.
 func dialTo(t testing.TB, srv *sftptest.Server, p string, opts ...fs.OpenOption) *FS {
 	t.Helper()
-	all := append([]fs.OpenOption{WithInsecureHostKey(), WithAgent(AgentOff)}, opts...)
+	all := append([]fs.OpenOption{WithInsecureHostKey()}, opts...)
 	f, err := Dial(context.Background(), urlFor(srv, p), all...)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)

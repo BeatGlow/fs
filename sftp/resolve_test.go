@@ -35,7 +35,7 @@ func deepTree() fstest.MapFS {
 func TestResolveSendsLStatsTogether(t *testing.T) {
 	srv := start(t, deepTree(), nil)
 	synctest.Test(t, func(t *testing.T) {
-		f, err := Dial(context.Background(), urlFor(srv, "/v"), WithInsecureHostKey(), WithAgent(AgentOff), pipeDialer(srv))
+		f, err := Dial(context.Background(), urlFor(srv, "/v"), WithInsecureHostKey(), pipeDialer(srv))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +114,7 @@ func TestResolveIgnoresAnswersThroughLinks(t *testing.T) {
 func TestResolveCancelsAfterLink(t *testing.T) {
 	srv := start(t, deepTree(), nil)
 	synctest.Test(t, func(t *testing.T) {
-		f, err := Dial(context.Background(), urlFor(srv, "/v"), WithInsecureHostKey(), WithAgent(AgentOff), pipeDialer(srv),
+		f, err := Dial(context.Background(), urlFor(srv, "/v"), WithInsecureHostKey(), pipeDialer(srv),
 			WithTimeouts(0, time.Minute, 0, -1))
 		if err != nil {
 			t.Fatal(err)

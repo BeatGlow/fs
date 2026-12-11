@@ -19,7 +19,7 @@ import (
 )
 
 func dialNoHostOpts(srv *sftptest.Server, opts ...fs.OpenOption) (*FS, error) {
-	return Dial(context.Background(), urlFor(srv, "/"), append([]fs.OpenOption{WithAgent(AgentOff)}, opts...)...)
+	return Dial(context.Background(), urlFor(srv, "/"), opts...)
 }
 
 func TestAcceptNewProvider(t *testing.T) {
@@ -155,7 +155,7 @@ func TestApplicationTrustProvider(t *testing.T) {
 	kh := filepath.Join(t.TempDir(), "known_hosts")
 	open := func(opts ...fs.OpenOption) (*FS, error) {
 		return Dial(context.Background(), noPasswordURL(srv, "", "/"),
-			append([]fs.OpenOption{WithAgent(AgentOff), WithKnownHosts(kh), fs.WithCredentials(helper)}, opts...)...)
+			append([]fs.OpenOption{WithKnownHosts(kh), fs.WithCredentials(helper)}, opts...)...)
 	}
 
 	// The application declines an unknown host; nothing is recorded.
@@ -288,7 +288,7 @@ func TestKeyProviderLogin(t *testing.T) {
 			return []fs.Key{{Signer: priv}}, nil
 		},
 	})
-	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(helper))
+	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), fs.WithCredentials(helper))
 	if err != nil {
 		t.Fatal(err)
 	}

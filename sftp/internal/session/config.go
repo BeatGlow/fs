@@ -77,47 +77,6 @@ func (p *HostKeyPolicy) UnmarshalText(b []byte) error {
 	return nil
 }
 
-// AgentMode says whether to use the ssh-agent.
-type AgentMode int
-
-// Agent modes. The zero value is [AgentAuto].
-const (
-	AgentAuto AgentMode = iota // uses the agent when SSH_AUTH_SOCK names a reachable one.
-	AgentOn                    // requires the agent: an unreachable agent fails the dial.
-	AgentOff                   // never contacts the agent.
-)
-
-// String returns the mode name used in URLs.
-func (m AgentMode) String() string {
-	switch m {
-	case AgentAuto:
-		return "auto"
-	case AgentOn:
-		return "on"
-	case AgentOff:
-		return "off"
-	}
-	return fmt.Sprintf("AgentMode(%d)", int(m))
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (m AgentMode) MarshalText() ([]byte, error) { return []byte(m.String()), nil }
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (m *AgentMode) UnmarshalText(b []byte) error {
-	switch string(b) {
-	case "auto":
-		*m = AgentAuto
-	case "on":
-		*m = AgentOn
-	case "off":
-		*m = AgentOff
-	default:
-		return fmt.Errorf("unknown agent mode %q (want auto, on or off)", b)
-	}
-	return nil
-}
-
 // Config describes how to reach and log in to one server.
 type Config struct {
 	// Addr is the server address, host:port. It is the server's identity:
@@ -166,12 +125,13 @@ type Config struct {
 	// Password is used when Creds is nil, once.
 	Password string
 
-	// KeyFiles lists private key files to offer.
-	KeyFiles []string
+	// IdentityFiles lists private key files to offer.
+	IdentityFiles []string
 
-	// Agent and AgentSock choose the ssh-agent. AgentSock is the path of
-	// its unix socket; empty means there is no agent.
-	Agent     AgentMode
+	// Agent asks for the ssh-agent. Without it the agent is never contacted.
+	// AgentSock is the path of its unix socket; with Agent set and AgentSock
+	// empty, the agent is unreachable and the error names that.
+	Agent     bool
 	AgentSock string
 
 	// Client configures the SFTP client on each connection. Its Logger is

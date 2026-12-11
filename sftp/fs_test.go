@@ -715,7 +715,7 @@ func TestRootDirectory(t *testing.T) {
 		{"/missing", "", true},
 	}
 	for _, tt := range tests {
-		f, err := Dial(context.Background(), urlFor(srv, tt.path), WithInsecureHostKey(), WithAgent(AgentOff))
+		f, err := Dial(context.Background(), urlFor(srv, tt.path), WithInsecureHostKey())
 		if tt.wantErr {
 			if err == nil {
 				_ = f.Close()
@@ -739,7 +739,7 @@ func TestLoginDirectoryRoots(t *testing.T) {
 	// The fake server's login directory is its root, "/".
 	srv := start(t, testTree(), nil)
 	for _, p := range []string{"", "/~", "/~/", "/~/music"} {
-		f, err := Dial(context.Background(), urlFor(srv, p), WithInsecureHostKey(), WithAgent(AgentOff))
+		f, err := Dial(context.Background(), urlFor(srv, p), WithInsecureHostKey())
 		if err != nil {
 			t.Errorf("Dial(%q): %v", p, err)
 			continue

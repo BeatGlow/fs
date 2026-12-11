@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -68,7 +69,7 @@ func TestKeyFileLogin(t *testing.T) {
 	signer, priv := newKey(t)
 	plain, enc := writeKey(t, priv, ""), writeKey(t, priv, "open sesame")
 	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
-	base := []fs.OpenOption{WithInsecureHostKey(), WithAgent(AgentOff)}
+	base := []fs.OpenOption{WithInsecureHostKey()}
 
 	tests := []struct {
 		name string
@@ -76,15 +77,15 @@ func TestKeyFileLogin(t *testing.T) {
 		opts []fs.OpenOption
 		ok   bool
 	}{
-		{"key option", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithKeyFiles(plain)}, true},
-		{"encrypted key with passphrase", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithKeyFiles(enc),
+		{"key option", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithIdentity(plain)}, true},
+		{"encrypted key with passphrase", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithIdentity(enc),
 			fs.WithCredentials(fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 				if req.Realm != "key:"+ssh.FingerprintSHA256(signer.PublicKey()) || req.URL == nil || req.URL.Scheme != "sftp" || req.URL.User.Username() != "alice" {
 					t.Errorf("request = %+v", req)
 				}
 				return fs.Credentials{Password: "open sesame"}, nil
 			}))}, true},
-		{"encrypted key, no provider", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithKeyFiles(enc)}, false},
+		{"encrypted key, no provider", noPasswordURL(srv, "alice", "/"), []fs.OpenOption{WithIdentity(enc)}, false},
 		{"no key", noPasswordURL(srv, "alice", "/"), nil, false},
 		{"password refused by a key-only server", urlFor(srv, "/"), nil, false},
 	}
@@ -114,7 +115,7 @@ func TestUnreadableKeyFileIsNamedInError(t *testing.T) {
 	signer, _ := newKey(t)
 	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
 	missing := filepath.Join(t.TempDir(), "id_missing")
-	_, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(AgentOff), WithKeyFiles(missing))
+	_, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithIdentity(missing))
 	if !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), "id_missing") {
 		t.Fatalf("err = %v", err)
 	}
@@ -132,7 +133,7 @@ func TestCredentialsProviderLogin(t *testing.T) {
 		return fs.Credentials{Username: sftptest.DefaultUser, Password: sftptest.DefaultPassword}, nil
 	})
 	// No user, no password in the URL: the provider supplies both.
-	f, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(prov))
+	f, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), fs.WithCredentials(prov))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestCredentialsProviderLogin(t *testing.T) {
 	}
 	// The provider wins over a password in the URL.
 	wrong := url.URL{Scheme: "sftp", User: url.UserPassword(sftptest.DefaultUser, "wrong"), Host: srv.Addr(), Path: "/"}
-	g, err := Dial(context.Background(), wrong.String(), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(prov))
+	g, err := Dial(context.Background(), wrong.String(), WithInsecureHostKey(), fs.WithCredentials(prov))
 	if err != nil {
 		t.Fatalf("provider did not override the URL password: %v", err)
 	}
@@ -151,14 +152,14 @@ func TestCredentialsProviderLogin(t *testing.T) {
 	none := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
 		return fs.Credentials{}, fs.ErrNoCredentials
 	})
-	if _, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(none)); !errors.Is(err, ErrAuth) {
+	if _, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), fs.WithCredentials(none)); !errors.Is(err, ErrAuth) {
 		t.Fatalf("no user: err = %v", err)
 	}
-	if _, err := Dial(context.Background(), noPasswordURL(srv, sftptest.DefaultUser, "/"), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithCredentials(none)); !errors.Is(err, ErrAuth) {
+	if _, err := Dial(context.Background(), noPasswordURL(srv, sftptest.DefaultUser, "/"), WithInsecureHostKey(), fs.WithCredentials(none)); !errors.Is(err, ErrAuth) {
 		t.Fatalf("no password: err = %v", err)
 	}
 	// WithUser names the user when the URL does not.
-	h, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithAgent(AgentOff), WithUser(sftptest.DefaultUser),
+	h, err := Dial(context.Background(), noPasswordURL(srv, "", "/"), WithInsecureHostKey(), WithUser(sftptest.DefaultUser),
 		fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Password: sftptest.DefaultPassword})))
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +171,7 @@ func TestWrongPassword(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
 	u := url.URL{Scheme: "sftp", User: url.UserPassword(sftptest.DefaultUser, "hunter2-wrong"), Host: srv.Addr(), Path: "/"}
-	_, err := Dial(context.Background(), u.String(), WithInsecureHostKey(), WithAgent(AgentOff))
+	_, err := Dial(context.Background(), u.String(), WithInsecureHostKey())
 	if !errors.Is(err, ErrAuth) {
 		t.Fatalf("err = %v, want ErrAuth", err)
 	}
@@ -181,6 +182,15 @@ func TestWrongPassword(t *testing.T) {
 
 func serveAgent(t *testing.T, key ed25519.PrivateKey) string {
 	t.Helper()
+	sock, _ := serveAgentCounting(t, key)
+	return sock
+}
+
+// serveAgentCounting serves an agent holding key on a unix socket and counts
+// the connections it accepts.
+func serveAgentCounting(t *testing.T, key ed25519.PrivateKey) (string, *atomic.Int32) {
+	t.Helper()
+	var conns atomic.Int32
 	dir, err := os.MkdirTemp("", "ag")
 	if err != nil {
 		t.Fatal(err)
@@ -204,48 +214,163 @@ func serveAgent(t *testing.T, key ed25519.PrivateKey) string {
 			if err != nil {
 				return
 			}
+			conns.Add(1)
 			wg.Add(1)
 			go func() { defer wg.Done(); defer func() { _ = c.Close() }(); _ = agent.ServeAgent(kr, c) }()
 		}
 	}()
 	t.Cleanup(func() { _ = ln.Close(); wg.Wait() })
-	return sock
+	return sock, &conns
 }
 
-func withAgentSock(sock string) Option { return func(o *Options) { o.agentSock = sock } }
-
-func TestAgentLogin(t *testing.T) {
+func TestAgentSocketOption(t *testing.T) {
 	t.Parallel()
 	signer, priv := newKey(t)
 	sock := serveAgent(t, priv)
 	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
-	for _, mode := range []AgentMode{AgentAuto, AgentOn} {
-		f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(mode), withAgentSock(sock))
-		if err != nil {
-			t.Fatalf("agent %v: %v", mode, err)
-		}
-		_ = f.Close()
+	gone := filepath.Join(t.TempDir(), "gone")
+	tests := []struct {
+		name  string
+		query string
+		opts  []fs.OpenOption
+		ok    bool
+		err   string
+	}{
+		{name: "WithAgentSocket logs in", opts: []fs.OpenOption{WithAgentSocket(sock)}, ok: true},
+		{name: "no agent option", err: "no authentication method"},
+		{name: "unreachable agent is named", opts: []fs.OpenOption{WithAgentSocket(gone)}, err: "ssh-agent"},
+		{name: "agent in the URL is refused", query: "?agent=on", opts: []fs.OpenOption{WithAgentSocket(sock)}, err: "agent"},
 	}
-	// The URL parameter works too.
-	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/")+"?agent=on", WithHostKeyPolicy(HostKeyAcceptNew), WithKnownHosts(filepath.Join(t.TempDir(), "kh")), withAgentSock(sock))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = f.Close()
-	if _, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(AgentOff), withAgentSock(sock)); !errors.Is(err, ErrAuth) {
-		t.Fatalf("agent off: err = %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/")+tt.query, append([]fs.OpenOption{WithInsecureHostKey()}, tt.opts...)...)
+			if tt.ok {
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = f.Close()
+				return
+			}
+			if err == nil {
+				_ = f.Close()
+				t.Fatal("Dial succeeded")
+			}
+			if !strings.Contains(err.Error(), tt.err) {
+				t.Fatalf("err = %v, want it to contain %q", err, tt.err)
+			}
+		})
 	}
 }
 
+// TestNoOptionsNeverContactsAgent checks that, with a reachable agent in
+// SSH_AUTH_SOCK, a dial without WithAgent never connects to it. It sets the
+// environment, so it cannot run in parallel.
+func TestNoOptionsNeverContactsAgent(t *testing.T) {
+	signer, priv := newKey(t)
+	sock, conns := serveAgentCounting(t, priv)
+	t.Setenv("SSH_AUTH_SOCK", sock)
+	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
+	tests := []struct {
+		name  string
+		query string
+		opts  []fs.OpenOption
+	}{
+		{name: "no options"},
+		{name: "identity file that is missing", opts: []fs.OpenOption{WithIdentity(filepath.Join(t.TempDir(), "absent"))}},
+		{name: "agent in the URL", query: "?agent=on"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/")+tt.query, append([]fs.OpenOption{WithInsecureHostKey()}, tt.opts...)...)
+			if err == nil {
+				_ = f.Close()
+				t.Fatal("Dial succeeded without the agent")
+			}
+			if n := conns.Load(); n != 0 {
+				t.Fatalf("agent saw %d connections, want 0", n)
+			}
+		})
+	}
+}
+
+// TestAgentFromEnvironment checks where WithAgent finds the socket. It sets
+// the environment, so it cannot run in parallel.
 func TestAgentFromEnvironment(t *testing.T) {
 	signer, priv := newKey(t)
-	t.Setenv("SSH_AUTH_SOCK", serveAgent(t, priv))
+	envSock, envConns := serveAgentCounting(t, priv)
+	optSock, optConns := serveAgentCounting(t, priv)
 	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
-	f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey())
+	gone := filepath.Join(t.TempDir(), "gone")
+	tests := []struct {
+		name     string
+		env      string
+		opt      Option
+		wantErr  string
+		wantEnv  bool
+		wantOpts bool
+	}{
+		{name: "WithAgent uses SSH_AUTH_SOCK", env: envSock, opt: WithAgent(), wantEnv: true},
+		{name: "WithAgentSocket uses its path", env: gone, opt: WithAgentSocket(optSock), wantOpts: true},
+		{name: "WithAgentSocket beats SSH_AUTH_SOCK", env: envSock, opt: WithAgentSocket(optSock), wantOpts: true},
+		{name: "WithAgent, SSH_AUTH_SOCK unset", env: "", opt: WithAgent(), wantErr: "SSH_AUTH_SOCK is not set"},
+		{name: "WithAgent, SSH_AUTH_SOCK unreachable", env: gone, opt: WithAgent(), wantErr: "ssh-agent"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SSH_AUTH_SOCK", tt.env)
+			envConns.Store(0)
+			optConns.Store(0)
+			f, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), tt.opt)
+			if tt.wantErr != "" {
+				if err == nil {
+					_ = f.Close()
+					t.Fatal("Dial succeeded")
+				}
+				if !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want ErrAuth naming %q", err, tt.wantErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = f.Close()
+			}
+			if got := envConns.Load() > 0; got != tt.wantEnv {
+				t.Errorf("environment agent contacted = %v, want %v", got, tt.wantEnv)
+			}
+			if got := optConns.Load() > 0; got != tt.wantOpts {
+				t.Errorf("option agent contacted = %v, want %v", got, tt.wantOpts)
+			}
+		})
+	}
+}
+
+// An agent that cannot be reached does not stop the dial: the password still
+// gets its turn.
+func TestUnreachableAgentFallsThroughToPassword(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), nil)
+	f, err := Dial(context.Background(), urlFor(srv, "/"), WithInsecureHostKey(), WithAgentSocket(filepath.Join(t.TempDir(), "gone")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = f.Close()
+}
+
+func TestWithIdentityOrderInError(t *testing.T) {
+	t.Parallel()
+	signer, _ := newKey(t)
+	srv := start(t, testTree(), &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "id_first"), filepath.Join(dir, "id_second")
+	_, err := Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithIdentity(first), WithIdentity(second))
+	if !errors.Is(err, ErrAuth) {
+		t.Fatalf("err = %v", err)
+	}
+	i, j := strings.Index(err.Error(), "id_first"), strings.Index(err.Error(), "id_second")
+	if i < 0 || j < i {
+		t.Fatalf("err = %v, want id_first before id_second", err)
+	}
 }
 
 func knownLine(srv *sftptest.Server, key ssh.PublicKey) string {
@@ -264,7 +389,7 @@ func TestHostKeyPolicies(t *testing.T) {
 		return p
 	}
 	dialWith := func(opts ...fs.OpenOption) (*FS, error) {
-		return Dial(context.Background(), urlFor(srv, "/"), append([]fs.OpenOption{WithAgent(AgentOff)}, opts...)...)
+		return Dial(context.Background(), urlFor(srv, "/"), opts...)
 	}
 
 	t.Run("strict rejects an unknown host", func(t *testing.T) {
@@ -297,13 +422,13 @@ func TestHostKeyPolicies(t *testing.T) {
 	t.Run("URL parameters", func(t *testing.T) {
 		t.Parallel()
 		good := file(t, knownLine(srv, srv.HostKey()))
-		f, err := Dial(context.Background(), urlFor(srv, "/")+"?hostkey=strict", WithKnownHosts(good), WithAgent(AgentOff))
+		f, err := Dial(context.Background(), urlFor(srv, "/")+"?hostkey=strict", WithKnownHosts(good))
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = f.Close()
 		bad := file(t, knownLine(srv, other.PublicKey()))
-		_, err = Dial(context.Background(), urlFor(srv, "/"), WithKnownHosts(bad), WithAgent(AgentOff))
+		_, err = Dial(context.Background(), urlFor(srv, "/"), WithKnownHosts(bad))
 		if !errors.Is(err, ErrHostKey) {
 			t.Fatalf("err = %v", err)
 		}
@@ -379,7 +504,7 @@ func TestOpenThroughRegistry(t *testing.T) {
 	if !found {
 		t.Fatalf("sftp is not registered: %v", fs.Kinds())
 	}
-	fsys, err := fs.Open(context.Background(), urlFor(srv, "/music"), WithInsecureHostKey(), WithAgent(AgentOff), WithTimeouts(0, 0, 0, -1))
+	fsys, err := fs.Open(context.Background(), urlFor(srv, "/music"), WithInsecureHostKey(), WithTimeouts(0, 0, 0, -1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +524,7 @@ func TestOpenThroughRegistry(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	// The scheme is not case sensitive in Dial.
-	g, err := Dial(context.Background(), "SFTP"+strings.TrimPrefix(urlFor(srv, "/"), "sftp"), WithInsecureHostKey(), WithAgent(AgentOff))
+	g, err := Dial(context.Background(), "SFTP"+strings.TrimPrefix(urlFor(srv, "/"), "sftp"), WithInsecureHostKey())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,7 +48,7 @@ func swapDefault(t *testing.T, buf *syncBuf) {
 // exercise runs enough operations to log connects, retries and reconnects.
 func exercise(t *testing.T, srv *sftptest.Server, opts ...fs.OpenOption) {
 	t.Helper()
-	f, err := Dial(context.Background(), urlFor(srv, "/"), append([]fs.OpenOption{WithAgent(AgentOff)}, opts...)...)
+	f, err := Dial(context.Background(), urlFor(srv, "/"), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestNoSecretsInLogsOrErrors(t *testing.T) {
 	var buf syncBuf
 	u := url.URL{Scheme: "sftp", User: url.UserPassword("alice", secret), Host: srv.Addr(), Path: "/"}
 
-	f, err := Dial(context.Background(), u.String(), WithInsecureHostKey(), WithAgent(AgentOff), fs.WithLogger(debugLogger(&buf)))
+	f, err := Dial(context.Background(), u.String(), WithInsecureHostKey(), fs.WithLogger(debugLogger(&buf)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestNoSecretsInLogsOrErrors(t *testing.T) {
 
 	// A provider's answer is just as secret, wrong or right.
 	prov := fs.StaticCredentials(fs.Credentials{Username: "alice", Password: secret + "-wrong"})
-	_, err = Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(), WithAgent(AgentOff),
+	_, err = Dial(context.Background(), noPasswordURL(srv, "alice", "/"), WithInsecureHostKey(),
 		fs.WithCredentials(prov), fs.WithLogger(debugLogger(&buf)))
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("err = %v", err)

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,8 +26,8 @@ func TestDecodeURLParameters(t *testing.T) {
 		err   string
 	}{
 		{name: "empty"},
-		{name: "everything", query: "user=bob&hostkey=strict&agent=off&dialtimeout=3s&timeout=4s&retrytimeout=5s&keepalive=6s&maxinflight=7&rsize=8192&maxopen=9&readahead=1024&maxreadfile=2048&maxentries=11",
-			want: Options{User: "bob", HostKeyPolicy: HostKeyStrict, Agent: AgentOff, MaxEntries: 11,
+		{name: "everything", query: "user=bob&hostkey=strict&dialtimeout=3s&timeout=4s&retrytimeout=5s&keepalive=6s&maxinflight=7&rsize=8192&maxopen=9&readahead=1024&maxreadfile=2048&maxentries=11",
+			want: Options{User: "bob", HostKeyPolicy: HostKeyStrict, MaxEntries: 11,
 				DialTimeout: 3 * time.Second, CallTimeout: 4 * time.Second, RetryTimeout: 5 * time.Second, KeepAlive: 6 * time.Second,
 				MaxInFlight: 7, ReadSize: 8192, MaxOpenFiles: 9, ReadAhead: 1024, MaxReadFile: 2048}},
 		{name: "strict", query: "hostkey=strict", want: Options{HostKeyPolicy: HostKeyStrict}},
@@ -34,7 +35,8 @@ func TestDecodeURLParameters(t *testing.T) {
 		{name: "keyfile is not a URL parameter", query: "keyfile=/etc/passwd", err: "keyfile"},
 		{name: "insecure is refused", query: "hostkey=insecure", err: "cannot be set from text"},
 		{name: "unknown policy", query: "hostkey=lax", err: "unknown host key policy"},
-		{name: "unknown agent mode", query: "agent=maybe", err: "unknown agent mode"},
+		{name: "agent is not a URL parameter", query: "agent=on", err: "agent"},
+		{name: "agentsocket is not a URL parameter", query: "agentsocket=/tmp/x", err: "agentsocket"},
 		{name: "unknown parameter", query: "bogus=1", err: "bogus"},
 		{name: "repeated parameter", query: "timeout=1s&timeout=2s", err: "timeout"},
 		{name: "bad duration", query: "timeout=soon", err: "timeout"},
@@ -77,12 +79,12 @@ func TestWithOptions(t *testing.T) {
 	cb := func(string, net.Addr, ssh.PublicKey) error { return nil }
 	dl := func(context.Context, string, string) (net.Conn, error) { return nil, nil }
 	o := apply(
-		WithUser("u"), WithKeyFiles("/k"), WithAgent(AgentOn), WithHostKeyPolicy(HostKeyAcceptNew),
+		WithUser("u"), WithIdentity("/k"), WithAgent(), WithHostKeyPolicy(HostKeyAcceptNew),
 		WithKnownHosts("/kh"), WithHostKeyCallback(cb), WithDialer(dl),
 		WithTimeouts(time.Second, 2*time.Second, 3*time.Second, 4*time.Second), WithConnLimits(5, 6),
 		WithReadSize(7), WithReadAhead(8), WithMaxReadFile(9), WithMaxEntries(10),
 	)
-	if o.User != "u" || !reflect.DeepEqual(o.KeyFiles, []string{"/k"}) || o.Agent != AgentOn || o.HostKeyPolicy != HostKeyAcceptNew ||
+	if o.User != "u" || !reflect.DeepEqual(o.IdentityFiles, []string{"/k"}) || !o.Agent || o.HostKeyPolicy != HostKeyAcceptNew ||
 		!reflect.DeepEqual(o.KnownHosts, []string{"/kh"}) || o.HostKeyCallback == nil || o.Dialer == nil ||
 		o.DialTimeout != time.Second || o.CallTimeout != 2*time.Second || o.RetryTimeout != 3*time.Second || o.KeepAlive != 4*time.Second ||
 		o.MaxInFlight != 5 || o.MaxOpenFiles != 6 || o.ReadSize != 7 || o.ReadAhead != 8 || o.MaxReadFile != 9 || o.MaxEntries != 10 {
@@ -93,9 +95,9 @@ func TestWithOptions(t *testing.T) {
 	}
 	// The slices are copies.
 	paths := []string{"/a"}
-	o = apply(WithKeyFiles(paths...), WithKnownHosts(paths...))
+	o = apply(WithIdentity(paths[0]), WithKnownHosts(paths...))
 	paths[0] = "/changed"
-	if o.KeyFiles[0] != "/a" || o.KnownHosts[0] != "/a" {
+	if o.IdentityFiles[0] != "/a" || o.KnownHosts[0] != "/a" {
 		t.Fatalf("options alias the caller's slice: %+v", o)
 	}
 }
@@ -118,10 +120,10 @@ func TestGroupedOptionsZeroLeavesUnchanged(t *testing.T) {
 
 func TestOptionAppliesOnlyToSFTP(t *testing.T) {
 	t.Parallel()
-	if _, err := fs.NewOpenConfig("sftp", WithAgent(AgentOff)); err != nil {
+	if _, err := fs.NewOpenConfig("sftp", WithAgent()); err != nil {
 		t.Fatalf("sftp: %v", err)
 	}
-	if _, err := fs.NewOpenConfig("nfs", WithAgent(AgentOff)); !errors.Is(err, fs.ErrOptionKind) {
+	if _, err := fs.NewOpenConfig("nfs", WithAgent()); !errors.Is(err, fs.ErrOptionKind) {
 		t.Fatalf("nfs: err = %v, want ErrOptionKind", err)
 	}
 	var nilOpt Option
@@ -172,7 +174,6 @@ func TestResolvedErrors(t *testing.T) {
 		{"readahead too big", Options{User: "u", ReadAhead: 65 << 20}, "ReadAhead"},
 		{"negative maxreadfile", Options{User: "u", MaxReadFile: -1}, "MaxReadFile"},
 		{"bad policy", Options{User: "u", HostKeyPolicy: 9}, "HostKeyPolicy"},
-		{"bad agent", Options{User: "u", Agent: 9}, "Agent"},
 		{"no user", Options{}, "no user name"},
 	}
 	for _, tt := range tests {
@@ -250,3 +251,28 @@ func TestDialURLErrors(t *testing.T) {
 type nfsOption struct{}
 
 func (nfsOption) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption(nfsOption{}, "nfs") }
+
+func TestAgentOptions(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		opts       []Option
+		wantAgent  bool
+		wantSocket string
+		wantFiles  []string
+	}{
+		{name: "defaults"},
+		{name: "WithAgent", opts: []Option{WithAgent()}, wantAgent: true},
+		{name: "WithAgentSocket implies WithAgent", opts: []Option{WithAgentSocket("/s")}, wantAgent: true, wantSocket: "/s"},
+		{name: "WithIdentity appends in order", opts: []Option{WithIdentity("/a"), WithIdentity("/b"), WithIdentity("/c")}, wantFiles: []string{"/a", "/b", "/c"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			o := apply(tt.opts...)
+			if o.Agent != tt.wantAgent || o.AgentSocket != tt.wantSocket || !slices.Equal(o.IdentityFiles, tt.wantFiles) {
+				t.Fatalf("options = %+v", o)
+			}
+		})
+	}
+}

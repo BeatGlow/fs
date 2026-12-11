@@ -179,7 +179,7 @@ decision.
 | Protocol | URL | Variants | Login | References |
 | --- | --- | --- | --- | --- |
 | NFS | `nfs://host/export` | 4.0, 4.1, 4.2 | AUTH_SYS, AUTH_NONE | [docs/nfs](docs/nfs/README.md) |
-| SFTP | `sftp://user@host/path` | 3 | agent, key files, password | [draft-ietf-secsh-filexfer-02](docs/sftp/drafts/draft-ietf-secsh-filexfer-02.txt) |
+| SFTP | `sftp://user@host/path` | 3 | ssh-agent and key files on request, password | [draft-ietf-secsh-filexfer-02](docs/sftp/drafts/draft-ietf-secsh-filexfer-02.txt) |
 | SMB | `smb://[DOMAIN;]user@host/share` | 2.0.2 to 3.1.1 | NTLMv2, guest, anonymous | [MS-SMB2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/) |
 | WebDAV | `webdav://`, `webdavs://` | | Basic, Digest, Bearer | [RFC 4918](docs/webdav/rfc4918.txt) |
 | HTTP | `http://`, `https://` | nginx, Apache and lighttpd listings | Basic, Digest, Bearer | [RFC 9110](docs/rfc9110.txt) |

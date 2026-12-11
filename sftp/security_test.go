@@ -50,7 +50,7 @@ func TestURLCannotWeakenHostKey(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			opts := append([]fs.OpenOption{WithAgent(AgentOff)}, tt.opts...)
+			opts := tt.opts
 			f, err := Dial(context.Background(), urlFor(srv, "/")+tt.query, opts...)
 			if err == nil {
 				_ = f.Close()
@@ -342,7 +342,7 @@ func startRelativeRootServer(t *testing.T) string {
 func TestDialRejectsRelativeRoot(t *testing.T) {
 	t.Parallel()
 	addr := startRelativeRootServer(t)
-	_, err := Dial(context.Background(), "sftp://user:pass@"+addr+"/", WithInsecureHostKey(), WithAgent(AgentOff))
+	_, err := Dial(context.Background(), "sftp://user:pass@"+addr+"/", WithInsecureHostKey())
 	if !errors.Is(err, ErrProtocol) {
 		t.Fatalf("err = %v, want ErrProtocol", err)
 	}

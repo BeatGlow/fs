@@ -42,16 +42,32 @@
 // sending credentials. When the known_hosts files decide, a key they mark
 // @revoked is refused, also when it was pinned or recorded earlier and on
 // reconnect. The URL parameter hostkey takes only "default" or "strict", and
-// no URL parameter names known_hosts or key files ([WithKnownHosts] and
-// [WithKeyFiles] are Go only). Recording keys without asking
+// no URL parameter names known_hosts, key files or an ssh-agent
+// ([WithKnownHosts], [WithIdentity] and [WithAgent] are Go only). Recording keys without asking
 // ([WithHostKeyPolicy] with [HostKeyAcceptNew]) and skipping the check
 // ([WithInsecureHostKey]) are possible only from Go code, never from a URL.
 //
 // # Authentication
 //
-// In order: keys of the ssh-agent at SSH_AUTH_SOCK, keys from the credentials
-// helper's KeyProvider, private key files ([WithKeyFiles]), the password, then
-// keyboard-interactive answered with the password. Passwords and key
+// Nothing local is used unless the caller asks. By default the client does
+// not contact an ssh-agent and does not read any key file, not even
+// ~/.ssh/id_ed25519; only the password and the credentials helper count. Public
+// key authentication is opt-in from Go code, never from a URL:
+//
+//   - [WithAgent] offers the keys of the ssh-agent at $SSH_AUTH_SOCK, which is
+//     read when [Dial] runs. [WithAgentSocket] names the socket instead.
+//   - [WithIdentity] names one private key file; each call adds another.
+//   - A [github.com/BeatGlow/fs.CredentialsProvider] that also implements
+//     [github.com/BeatGlow/fs.KeyProvider] supplies keys. Passing the provider
+//     is the request.
+//
+// An agent that was asked for but cannot be reached, and a key file that
+// cannot be read, are skipped. The error names them if authentication then
+// fails; the dial itself does not fail early.
+//
+// The order is: ssh-agent keys, keys from the credentials helper's
+// KeyProvider, identity files, the password, then keyboard-interactive
+// answered with the password. Passwords and key
 // passphrases come from the [github.com/BeatGlow/fs.CredentialsProvider] when a
 // method needs one; a passphrase is asked with the realm "key:<fingerprint>"
 // and carried in the Password field. A password in the URL is the static

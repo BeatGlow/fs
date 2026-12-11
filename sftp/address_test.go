@@ -34,10 +34,10 @@ func TestWithAddressDialsTheAddress(t *testing.T) {
 	raw, _ := invalidURL(t, srv)
 	loopback := fs.WithAddress(netip.MustParseAddr("127.0.0.1"))
 
-	if _, err := Dial(context.Background(), raw, WithInsecureHostKey(), WithAgent(AgentOff)); err == nil {
+	if _, err := Dial(context.Background(), raw, WithInsecureHostKey()); err == nil {
 		t.Fatal("dialing nas.invalid without an address succeeded")
 	}
-	f, err := Dial(context.Background(), raw, WithInsecureHostKey(), WithAgent(AgentOff), loopback)
+	f, err := Dial(context.Background(), raw, WithInsecureHostKey(), loopback)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestWithAddressDialsTheAddress(t *testing.T) {
 		got = addr
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	})
-	g, err := Dial(context.Background(), raw, WithInsecureHostKey(), WithAgent(AgentOff), loopback, dialer)
+	g, err := Dial(context.Background(), raw, WithInsecureHostKey(), loopback, dialer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestWithAddressKnownHostsUseURLHost(t *testing.T) {
 		},
 	})
 	open := func() (*FS, error) {
-		return Dial(context.Background(), raw, WithAgent(AgentOff), WithKnownHosts(kh), fs.WithCredentials(helper), loopback)
+		return Dial(context.Background(), raw, WithKnownHosts(kh), fs.WithCredentials(helper), loopback)
 	}
 
 	// The key is on file under the URL host: accepted without asking.

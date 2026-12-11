@@ -68,23 +68,6 @@ const (
 	HostKeyInsecure = session.HostKeyInsecure
 )
 
-// AgentMode says whether to use the ssh-agent named by SSH_AUTH_SOCK. It
-// reads from the URL parameter agent as "auto", "on" or "off".
-type AgentMode = session.AgentMode
-
-// Agent modes.
-const (
-	// AgentAuto uses the agent when SSH_AUTH_SOCK names a reachable one. It
-	// is the default.
-	AgentAuto = session.AgentAuto
-
-	// AgentOn fails the dial when the agent is not reachable.
-	AgentOn = session.AgentOn
-
-	// AgentOff never contacts the agent.
-	AgentOff = session.AgentOff
-)
-
 // HostKeyError is the error for a host key that the policy rejected. It
 // carries the offered key's fingerprint and, for a changed key, the
 // fingerprints that are on file, so an application can ask the user.
@@ -103,8 +86,8 @@ var (
 // Options configures [Dial]. The zero value selects the defaults. Fields
 // with a url tag can also be set from the query string of an sftp:// URL
 // passed to fs.Open; the others only from Go code. Settings
-// that choose local files or weaken host key checking (KeyFiles,
-// KnownHosts, the accept-new and insecure policies) have no url tag, so a
+// that use local keys or weaken host key checking (Agent, AgentSocket,
+// IdentityFiles, KnownHosts, the accept-new and insecure policies) have no url tag, so a
 // pasted link cannot use them.
 //
 // Secrets never appear here. Passwords and key passphrases come from
@@ -116,19 +99,31 @@ type Options struct {
 	// parameter: user.
 	User string `url:"user"`
 
-	// KeyFiles lists private key files to offer for public key
-	// authentication, after the ssh-agent keys. An encrypted key's
-	// passphrase comes from the credentials provider (the Password field,
-	// realm "key:<fingerprint>"; for a legacy PEM key that does not store its
-	// public key in the clear, "key:<path>" of the file). A file that cannot be read or decrypted is
-	// skipped and named in the error if authentication fails. Default: none.
-	// Go only: a URL must not choose which local files are read.
-	KeyFiles []string
+	// Agent turns on public key authentication with the keys of the
+	// ssh-agent, which the client offers first. The default is false: the
+	// agent is never contacted. The socket is AgentSocket, or $SSH_AUTH_SOCK
+	// when that is empty, read when [Dial] runs. An agent that cannot be
+	// reached is skipped and named in the error if authentication fails; the
+	// dial does not fail because of it. Go only: a URL must not make the
+	// client offer the user's agent keys to a server.
+	Agent bool
 
-	// Agent selects the ssh-agent at $SSH_AUTH_SOCK: auto (the default) uses
-	// it when it is reachable, on fails the dial when it is not, off never
-	// asks. Query parameter: agent.
-	Agent AgentMode `url:"agent"`
+	// AgentSocket is the path of the ssh-agent's unix socket. Empty means
+	// $SSH_AUTH_SOCK. It is used only when Agent is true; [WithAgentSocket]
+	// sets both. Go only.
+	AgentSocket string
+
+	// IdentityFiles lists private key files to offer for public key
+	// authentication, after the ssh-agent keys and the keys of the
+	// credentials provider. The default is none: no file is read unless it is
+	// named here, so the keys in ~/.ssh are never tried on their own. An
+	// encrypted key's passphrase comes from the credentials provider (the
+	// Password field, realm "key:<fingerprint>"; for a legacy PEM key that
+	// does not store its public key in the clear, "key:<path>" of the file). A
+	// file that cannot be read or decrypted is skipped and named in the error
+	// if authentication fails. Go only: a URL must not choose which local
+	// files are read.
+	IdentityFiles []string
 
 	// HostKeyPolicy decides what happens with the server's host key. The
 	// default is known_hosts as the store, with the trust provider of the
@@ -240,7 +235,8 @@ type Options struct {
 	// credentials provider is set.
 	password string
 
-	// agentSock is the agent socket; [Dial] fills it from SSH_AUTH_SOCK.
+	// agentSock is the agent socket to dial: AgentSocket, or else
+	// $SSH_AUTH_SOCK, which [Dial] reads when Agent is set.
 	agentSock string
 
 	// appKnownHosts is the file of the default known_hosts list that
@@ -275,14 +271,24 @@ func WithUser(name string) Option {
 	return func(o *Options) { o.User = name }
 }
 
-// WithKeyFiles sets Options.KeyFiles. It has no URL parameter.
-func WithKeyFiles(paths ...string) Option {
-	return func(o *Options) { o.KeyFiles = slices.Clone(paths) }
+// WithAgent sets Options.Agent: offer the keys of the ssh-agent at
+// $SSH_AUTH_SOCK. It has no URL parameter.
+func WithAgent() Option {
+	return func(o *Options) { o.Agent = true }
 }
 
-// WithAgent sets Options.Agent (URL parameter agent).
-func WithAgent(m AgentMode) Option {
-	return func(o *Options) { o.Agent = m }
+// WithAgentSocket sets Options.AgentSocket to path and Options.Agent to
+// true: offer the keys of the ssh-agent at that unix socket. It has no URL
+// parameter.
+func WithAgentSocket(path string) Option {
+	return func(o *Options) { o.Agent, o.AgentSocket = true, path }
+}
+
+// WithIdentity appends path to Options.IdentityFiles: a private key file to
+// offer. Each call adds one file, after those of earlier calls. It has no URL
+// parameter.
+func WithIdentity(path string) Option {
+	return func(o *Options) { o.IdentityFiles = append(slices.Clone(o.IdentityFiles), path) }
 }
 
 // WithHostKeyPolicy sets Options.HostKeyPolicy (URL parameter hostkey).
@@ -451,9 +457,6 @@ func (o *Options) resolved() (Options, error) {
 	if r.HostKeyPolicy < HostKeyDefault || r.HostKeyPolicy > HostKeyInsecure {
 		return r, fmt.Errorf("%w: unknown HostKeyPolicy %d", errInvalidOption, int(r.HostKeyPolicy))
 	}
-	if r.Agent < AgentAuto || r.Agent > AgentOff {
-		return r, fmt.Errorf("%w: unknown Agent mode %d", errInvalidOption, int(r.Agent))
-	}
 	if r.User == "" && r.creds == nil {
 		return r, fmt.Errorf("%w: no user name (put it in the URL, or use WithUser or a credentials provider)", errInvalidOption)
 	}
@@ -478,7 +481,7 @@ func (o *Options) sessionConfig(addr, host string) session.Config {
 		Trust:           o.trustProvider(),
 		Creds:           o.creds,
 		Password:        o.password,
-		KeyFiles:        o.KeyFiles,
+		IdentityFiles:   o.IdentityFiles,
 		Agent:           o.Agent,
 		AgentSock:       o.agentSock,
 		Logger:          o.log,

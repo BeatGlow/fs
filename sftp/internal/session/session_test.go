@@ -47,7 +47,6 @@ func baseConfig(srv *sftptest.Server) Config {
 		User:     sftptest.DefaultUser,
 		Password: sftptest.DefaultPassword,
 		Policy:   HostKeyInsecure,
-		Agent:    AgentOff,
 		// The dial timeout also covers decrypting key files. With a wrong
 		// passphrase that is maxAttempts bcrypt runs, which take tens of
 		// seconds under -race on a loaded machine.
@@ -147,8 +146,8 @@ func TestDialErrors(t *testing.T) {
 		{"dialer error", func(c *Config) {
 			c.Dialer = func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("boom") }
 		}, nil, "boom"},
-		{"agent on without socket", func(c *Config) { c.Agent = AgentOn }, nil, "SSH_AUTH_SOCK"},
-		{"agent on unreachable", func(c *Config) { c.Agent = AgentOn; c.AgentSock = filepath.Join(t.TempDir(), "nope") }, nil, "ssh-agent"},
+		{"agent without socket", func(c *Config) { c.Password, c.Agent = "", true }, ErrAuth, "SSH_AUTH_SOCK"},
+		{"agent unreachable", func(c *Config) { c.Password, c.Agent, c.AgentSock = "", true, filepath.Join(t.TempDir(), "nope") }, ErrAuth, "ssh-agent"},
 		{"known_hosts cannot be created", func(c *Config) {
 			c.Policy = HostKeyDefault
 			blocker := filepath.Join(t.TempDir(), "file")
@@ -192,7 +191,7 @@ func TestDialCanceled(t *testing.T) {
 func TestDialTimeoutOnSilentServer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cfg := Config{Addr: "127.0.0.1:22", User: "u", Password: "p", Policy: HostKeyInsecure, Agent: AgentOff, DialTimeout: 150 * time.Millisecond}
+		cfg := Config{Addr: "127.0.0.1:22", User: "u", Password: "p", Policy: HostKeyInsecure, DialTimeout: 150 * time.Millisecond}
 		cfg.Dialer = func(context.Context, string, string) (net.Conn, error) {
 			c, peer := sftptest.Pipe()
 			t.Cleanup(func() { _ = peer.Close() }) // never speaks SSH
@@ -253,7 +252,7 @@ func TestKeyFileAuth(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := baseConfig(srv)
-			cfg.Password, cfg.KeyFiles, cfg.Creds = "", tt.files, tt.creds
+			cfg.Password, cfg.IdentityFiles, cfg.Creds = "", tt.files, tt.creds
 			s, err := Dial(context.Background(), cfg)
 			if tt.wantErr == "" {
 				if err != nil {
@@ -273,8 +272,10 @@ func TestKeyFileAuth(t *testing.T) {
 	}
 }
 
-// serveAgent runs an in-process ssh-agent holding key on a unix socket.
-func serveAgent(t *testing.T, key ed25519.PrivateKey) string {
+// serveAgentCounting runs an in-process ssh-agent holding key on a unix
+// socket and counts the connections it accepts.
+func serveAgentCounting(t *testing.T, key ed25519.PrivateKey) (string, *atomic.Int32) {
+	var conns atomic.Int32
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ag")
 	if err != nil {
@@ -299,39 +300,55 @@ func serveAgent(t *testing.T, key ed25519.PrivateKey) string {
 			if err != nil {
 				return
 			}
+			conns.Add(1)
 			wg.Add(1)
 			go func() { defer wg.Done(); defer func() { _ = c.Close() }(); _ = agent.ServeAgent(kr, c) }()
 		}
 	}()
 	t.Cleanup(func() { _ = ln.Close(); wg.Wait() })
-	return sock
+	return sock, &conns
 }
 
 func TestAgentAuth(t *testing.T) {
 	t.Parallel()
 	signer, priv := newKey(t)
-	sock := serveAgent(t, priv)
+	sock, conns := serveAgentCounting(t, priv)
 	srv := newServer(t, &sftptest.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
-
-	for _, mode := range []AgentMode{AgentAuto, AgentOn} {
-		cfg := baseConfig(srv)
-		cfg.Password, cfg.Agent, cfg.AgentSock = "", mode, sock
-		s, err := Dial(context.Background(), cfg)
-		if err != nil {
-			t.Fatalf("mode %v: %v", mode, err)
-		}
-		_ = s.Close()
-	}
-	// Auto with an unreachable agent falls through to the password.
 	pw := newServer(t, nil)
-	cfg := baseConfig(pw)
-	cfg.Agent, cfg.AgentSock = AgentAuto, filepath.Join(t.TempDir(), "gone")
-	dial(t, cfg)
-	// Off never contacts the agent, so the key server rejects the login.
-	cfg = baseConfig(srv)
-	cfg.Password, cfg.Agent, cfg.AgentSock = "", AgentOff, sock
-	if _, err := Dial(context.Background(), cfg); err == nil {
-		t.Fatal("login without agent succeeded")
+	gone := filepath.Join(t.TempDir(), "gone")
+
+	tests := []struct {
+		name      string
+		srv       *sftptest.Server
+		agent     bool
+		sock      string
+		password  string
+		wantOK    bool
+		wantConns bool
+	}{
+		{name: "asked for, reachable", srv: srv, agent: true, sock: sock, wantOK: true, wantConns: true},
+		{name: "asked for, unreachable, password used", srv: pw, agent: true, sock: gone, password: sftptest.DefaultPassword, wantOK: true},
+		{name: "not asked for, socket set", srv: srv, sock: sock},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := baseConfig(tt.srv)
+			cfg.Password, cfg.Agent, cfg.AgentSock = tt.password, tt.agent, tt.sock
+			before := conns.Load()
+			s, err := Dial(context.Background(), cfg)
+			if tt.wantOK {
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = s.Close()
+			} else if err == nil {
+				_ = s.Close()
+				t.Fatal("login succeeded")
+			}
+			if got := conns.Load() > before; got != tt.wantConns {
+				t.Fatalf("agent contacted = %v, want %v", got, tt.wantConns)
+			}
+		})
 	}
 }
 
@@ -696,18 +713,7 @@ func TestEnumText(t *testing.T) {
 	if err := p.UnmarshalText([]byte("lax")); err == nil {
 		t.Error("lax accepted")
 	}
-	if HostKeyPolicy(9).String() == "" || AgentMode(9).String() == "" {
+	if HostKeyPolicy(9).String() == "" {
 		t.Error("String of unknown value is empty")
-	}
-	for _, m := range []AgentMode{AgentAuto, AgentOn, AgentOff} {
-		b, _ := m.MarshalText()
-		var got AgentMode
-		if err := got.UnmarshalText(b); err != nil || got != m {
-			t.Errorf("round trip %v: %v, %v", m, got, err)
-		}
-	}
-	var m AgentMode
-	if err := m.UnmarshalText([]byte("maybe")); err == nil {
-		t.Error("maybe accepted")
 	}
 }

@@ -65,8 +65,11 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 	o.pins = cfg.TrustedFingerprints()
 	addr := net.JoinHostPort(host, port)
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "sftp", logx.KeyHost, addr)
-	if o.agentSock == "" {
-		o.agentSock = os.Getenv("SSH_AUTH_SOCK")
+	if o.Agent {
+		o.agentSock = o.AgentSocket
+		if o.agentSock == "" {
+			o.agentSock = os.Getenv("SSH_AUTH_SOCK")
+		}
 	}
 	o.appKnownHosts = appKnownHosts(cfg.ConfigDir())
 	var dialAddr string

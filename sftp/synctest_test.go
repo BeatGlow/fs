@@ -35,7 +35,7 @@ func dialPiped(t testing.TB, srv *sftptest.Server, p string, opts ...fs.OpenOpti
 func TestSynctestCallTimeoutAndDial(t *testing.T) {
 	srv := start(t, testTree(), nil)
 	synctest.Test(t, func(t *testing.T) {
-		f, err := Dial(context.Background(), urlFor(srv, "/"), WithInsecureHostKey(), WithAgent(AgentOff), pipeDialer(srv),
+		f, err := Dial(context.Background(), urlFor(srv, "/"), WithInsecureHostKey(), pipeDialer(srv),
 			WithTimeouts(0, 10*time.Second, 0, -1))
 		if err != nil {
 			t.Fatal(err)
@@ -65,7 +65,7 @@ func TestSynctestCallTimeoutAndDial(t *testing.T) {
 func TestSynctestNoLeaksAfterClose(t *testing.T) {
 	srv := start(t, testTree(), nil)
 	synctest.Test(t, func(t *testing.T) {
-		f, err := Dial(context.Background(), urlFor(srv, "/"), WithInsecureHostKey(), WithAgent(AgentOff), pipeDialer(srv),
+		f, err := Dial(context.Background(), urlFor(srv, "/"), WithInsecureHostKey(), pipeDialer(srv),
 			WithTimeouts(0, 0, 0, time.Second)) // keepalive every second of fake time
 		if err != nil {
 			t.Fatal(err)
@@ -105,7 +105,7 @@ func TestSynctestReconnectBackoff(t *testing.T) {
 			return c, nil
 		})
 		refuse = false
-		f, err := Dial(context.Background(), urlFor(srv, "/"), WithInsecureHostKey(), WithAgent(AgentOff), dialer,
+		f, err := Dial(context.Background(), urlFor(srv, "/"), WithInsecureHostKey(), dialer,
 			WithTimeouts(0, 0, 30*time.Second, -1))
 		if err != nil {
 			t.Fatal(err)

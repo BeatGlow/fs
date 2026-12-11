@@ -33,22 +33,18 @@ type auth struct {
 
 	mu       sync.Mutex
 	attempts int      // password answers asked for
-	keyErrs  []string // key files that could not be used
+	skipped  []string // keys and agents that could not be used
 	agent    net.Conn // closed by close
 }
 
 // methods returns the authentication methods in order of preference. The
 // agent connection, if any, stays open until auth.close.
-func (a *auth) methods(withInteractive bool) ([]ssh.AuthMethod, error) {
+func (a *auth) methods(withInteractive bool) []ssh.AuthMethod {
 	var ms []ssh.AuthMethod
-	m, err := a.agentMethod()
-	if err != nil {
-		return nil, err
-	}
-	if m != nil {
+	if m := a.agentMethod(); m != nil {
 		ms = append(ms, m)
 	}
-	if len(a.cfg.KeyFiles) > 0 || a.cfg.Keys != nil {
+	if len(a.cfg.IdentityFiles) > 0 || a.cfg.Keys != nil {
 		ms = append(ms, ssh.PublicKeysCallback(a.keySigners))
 	}
 	if a.cfg.Creds != nil || a.cfg.Password != "" {
@@ -57,7 +53,14 @@ func (a *auth) methods(withInteractive bool) ([]ssh.AuthMethod, error) {
 			ms = append(ms, ssh.RetryableAuthMethod(ssh.KeyboardInteractive(a.interactive), 1))
 		}
 	}
-	return ms, nil
+	return ms
+}
+
+// skippedText joins the notes of what could not be used, for error messages.
+func (a *auth) skippedText() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return strings.Join(a.skipped, "; ")
 }
 
 func (a *auth) close() {
@@ -66,28 +69,33 @@ func (a *auth) close() {
 	}
 }
 
-func (a *auth) agentMethod() (ssh.AuthMethod, error) {
+// agentMethod returns the method that offers the agent's keys, or nil when
+// the agent was not asked for or cannot be reached. An agent that was asked
+// for and is unreachable is noted for the final error message and does not
+// stop the other methods.
+func (a *auth) agentMethod() ssh.AuthMethod {
 	c := a.cfg
-	if c.Agent == AgentOff {
-		return nil, nil
+	if !c.Agent {
+		return nil
+	}
+	skip := func(err error) {
+		c.Logger.Debug(a.ctx, "sftp ssh-agent not reachable", slog.Any(logx.KeyErr, err))
+		a.mu.Lock()
+		a.skipped = append(a.skipped, fmt.Sprintf("ssh-agent: %v", err))
+		a.mu.Unlock()
 	}
 	if c.AgentSock == "" {
-		if c.Agent == AgentOn {
-			return nil, errors.New("sftp: agent mode is on but SSH_AUTH_SOCK is not set")
-		}
-		return nil, nil
+		skip(errors.New("SSH_AUTH_SOCK is not set"))
+		return nil
 	}
 	var d net.Dialer
 	conn, err := d.DialContext(a.ctx, "unix", c.AgentSock)
 	if err != nil {
-		if c.Agent == AgentOn {
-			return nil, fmt.Errorf("sftp: ssh-agent: %w", err)
-		}
-		c.Logger.Debug(a.ctx, "sftp ssh-agent not reachable", slog.Any(logx.KeyErr, err))
-		return nil, nil
+		skip(err)
+		return nil
 	}
 	a.agent = conn
-	return ssh.PublicKeysCallback(agent.NewClient(conn).Signers), nil
+	return ssh.PublicKeysCallback(agent.NewClient(conn).Signers)
 }
 
 // request builds the credentials request for an attempt.
@@ -176,7 +184,7 @@ func (a *auth) keySigners() ([]ssh.Signer, error) {
 	skip := func(label string, err error) {
 		a.cfg.Logger.Debug(a.ctx, "sftp key skipped", slog.String("key", label), slog.Any(logx.KeyErr, err))
 		a.mu.Lock()
-		a.keyErrs = append(a.keyErrs, fmt.Sprintf("key %s: %v", label, err))
+		a.skipped = append(a.skipped, fmt.Sprintf("key %s: %v", label, err))
 		a.mu.Unlock()
 	}
 	if a.cfg.Keys != nil {
@@ -202,7 +210,7 @@ func (a *auth) keySigners() ([]ssh.Signer, error) {
 			out = append(out, s)
 		}
 	}
-	for _, name := range a.cfg.KeyFiles {
+	for _, name := range a.cfg.IdentityFiles {
 		s, err := a.loadKey(name)
 		if err != nil {
 			skip(name, err)

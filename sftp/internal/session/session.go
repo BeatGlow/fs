@@ -295,12 +295,12 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 	}
 	a := &auth{cfg: cfg, ctx: ctx}
 	defer a.close()
-	methods, err := a.methods(interactive)
-	if err != nil {
-		return nil, err
-	}
+	methods := a.methods(interactive)
 	if len(methods) == 0 {
-		return nil, fmt.Errorf("%w: no authentication method (no password, key file or agent)", ErrAuth)
+		if extra := a.skippedText(); extra != "" {
+			return nil, fmt.Errorf("%w: no authentication method (%s)", ErrAuth, extra)
+		}
+		return nil, fmt.Errorf("%w: no authentication method (no password, identity file or agent)", ErrAuth)
 	}
 	s.mu.Lock()
 	pin := s.pin
@@ -469,10 +469,7 @@ func (s *Session) handshakeErr(ctx context.Context, err error, a *auth) error {
 		return fmt.Errorf("sftp: connect %s: %w: %w", s.cfg.Addr, context.DeadlineExceeded, err)
 	}
 	if strings.Contains(err.Error(), "unable to authenticate") {
-		a.mu.Lock()
-		extra := strings.Join(a.keyErrs, "; ")
-		a.mu.Unlock()
-		if extra != "" {
+		if extra := a.skippedText(); extra != "" {
 			return fmt.Errorf("%w: %w (%s)", ErrAuth, err, extra)
 		}
 		return fmt.Errorf("%w: %w", ErrAuth, err)

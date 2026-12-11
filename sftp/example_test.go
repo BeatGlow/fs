@@ -53,13 +53,13 @@ func Example_open() {
 	}
 }
 
-// Dial with a private key file and a known_hosts file of the application's
+// Dial with a private key file, named explicitly, and a known_hosts file of the application's
 // own. A host that is not in the file fails with a [*sftp.HostKeyError].
 func ExampleDial() {
 	ctx := context.Background()
 	fsys, err := sftp.Dial(ctx, "sftp://nas.example/home/alice/music",
 		sftp.WithUser("alice"),
-		sftp.WithKeyFiles("/home/alice/.ssh/id_ed25519"),
+		sftp.WithIdentity("/home/alice/.ssh/id_ed25519"),
 		sftp.WithKnownHosts("/home/alice/.ssh/known_hosts"),
 		sftp.WithHostKeyPolicy(sftp.HostKeyStrict),
 		sftp.WithTimeouts(10*time.Second, 30*time.Second, 0, 0),
