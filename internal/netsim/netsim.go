@@ -60,9 +60,10 @@ type Profile struct {
 	Down Link
 }
 
-// Profiles are the links streaming benchmarks run over: a quiet LAN, a busy
-// Wi-Fi link that loses about one segment in a hundred, and a poor one that
-// loses one in twenty-five. The Wi-Fi bandwidths are what an 802.11n client
+// Profiles are the links streaming benchmarks run over: a quiet LAN (0.5 ms
+// round trip), a busy Wi-Fi link (20 ms round trip) that loses about one
+// segment in a hundred, and a poor one (20 ms round trip, 1 MiB/s) that loses
+// one in twenty-five. A loss costs a 200 or 300 ms retransmission wait. The Wi-Fi bandwidths are what an 802.11n client
 // gets a few rooms away from the access point.
 var Profiles = []Profile{
 	{
@@ -72,8 +73,8 @@ var Profiles = []Profile{
 	},
 	{
 		Name: "wifi",
-		Up:   Link{Delay: 3 * time.Millisecond, Bandwidth: 5 << 20, SpikeRate: 0.01, Spike: 200 * time.Millisecond},
-		Down: Link{Delay: 3 * time.Millisecond, Bandwidth: 5 << 20, SpikeRate: 0.01, Spike: 200 * time.Millisecond},
+		Up:   Link{Delay: 10 * time.Millisecond, Bandwidth: 5 << 20, SpikeRate: 0.01, Spike: 200 * time.Millisecond},
+		Down: Link{Delay: 10 * time.Millisecond, Bandwidth: 5 << 20, SpikeRate: 0.01, Spike: 200 * time.Millisecond},
 	},
 	{
 		Name: "poor-wifi",

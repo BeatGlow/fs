@@ -10,10 +10,12 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 	"github.com/BeatGlow/fs/http/internal/idxtest"
+	"github.com/BeatGlow/fs/internal/netsim"
 )
 
 func bigTree(n int) fstest.MapFS {
@@ -159,4 +161,95 @@ func BenchmarkSequentialRead(b *testing.B) {
 		}
 		_ = h.Close()
 	}
+}
+
+// streamSize is the size of the file the streaming benchmarks read, about
+// fifteen seconds of 24-bit/192 kHz FLAC.
+const streamSize = 8 << 20
+
+// streamFS serves an 8 MiB file and dials it through a netsim proxy of
+// profile p with default options.
+func streamFS(b *testing.B, p netsim.Profile) (*http.FS, *netsim.Proxy) {
+	b.Helper()
+	srv := idxtest.New(fstest.MapFS{"track.flac": {Data: content(streamSize), ModTime: mod}}, idxtest.Options{Flavor: idxtest.NginxJSON})
+	b.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		b.Fatal(err)
+	}
+	px, err := netsim.New(u.Host, p, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = px.Close() })
+	u.Host = px.Addr()
+	f, err := http.Dial(b.Context(), u.String()+"/", http.WithProxy(func(*gohttp.Request) (*url.URL, error) { return nil, nil }))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = f.Close() })
+	return f, px
+}
+
+// BenchmarkStreamLink reads a whole file in 16 KiB reads over each simulated
+// link. p99-ms and max-ms are the slowest reads, which a player's buffer
+// must ride out.
+func BenchmarkStreamLink(b *testing.B) {
+	for _, p := range netsim.Profiles {
+		b.Run(p.Name, func(b *testing.B) {
+			f, _ := streamFS(b, p)
+			var stats netsim.Stats
+			b.SetBytes(streamSize)
+			for b.Loop() {
+				file, err := f.Open("track.flac")
+				if err != nil {
+					b.Fatal(err)
+				}
+				err = stats.Drain(file, 16<<10)
+				_ = file.Close()
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+			stats.Report(b)
+		})
+	}
+}
+
+// BenchmarkStreamCut drops the connection after 1 MiB and times the reads
+// until data flows again.
+func BenchmarkStreamCut(b *testing.B) {
+	for _, p := range netsim.Profiles[:2] {
+		b.Run(p.Name, func(b *testing.B) { streamCut(b, p) })
+	}
+}
+
+// streamCut runs BenchmarkStreamCut over the link p.
+func streamCut(b *testing.B, link netsim.Profile) {
+	f, px := streamFS(b, link)
+	p := make([]byte, 16<<10)
+	var total time.Duration
+	for b.Loop() {
+		file, err := f.Open("track.flac")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := io.ReadFull(file, make([]byte, 1<<20)); err != nil {
+			b.Fatal(err)
+		}
+		px.Cut()
+		start := time.Now()
+		for tries := 0; ; tries++ {
+			n, err := file.Read(p)
+			if n > 0 {
+				break
+			}
+			if err != nil && tries >= 5 {
+				b.Fatal(err)
+			}
+		}
+		total += time.Since(start)
+		_ = file.Close()
+	}
+	b.ReportMetric(float64(total)/float64(time.Millisecond)/float64(b.N), "reconnect-ms")
 }

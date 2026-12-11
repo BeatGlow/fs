@@ -8,7 +8,9 @@ import (
 	"net"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/BeatGlow/fs/internal/netsim"
 	"github.com/BeatGlow/fs/nfs"
 	"github.com/BeatGlow/fs/nfs/internal/nfstest"
 )
@@ -123,4 +125,83 @@ func BenchmarkStatParallel(b *testing.B) {
 			}
 		}
 	})
+}
+
+// streamFS serves an 8 MiB file over TCP and dials it through a netsim
+// proxy with the given profile.
+func streamFS(b *testing.B, p netsim.Profile) (*nfs.FS, *netsim.Proxy) {
+	b.Helper()
+	data := make([]byte, 8<<20)
+	for i := range data {
+		data[i] = byte(i%251 + 1) // never zero, so the server sends data rather than a hole
+	}
+	root := fstest.MapFS{"song.flac": {Data: data}}
+	srv := nfstest.NewServer(b, root, &nfstest.Options{MaxRead: 1 << 20, ReaddirMax: 1 << 20})
+	px, err := netsim.New(srv.Addr(), p, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = px.Close() })
+	fsys, err := nfs.Dial(b.Context(), "nfs://"+px.Addr()+"/export")
+	if err != nil {
+		b.Fatalf("Dial: %v", err)
+	}
+	b.Cleanup(func() { _ = fsys.Close() })
+	return fsys, px
+}
+
+// BenchmarkStreamLink plays an 8 MiB file in 16 KiB reads over each
+// simulated link and reports the p99 and maximum read latency.
+func BenchmarkStreamLink(b *testing.B) {
+	for _, p := range netsim.Profiles {
+		b.Run(p.Name, func(b *testing.B) {
+			fsys, _ := streamFS(b, p)
+			var stats netsim.Stats
+			b.SetBytes(8 << 20)
+			for b.Loop() {
+				f, err := fsys.Open("song.flac")
+				if err != nil {
+					b.Fatal(err)
+				}
+				err = stats.Drain(f, 16<<10)
+				_ = f.Close()
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+			stats.Report(b)
+		})
+	}
+}
+
+// BenchmarkStreamCut drops the connection mid-file and times the read that
+// follows, which repeats its call on a new connection.
+func BenchmarkStreamCut(b *testing.B) {
+	for _, p := range netsim.Profiles[:2] {
+		b.Run(p.Name, func(b *testing.B) { streamCut(b, p) })
+	}
+}
+
+// streamCut runs BenchmarkStreamCut over the link p.
+func streamCut(b *testing.B, p netsim.Profile) {
+	fsys, px := streamFS(b, p)
+	buf := make([]byte, 16<<10)
+	var stall time.Duration
+	for b.Loop() {
+		f, err := fsys.Open("song.flac")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := io.ReadFull(f, make([]byte, 1<<20)); err != nil {
+			b.Fatal(err)
+		}
+		px.Cut()
+		start := time.Now()
+		if _, err := f.Read(buf); err != nil {
+			b.Fatal(err)
+		}
+		stall += time.Since(start)
+		_ = f.Close()
+	}
+	b.ReportMetric(float64(stall)/float64(time.Millisecond)/float64(b.N), "reconnect-ms")
 }
