@@ -13,6 +13,7 @@ const (
 	gComment        // inside <!-- ... -->
 	gCDATA          // inside <![CDATA[ ... ]]>
 	gPI             // inside <? ... ?>
+	gDecl           // inside <!DOCTYPE ...> or another declaration
 )
 
 // tagGuard fails a read with [ErrLimit] when one markup tag is longer than
@@ -79,13 +80,15 @@ func (g *tagGuard) step(c byte) error {
 			// Undecided: keep reading.
 		default:
 			g.state = gTag
-			g.tagByte(c)
+			if g.pre[0] == '!' {
+				g.state = gDecl
+			}
+			return g.tagStep(c)
 		}
 		return g.check()
-	case gTag:
+	case gTag, gDecl:
 		g.n++
-		g.tagByte(c)
-		return g.check()
+		return g.tagStep(c)
 	case gComment:
 		g.win = g.win<<8 | uint32(c)
 		if g.win&0xffffff == '-'<<16|'-'<<8|'>' {
@@ -103,6 +106,19 @@ func (g *tagGuard) step(c byte) error {
 		}
 	}
 	return nil
+}
+
+// tagStep handles one byte of a tag or declaration. encoding/xml nests '<'
+// and '>' inside a declaration and treats comments, quotes and CDATA there by
+// its own rules, so the guard cannot follow where such a declaration ends. A
+// declaration with a '<' outside quotes (an internal subset, which Reader
+// rejects anyway) is refused instead.
+func (g *tagGuard) tagStep(c byte) error {
+	if g.state == gDecl && g.quote == 0 && c == '<' {
+		return fmt.Errorf("%w: '<' inside a declaration", ErrLimit)
+	}
+	g.tagByte(c)
+	return g.check()
 }
 
 // tagByte handles one byte of a tag: it tracks quotes and finds the end.

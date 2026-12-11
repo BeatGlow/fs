@@ -37,6 +37,9 @@ func TestTagGuard(t *testing.T) {
 		{"tag after comment", "<r><!-- c --><c " + strings.Repeat(`a="" `, 20000) + "/></r>", false, ErrLimit},
 		{"tag after cdata", "<r><![CDATA[x]]><c " + strings.Repeat(`a="" `, 20000) + "/></r>", false, ErrLimit},
 		{"tag after pi", "<r><?p?><c " + strings.Repeat(`a="" `, 20000) + "/></r>", false, ErrLimit},
+		{"declaration with public id", `<!DOCTYPE r PUBLIC "a>b" "c"><r/>`, false, nil},
+		{"plain declaration", `<!DOCTYPE r><r/>`, false, nil},
+		{"nested angle in declaration", `<!X <<><?>>><r/>`, false, ErrLimit},
 		{"unterminated quote", `<r a="` + strings.Repeat("x", 2*defaultMaxTagBytes), false, ErrLimit},
 	} {
 		for _, split := range []string{"whole", "one byte"} {
@@ -105,12 +108,46 @@ func TestTagGuardAllocations(t *testing.T) {
 	}
 }
 
+// TestTagGuardDeclarationBypass checks that nested '<' in a declaration, which
+// encoding/xml counts but a plain scan to the first '>' does not, cannot hide
+// a huge start tag from the guard.
+func TestTagGuardDeclarationBypass(t *testing.T) {
+	t.Parallel()
+	bomb := `<r ` + strings.Repeat(`a="" `, 4<<20/5) + `z="?>"/>`
+	for _, tc := range []struct{ name, prefix string }{
+		{"pi", `<!X <<><?>>>`},
+		{"cdata", `<!X <<><![CDATA[>>>`},
+		{"comment", `<!X <<><!-- >>>`},
+		{"comment end", `<!DOCTYPE <<>-->>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Not parallel: the allocation bound reads process-wide counters.
+			doc := []byte(tc.prefix + bomb)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			err := drain(NewReader(bytes.NewReader(doc), Limits{}, false))
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, ErrLimit) {
+				t.Fatalf("err = %v, want ErrLimit", err)
+			}
+			if got := after.TotalAlloc - before.TotalAlloc; got > 4<<20 {
+				t.Errorf("allocated %d bytes for a refused bomb", got)
+			}
+		})
+	}
+}
+
 func FuzzReader(f *testing.F) {
 	for _, s := range []string{
 		`<a b="c">d</a>`,
 		`<a><!-- > --><![CDATA[ ]]> ]]><?p ?></a>`,
 		`<!DOCTYPE a><a b='"'/>`,
 		"<a b c d>x &nbsp; </a>",
+		`<!DOCTYPE r PUBLIC "a>b" "c"><r/>`,
+		`<!X <<><?>>><r a="" z="?>"/>`,
+		`<!X <<><![CDATA[>>><r a=""/>`,
+		`<!X <<><!-- >>><r a=""/>`,
 		`<?xml version="1.0" encoding="ISO-8859-1"?><a>caf` + "\xe9</a>",
 	} {
 		f.Add([]byte(s), false)
