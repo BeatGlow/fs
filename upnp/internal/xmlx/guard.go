@@ -81,6 +81,14 @@ func (g *tagGuard) step(c byte) error {
 		default:
 			g.state = gTag
 			if g.pre[0] == '!' {
+				// encoding/xml copies the byte after "<!" before it starts
+				// tracking quotes and nesting, so a quote or '>' there means
+				// something else to it than to the guard. Only a named
+				// declaration is accepted: comments and CDATA were handled
+				// above.
+				if !isASCIILetter(g.pre[1]) {
+					return fmt.Errorf("%w: unsupported markup declaration", ErrLimit)
+				}
 				g.state = gDecl
 			}
 			return g.tagStep(c)
@@ -144,4 +152,8 @@ func (g *tagGuard) check() error {
 
 func isPrefix(s, of string) bool {
 	return len(s) < len(of) && of[:len(s)] == s
+}
+
+func isASCIILetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }

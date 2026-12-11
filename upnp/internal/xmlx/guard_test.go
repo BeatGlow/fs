@@ -39,6 +39,9 @@ func TestTagGuard(t *testing.T) {
 		{"tag after pi", "<r><?p?><c " + strings.Repeat(`a="" `, 20000) + "/></r>", false, ErrLimit},
 		{"declaration with public id", `<!DOCTYPE r PUBLIC "a>b" "c"><r/>`, false, nil},
 		{"plain declaration", `<!DOCTYPE r><r/>`, false, nil},
+		{"quote after declaration start", `<!"><r x=">"` + strings.Repeat(`a="" `, mib/5) + `/>`, false, ErrLimit},
+		{"lenient quote after declaration start", `<!'><r x='>'` + strings.Repeat(" a", mib/2) + `/>`, true, ErrLimit},
+		{"gt after declaration start", `<!><?>><r ` + strings.Repeat(`a="" `, mib/5) + `/>`, false, ErrLimit},
 		{"nested angle in declaration", `<!X <<><?>>><r/>`, false, ErrLimit},
 		{"unterminated quote", `<r a="` + strings.Repeat("x", 2*defaultMaxTagBytes), false, ErrLimit},
 	} {
@@ -136,6 +139,77 @@ func TestTagGuardDeclarationBypass(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTagGuardDeclarationStart checks the byte right after "<!", which
+// encoding/xml copies before it tracks quotes, against an allocation bound.
+func TestTagGuardDeclarationStart(t *testing.T) {
+	for _, tc := range []struct {
+		name, prefix, attr string
+		lenient            bool
+	}{
+		{"quote", `<!"><r x=">"`, `a="" `, false},
+		{"lenient quote", `<!'><r x='>'`, ` a`, true},
+		{"gt", `<!><?>><r `, `a="" `, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Not parallel: the allocation bound reads process-wide counters.
+			doc := []byte(tc.prefix + strings.Repeat(tc.attr, 4<<20/len(tc.attr)) + `/>`)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			err := drain(NewReader(bytes.NewReader(doc), Limits{}, tc.lenient))
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, ErrLimit) {
+				t.Fatalf("err = %v, want ErrLimit", err)
+			}
+			if got := after.TotalAlloc - before.TotalAlloc; got > 4<<20 {
+				t.Errorf("allocated %d bytes for a refused bomb", got)
+			}
+		})
+	}
+}
+
+// FuzzTagGuard runs a plain decoder and one behind the guard in lockstep. A
+// tag the plain decoder reads that is longer than the guard's limit must
+// already have stopped the guarded decoder with ErrLimit.
+func FuzzTagGuard(f *testing.F) {
+	for _, s := range []string{
+		`<!"><r x=">"` + strings.Repeat(`a="" `, 8) + `/>`,
+		`<!'><r x='>'` + strings.Repeat(" a", 12) + `/>`,
+		`<!><?>><r ` + strings.Repeat(`a="" `, 8) + `/>`,
+		`<!X <<><?>>><r a="" a="" a="" a="" a="" z="?>"/>`,
+		`<!X <<><![CDATA[>>><r a="" a="" a="" a="" a="" z="?>"/>`,
+		`<!X <<><!-- >>><r a="" a="" a="" a="" a="" z="?>"/>`,
+		`<!DOCTYPE r PUBLIC "a>b" "c"><r/>`,
+		`<a b="c">d<!-- > --><![CDATA[ ]]><?p ?></a>`,
+		`<r aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa="1"/>`,
+	} {
+		f.Add([]byte(s), false)
+		f.Add([]byte(s), true)
+	}
+	const limit = 24
+	f.Fuzz(func(t *testing.T, b []byte, lenient bool) {
+		plain := xml.NewDecoder(bytes.NewReader(b))
+		guarded := xml.NewDecoder(&tagGuard{r: bytes.NewReader(b), max: limit})
+		plain.Strict, guarded.Strict = !lenient, !lenient
+		for {
+			start := plain.InputOffset()
+			tok, perr := plain.RawToken()
+			long := false
+			switch tok.(type) {
+			case xml.StartElement, xml.EndElement, xml.Directive:
+				long = perr == nil && plain.InputOffset()-start > limit
+			}
+			_, gerr := guarded.RawToken()
+			if long && !errors.Is(gerr, ErrLimit) {
+				t.Fatalf("tag of %d bytes at %d passed the guard (err %v) in %q", plain.InputOffset()-start, start, gerr, b)
+			}
+			if perr != nil || gerr != nil {
+				return
+			}
+		}
+	})
 }
 
 func FuzzReader(f *testing.F) {
