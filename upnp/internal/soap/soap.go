@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/upnp/internal/xmlx"
@@ -271,7 +272,7 @@ func readFault(x *xmlx.Reader) (*Fault, error) {
 				if err != nil {
 					return nil, fmt.Errorf("%w: %w", ErrMalformed, err)
 				}
-				f.Description = strings.TrimSpace(v)
+				f.Description = strings.TrimSpace(stripUnsafe(v))
 			}
 		case xml.EndElement:
 			if x.Depth() < depth {
@@ -279,6 +280,19 @@ func readFault(x *xmlx.Reader) (*Fault, error) {
 			}
 		}
 	}
+}
+
+// stripUnsafe drops control characters (including newlines and the ESC of
+// terminal escape sequences) and Unicode format characters such as the
+// right-to-left override. The server chose the text, and it ends up in error
+// messages that callers print.
+func stripUnsafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func unexpectedEOF(err error) error {

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/upnp/internal/xmlx"
@@ -92,6 +93,59 @@ func TestParseResponse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFaultDescriptionSanitised(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, desc, want string
+	}{
+		{"newline and override", "a\nb\u202e", "ab"},
+		{"bidi and zero width", "a\u202eb\u200bc\u2066", "abc"},
+		{"entity newline", "x&#10;y", "xy"},
+		{"plain", "No such object", "No such object"},
+		{"non-ASCII text kept", "Fehler: überlauf 日本", "Fehler: überlauf 日本"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			doc := envelope(`<s:Fault><detail><UPnPError><errorCode>701</errorCode><errorDescription>` + tc.desc + `</errorDescription></UPnPError></detail></s:Fault>`)
+			_, err := ParseResponse(strings.NewReader(doc), "Browse", "Result", 10000)
+			var f *Fault
+			if !errors.As(err, &f) {
+				t.Fatalf("err = %v, want a *Fault", err)
+			}
+			if f.Description != tc.want {
+				t.Errorf("Description = %q, want %q", f.Description, tc.want)
+			}
+			for _, r := range err.Error() {
+				if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+					t.Errorf("error %q contains %U", err, r)
+				}
+			}
+		})
+	}
+}
+
+// The XML decoder already rejects ESC, so stripUnsafe is checked directly.
+func TestStripUnsafe(t *testing.T) {
+	t.Parallel()
+	got := stripUnsafe("\x1b[2J\n\u202e")
+	if got != "[2J" {
+		t.Errorf("stripUnsafe = %q, want %q", got, "[2J")
+	}
+	f := &Fault{Code: 1, Description: got}
+	if strings.ContainsAny(f.Error(), "\x1b\n\u202e") {
+		t.Errorf("error %q has unsafe characters", f)
+	}
+}
+
+func TestParseResponseAttributeBomb(t *testing.T) {
+	t.Parallel()
+	doc := `<s:Envelope xmlns:s="` + envNS + `"><s:Body><r ` + strings.Repeat(`a="" `, 1<<20/5) + `/></s:Body></s:Envelope>`
+	_, err := ParseResponse(strings.NewReader(doc), "Browse", "Result", 10000)
+	if !errors.Is(err, xmlx.ErrLimit) {
+		t.Errorf("err = %v, want xmlx.ErrLimit", err)
 	}
 }
 
