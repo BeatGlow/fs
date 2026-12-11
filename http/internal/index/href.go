@@ -20,9 +20,47 @@ var skipSchemes = map[string]bool{
 // links outside the directory, nested paths, and unusable names. dir is true
 // when the href ends in a slash.
 func CleanHref(href, dirPath string) (name string, dir, ok bool) {
+	return cleanHref(href, dirPath, "")
+}
+
+// Origin returns the origin of u as cleanHref compares it: the scheme and
+// host in lower case and the port unless it is the scheme's default, as in
+// "http://example.com:8080". It is empty unless u is an http or https URL with
+// a host.
+func Origin(u *url.URL) string {
+	if u == nil || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	switch port := u.Port(); {
+	case port == "", scheme == "http" && port == "80", scheme == "https" && port == "443":
+		return scheme + "://" + host
+	default:
+		return scheme + "://" + host + ":" + port
+	}
+}
+
+// cleanHref is CleanHref for a listing served from origin (see [Origin]). An
+// absolute http(s) or scheme-relative href is taken by its path when its
+// origin is origin, and refused otherwise or when origin is empty.
+func cleanHref(href, dirPath, origin string) (name string, dir, ok bool) {
 	href = strings.TrimSpace(href)
-	if href == "" || strings.ContainsAny(href, "?#") || strings.HasPrefix(href, "//") {
+	if href == "" || strings.ContainsAny(href, "?#") {
 		return "", false, false
+	}
+	if strings.HasPrefix(href, "//") || hasHTTPScheme(href) {
+		p, good := sameOriginPath(href, origin)
+		if !good {
+			return "", false, false
+		}
+		href = p
 	}
 	if i := strings.IndexByte(href, ':'); i > 0 && !strings.ContainsAny(href[:i], "/") {
 		if skipSchemes[strings.ToLower(href[:i])] {
@@ -75,6 +113,41 @@ func CleanHref(href, dirPath string) (name string, dir, ok bool) {
 		return "", false, false
 	}
 	return name, dir, true
+}
+
+// hasHTTPScheme reports whether href starts with "http:" or "https:" in any
+// case.
+func hasHTTPScheme(href string) bool {
+	i := strings.IndexByte(href, ':')
+	if i < 0 {
+		return false
+	}
+	scheme := strings.ToLower(href[:i])
+	return scheme == "http" || scheme == "https"
+}
+
+// sameOriginPath returns the escaped path of the absolute or scheme-relative
+// href when its origin is origin. A scheme-relative href takes the scheme of
+// origin. URLs with userinfo are refused.
+func sameOriginPath(href, origin string) (string, bool) {
+	if origin == "" {
+		return "", false
+	}
+	u, err := url.Parse(href)
+	if err != nil || u.User != nil || u.Opaque != "" || u.Host == "" {
+		return "", false
+	}
+	if u.Scheme == "" {
+		u.Scheme, _, _ = strings.Cut(origin, "://")
+	}
+	if Origin(u) != origin {
+		return "", false
+	}
+	p := u.EscapedPath()
+	if p == "" {
+		p = "/"
+	}
+	return p, true
 }
 
 // cleanSimpleHref handles the common href "name" or "name/": a single path

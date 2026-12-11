@@ -527,11 +527,7 @@ func (r *root) getListing(ctx context.Context, u *url.URL, f Format) (*listing, 
 	case index.KindXML:
 		l.entries, err = index.ParseXML(br, lim)
 	case index.KindHTML:
-		dirPath := final.Path
-		if !strings.HasSuffix(dirPath, "/") {
-			dirPath += "/"
-		}
-		l.entries, l.flavor, err = index.ParseHTML(br, dirPath, r.set.loc, lim)
+		l.entries, l.flavor, err = index.ParseHTMLAt(br, &final, r.set.loc, lim)
 	default:
 		err = fmt.Errorf("%w: content type %q", ErrNotListing, resp.Header.Get("Content-Type"))
 	}

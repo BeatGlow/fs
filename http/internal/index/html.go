@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -67,11 +68,26 @@ const (
 // block chosen has a listing marker, else the most links with a time or size,
 // else the most links. The href, never the link text, gives the name.
 func ParseHTML(r io.Reader, dirPath string, loc *time.Location, lim Limits) ([]Entry, Flavor, error) {
+	return parseHTML(r, dirPath, "", loc, lim)
+}
+
+// ParseHTMLAt is [ParseHTML] for the page at base. Besides relative and
+// path-absolute links, it takes absolute http(s) and scheme-relative links
+// whose scheme, host and port are base's (see [Origin]).
+func ParseHTMLAt(r io.Reader, base *url.URL, loc *time.Location, lim Limits) ([]Entry, Flavor, error) {
+	dirPath := base.Path
+	if !strings.HasSuffix(dirPath, "/") {
+		dirPath += "/"
+	}
+	return parseHTML(r, dirPath, Origin(base), loc, lim)
+}
+
+func parseHTML(r io.Reader, dirPath, origin string, loc *time.Location, lim Limits) ([]Entry, Flavor, error) {
 	lim = lim.resolved()
 	if loc == nil {
 		loc = time.UTC
 	}
-	p := &htmlParser{dirPath: dirPath, loc: loc, lim: lim, regions: make([]regionInfo, 1, 8), dataSize: -1}
+	p := &htmlParser{dirPath: dirPath, origin: origin, loc: loc, lim: lim, regions: make([]regionInfo, 1, 8), dataSize: -1}
 	z := html.NewTokenizer(&limitReader{r: r, n: lim.MaxBytes})
 	z.SetMaxBuf(maxTokenBytes)
 	if err := p.run(z); err != nil {
@@ -88,6 +104,7 @@ type htmlRecord struct {
 
 type htmlParser struct {
 	dirPath string
+	origin  string // see Origin; empty refuses absolute links
 	loc     *time.Location
 	lim     Limits
 
@@ -306,7 +323,7 @@ func (p *htmlParser) start(tag []byte, z *html.Tokenizer, hasAttr bool) {
 			p.sawIndex = true
 			p.mark()
 		}
-		name, dir, good := CleanHref(href, p.dirPath)
+		name, dir, good := cleanHref(href, p.dirPath, p.origin)
 		if !good || !validName(name, p.lim.MaxNameLen) {
 			return
 		}

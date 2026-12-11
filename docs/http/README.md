@@ -62,6 +62,13 @@ UTF-8. The vendor's apt repository carries 1.9.5 for Debian 11 to 13 and Ubuntu 
 Other servers a user may meet (Python `http.server`, Go `http.FileServer`, S3 website endpoints,
 Apache `IndexOptions` variants) get the generic HTML fallback.
 
+The generic fallback, like every HTML flavor, takes a link as an entry when it names a direct child
+of the listed directory: a relative link (`song.flac`, `./sub/`), a path-absolute one under the
+directory's path (`/music/song.flac`), or a full or scheme-relative URL with the page's own scheme,
+host and port (`http://host/music/song.flac`), default ports counting as equal. Links with userinfo,
+another origin, a query or a fragment are never entries, so a script that links through itself
+(`index.php?dir=sub`, `download.php?file=song.flac`) yields no entries and is not read.
+
 A header or readme the admin adds (Apache `HeaderName` and `ReadmeName`, lighttpd `show-header` and
 `show-readme`, nginx `add_before_body` and `add_after_body`, IIS and Caddy templates) is arbitrary
 HTML and may hold its own `<pre>`, `<table>`, `<ul>` or `<ol>` of links; custom listing templates

@@ -6,8 +6,10 @@
 //
 // No standard defines a listing. The package understands nginx
 // (autoindex_format json, xml and html), Apache mod_autoindex, lighttpd
-// mod_dirlisting and, as a fallback, any HTML page of links to children of the
-// directory. The parsers are best-effort: a server that hides entries, sorts
+// mod_dirlisting (HTML and ?json), Caddy's file_server browse (JSON and
+// HTML), IIS directory browsing, LiteSpeed autoindex and, as a fallback, any
+// HTML page of links to children of the directory: relative, path-absolute,
+// or full URLs on the page's own scheme, host and port. The parsers are best-effort: a server that hides entries, sorts
 // them oddly or truncates the page looks like a smaller directory.
 //
 // # Opening

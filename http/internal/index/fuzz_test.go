@@ -1,6 +1,7 @@
 package index_test
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 
@@ -60,8 +61,12 @@ func FuzzParseHTML(f *testing.F) {
 		"real_litespeed.html", "real_litespeed_odd.html", "real_litespeed_1.8.html", "real_litespeed_1.9.0.html"} {
 		f.Add(fixture(f, n))
 	}
+	f.Add(`<ul><li><a href="http://example.com/pub/a">a</a></li><li><a href="//EXAMPLE.com:80/pub/b/">b</a></li>` +
+		`<li><a href="http://user@example.com/pub/c">c</a></li><li><a href="http://[::1]/pub/d">d</a></li></ul>`)
+	// The page's own origin, so absolute links take the same-origin path too.
+	base := &url.URL{Scheme: "http", Host: "example.com", Path: "/pub/"}
 	f.Fuzz(func(t *testing.T, in string) {
-		es, _, err := index.ParseHTML(strings.NewReader(in), "/pub/", nil, fuzzLimits)
+		es, _, err := index.ParseHTMLAt(strings.NewReader(in), base, nil, fuzzLimits)
 		if err == nil {
 			checkEntries(t, es)
 		}
