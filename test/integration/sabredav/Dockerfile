@@ -5,6 +5,12 @@ FROM php:8.3-cli-bookworm
 
 COPY --from=composer:2.8 /usr/bin/composer /usr/local/bin/composer
 
+# Composer unpacks dist archives with unzip; the PHP image has neither unzip
+# nor the zip extension.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 RUN COMPOSER_ALLOW_SUPERUSER=1 composer require --no-interaction --no-progress --prefer-dist sabre/dav:4.7.0 \
     && rm -rf /root/.composer /root/.cache

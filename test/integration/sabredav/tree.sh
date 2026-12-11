@@ -18,7 +18,9 @@ echo b > dir/b.txt
 echo deep > dir/sub/deep.txt
 
 # 5 MiB whose content differs everywhere, so ranges served out of order change the checksum.
-seq 1 700000 | head -c 5242880 > big.bin
+# seq 1 1000000 writes about 6.9 MB; 1 to 700000 (4788895 bytes) stops short of 5 MiB.
+# head exits after 5 MiB and seq dies of SIGPIPE, which pipefail would report.
+{ seq 1 1000000 || true; } | head -c 5242880 > big.bin
 sha256sum big.bin | awk '{print $1}' > big.bin.sha256
 
 mkdir -p many

@@ -104,9 +104,11 @@ func TestRestartMidRead(t *testing.T) {
 		if err != nil || len(ents) != 1500 {
 			t.Errorf("many: %d entries, %v", len(ents), err)
 		}
-		root, err := f.ReadDir(".")
-		if err != nil || len(root) == 0 {
-			t.Errorf("root: %d entries, %v", len(root), err)
+		// Not the root: /dav/ holds only symlinks into the tree, which
+		// mod_dav_fs leaves out of a listing.
+		sub, err := f.ReadDir("dir")
+		if err != nil || len(sub) == 0 {
+			t.Errorf("dir: %d entries, %v", len(sub), err)
 		}
 	})
 	t.Run("Stat", func(t *testing.T) {
