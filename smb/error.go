@@ -83,7 +83,9 @@ func (e *Error) Error() string {
 // Is maps statuses to the [io/fs] errors: the not-found family to
 // [io/fs.ErrNotExist], access and sharing violations to
 // [io/fs.ErrPermission], logon failures to [ErrAuth], invalid names to
-// [io/fs.ErrInvalid] and DFS redirections to [errors.ErrUnsupported].
+// [io/fs.ErrInvalid], and DFS redirections and STATUS_NOT_SUPPORTED to
+// [errors.ErrUnsupported]. [Dial] returns STATUS_NOT_SUPPORTED when the
+// server shares no dialect with the client.
 func (e *Error) Is(target error) bool {
 	s := wire.Status(e.Status)
 	switch target {

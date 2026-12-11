@@ -193,19 +193,21 @@ func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 	return k, nil
 }
 
-// negotiateError adds a hint to a refused NEGOTIATE when the offer had no
-// 2.x dialect: a server that implements only SMB 2.x answers
-// STATUS_NOT_SUPPORTED when none of the offered dialects matches (MS-SMB2
-// 3.3.5.4).
+// negotiateError returns a refused NEGOTIATE as an [*Error], so that
+// STATUS_NOT_SUPPORTED, the answer when the server shares no dialect with
+// the offer (MS-SMB2 3.3.5.4), matches [errors.ErrUnsupported]. When the
+// offer had no 2.x dialect it adds a hint, since the server may implement
+// only SMB 2.x.
 func (c *core) negotiateError(err error) error {
 	var se *session.StatusError
-	if !errors.As(err, &se) || se.Status != wire.StatusNotSupported {
+	if !errors.As(err, &se) {
 		return err
 	}
-	if slices.ContainsFunc(c.sessCfg.Dialects, func(d wire.Dialect) bool { return !d.Is3() }) {
-		return err
+	serr := &Error{Op: se.Command.String(), Status: uint32(se.Status)}
+	if se.Status != wire.StatusNotSupported || slices.ContainsFunc(c.sessCfg.Dialects, func(d wire.Dialect) bool { return !d.Is3() }) {
+		return fmt.Errorf("smb: %w", serr)
 	}
-	return fmt.Errorf("smb: server offers no SMB 3 dialect; vers=all allows 2.x, which has no encryption: %w", err)
+	return fmt.Errorf("smb: server offers no SMB 3 dialect; vers=all allows 2.x, which has no encryption: %w", serr)
 }
 
 var (

@@ -11,7 +11,6 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
-	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/smbtest"
 )
 
@@ -82,9 +81,9 @@ func TestSMB2Warning(t *testing.T) {
 			srv, dial := newPipeServer(t, sopts)
 			f, err := Dial(t.Context(), "smb://"+srv.Addr()+"/share"+tt.query, WithDialer(dial), WithAllowUnsigned(), fs.WithLogger(slog.New(h)))
 			if tt.wantErr != "" {
-				var se *session.StatusError
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || !errors.As(err, &se) {
-					t.Fatalf("Dial = %v, want an error with %q wrapping the status", err, tt.wantErr)
+				var se *Error
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || !errors.As(err, &se) || !errors.Is(err, errors.ErrUnsupported) {
+					t.Fatalf("Dial = %v, want an *Error with %q that matches errors.ErrUnsupported", err, tt.wantErr)
 				}
 				if got := len(h.smb2Records()); got != 0 {
 					t.Errorf("%d warnings for a refused server", got)
