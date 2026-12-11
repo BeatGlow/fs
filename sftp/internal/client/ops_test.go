@@ -333,9 +333,6 @@ func TestReadDir(t *testing.T) {
 				if noAttrs != (e.Attrs.Flags == 0) {
 					t.Fatalf("%s: attrs %+v", e.Name, e.Attrs)
 				}
-				if e.Longname == "" {
-					t.Fatalf("%s: no longname", e.Name)
-				}
 			}
 			slices.Sort(names)
 			if !slices.Equal(names, tc.want) {

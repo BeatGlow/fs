@@ -10,14 +10,20 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
 // Defaults for [Config].
 const (
-	DefaultMaxInFlight   = 32
-	DefaultMaxDirEntries = 1 << 20
+	DefaultMaxInFlight = 32
+
+	// DefaultMaxDirEntries is [defaults.MaxEntries].
+	DefaultMaxDirEntries = defaults.MaxEntries
+
+	// DefaultMaxDirBytes bounds the names one listing keeps.
+	DefaultMaxDirBytes = 32 << 20
 
 	// DefaultReadSize is the chunk size when the server announces no limits.
 	DefaultReadSize = 32768
@@ -28,6 +34,12 @@ const (
 
 	// maxEmpty is how many empty replies in a row count as no progress.
 	maxEmpty = 3
+
+	// writeStallGrace is how long a write may keep going after its ctx
+	// ended before the client gives up the connection. A write that is
+	// merely slow gets to finish, so a caller that cancels a sibling request
+	// does not cost everyone the connection.
+	writeStallGrace = 2 * time.Second
 
 	// closeTimeout bounds the CLOSE sent when a ctx has already ended.
 	closeTimeout = 5 * time.Second
@@ -58,6 +70,11 @@ type Config struct {
 	// MaxDirEntries bounds the entries returned by one ReadDir. Default
 	// [DefaultMaxDirEntries].
 	MaxDirEntries int
+
+	// MaxDirBytes bounds the total bytes of the names one ReadDir keeps;
+	// a listing over it gives [ErrTooManyEntries]. Each entry also counts
+	// a fixed overhead for its attributes. Default [DefaultMaxDirBytes].
+	MaxDirBytes int
 }
 
 func (c Config) resolved() Config {
@@ -75,6 +92,9 @@ func (c Config) resolved() Config {
 	}
 	if c.MaxDirEntries <= 0 {
 		c.MaxDirEntries = DefaultMaxDirEntries
+	}
+	if c.MaxDirBytes <= 0 {
+		c.MaxDirBytes = DefaultMaxDirBytes
 	}
 	return c
 }
@@ -104,9 +124,10 @@ type Handle string
 
 // DirEntry is one entry of a directory listing.
 type DirEntry struct {
-	Name     string
-	Longname string
-	Attrs    wire.Attrs
+	Name string
+
+	// Attrs holds the entry's attributes without their Extended pairs.
+	Attrs wire.Attrs
 }
 
 type call struct {
@@ -366,14 +387,20 @@ func (c *Client) send(ctx context.Context, req wire.Message, detached bool) (uin
 	c.mu.Unlock()
 
 	if err := c.write(ctx, frame); err != nil {
-		// Nothing, or a client-killing partial frame, went out: no reply is
-		// coming, so forget the request and free its slot.
+		// Nothing, or a client-killing partial frame, went out. The slot is
+		// freed exactly once: here if we still own the pending entry, or if
+		// the call is not detached (a premature reply was only queued on
+		// cl.ch and nobody frees it). A detached call that deliver already
+		// took had its slot freed there.
 		c.mu.Lock()
-		if c.pending[id] == cl {
+		own := c.pending[id] == cl
+		if own {
 			delete(c.pending, id)
 		}
 		c.mu.Unlock()
-		<-c.slot
+		if own || !detached {
+			<-c.slot
+		}
 		return 0, nil, err
 	}
 	return id, cl, nil
@@ -394,10 +421,30 @@ func (c *Client) write(ctx context.Context, frame []byte) error {
 	if err := c.deadErr(); err != nil {
 		return err
 	}
+	// A write blocks while the peer's window is closed. Once ctx has ended
+	// and the write is still stuck after writeStallGrace, part of the frame
+	// may be out, so the client dies; closing the connection unblocks the
+	// Write.
+	var timer *time.Timer
+	var tmu sync.Mutex
+	stop := context.AfterFunc(ctx, func() {
+		tmu.Lock()
+		defer tmu.Unlock()
+		timer = time.AfterFunc(writeStallGrace, func() {
+			_ = c.fail(fmt.Errorf("sftp client: write stalled: %w", context.Cause(ctx)))
+		})
+	})
+	defer func() {
+		stop()
+		tmu.Lock()
+		defer tmu.Unlock()
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	if _, err := c.rwc.Write(frame); err != nil {
-		err = fmt.Errorf("sftp client: write: %w", err)
-		_ = c.fail(err)
-		return err
+		_ = c.fail(fmt.Errorf("sftp client: write: %w", err))
+		return c.Err()
 	}
 	return nil
 }
