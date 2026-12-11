@@ -2,17 +2,25 @@ package httpx
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/BeatGlow/fs/internal/logx"
 )
 
 var rangeData = func() []byte {
@@ -429,4 +437,341 @@ func TestRangeReaderShortReplyCap(t *testing.T) {
 	if n != maxShortReplies+1 || hits.Load() != maxShortReplies+1 {
 		t.Errorf("n = %d, requests = %d, want %d of each", n, hits.Load(), maxShortReplies+1)
 	}
+}
+
+// step scripts the answer to one request of a stepServer.
+type step struct {
+	// cut drops the connection after sending after body bytes, with the
+	// full Content-Length promised.
+	cut   bool
+	after int
+
+	// stall sends after body bytes and then goes silent until the client
+	// gives up.
+	stall bool
+
+	// limit answers only this many bytes of the requested range.
+	limit int
+
+	// etag is the ETag of the answer; empty means "v1".
+	etag string
+
+	// status answers with this code and no content.
+	status int
+
+	// full answers 200 with the whole resource, as a server that ignores
+	// Range does.
+	full bool
+}
+
+// stepServer answers request n with steps[n], and normally once the steps run
+// out. It records the Range and If-Range header of every request.
+type stepServer struct {
+	steps []step
+
+	mu       sync.Mutex
+	ranges   []string
+	ifRanges []string
+}
+
+// syncBuffer is a bytes.Buffer that handler goroutines and the test can use
+// at the same time.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (h *stepServer) ifRangeValues() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.ifRanges)
+}
+
+func (h *stepServer) requests() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.ranges)
+}
+
+func (h *stepServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	n := len(h.ranges)
+	h.ranges = append(h.ranges, r.Header.Get("Range"))
+	h.ifRanges = append(h.ifRanges, r.Header.Get("If-Range"))
+	h.mu.Unlock()
+	var s step
+	if n < len(h.steps) {
+		s = h.steps[n]
+	}
+	w.Header().Set("ETag", cmp.Or(s.etag, `"v1"`))
+	w.Header().Set("Last-Modified", rangeMod.Format(http.TimeFormat))
+	if s.status != 0 {
+		w.WriteHeader(s.status)
+		return
+	}
+	body := rangeData
+	if s.full {
+		w.WriteHeader(http.StatusOK)
+	} else {
+		var first, last int
+		if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &first, &last); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		last = min(last, len(rangeData)-1)
+		if s.limit > 0 {
+			last = min(last, first+s.limit-1)
+		}
+		body = rangeData[first : last+1]
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(rangeData)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(http.StatusPartialContent)
+	}
+	if s.cut || s.stall {
+		_, _ = w.Write(body[:s.after])
+		w.(http.Flusher).Flush()
+		if s.stall {
+			<-r.Context().Done()
+		}
+		panic(http.ErrAbortHandler)
+	}
+	_, _ = w.Write(body)
+}
+
+// stepReader serves h from memory and returns a reader for the 1000-byte
+// resource at its URL.
+func stepReader(t *testing.T, h http.Handler, cfg Config, v Validator) *RangeReader {
+	t.Helper()
+	base, tr := memServer(t, h)
+	cfg.Transport = tr
+	u, _ := url.Parse(base + "/file")
+	return NewRangeReader(newTestClient(t, cfg), u, int64(len(rangeData)), v)
+}
+
+func TestRangeReaderRetry(t *testing.T) {
+	t.Parallel()
+	etag := Validator{ETag: `"v1"`}
+	tests := []struct {
+		name     string
+		v        Validator
+		steps    []step
+		want     int // bytes returned
+		wantErr  error
+		wantHTTP int // status of an expected *Error
+		ranges   []string
+	}{
+		{
+			name: "cut once recovers", v: etag, want: 1000,
+			steps:  []step{{cut: true, after: 100}},
+			ranges: []string{"bytes=0-999", "bytes=100-999"},
+		},
+		{
+			name: "cut once with Last-Modified", v: Validator{LastModified: rangeMod}, want: 1000,
+			steps:  []step{{cut: true, after: 300}},
+			ranges: []string{"bytes=0-999", "bytes=300-999"},
+		},
+		{
+			name: "cut before the first byte", v: etag, want: 1000,
+			steps:  []step{{cut: true, after: 0}},
+			ranges: []string{"bytes=0-999", "bytes=0-999"},
+		},
+		{
+			name: "cut twice in a row fails", v: etag, want: 150, wantErr: io.ErrUnexpectedEOF,
+			steps:  []step{{cut: true, after: 100}, {cut: true, after: 50}},
+			ranges: []string{"bytes=0-999", "bytes=100-999"},
+		},
+		{
+			name: "cut again after a recovery", v: etag, want: 1000,
+			steps: []step{
+				{cut: true, after: 50},
+				{limit: 200},
+				{cut: true, after: 30},
+				{limit: 300},
+				{cut: true, after: 10},
+			},
+			ranges: []string{"bytes=0-999", "bytes=50-999", "bytes=250-999", "bytes=280-999", "bytes=580-999", "bytes=590-999"},
+		},
+		{
+			name: "ETag changed on the retry", v: etag, want: 100, wantErr: ErrChanged,
+			steps:  []step{{cut: true, after: 100}, {etag: `"v2"`}},
+			ranges: []string{"bytes=0-999", "bytes=100-999"},
+		},
+		{
+			name: "200 answer to the retry", v: etag, want: 100, wantErr: ErrChanged,
+			steps:  []step{{cut: true, after: 100}, {full: true}},
+			ranges: []string{"bytes=0-999", "bytes=100-999"},
+		},
+		{
+			name: "no validator, no retry", want: 100, wantErr: io.ErrUnexpectedEOF,
+			steps:  []step{{cut: true, after: 100}},
+			ranges: []string{"bytes=0-999"},
+		},
+		{
+			name: "weak ETag only, no retry", v: Validator{ETag: `"v1"`, Weak: true}, want: 100, wantErr: io.ErrUnexpectedEOF,
+			steps:  []step{{cut: true, after: 100}},
+			ranges: []string{"bytes=0-999"},
+		},
+		{
+			name: "server ignores Range, no retry", v: etag, want: 500, wantErr: io.ErrUnexpectedEOF,
+			steps:  []step{{full: true, cut: true, after: 500}},
+			ranges: []string{"bytes=0-999"},
+		},
+		{
+			name: "error status, no retry", v: etag, wantHTTP: 500,
+			steps:  []step{{status: 500}},
+			ranges: []string{"bytes=0-999"},
+		},
+		{
+			name: "error status on the retry", v: etag, want: 100, wantHTTP: 500,
+			steps:  []step{{cut: true, after: 100}, {status: 500}},
+			ranges: []string{"bytes=0-999", "bytes=100-999"},
+		},
+		{
+			name: "412 on the retry", v: etag, want: 100, wantErr: ErrChanged,
+			steps:  []step{{cut: true, after: 100}, {status: 412}},
+			ranges: []string{"bytes=0-999", "bytes=100-999"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := &stepServer{steps: tc.steps}
+			r := stepReader(t, h, Config{RetryTimeout: -1}, tc.v)
+			p := make([]byte, len(rangeData))
+			n, err := r.ReadAt(p, 0)
+			if tc.wantHTTP != 0 {
+				var he *Error
+				if !errors.As(err, &he) || he.Status != tc.wantHTTP {
+					t.Errorf("err = %v, want status %d", err, tc.wantHTTP)
+				}
+			} else if !errors.Is(err, tc.wantErr) {
+				t.Errorf("err = %v, want %v", err, tc.wantErr)
+			}
+			if n != tc.want {
+				t.Errorf("n = %d, want %d", n, tc.want)
+			}
+			if !bytes.Equal(p[:n], rangeData[:n]) {
+				t.Error("bytes differ from the resource")
+			}
+			if got := h.requests(); !slices.Equal(got, tc.ranges) {
+				t.Errorf("requests = %v, want %v", got, tc.ranges)
+			}
+			for i, v := range h.ifRangeValues() {
+				if want := tc.v.ETag; want != "" && !tc.v.Weak && v != want {
+					t.Errorf("request %d: If-Range = %q, want %q", i, v, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRangeReaderRetryLogs(t *testing.T) {
+	t.Parallel()
+	var buf syncBuffer
+	lg := logx.New(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	h := &stepServer{steps: []step{{cut: true, after: 100}}}
+	r := stepReader(t, h, Config{Logger: lg}, Validator{ETag: `"v1"`})
+	if _, err := r.ReadAt(make([]byte, 1000), 0); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{"httpx: range retry", "offset=100", "unexpected EOF", "url="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestRangeReaderRetryStall(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := &stepServer{steps: []step{{stall: true, after: 100}}}
+		r := stepReader(t, h, Config{StallTimeout: 10 * time.Second}, Validator{ETag: `"v1"`})
+		p := make([]byte, 1000)
+		start := time.Now()
+		n, err := r.ReadAt(p, 0)
+		if err != nil || n != 1000 || !bytes.Equal(p, rangeData) {
+			t.Fatalf("n=%d err=%v", n, err)
+		}
+		if d := time.Since(start); d != 10*time.Second {
+			t.Errorf("recovered after %v, want 10s", d)
+		}
+		if got, want := h.requests(), []string{"bytes=0-999", "bytes=100-999"}; !slices.Equal(got, want) {
+			t.Errorf("requests = %v, want %v", got, want)
+		}
+	})
+}
+
+func TestRangeReaderRetryStallTwice(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := &stepServer{steps: []step{{stall: true, after: 100}, {stall: true, after: 20}}}
+		r := stepReader(t, h, Config{StallTimeout: 10 * time.Second}, Validator{ETag: `"v1"`})
+		n, err := r.ReadAt(make([]byte, 1000), 0)
+		if !errors.Is(err, ErrStalled) || n != 120 {
+			t.Errorf("n=%d err=%v", n, err)
+		}
+		if got := len(h.requests()); got != 2 {
+			t.Errorf("%d requests, want 2", got)
+		}
+	})
+}
+
+func TestRangeReaderRetryContext(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := &stepServer{steps: []step{{stall: true, after: 100}}}
+		// A disabled stall timer leaves the caller's context as the only
+		// way out of the silent body.
+		r := stepReader(t, h, Config{StallTimeout: -1}, Validator{ETag: `"v1"`})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		type result struct {
+			n   int
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			n, err := r.ReadAtContext(ctx, make([]byte, 1000), 0)
+			done <- result{n, err}
+		}()
+		synctest.Wait() // the body is silent after 100 bytes
+		cancel()
+		res := <-done
+		if !errors.Is(res.err, context.Canceled) || res.n != 100 {
+			t.Errorf("n=%d err=%v", res.n, res.err)
+		}
+		if got := len(h.requests()); got != 1 {
+			t.Errorf("%d requests, want 1", got)
+		}
+	})
+}
+
+func TestRangeReaderRetryDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := &stepServer{steps: []step{{stall: true, after: 100}}}
+		r := stepReader(t, h, Config{StallTimeout: -1}, Validator{ETag: `"v1"`})
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		n, err := r.ReadAtContext(ctx, make([]byte, 1000), 0)
+		if !errors.Is(err, context.DeadlineExceeded) || n != 100 {
+			t.Errorf("n=%d err=%v", n, err)
+		}
+		if got := len(h.requests()); got != 1 {
+			t.Errorf("%d requests, want 1", got)
+		}
+	})
 }

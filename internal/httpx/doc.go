@@ -68,7 +68,10 @@
 // 200 reply means the resource changed or the server ignores Range. For a
 // server that ignores Range the reader discards the prefix when the offset is
 // at most 1 MiB, and fails with [ErrRangeUnsupported] beyond that. Eight short
-// 206 replies in a row are an error. The transport never negotiates a content
+// 206 replies in a row are an error. A 206 body that is cut off part-way (an
+// unexpected EOF, a connection error or [ErrStalled]) is retried once from
+// where it stopped, but only because If-Range guards the new request; a second
+// cut in a row fails, and so does a 200 answer to the retry. The transport never negotiates a content
 // coding, because offsets address file bytes.
 //
 // # Untrusted input

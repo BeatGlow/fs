@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -49,6 +50,17 @@ type Validator struct {
 // or length: ErrChanged) or that the server ignores Range, in which case up to
 // 1 MiB of prefix is skipped, and [ErrRangeUnsupported] is returned beyond
 // that.
+//
+// A read whose 206 body is cut off part-way (an unexpected EOF, a connection
+// error or [ErrStalled]) keeps the bytes it got and is retried once with a
+// new request from where it stopped. This applies only when the request
+// carries If-Range, so a retry cannot splice two versions of the resource
+// together. The retry's own answer is checked as usual, and a 200 to it means
+// the resource changed ([ErrChanged]). A second failure in a row ends the
+// read with its error, and a retry that delivers its bytes gives the next
+// failure of the same read a retry of its own. A cancelled or expired
+// context, an error status, a transport error before a response and a server
+// that ignores Range are never retried.
 type RangeReader struct {
 	c    *Client
 	u    *url.URL
@@ -79,6 +91,7 @@ func (r *RangeReader) ReadAtContext(ctx context.Context, p []byte, off int64) (i
 		return 0, errors.New("httpx: negative offset")
 	}
 	total, short := 0, 0
+	retrying := false // the next fetch is the retry of a cut body
 	for len(p) > 0 {
 		if r.size >= 0 && off >= r.size {
 			return total, io.EOF
@@ -87,13 +100,25 @@ func (r *RangeReader) ReadAtContext(ctx context.Context, p []byte, off int64) (i
 		if r.size >= 0 && int64(want) > r.size-off {
 			want = int(r.size - off)
 		}
-		n, err := r.fetch(ctx, p[:want], off)
+		n, err := r.fetch(ctx, p[:want], off, retrying)
 		total += n
 		p = p[n:]
 		off += int64(n)
+		var ce *cutError
+		if errors.As(err, &ce) {
+			err = ce.err
+			if !retrying && r.retryable(ctx, err) {
+				if r.c.log.Enabled(ctx, slog.LevelDebug) {
+					r.c.log.Debug(ctx, "httpx: range retry", slog.String(logx.KeyURL, logx.URL(r.u)), slog.Int64("offset", off), slog.String(logx.KeyErr, err.Error()))
+				}
+				retrying = true
+				continue
+			}
+		}
 		if err != nil {
 			return total, err
 		}
+		retrying = false
 		if n < want {
 			if short++; short > maxShortReplies {
 				return total, fmt.Errorf("%w: more than %d short replies in a row (last %d of %d bytes)", ErrBadRange, maxShortReplies, n, want)
@@ -105,8 +130,43 @@ func (r *RangeReader) ReadAtContext(ctx context.Context, p []byte, off int64) (i
 	return total, nil
 }
 
-// fetch performs one request and returns n > 0 bytes or an error.
-func (r *RangeReader) fetch(ctx context.Context, p []byte, off int64) (int, error) {
+// cutError marks the error of a 206 body that failed after its headers
+// arrived. ReadAtContext unwraps it before returning.
+type cutError struct{ err error }
+
+func (e *cutError) Error() string { return e.err.Error() }
+func (e *cutError) Unwrap() error { return e.err }
+
+// ifRange returns the If-Range value of a request, or "" when the reader has
+// no validator to send.
+func (r *RangeReader) ifRange() string {
+	switch {
+	case r.v.ETag != "" && !r.v.Weak:
+		return r.v.ETag
+	case !r.v.LastModified.IsZero():
+		return r.v.LastModified.UTC().Format(http.TimeFormat)
+	}
+	return ""
+}
+
+// retryable reports whether a read cut off with err may be retried: the
+// request was guarded by If-Range and the failure is not the caller's own
+// context ending. The stall timer ends a body by cancelling its request, so
+// [ErrStalled] is checked before context.Canceled.
+func (r *RangeReader) retryable(ctx context.Context, err error) bool {
+	if ctx != nil && ctx.Err() != nil || r.ifRange() == "" {
+		return false
+	}
+	if errors.Is(err, ErrStalled) {
+		return true
+	}
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// fetch performs one request and returns n > 0 bytes or an error. A body that
+// fails after the headers is returned as a *cutError. With retry set, the
+// previous answer was a 206, so a 200 means the resource changed.
+func (r *RangeReader) fetch(ctx context.Context, p []byte, off int64, retry bool) (int, error) {
 	if off > math.MaxInt64-int64(len(p)) {
 		return 0, errors.New("httpx: offset out of range")
 	}
@@ -121,12 +181,7 @@ func (r *RangeReader) fetch(ctx context.Context, p []byte, off int64) (int, erro
 	vals := [3]string{string(b), "identity", ""}
 	hdr["Range"] = vals[0:1:1]
 	hdr["Accept-Encoding"] = vals[1:2:2]
-	switch {
-	case r.v.ETag != "" && !r.v.Weak:
-		vals[2] = r.v.ETag
-		hdr["If-Range"] = vals[2:3:3]
-	case !r.v.LastModified.IsZero():
-		vals[2] = r.v.LastModified.UTC().Format(http.TimeFormat)
+	if vals[2] = r.ifRange(); vals[2] != "" {
 		hdr["If-Range"] = vals[2:3:3]
 	}
 	req := &http.Request{Method: http.MethodGet, URL: r.u, Header: hdr, Host: r.u.Host}
@@ -139,6 +194,9 @@ func (r *RangeReader) fetch(ctx context.Context, p []byte, off int64) (int, erro
 	case http.StatusPartialContent:
 		return r.read206(resp, p, off)
 	case http.StatusOK:
+		if retry {
+			return 0, fmt.Errorf("%w: %s answered 200 to a retry", ErrChanged, logx.URL(r.u))
+		}
 		return r.read200(resp, p, off)
 	case http.StatusRequestedRangeNotSatisfiable:
 		return 0, r.read416(resp, off)
@@ -185,7 +243,7 @@ func (r *RangeReader) read206(resp *http.Response, p []byte, off int64) (int, er
 		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}
-		return got, err
+		return got, &cutError{err}
 	}
 	if total >= 0 && last+1 >= total && int(n) < len(p) {
 		return got, io.EOF
