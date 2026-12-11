@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs/nfs/internal/nfs4"
@@ -34,88 +35,96 @@ func reconnecting(t *testing.T, lost func(n int) bool) (*fakeServer, *session.Se
 
 func TestReplayAfterReconnectUsesReplyCache(t *testing.T) {
 	t.Parallel()
-	f, s, reconnects := reconnecting(t, func(n int) bool { return n == 2 })
-	res, err := s.Do(t.Context(), putRoot())
-	if err != nil || res.Err() != nil {
-		t.Fatalf("Do = %v, %v", err, res)
-	}
-	if reconnects.Load() != 1 {
-		t.Errorf("Reconnect called %d times, want 1", reconnects.Load())
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.bindCount != 1 {
-		t.Errorf("BIND_CONN_TO_SESSION sent %d times, want 1", f.bindCount)
-	}
-	if f.payloadResults != 1 {
-		t.Errorf("the request ran %d times, want exactly once (the replay is answered from the cache)", f.payloadResults)
-	}
-	// RECLAIM_COMPLETE seq 1 and the request seq 2; the replay of seq 2 is
-	// answered from the cache without running again.
-	var seqs []uint32
-	for _, c := range f.seqCalls {
-		seqs = append(seqs, c.Seq)
-	}
-	if want := []uint32{1, 2}; !equalU32(seqs, want) {
-		t.Errorf("sequence IDs = %v, want %v", seqs, want)
-	}
-	if f.order[len(f.order)-1] != nfs4.OP_BIND_CONN_TO_SESSION {
-		t.Errorf("operations = %v, want the bind before the replay", f.order)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, s, reconnects := reconnecting(t, func(n int) bool { return n == 2 })
+		res, err := s.Do(t.Context(), putRoot())
+		if err != nil || res.Err() != nil {
+			t.Fatalf("Do = %v, %v", err, res)
+		}
+		if reconnects.Load() != 1 {
+			t.Errorf("Reconnect called %d times, want 1", reconnects.Load())
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.bindCount != 1 {
+			t.Errorf("BIND_CONN_TO_SESSION sent %d times, want 1", f.bindCount)
+		}
+		if f.payloadResults != 1 {
+			t.Errorf("the request ran %d times, want exactly once (the replay is answered from the cache)", f.payloadResults)
+		}
+		// RECLAIM_COMPLETE seq 1 and the request seq 2; the replay of seq 2 is
+		// answered from the cache without running again.
+		var seqs []uint32
+		for _, c := range f.seqCalls {
+			seqs = append(seqs, c.Seq)
+		}
+		if want := []uint32{1, 2}; !equalU32(seqs, want) {
+			t.Errorf("sequence IDs = %v, want %v", seqs, want)
+		}
+		if f.order[len(f.order)-1] != nfs4.OP_BIND_CONN_TO_SESSION {
+			t.Errorf("operations = %v, want the bind before the replay", f.order)
+		}
+	})
 }
 
 func TestReplayOfUncachedReplyIsSentAgain(t *testing.T) {
 	t.Parallel()
-	f, s, reconnects := reconnecting(t, func(n int) bool { return n == 2 })
-	// READ replies are never cached, so a replay finds nothing.
-	res, err := s.Do(t.Context(), new(nfs4.Compound).PutRootFH().Read(nfs4.Stateid4{}, 0, 10))
-	if err != nil || res.Err() != nil {
-		t.Fatalf("Do = %v, %v", err, res)
-	}
-	if reconnects.Load() != 1 {
-		t.Errorf("Reconnect called %d times", reconnects.Load())
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.payloadResults != 4 { // PUTROOTFH and READ, twice
-		t.Errorf("payload operations ran %d times, want 4: once lost, once repeated", f.payloadResults)
-	}
-	var seqs []uint32
-	for _, c := range f.seqCalls {
-		seqs = append(seqs, c.Seq)
-	}
-	if want := []uint32{1, 2, 2, 3}; !equalU32(seqs, want) {
-		t.Errorf("sequence IDs = %v, want %v", seqs, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, s, reconnects := reconnecting(t, func(n int) bool { return n == 2 })
+		// READ replies are never cached, so a replay finds nothing.
+		res, err := s.Do(t.Context(), new(nfs4.Compound).PutRootFH().Read(nfs4.Stateid4{}, 0, 10))
+		if err != nil || res.Err() != nil {
+			t.Fatalf("Do = %v, %v", err, res)
+		}
+		if reconnects.Load() != 1 {
+			t.Errorf("Reconnect called %d times", reconnects.Load())
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.payloadResults != 4 { // PUTROOTFH and READ, twice
+			t.Errorf("payload operations ran %d times, want 4: once lost, once repeated", f.payloadResults)
+		}
+		var seqs []uint32
+		for _, c := range f.seqCalls {
+			seqs = append(seqs, c.Seq)
+		}
+		if want := []uint32{1, 2, 2, 3}; !equalU32(seqs, want) {
+			t.Errorf("sequence IDs = %v, want %v", seqs, want)
+		}
+	})
 }
 
 func TestReconnectFindsSessionGone(t *testing.T) {
 	t.Parallel()
-	f, s, _ := reconnecting(t, func(n int) bool { return n == 2 })
-	f.mu.Lock()
-	f.bind = func(int) nfs4.Nfsstat4 { return nfs4.NFS4ERR_BADSESSION }
-	f.mu.Unlock()
-	first := s.SessionID()
-	mustDo(t, s)
-	if s.SessionID() == first {
-		t.Error("the session was not replaced although BIND_CONN_TO_SESSION said it is gone")
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.createCount != 2 {
-		t.Errorf("CREATE_SESSION ran %d times, want 2", f.createCount)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, s, _ := reconnecting(t, func(n int) bool { return n == 2 })
+		f.mu.Lock()
+		f.bind = func(int) nfs4.Nfsstat4 { return nfs4.NFS4ERR_BADSESSION }
+		f.mu.Unlock()
+		first := s.SessionID()
+		mustDo(t, s)
+		if s.SessionID() == first {
+			t.Error("the session was not replaced although BIND_CONN_TO_SESSION said it is gone")
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.createCount != 2 {
+			t.Errorf("CREATE_SESSION ran %d times, want 2", f.createCount)
+		}
+	})
 }
 
 func TestReconnectBindFailsOtherwise(t *testing.T) {
 	t.Parallel()
-	f, s, _ := reconnecting(t, func(n int) bool { return n == 2 })
-	f.mu.Lock()
-	f.bind = func(int) nfs4.Nfsstat4 { return nfs4.NFS4ERR_INVAL }
-	f.mu.Unlock()
-	if _, err := s.Do(t.Context(), putRoot()); err == nil || !strings.Contains(err.Error(), "BIND_CONN_TO_SESSION") {
-		t.Errorf("Do error = %v, want a bind failure", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, s, _ := reconnecting(t, func(n int) bool { return n == 2 })
+		f.mu.Lock()
+		f.bind = func(int) nfs4.Nfsstat4 { return nfs4.NFS4ERR_INVAL }
+		f.mu.Unlock()
+		if _, err := s.Do(t.Context(), putRoot()); err == nil || !strings.Contains(err.Error(), "BIND_CONN_TO_SESSION") {
+			t.Errorf("Do error = %v, want a bind failure", err)
+		}
+	})
 }
 
 func TestReconnectFailure(t *testing.T) {
@@ -259,52 +268,56 @@ func TestGraceOnSetupIsWaitedOut(t *testing.T) {
 	for _, budget := range []time.Duration{time.Second, 0} {
 		t.Run(budget.String(), func(t *testing.T) {
 			t.Parallel()
-			f := newFake(t)
-			f.exchange = func(n int) nfs4.Nfsstat4 {
-				if n <= 2 {
-					return nfs4.NFS4ERR_GRACE
+			synctest.Test(t, func(t *testing.T) {
+				f := newFake(t)
+				f.exchange = func(n int) nfs4.Nfsstat4 {
+					if n <= 2 {
+						return nfs4.NFS4ERR_GRACE
+					}
+					return nfs4.NFS4_OK
 				}
-				return nfs4.NFS4_OK
-			}
-			f.create = func(n int) nfs4.Nfsstat4 {
-				if n <= 1 {
-					return nfs4.NFS4ERR_DELAY
+				f.create = func(n int) nfs4.Nfsstat4 {
+					if n <= 1 {
+						return nfs4.NFS4ERR_DELAY
+					}
+					return nfs4.NFS4_OK
 				}
-				return nfs4.NFS4_OK
-			}
-			cfg := f.config()
-			cfg.RetryTimeout = budget
-			s, err := session.Create(t.Context(), cfg)
-			if budget == 0 {
-				if err == nil {
-					t.Fatal("Create succeeded without a retry budget")
+				cfg := f.config()
+				cfg.RetryTimeout = budget
+				s, err := session.Create(t.Context(), cfg)
+				if budget == 0 {
+					if err == nil {
+						t.Fatal("Create succeeded without a retry budget")
+					}
+					return
 				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("Create: %v", err)
-			}
-			_ = s.Close(t.Context())
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			if f.exchangeCount != 3 || f.createCount != 2 {
-				t.Errorf("EXCHANGE_ID x%d, CREATE_SESSION x%d, want 3 and 2", f.exchangeCount, f.createCount)
-			}
+				if err != nil {
+					t.Fatalf("Create: %v", err)
+				}
+				_ = s.Close(t.Context())
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if f.exchangeCount != 3 || f.createCount != 2 {
+					t.Errorf("EXCHANGE_ID x%d, CREATE_SESSION x%d, want 3 and 2", f.exchangeCount, f.createCount)
+				}
+			})
 		})
 	}
 }
 
 func TestGraceRetryHonoursContext(t *testing.T) {
 	t.Parallel()
-	f := newFake(t)
-	f.exchange = func(int) nfs4.Nfsstat4 { return nfs4.NFS4ERR_GRACE }
-	cfg := f.config()
-	cfg.RetryTimeout = time.Minute
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	if _, err := session.Create(ctx, cfg); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Create error = %v, want DeadlineExceeded", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake(t)
+		f.exchange = func(int) nfs4.Nfsstat4 { return nfs4.NFS4ERR_GRACE }
+		cfg := f.config()
+		cfg.RetryTimeout = time.Minute
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		if _, err := session.Create(ctx, cfg); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Create error = %v, want DeadlineExceeded", err)
+		}
+	})
 }
 
 func TestRevokedFlagsFireOncePerRise(t *testing.T) {
