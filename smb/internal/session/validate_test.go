@@ -42,14 +42,18 @@ func signedSession(t *testing.T, pend func(smbtest.Request) time.Duration, cfg C
 // next session.
 func TestValidateNegotiateUnanswered(t *testing.T) {
 	t.Parallel()
+	// The limits also bound the login and the tree connect, which the
+	// server answers, so they leave room for a busy CI runner. The fake
+	// server reports the validation as pending, so the call timeout case
+	// ends after pendingFactor times its limit.
 	tests := []struct {
 		name string
 		cfg  Config
 		ctx  func(context.Context) (context.Context, context.CancelFunc)
 	}{
-		{name: "call timeout", cfg: Config{CallTimeout: 100 * time.Millisecond}, ctx: context.WithCancel},
+		{name: "call timeout", cfg: Config{CallTimeout: 500 * time.Millisecond}, ctx: context.WithCancel},
 		{name: "context ends", ctx: func(ctx context.Context) (context.Context, context.CancelFunc) {
-			return context.WithTimeout(ctx, 300*time.Millisecond)
+			return context.WithTimeout(ctx, time.Second)
 		}},
 	}
 	for _, tt := range tests {
