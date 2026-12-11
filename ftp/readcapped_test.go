@@ -19,10 +19,19 @@ type endlessReader struct {
 	total int64
 	reach int64
 	end   int64 // the data ends here; 0 never
+
+	// peak is the most bytes two consecutive buffers held at once: the
+	// capacity before a growth plus the capacity after it.
+	peak int64
+	prev int64
 }
 
 func (r *endlessReader) Read(_ context.Context, p []byte) (int, error) {
 	r.reach = max(r.reach, r.total+int64(cap(p)))
+	if c := r.total + int64(cap(p)); c != r.prev && cap(p) > 1 { // a 1-byte p is the end probe, not a buffer
+		r.peak = max(r.peak, r.prev+c)
+		r.prev = c
+	}
 	n := len(p)
 	if r.end > 0 && r.total+int64(n) >= r.end {
 		n = int(r.end - r.total)
@@ -112,5 +121,29 @@ func TestSmallFileThatGrew(t *testing.T) {
 	_, err = file.Read(make([]byte, 10))
 	if !errors.Is(err, fs.ErrChanged) || errors.Is(err, ErrTooMany) {
 		t.Errorf("Read of a small file that grew: error = %v, want fs.ErrChanged and not ErrTooMany", err)
+	}
+}
+
+func TestReadCappedPeak(t *testing.T) {
+	t.Parallel()
+	const limit = 4 << 20
+	tests := []struct {
+		name string
+		end  int64
+		hint int64
+	}{
+		{name: "endless"},
+		{name: "understated hint", hint: 1000},
+		{name: "exactly the limit", end: limit},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := &endlessReader{end: tc.end}
+			_, _ = readCapped(context.Background(), r, limit, tc.hint, nil)
+			if want := int64(limit + limit/2 + 2); r.peak > want {
+				t.Errorf("two buffers held %d bytes at once, want at most %d", r.peak, want)
+			}
+		})
 	}
 }

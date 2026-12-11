@@ -520,7 +520,12 @@ func (c *core) checkDir(ctx context.Context, cn *conn, root, p string) error {
 		err = errNotDir
 	}
 	if err != nil {
-		return fmt.Errorf("ftp: root %q: %w", p, c.pathError("stat", p, err).(*gofs.PathError).Err) //nolint:errorlint,forcetypeassert // pathError always returns a *PathError
+		err = c.pathError("stat", p, err)
+		var pe *gofs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return fmt.Errorf("ftp: root %q: %w", p, err)
 	}
 	return nil
 }
@@ -1000,20 +1005,17 @@ type chunkReader interface {
 
 // readCapped reads r to its end, failing with errOverLimit as soon as more
 // than limit bytes have arrived. hint is the expected length, or 0 when it
-// is not known. The buffer never grows beyond limit+1 bytes, the one extra
-// byte being what shows that the data is too long, and it is reallocated
-// by doubling, so that a server sending without end costs at most about
-// limit+limit/2 bytes at a time. With fl set, a transfer that falls below
+// is not known. The buffer never grows beyond limit bytes. It is reallocated
+// by doubling, the last step going straight to limit, so that a server
+// sending without end costs at most about limit+limit/2 bytes at a time.
+// Once the buffer holds limit bytes, a one-byte read shows whether the
+// data goes on. With fl set, a transfer that falls below
 // the throughput floor fails with a deadline error, whatever the size of
 // each read.
 func readCapped(ctx context.Context, r chunkReader, limit, hint int64, fl *floor) ([]byte, error) {
-	ceiling := limit
-	if ceiling < math.MaxInt64 {
-		ceiling++
-	}
 	// A slice cannot be longer than MaxInt: on 32-bit builds a limit of
 	// 2 GiB or more would otherwise panic in make instead of failing.
-	ceiling = min(ceiling, int64(math.MaxInt))
+	ceiling := min(limit, int64(math.MaxInt))
 	first := int64(readCappedStart)
 	if hint > 0 {
 		// hint+1 would overflow for a hint of MaxInt64.
@@ -1026,17 +1028,41 @@ func readCapped(ctx context.Context, r chunkReader, limit, hint int64, fl *floor
 	for {
 		if len(buf) == cap(buf) {
 			if int64(cap(buf)) >= ceiling {
-				// Only reachable when the ceiling was clamped to MaxInt:
-				// the buffer cannot grow, so the data is over what fits.
-				return nil, errOverLimit
+				// The buffer holds all that is allowed. One more byte
+				// decides: end of data is fine, anything else is over.
+				return probeEnd(ctx, r, buf, fl)
 			}
-			next := make([]byte, len(buf), min(2*int64(cap(buf)), ceiling))
+			// Doubling past half the limit would leave two big buffers
+			// live at the next step too, so go straight to the limit.
+			c := min(2*int64(cap(buf)), ceiling)
+			if c > ceiling/2 {
+				c = ceiling
+			}
+			next := make([]byte, len(buf), c)
 			copy(next, buf)
 			buf = next
 		}
 		n, err := r.Read(ctx, buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
-		if int64(len(buf)) > limit {
+		if errors.Is(err, io.EOF) {
+			return buf, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if fl.exceeded(int64(len(buf))) {
+			return nil, fl.err()
+		}
+	}
+}
+
+// probeEnd finishes readCapped for a full buffer: it reads into a one-byte
+// scratch slice until the transfer ends or a byte shows up.
+func probeEnd(ctx context.Context, r chunkReader, buf []byte, fl *floor) ([]byte, error) {
+	var one [1]byte
+	for {
+		n, err := r.Read(ctx, one[:])
+		if n > 0 {
 			return nil, errOverLimit
 		}
 		if errors.Is(err, io.EOF) {
