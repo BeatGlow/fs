@@ -146,6 +146,56 @@ http-down:
 	docker stop fs-nginx 2>/dev/null || true
 	docker rm fs-nginx 2>/dev/null || true
 
+# HTTP index-page variants: nginx with autoindex_exact_size off, Caddy,
+# Python http.server and lighttpd, on 127.0.0.1:20085-20088.
+HTTP_VARIANTS_COMPOSE = docker compose -f test/integration/httpvariants/compose.yml
+HTTP_VARIANTS_ENV = HTTP_TEST_NGINX_INEXACT_URL=http://127.0.0.1:20085/pub/ \
+	HTTP_TEST_CADDY_URL=http://127.0.0.1:20086/ \
+	HTTP_TEST_PYTHON_URL=http://127.0.0.1:20087/ \
+	HTTP_TEST_LIGHTTPD_URL=http://127.0.0.1:20088/
+
+.PHONY: http-variants-up
+http-variants-up:
+	$(HTTP_VARIANTS_COMPOSE) up -d --build
+	@echo "Waiting for the HTTP variants..."
+	@for port in 20085/pub/ 20086/ 20087/ 20088/; do \
+		ok=; \
+		for i in {1..60}; do \
+			if curl -sf -o /dev/null http://127.0.0.1:$$port; then ok=1; break; fi; \
+			sleep 1; \
+		done; \
+		if [ -z "$$ok" ]; then \
+			echo "Timeout waiting for http://127.0.0.1:$$port"; \
+			$(HTTP_VARIANTS_COMPOSE) logs; \
+			exit 1; \
+		fi; \
+	done; \
+	echo "HTTP variants are ready!"
+
+.PHONY: http-variants-down
+http-variants-down:
+	$(HTTP_VARIANTS_COMPOSE) down --remove-orphans
+
+# Apache and nginx index pages plus the variants. Start-up of a missing
+# server fails the target, so a skipped variant cannot pass unnoticed.
+.PHONY: http-integration
+http-integration: http-up webdav-up http-variants-up
+	@exit_code=0; \
+	HTTP_TEST_APACHE_URL=http://127.0.0.1:20080/index/ \
+	HTTP_TEST_NGINX_JSON_URL=http://127.0.0.1:20081/json/ \
+	HTTP_TEST_NGINX_XML_URL=http://127.0.0.1:20081/xml/ \
+	HTTP_TEST_NGINX_HTML_URL=http://127.0.0.1:20081/html/ \
+	$(HTTP_VARIANTS_ENV) \
+	go test -tags integration -count=1 ./http/... || exit_code=$$?; \
+	$(MAKE) http-down webdav-down http-variants-down; \
+	exit $$exit_code
+
+# Re-record http/internal/index/testdata/real_*. Start the containers first:
+#   make http-up webdav-up http-variants-up
+.PHONY: http-fixtures
+http-fixtures:
+	$(HTTP_VARIANTS_ENV) scripts/capture-http-fixtures.sh
+
 .PHONY: sftp-up
 sftp-up:
 	docker build -t beatglow/fs-sftp:latest test/integration/sftp

@@ -1,0 +1,37 @@
+# HTTP directory-listing variants beyond the Apache and nginx containers.
+# Run with `make http-variants-up`. Every service serves the tree that
+# mktree.sh writes; only the server and its listing format differ.
+name: fs-http-variants
+
+services:
+  nginx-inexact:
+    container_name: fs-nginx-inexact
+    build:
+      context: .
+      dockerfile: Dockerfile.nginx-inexact
+    ports:
+      - "127.0.0.1:20085:80"
+
+  caddy:
+    container_name: fs-caddy
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
+    ports:
+      - "127.0.0.1:20086:80"
+
+  pyhttp:
+    container_name: fs-pyhttp
+    build:
+      context: .
+      dockerfile: Dockerfile.python
+    ports:
+      - "127.0.0.1:20087:80"
+
+  lighttpd:
+    container_name: fs-lighttpd
+    build:
+      context: .
+      dockerfile: Dockerfile.lighttpd
+    ports:
+      - "127.0.0.1:20088:80"

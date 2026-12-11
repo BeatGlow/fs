@@ -368,3 +368,20 @@ The scenarios are in `ftp/variants_integration_test.go`: explicit TLS without se
 handling of a wrong PASV address (control host by default, `ErrForeign` with `pasvaddr=server`), a
 restart in the middle of a read (`ErrTruncated`, then resume with REST), and 50 readers at `MaxConns=4`
 against a server that refuses a fifth session. `ftp-scenarios` removes every container it started on exit.
+
+<!-- Add after the "nginx HTTP Directory Listing (port 20081)" section of test/integration/README.md. -->
+
+## HTTP listing variants (ports 20085 to 20088)
+
+`make http-variants-up` starts four more servers from `test/integration/httpvariants/compose.yml`. Each serves the same tree, written by `mktree.sh` with fixed contents and modification times (2024-01-03 10:01:02 UTC for files, 10:00:00 for directories): `hello.txt`, `with space.txt`, `ünïcödé.txt`, a 5 MiB `big.bin` with its `big.bin.sha256`, `dir/{a.txt,b.txt,sub/deep.txt}` and an empty `empty/`.
+
+| Port | Container | Server | Listing | Env var |
+|---|---|---|---|---|
+| 20085 | `fs-nginx-inexact` | nginx 1.27.0, `autoindex_exact_size off` | HTML with sizes rounded ("5M"), under `/pub/` | `HTTP_TEST_NGINX_INEXACT_URL` |
+| 20086 | `fs-caddy` | Caddy 2.8, `file_server browse` | JSON when the request asks for it, else HTML | `HTTP_TEST_CADDY_URL` |
+| 20087 | `fs-pyhttp` | `python3 -m http.server` | bare `<ul>` of names, no sizes, no Range support | `HTTP_TEST_PYTHON_URL` |
+| 20088 | `fs-lighttpd` | lighttpd `dir-listing` | HTML table | `HTTP_TEST_LIGHTTPD_URL` |
+
+`make http-integration` runs the whole `./http/...` suite against the Apache and nginx containers and these four, then removes them. A variant whose URL is unset is skipped.
+
+`make http-fixtures` re-records `http/internal/index/testdata/real_*` from running containers with `scripts/capture-http-fixtures.sh`. Start them first with `make http-up webdav-up http-variants-up`.

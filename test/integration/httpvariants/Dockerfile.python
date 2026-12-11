@@ -1,0 +1,8 @@
+FROM python:3.12-slim-bookworm
+
+COPY mktree.sh /mktree.sh
+RUN /mktree.sh /srv
+
+EXPOSE 80
+# http.server sends no Range support and no ETag; that is the point.
+CMD ["python3", "-m", "http.server", "80", "--bind", "0.0.0.0", "--directory", "/srv"]

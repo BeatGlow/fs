@@ -1,0 +1,7 @@
+FROM caddy:2.8-alpine
+
+COPY mktree.sh /mktree.sh
+COPY Caddyfile /etc/caddy/Caddyfile
+RUN /mktree.sh /srv
+
+EXPOSE 80

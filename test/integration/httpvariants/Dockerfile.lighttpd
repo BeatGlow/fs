@@ -1,0 +1,11 @@
+FROM debian:bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends lighttpd \
+    && rm -rf /var/lib/apt/lists/*
+COPY mktree.sh /mktree.sh
+COPY lighttpd.conf /etc/lighttpd/lighttpd.conf
+RUN /mktree.sh /srv/www
+
+EXPOSE 80
+CMD ["lighttpd", "-D", "-f", "/etc/lighttpd/lighttpd.conf"]
