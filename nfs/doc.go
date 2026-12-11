@@ -4,9 +4,10 @@
 //
 // [Dial] connects to the server in an nfs:// URL and mounts its export; the
 // returned [*FS] serves [io/fs] paths relative to that export. The package
-// speaks NFSv4.2, 4.1, 4.0 and NFSv3 and is registered with the [github.com/BeatGlow/fs] registry as
-// "nfs", so [github.com/BeatGlow/fs.Open](ctx, "nfs://host/export/dir") works
-// after importing this package.
+// speaks NFSv4.2, 4.1 and 4.0 and NFSv3, and is registered with the
+// [github.com/BeatGlow/fs] registry as "nfs", so
+// [github.com/BeatGlow/fs.Open](ctx, "nfs://host/export/dir") works after
+// importing this package.
 //
 // # Paths and symlinks
 //
@@ -125,11 +126,10 @@
 //
 // Package nfs holds paths, symlink resolution, limits and the [io/fs]
 // semantics. It talks to a version-neutral Backend interface in
-// nfs/internal/proto. The implementations are nfs/internal/v3 for NFSv3, on top of
-// nfs/internal/nfs3 (the wire layer for NFS, MOUNT and the portmapper), and
-// nfs/internal/v4, which uses
-// nfs/internal/v4/session for NFSv4.1 and 4.2 sessions and
-// nfs/internal/nfs4 for the generated wire types and the COMPOUND builder.
+// nfs/internal/proto. It has two implementations. nfs/internal/v3 serves
+// NFSv3 on top of nfs/internal/nfs3, the wire layer for NFS, MOUNT and the
+// portmapper. nfs/internal/v4 uses nfs/internal/v4/session for NFSv4.1 and
+// 4.2 sessions and nfs/internal/nfs4 for the generated wire types and the COMPOUND builder.
 // nfs4 sits on internal/sunrpc (ONC RPC over TCP), which sits on
 // internal/xdr; internal/xdrgen generates the nfs4 types from docs/nfs/xdr.
 // nfs/internal/nfstest is a fake NFSv4 server for tests. Dependencies point

@@ -33,8 +33,8 @@
 //
 // Servers are untrusted. The functions whose results hold data of variable
 // length decode it with the limits in limits.go: READ data is at most the
-// count asked for, READDIR and READDIRPLUS replies are at most the requested
-// count of bytes, with names of at most [MaxNameLen] bytes and at most
+// count asked for, READDIR and READDIRPLUS replies are at most twice the
+// requested count plus 4 KiB (servers differ in what they count), with names of at most [MaxNameLen] bytes and at most
 // [MaxDirEntries] entries, READLINK targets are at most [MaxLinkLen] bytes,
 // file handles are at most [MaxHandle] bytes and non-empty, and the lists of
 // MNT and EXPORT are bounded. A reply that breaks a limit is an error, not a
