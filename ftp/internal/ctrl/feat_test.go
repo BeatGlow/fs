@@ -17,10 +17,13 @@ func TestParseFeaturesRepeatedNames(t *testing.T) {
 	}
 	lines = append(lines, "End")
 
+	// The quadratic merge took over 40s here; the capped one takes a few
+	// hundred milliseconds at most, even for 386 on a busy CI runner. The
+	// bound sits far from both, so it fails only on the regression.
 	start := time.Now()
 	f := ParseFeatures(Reply{Code: 211, Lines: lines})
-	if d := time.Since(start); d > 100*time.Millisecond {
-		t.Errorf("ParseFeatures took %v for %d repeated lines, want under 100ms", d, len(lines))
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("ParseFeatures took %v for %d repeated lines, want under 5s", d, len(lines))
 	}
 	if n := len(f["AUTH"]); n == 0 || n > maxFeatureParams {
 		t.Errorf("len(AUTH) = %d, want 1..%d", n, maxFeatureParams)
