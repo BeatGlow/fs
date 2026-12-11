@@ -1,8 +1,15 @@
 package upnp
 
 import (
+	"cmp"
+	"fmt"
+	gofs "io/fs"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/BeatGlow/fs/upnp/internal/didl"
 )
@@ -38,4 +45,180 @@ func TestNamePartsExtension(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCleanTitle(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		title string
+		id    string
+		want  string
+	}{
+		{"plain", "Track", "1", "Track"},
+		{"slash", "AC/DC", "1", "AC∕DC"},
+		{"control", "a\x00b\x1fc\u0085d", "1", "abcd"},
+		{"right-to-left override", "song\u202etxt.exe", "1", "songtxt.exe"},
+		{"bidi isolates", "\u2066a\u2067b\u2068c\u2069", "1", "abc"},
+		{"zero-width marks", "a\u200bb\u200cc\u200dd\u200ee\u200ff", "1", "abcdef"},
+		{"byte order mark", "\ufeffTitle", "1", "Title"},
+		{"line separator", "a\u2028b", "1", "a b"},
+		{"paragraph separator", "a\u2029b", "1", "a b"},
+		{"separators at the ends", "\u2028a\u2029", "1", "a"},
+		{"only format characters", "\u202e\u200b", "obj", "obj"},
+		{"id prefix", "~id=x", "1", "～id=x"},
+		{"dot", "..", "1", "1"},
+		{"invalid utf-8", "a\xffb", "1", "a�b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := cleanTitle(tt.title, tt.id); got != tt.want {
+				t.Errorf("cleanTitle(%q, %q) = %q, want %q", tt.title, tt.id, got, tt.want)
+			}
+		})
+	}
+}
+
+// assignNamesQuadratic is the algorithm assignNames replaced: every
+// duplicate restarts its suffix search at 2.
+func assignNamesQuadratic(ents []*fileInfo) {
+	order := slices.Clone(ents)
+	slices.SortFunc(order, func(a, b *fileInfo) int {
+		return cmp.Or(cmp.Compare(a.base+a.ext, b.base+b.ext), cmp.Compare(a.obj.ID, b.obj.ID))
+	})
+	taken := make(map[string]bool, len(ents))
+	var dups []*fileInfo
+	for _, e := range order {
+		n := joinName(e.base, "", e.ext)
+		if taken[n] {
+			dups = append(dups, e)
+			continue
+		}
+		taken[n] = true
+		e.name = n
+	}
+	for _, e := range dups {
+		for i := 2; ; i++ {
+			n := joinName(e.base, " ("+strconv.Itoa(i)+")", e.ext)
+			if !taken[n] {
+				taken[n] = true
+				e.name = n
+				break
+			}
+		}
+	}
+}
+
+// infos builds entries from "base|ext" specs; the object ID is the index.
+func infos(specs []string) []*fileInfo {
+	out := make([]*fileInfo, len(specs))
+	for i, s := range specs {
+		base, ext, _ := strings.Cut(s, "|")
+		out[i] = &fileInfo{base: base, ext: ext, obj: &didl.Object{ID: fmt.Sprintf("%06d", i)}}
+	}
+	return out
+}
+
+func namesOf(ents []*fileInfo) []string {
+	out := make([]string, len(ents))
+	for i, e := range ents {
+		out[i] = e.name
+	}
+	return out
+}
+
+func TestAssignNames(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", 300)
+	tests := []struct {
+		name  string
+		specs []string
+		want  []string // nil: only compare with the old algorithm
+	}{
+		{"unique", []string{"a|.mp3", "b|.mp3"}, []string{"a.mp3", "b.mp3"}},
+		{"duplicates", []string{"a|.mp3", "a|.mp3", "a|.mp3"}, []string{"a.mp3", "a (2).mp3", "a (3).mp3"}},
+		// "a (2)" sorts after "a", so the generated suffix of the second "a"
+		// meets the real title and moves on to (3).
+		{"title looks like a suffix", []string{"a|", "a|", "a (2)|"}, []string{"a", "a (3)", "a (2)"}},
+		{"suffix title first", []string{"a (2)|", "a|", "a|", "a|"}, []string{"a (2)", "a", "a (3)", "a (4)"}},
+		{"same base other extension", []string{"a|.mp3", "a|.flac", "a|.mp3", "a|.flac"}, []string{"a.mp3", "a.flac", "a (2).mp3", "a (2).flac"}},
+		{"container and item", []string{"a|", "a|.mp3", "a|"}, []string{"a", "a.mp3", "a (2)"}},
+		{"long names collide after cutting", []string{long + "1|.mp3", long + "2|.mp3", long + "3|.mp3"}, nil},
+		{"many", append(slices.Repeat([]string{"t|.mp3"}, 12), "t (5)|.mp3", "t (10).mp3|"), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ref := infos(tt.specs), infos(tt.specs)
+			assignNames(got)
+			assignNamesQuadratic(ref)
+			if g, r := namesOf(got), namesOf(ref); !slices.Equal(g, r) {
+				t.Errorf("names = %q, the old algorithm gave %q", g, r)
+			}
+			if tt.want != nil {
+				if g := namesOf(got); !slices.Equal(g, tt.want) {
+					t.Errorf("names = %q, want %q", g, tt.want)
+				}
+			}
+			checkNames(t, got)
+		})
+	}
+}
+
+// checkNames fails unless the names are unique, valid and short enough.
+func checkNames(t *testing.T, ents []*fileInfo) {
+	t.Helper()
+	seen := make(map[string]bool, len(ents))
+	for _, e := range ents {
+		switch {
+		case seen[e.name]:
+			t.Fatalf("name %q is not unique", e.name)
+		case !gofs.ValidPath(e.name):
+			t.Fatalf("name %q is not a valid path", e.name)
+		case len(e.name) > maxNameBytes:
+			t.Fatalf("name %q is %d bytes", e.name, len(e.name))
+		}
+		seen[e.name] = true
+	}
+}
+
+// TestAssignNamesLinear names 40000 entries with one title. At O(N²) joins
+// this takes tens of seconds; the bound is far above the linear cost, even
+// under the race detector.
+func TestAssignNamesLinear(t *testing.T) {
+	t.Parallel()
+	const n = 40000
+	ents := infos(slices.Repeat([]string{"same|.mp3"}, n))
+	start := time.Now()
+	assignNames(ents)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("assignNames took %v for %d identical titles", d, n)
+	}
+	checkNames(t, ents)
+	if ents[0].name != "same.mp3" || ents[1].name != "same (2).mp3" || ents[n-1].name != "same ("+strconv.Itoa(n)+").mp3" {
+		t.Errorf("names start %q, %q and end %q", ents[0].name, ents[1].name, ents[n-1].name)
+	}
+}
+
+func FuzzAssignNames(f *testing.F) {
+	f.Add("a\x00a\x00a (2)\x00a", ".mp3")
+	f.Add("\u202e\x00\u2028\x00~id=1\x00..\x00", "")
+	f.Add(strings.Repeat("é", 200)+"\x00"+strings.Repeat("é", 200), ".flac")
+	f.Fuzz(func(t *testing.T, titles, ext string) {
+		if len(titles) > 1<<12 {
+			t.Skip()
+		}
+		if ext != "" && !(len(ext) >= 2 && len(ext) <= 6 && ext[0] == '.' && alnum(ext[1:])) {
+			ext = ".bin"
+		}
+		var ents []*fileInfo
+		for i, title := range strings.Split(titles, "\x00") {
+			id := strconv.Itoa(i)
+			base, e := splitName(cleanTitle(title, id), ext)
+			ents = append(ents, &fileInfo{base: base, ext: e, obj: &didl.Object{ID: id}})
+		}
+		assignNames(ents)
+		checkNames(t, ents)
+	})
 }

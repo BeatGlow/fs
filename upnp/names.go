@@ -21,8 +21,9 @@ const maxNameBytes = 255
 const idPrefix = "~id="
 
 // cleanTitle turns a dc:title into a file name base: "/" becomes U+2215
-// DIVISION SLASH, control characters go, invalid UTF-8 becomes U+FFFD and
-// spaces are trimmed. An empty result, ".", "..", and a name that would read
+// DIVISION SLASH, control and format characters go (bidi overrides, zero-width
+// marks, the byte order mark), the line and paragraph separators become
+// spaces, invalid UTF-8 becomes U+FFFD and spaces are trimmed. An empty result, ".", "..", and a name that would read
 // as an ID component fall back to a cleaned object ID.
 func cleanTitle(title, id string) string {
 	s := clean(title)
@@ -44,7 +45,9 @@ func clean(s string) string {
 		switch {
 		case r == '/':
 			return '∕'
-		case unicode.IsControl(r):
+		case r == '\u2028' || r == '\u2029':
+			return ' '
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
 			return -1
 		}
 		return r
@@ -133,7 +136,9 @@ func joinName(base, suffix, ext string) string {
 // assignNames gives each entry of one container a unique name. The first
 // entry of each name, by object ID, keeps it; the others get " (2)", " (3)"
 // and so on before the extension, in object ID order, skipping names already
-// taken. The result does not depend on the server's paging order.
+// taken. The result does not depend on the server's paging order. Each base
+// and extension remembers its last suffix, so N entries with one title cost
+// O(N) joins instead of O(N²).
 func assignNames(ents []*fileInfo) {
 	order := slices.Clone(ents)
 	slices.SortFunc(order, func(a, b *fileInfo) int {
@@ -150,8 +155,13 @@ func assignNames(ents []*fileInfo) {
 		taken[n] = true
 		e.name = n
 	}
+	// Suffixes below next[k] are all taken: names are never freed.
+	type key struct{ base, ext string }
+	next := make(map[key]int)
 	for _, e := range dups {
-		for i := 2; ; i++ {
+		k := key{e.base, e.ext}
+		i := max(next[k], 2)
+		for ; ; i++ {
 			n := joinName(e.base, " ("+strconv.Itoa(i)+")", e.ext)
 			if !taken[n] {
 				taken[n] = true
@@ -159,6 +169,7 @@ func assignNames(ents []*fileInfo) {
 				break
 			}
 		}
+		next[k] = i + 1
 	}
 }
 
