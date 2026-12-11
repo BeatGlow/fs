@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -86,15 +86,15 @@ func TestTLSVerification(t *testing.T) {
 		t.Fatal("Dial with an untrusted certificate succeeded")
 	}
 	// fs.WithRootCAs trusts it.
-	f, err := Dial(context.Background(), u, pfs.WithRootCAs(srv.RootCAs))
+	f, err := Dial(context.Background(), u, fs.WithRootCAs(srv.RootCAs))
 	if err != nil {
 		t.Fatalf("Dial with WithRootCAs: %v", err)
 	}
 	_ = f.Close()
 	// A trust provider accepts it after normal verification fails.
 	var asked int
-	prov := trustingCreds{trust: func(req pfs.TrustRequest) bool { asked++; return req.Type == "x509" }}
-	f, err = Dial(context.Background(), u, pfs.WithCredentials(prov))
+	prov := trustingCreds{trust: func(req fs.TrustRequest) bool { asked++; return req.Type == "x509" }}
+	f, err = Dial(context.Background(), u, fs.WithCredentials(prov))
 	if err != nil {
 		t.Fatalf("Dial with a trust provider: %v", err)
 	}
@@ -141,12 +141,12 @@ func TestPlainFallback(t *testing.T) {
 			}
 			var log bytes.Buffer
 			var mu sync.Mutex
-			opts := []pfs.OpenOption{
+			opts := []fs.OpenOption{
 				WithTimeouts(0, 0, 0, 2*time.Second),
-				pfs.WithLogger(slog.New(slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil))),
+				fs.WithLogger(slog.New(slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil))),
 			}
 			if tc.trusted {
-				opts = append(opts, pfs.WithRootCAs(srv.RootCAs))
+				opts = append(opts, fs.WithRootCAs(srv.RootCAs))
 			}
 			f, err := Dial(context.Background(), u, opts...)
 			if err == nil {
@@ -178,14 +178,14 @@ func TestPlainFallback(t *testing.T) {
 }
 
 type trustingCreds struct {
-	trust func(pfs.TrustRequest) bool
+	trust func(fs.TrustRequest) bool
 }
 
-func (trustingCreds) Credentials(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-	return pfs.Credentials{}, pfs.ErrNoCredentials
+func (trustingCreds) Credentials(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+	return fs.Credentials{}, fs.ErrNoCredentials
 }
 
-func (c trustingCreds) Trust(_ context.Context, req pfs.TrustRequest) (bool, error) {
+func (c trustingCreds) Trust(_ context.Context, req fs.TrustRequest) (bool, error) {
 	return c.trust(req), nil
 }
 

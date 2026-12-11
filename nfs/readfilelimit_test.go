@@ -3,12 +3,12 @@ package nfs
 import (
 	"context"
 	"errors"
-	"io/fs"
+	gofs "io/fs"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
@@ -48,7 +48,7 @@ func TestReadFileStopsAtLimit(t *testing.T) {
 		fsys := mountOpts(t, f, Options{})
 		fsys.c.b = e
 		_, err := fsys.ReadFile("hello.txt") // GETATTR says 13 bytes
-		if !errors.Is(err, errBigFile) || !errors.Is(err, pfs.ErrFileTooLarge) || !errors.Is(err, fs.ErrInvalid) {
+		if !errors.Is(err, errBigFile) || !errors.Is(err, fs.ErrFileTooLarge) || !errors.Is(err, gofs.ErrInvalid) {
 			t.Fatalf("ReadFile error = %v, want errBigFile wrapping fs.ErrFileTooLarge and fs.ErrInvalid", err)
 		}
 		if got, limit := e.served.Load(), int64(13+readFileSlack+1<<16); got > limit {

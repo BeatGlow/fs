@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"log/slog"
 	"net/url"
 	"os"
@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // TestLive runs a short, read-only check against public anonymous FTP
@@ -86,9 +86,9 @@ func liveServer(t *testing.T, u *url.URL) string {
 	defer cancel()
 
 	start := time.Now()
-	opts := []pfs.OpenOption{WithMaxConns(1), WithReads(0, -1)}
+	opts := []fs.OpenOption{WithMaxConns(1), WithReads(0, -1)}
 	if os.Getenv("FTP_LIVE_DEBUG") != "" {
-		opts = append(opts, pfs.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+		opts = append(opts, fs.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	}
 	f, err := Dial(ctx, plain.String(), opts...)
 	if err != nil {
@@ -181,11 +181,11 @@ func liveTLS(ctx context.Context, u *url.URL, mode string) string {
 // liveWalk lists the start directory and, breadth first, up to three more,
 // and returns a file of 1 KiB to 64 MiB, or the smallest non-empty one.
 // Links are followed with Stat, as a walker of a music library would.
-func liveWalk(ctx context.Context, f *FS, how string) (string, fs.FileInfo, string, error) {
+func liveWalk(ctx context.Context, f *FS, how string) (string, gofs.FileInfo, string, error) {
 	queue := []string{"."}
 	var (
 		best     string
-		bestInfo fs.FileInfo
+		bestInfo gofs.FileInfo
 		lists    []string
 	)
 	for listed := 0; listed < 4 && len(queue) > 0; listed++ {
@@ -203,7 +203,7 @@ func liveWalk(ctx context.Context, f *FS, how string) (string, fs.FileInfo, stri
 		var dirs, files, links, stats int
 		for _, e := range ents {
 			name := path.Join(dir, e.Name())
-			var fi fs.FileInfo
+			var fi gofs.FileInfo
 			switch {
 			case e.IsDir():
 				dirs++
@@ -211,7 +211,7 @@ func liveWalk(ctx context.Context, f *FS, how string) (string, fs.FileInfo, stri
 					queue = append(queue, name)
 				}
 				continue
-			case e.Type()&fs.ModeSymlink != 0:
+			case e.Type()&gofs.ModeSymlink != 0:
 				links++
 				if stats >= 4 {
 					continue
@@ -250,7 +250,7 @@ func liveWalk(ctx context.Context, f *FS, how string) (string, fs.FileInfo, stri
 	return best, bestInfo, strings.Join(lists, "; "), nil
 }
 
-func better(fi, best fs.FileInfo) bool {
+func better(fi, best gofs.FileInfo) bool {
 	good := func(n int64) bool { return n >= 1<<10 && n <= 64<<20 }
 	switch {
 	case fi.Size() <= 0:
@@ -266,7 +266,7 @@ func better(fi, best fs.FileInfo) bool {
 
 // liveRead stats name and checks three ranged reads against each other:
 // the first 4 KiB by ReadAt and by Read, one in the middle and the tail.
-func liveRead(ctx context.Context, f *FS, name string, listed fs.FileInfo) (string, error) {
+func liveRead(ctx context.Context, f *FS, name string, listed gofs.FileInfo) (string, error) {
 	fi, err := f.StatContext(ctx, name)
 	if err != nil {
 		return "", fmt.Errorf("stat: %w", err)

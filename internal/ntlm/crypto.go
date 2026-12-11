@@ -187,7 +187,7 @@ func clientAVPairs(info []avPair, targetName []byte) []byte {
 }
 
 // appendAVPair appends one AV_PAIR (MS-NLMP section 2.2.2.1). The value
-// must fit 16 bits; parsed values and the target name, capped by NewClient,
+// must fit 16 bits; parsed values and the target name, capped by [NewClient],
 // always do.
 func appendAVPair(b []byte, id uint16, value []byte) []byte {
 	b = binary.LittleEndian.AppendUint16(b, id)

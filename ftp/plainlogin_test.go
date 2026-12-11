@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -51,11 +51,11 @@ func TestPasswordNeedsTLS(t *testing.T) {
 			t.Parallel()
 			srv := start(t, testTree(), &tc.opts)
 			var asked atomic.Int32
-			prov := pfs.CredentialsFunc(func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
+			prov := fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
 				asked.Add(1)
-				return pfs.Credentials{Password: "secret"}, nil
+				return fs.Credentials{Password: "secret"}, nil
 			})
-			_, err := Dial(context.Background(), userURL(srv, "alice", "", tc.q), pfs.WithCredentials(prov))
+			_, err := Dial(context.Background(), userURL(srv, "alice", "", tc.q), fs.WithCredentials(prov))
 			if !errors.Is(err, ErrPlainLogin) {
 				t.Fatalf("Dial error = %v, want ErrPlainLogin", err)
 			}
@@ -139,7 +139,7 @@ func TestTLSSticky(t *testing.T) {
 			if tc.user {
 				u = userURL(srv, "alice", "secret", "maxconns=2")
 			}
-			f := dialURL(t, u, pfs.WithRootCAs(srv.RootCAs))
+			f := dialURL(t, u, fs.WithRootCAs(srv.RootCAs))
 			// A protected transfer proves TLS for anonymous logins.
 			if _, err := f.ReadFile("hello.txt"); err != nil {
 				t.Fatal(err)
@@ -187,7 +187,7 @@ func TestNoFallBackAfterProtectedTransfer(t *testing.T) {
 			var mu sync.Mutex
 			h := slog.NewTextHandler(&lockedWriter{w: &log, mu: &mu}, nil)
 			f := dialURL(t, urlFor(srv, "ftp", "/", ""), WithTimeouts(0, 0, 0, 2*time.Second),
-				pfs.WithRootCAs(srv.RootCAs), pfs.WithLogger(slog.New(h)))
+				fs.WithRootCAs(srv.RootCAs), fs.WithLogger(slog.New(h)))
 			if tc.okFirst > 0 {
 				if _, err := f.ReadFile("hello.txt"); err != nil {
 					t.Fatal(err)

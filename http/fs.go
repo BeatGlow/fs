@@ -22,16 +22,16 @@ import (
 )
 
 // FS is a read-only file system over a web server's directory listing. It is
-// safe for concurrent use. Create one with [Dial] or fs.Open.
+// safe for concurrent use. Create one with [Dial] or [fs.Open].
 type FS struct {
 	*root
 
-	// dir is the io/fs path of this view's root inside the served
+	// dir is the [io/fs] path of this view's root inside the served
 	// directory, "" for the whole of it.
 	dir string
 
-	// owner is true for the FS returned by Dial; closing it closes the
-	// shared client. Views from Sub do not own it.
+	// owner is true for the FS returned by [Dial]; closing it closes the
+	// shared client. Views from [FS.Sub] do not own it.
 	owner bool
 }
 
@@ -141,8 +141,8 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 // Type returns "http".
 func (f *FS) Type() string { return "http" }
 
-// Close releases idle connections. It does nothing on views from Sub. Later
-// calls on the FS and its files fail with fs.ErrClosed.
+// Close releases idle connections. It does nothing on views from [FS.Sub].
+// Later calls on the FS and its files fail with [fs.ErrClosed].
 func (f *FS) Close() error {
 	if f.owner && f.closed.CompareAndSwap(false, true) {
 		f.c.CloseIdleConnections()
@@ -217,7 +217,7 @@ func pathErr(op, name string, err error) error {
 // A nil context means no cancellation and no deadline.
 var noCtx context.Context
 
-// Open opens the named file or directory. It is OpenContext with a nil
+// Open opens the named file or directory. It is [FS.OpenContext] with a nil
 // context.
 func (f *FS) Open(name string) (gofs.File, error) {
 	file, err := f.OpenContext(noCtx, name)
@@ -242,10 +242,10 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	return &file{fsys: f, name: name, info: fi, rr: httpx.NewRangeReader(f.c, u, fi.size, validatorOf(fi))}, nil
 }
 
-// Stat returns file info for name. It is StatContext with a nil context.
+// Stat returns file info for name. It is [FS.StatContext] with a nil context.
 func (f *FS) Stat(name string) (fs.FileInfo, error) { return f.StatContext(noCtx, name) }
 
-// StatTyped is Stat tagged with Type.
+// StatTyped is [FS.Stat] tagged with [FS.Type].
 func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 	fi, err := f.StatContext(noCtx, name)
 	if err != nil {
@@ -258,7 +258,7 @@ func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 //
 // The root is a directory without a request. Anything else costs one HEAD on
 // the name without a trailing slash: a redirect to the same URL plus "/"
-// means a directory, 404 or 410 means fs.ErrNotExist, and other 2xx means a
+// means a directory, 404 or 410 means [fs.ErrNotExist], and other 2xx means a
 // file whose size comes from Content-Length and times from Last-Modified.
 // The ETag is kept as sent. A server that answers 200 with HTML for a name,
 // and also for the name with a slash, is asked for the listing to tell the
@@ -379,7 +379,8 @@ func (f *FS) statByRange(ctx context.Context, name, base string, u *url.URL) (fs
 	return nil, pathErr("stat", name, errors.New("http: server does not report the file size"))
 }
 
-// ReadDir reads the named directory. It is ReadDirContext with a nil context.
+// ReadDir reads the named directory. It is [FS.ReadDirContext] with a nil
+// context.
 func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return f.ReadDirContext(noCtx, name)
 }
@@ -424,7 +425,7 @@ func (f *FS) listDir(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	return out, nil
 }
 
-// ReadFile reads the named file. It is ReadFileContext with a nil context.
+// ReadFile reads the named file. It is [FS.ReadFileContext] with a nil context.
 func (f *FS) ReadFile(name string) ([]byte, error) { return f.ReadFileContext(noCtx, name) }
 
 // ReadFileContext reads the named file in Range-sized pieces. It fails with
@@ -535,7 +536,7 @@ func (r *root) getListing(ctx context.Context, u *url.URL, f Format) (*listing, 
 	return l, nil
 }
 
-// bg returns ctx, or context.Background for the nil context.
+// bg returns ctx, or [context.Background] for the nil context.
 func bg(ctx context.Context) context.Context {
 	if ctx == nil {
 		return context.Background()

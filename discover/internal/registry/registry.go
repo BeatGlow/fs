@@ -1,6 +1,3 @@
-// Package registry is the contract between discovery backends (mdns, ssdp,
-// wsd, netbios) and the discover package: backends report what they see as
-// Announcements; the discover package merges them into servers.
 package registry
 
 import (
@@ -32,7 +29,7 @@ type Announcement struct {
 	// they can turn into a URL.
 	Kind string
 
-	// ID identifies the service within Source and stays stable across
+	// ID identifies the service within [Source] and stays stable across
 	// refreshes: DNS-SD instance+type+domain, UPnP UDN, WSD endpoint
 	// address, or NetBIOS name+address.
 	ID string
@@ -73,7 +70,7 @@ type Announcement struct {
 	Expires time.Time
 
 	// Gone reports a goodbye (mDNS TTL 0, ssdp:byebye, WSD Bye): the
-	// service with this Source and ID left.
+	// service with this [Source] and ID left.
 	Gone bool
 }
 

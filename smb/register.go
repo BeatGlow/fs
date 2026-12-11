@@ -30,7 +30,7 @@ func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 	return f, nil
 }
 
-// openConfig is the code path of the registry opener and of Dial.
+// openConfig is the code path of the registry opener and of [Dial].
 func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error) {
 	host := u.Hostname()
 	if host == "" {
@@ -125,32 +125,32 @@ func splitPath(p string) (share, root string, err error) {
 // paths below a share still work. With a share in the URL, IPC$ is never
 // used.
 //
-// Without a user name the client tries an anonymous login first. An
-// anonymous or guest session is unsigned, so the client does not keep one
-// unless [Options].AllowUnsigned is set (?unsigned=true). Whenever the
-// server refuses the anonymous login, or the session is unsigned and not
-// allowed, the client asks the credentials provider from
-// [pfs.WithCredentials], up to three times, and without a provider fails
-// (with [ErrUnsigned] for an unsigned session). With AllowUnsigned, the
-// provider is also asked when the share does not exist for the anonymous
-// session (which some NAS servers answer for users who may not enter it).
-// A password in the URL is a static fallback for when no provider is
-// given; avoid it. The user "guest" with an empty password asks for the
-// guest account and needs AllowUnsigned, as does any login with an empty
-// password. Logins that fail for good give an error that matches
-// [ErrAuth]. User sessions with a password are always signed. The saved
+// Without a user name the client tries an anonymous login first. An anonymous
+// or guest session is unsigned, so the client does not keep one unless
+// [Options].AllowUnsigned is set (?unsigned=true). Whenever the server refuses
+// the anonymous login, or the session is unsigned and not allowed, the client
+// asks the credentials provider from [github.com/BeatGlow/fs.WithCredentials],
+// up to three times, and without a provider fails (with [ErrUnsigned] for an
+// unsigned session). With AllowUnsigned, the provider is also asked when the
+// share does not exist for the anonymous session (which some NAS servers answer
+// for users who may not enter it). A password in the URL is a static fallback
+// for when no provider is given; avoid it. The user "guest" with an empty
+// password asks for the guest account and needs AllowUnsigned, as does any
+// login with an empty password. Logins that fail for good give an error that
+// matches [ErrAuth]. User sessions with a password are always signed. The saved
 // credentials are sent again only a few times per ten minutes (see
 // [ErrReloginLimit]).
 //
-// With [pfs.WithAddress] Dial connects to that address (on the URL's port)
-// instead of resolving the URL's host, also for reconnects and through a
-// custom Dialer; the URL's host stays the server's name for the NTLM target
-// name, the negotiate server name and the tree connect paths.
+// With [github.com/BeatGlow/fs.WithAddress] Dial connects to that address (on
+// the URL's port) instead of resolving the URL's host, also for reconnects and
+// through a custom Dialer; the URL's host stays the server's name for the NTLM
+// target name, the negotiate server name and the tree connect paths.
 //
-// Dial uses the query parameters and options as [pfs.Open] does: the url
-// tags of [Options] first, then opts in the order given. opts mix this
-// package's [Option] values with [pfs.WithCredentials] and [pfs.WithLogger];
-// an option for another kind of file system fails with [pfs.ErrOptionKind].
+// Dial uses the query parameters and options as [github.com/BeatGlow/fs.Open]
+// does: the url tags of [Options] first, then opts in the order given. opts mix
+// this package's [Option] values with [github.com/BeatGlow/fs.WithCredentials]
+// and [github.com/BeatGlow/fs.WithLogger]; an option for another kind of file
+// system fails with [github.com/BeatGlow/fs.ErrOptionKind].
 //
 // ctx bounds connecting and logging in only. Call [FS.Close] to release
 // the connection.

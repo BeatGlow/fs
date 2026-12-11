@@ -222,7 +222,7 @@ func (f *Faults) replyDelayValue() time.Duration {
 }
 
 // afterReply reports whether the connection must be closed after a reply was
-// written. It counts the reply against the DropAfter budget.
+// written. It counts the reply against the [Faults.DropAfter] budget.
 func (f *Faults) afterReply() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -238,7 +238,7 @@ func (f *Faults) afterReply() bool {
 }
 
 // beforeReply reports whether the connection must be closed before the
-// reply is written (DropAfter(0)).
+// reply is written ([Faults.DropAfter](0)).
 func (f *Faults) beforeReply() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

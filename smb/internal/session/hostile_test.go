@@ -82,6 +82,7 @@ func TestOrphanedCreateClosed(t *testing.T) {
 	tests := []struct {
 		name string
 		reqs []func() *Request
+
 		// late answers the CREATE after the caller gave up; otherwise
 		// it is answered first and the caller gives up waiting for the
 		// rest of the compound.
@@ -344,6 +345,7 @@ func TestCreditsOnlyFromMatchedResponses(t *testing.T) {
 	tests := []struct {
 		name   string
 		signed bool
+
 		// extra returns the messages sent, one per frame, before the
 		// answer to the request with id mid.
 		extra     func(mid uint64, sign func([]byte) []byte) [][]byte

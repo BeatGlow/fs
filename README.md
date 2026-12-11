@@ -1,10 +1,10 @@
 # fs
 
-`github.com/BeatGlow/fs` is a read-only file system library for programs that play and
-index media from network shares. Every file system implements `io/fs.FS`, so code
-written against the standard library works unchanged. On top of that it adds context
-variants of every call, identity and change tokens for indexing, and a URL registry that
-opens any supported share from one string.
+`github.com/BeatGlow/fs` provides a file system interface and read-only network clients.
+It is built for programs that play and index media from network shares. Every file
+system implements `io/fs.FS`, so code written against the standard library works
+unchanged. On top of that it adds context variants of every call, identity and change
+tokens for indexing, and a URL registry that opens any supported share from one string.
 
 It is pure Go (`CGO_ENABLED=0`). Its only dependencies are the standard library and
 `golang.org/x/...`.

@@ -7,18 +7,23 @@ import (
 )
 
 // Errors returned by the decoder. They are wrapped with context; test with
-// errors.Is.
+// [errors.Is].
 var (
 	// ErrShort means the data ended before a field was complete.
 	ErrShort = errors.New("sftp wire: short data")
+
 	// ErrTooLong means a string, count or frame exceeds a configured limit.
 	ErrTooLong = errors.New("sftp wire: length exceeds limit")
+
 	// ErrTrailing means bytes remain after a message was fully decoded.
 	ErrTrailing = errors.New("sftp wire: trailing bytes")
+
 	// ErrBadAttrs means an ATTRS value has unknown flags.
 	ErrBadAttrs = errors.New("sftp wire: bad attributes")
+
 	// ErrUnknownType means the packet type has no message struct.
 	ErrUnknownType = errors.New("sftp wire: unknown packet type")
+
 	// ErrBadFrame means a frame header is invalid (zero length).
 	ErrBadFrame = errors.New("sftp wire: bad frame")
 )
@@ -27,16 +32,21 @@ var (
 const (
 	// DefaultMaxRead is the largest READ the client asks for by default.
 	DefaultMaxRead = 256 << 10
+
 	// PacketSlack is added to a data size to get a packet size: the frame
 	// header, the request ID and the string length with room to spare.
 	PacketSlack = 1 << 10
+
 	// DefaultMaxPacket is the default [Limits.MaxPacket]: 256 KiB of data
 	// plus header.
 	DefaultMaxPacket = DefaultMaxRead + PacketSlack
+
 	// DefaultMaxNames is the default [Limits.MaxNames].
 	DefaultMaxNames = 1 << 16
+
 	// DefaultMaxExtensions is the default [Limits.MaxExtensions].
 	DefaultMaxExtensions = 256
+
 	// DefaultMaxString is the default [Limits.MaxString] for names, paths,
 	// messages and extension data. Data payloads are bounded by the packet.
 	DefaultMaxString = 64 << 10
@@ -85,7 +95,7 @@ type Encoder struct {
 	buf []byte
 }
 
-// NewEncoder returns an Encoder that appends to buf.
+// NewEncoder returns an [Encoder] that appends to buf.
 func NewEncoder(buf []byte) *Encoder { return &Encoder{buf: buf} }
 
 // Bytes returns the encoded bytes.
@@ -123,7 +133,7 @@ type Decoder struct {
 	lim Limits
 }
 
-// NewDecoder returns a Decoder over b. lim is resolved; the zero Limits
+// NewDecoder returns a [Decoder] over b. lim is resolved; the zero [Limits]
 // selects the defaults.
 func NewDecoder(b []byte, lim Limits) *Decoder {
 	return &Decoder{b: b, lim: lim.Resolved()}

@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// MemoryFile describes an entry for NewMemoryFromFiles. If Mode has ModeDir set
-// the entry is a directory and Data is ignored. A zero Mode on a file means
+// MemoryFile describes an entry for [NewMemoryFromFiles]. If Mode has [ModeDir]
+// set the entry is a directory and Data is ignored. A zero Mode on a file means
 // 0o444.
 type MemoryFile struct {
 	Data    []byte
@@ -59,10 +59,10 @@ func newMemNode(full string, mode FileMode, modTime time.Time, data []byte) *mem
 
 func (n *memNode) isDir() bool { return n.mode.IsDir() }
 
-// NewMemory returns a Memory holding files, a map of slash-separated paths to
+// NewMemory returns a [Memory] holding files, a map of slash-separated paths to
 // contents. Data is copied and parent directories are created implicitly. It
-// panics if a name is not a valid io/fs path (or is "."), or if a name is both
-// a file and a parent directory of another name.
+// panics if a name is not a valid [io/fs] path (or is "."), or if a name is
+// both a file and a parent directory of another name.
 func NewMemory(files map[string][]byte) *Memory {
 	m := make(map[string]*MemoryFile, len(files))
 	for name, data := range files {
@@ -71,8 +71,8 @@ func NewMemory(files map[string][]byte) *Memory {
 	return NewMemoryFromFiles(m)
 }
 
-// NewMemoryFromFiles is like NewMemory but allows setting modes, directories
-// and modification times. It panics under the same conditions as NewMemory.
+// NewMemoryFromFiles is like [NewMemory] but allows setting modes, directories
+// and modification times. It panics under the same conditions as [NewMemory].
 func NewMemoryFromFiles(files map[string]*MemoryFile) *Memory {
 	nodes := make(map[string]*memNode, len(files)+1)
 	nodes["."] = newMemNode(".", ModeDir|0o555, time.Time{}, nil)
@@ -177,7 +177,7 @@ func (m *Memory) lookup(op, name string) (string, *memNode, error) {
 // Open opens the named file or directory.
 func (m *Memory) Open(name string) (fs.File, error) { return openPlain(m, name) }
 
-// OpenContext is like Open but returns a File and honours ctx.
+// OpenContext is like [Memory.Open] but returns a [File] and honours ctx.
 func (m *Memory) OpenContext(ctx context.Context, name string) (File, error) {
 	if err := checkCtx(ctx, "open", name); err != nil {
 		return nil, err
@@ -196,7 +196,7 @@ func (m *Memory) OpenContext(ctx context.Context, name string) (File, error) {
 // ReadFile returns a copy of the named file's contents.
 func (m *Memory) ReadFile(name string) ([]byte, error) { return m.ReadFileContext(noCtx, name) }
 
-// ReadFileContext is like ReadFile but honours ctx.
+// ReadFileContext is like [Memory.ReadFile] but honours ctx.
 func (m *Memory) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	if err := checkCtx(ctx, "readfile", name); err != nil {
 		return nil, err
@@ -214,7 +214,7 @@ func (m *Memory) ReadFileContext(ctx context.Context, name string) ([]byte, erro
 // ReadDir returns the entries of the named directory sorted by name.
 func (m *Memory) ReadDir(name string) ([]DirEntry, error) { return m.ReadDirContext(noCtx, name) }
 
-// ReadDirContext is like ReadDir but honours ctx.
+// ReadDirContext is like [Memory.ReadDir] but honours ctx.
 func (m *Memory) ReadDirContext(ctx context.Context, name string) ([]DirEntry, error) {
 	if err := checkCtx(ctx, "readdir", name); err != nil {
 		return nil, err
@@ -243,7 +243,7 @@ func dirEntries(kids []*memNode) []DirEntry {
 // Stat returns file info for the named file or directory.
 func (m *Memory) Stat(name string) (FileInfo, error) { return m.StatContext(noCtx, name) }
 
-// StatContext is like Stat but honours ctx.
+// StatContext is like [Memory.Stat] but honours ctx.
 func (m *Memory) StatContext(ctx context.Context, name string) (FileInfo, error) {
 	if err := checkCtx(ctx, "stat", name); err != nil {
 		return nil, err
@@ -284,7 +284,7 @@ func (i *memInfo) ModTime() time.Time { return i.n.modTime }
 func (i *memInfo) IsDir() bool        { return i.n.isDir() }
 func (i *memInfo) Sys() any           { return nil }
 
-// memDirEntry is the DirEntry of a node. It is embedded in the node, so
+// memDirEntry is the [DirEntry] of a node. It is embedded in the node, so
 // listing a directory allocates only the slice.
 type memDirEntry struct{ info *memInfo }
 
@@ -295,7 +295,7 @@ func (e *memDirEntry) Info() (FileInfo, error) { return e.info, nil }
 func (e *memDirEntry) String() string          { return fs.FormatDirEntry(e) }
 
 // memFile is an open regular file. A single handle is not safe for
-// concurrent use, matching os.File semantics for the offset.
+// concurrent use, matching [os.File] semantics for the offset.
 type memFile struct {
 	notDir
 	path   string

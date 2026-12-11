@@ -17,7 +17,7 @@ var (
 	ErrProtocol = errors.New("smb session: protocol violation")
 
 	// ErrTimeout means a response did not arrive within
-	// Config.CallTimeout. It matches context.DeadlineExceeded.
+	// Config.CallTimeout. It matches [context.DeadlineExceeded].
 	ErrTimeout = fmt.Errorf("smb session: no response in time: %w", context.DeadlineExceeded)
 
 	// ErrUnsignedGuest means a login with a session key got an unsigned

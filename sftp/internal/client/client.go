@@ -18,13 +18,17 @@ import (
 const (
 	DefaultMaxInFlight   = 32
 	DefaultMaxDirEntries = 1 << 20
+
 	// DefaultReadSize is the chunk size when the server announces no limits.
 	DefaultReadSize = 32768
+
 	// dataOverhead is the bytes of a DATA frame besides the data: type,
 	// request ID and string length.
 	dataOverhead = 9
+
 	// maxEmpty is how many empty replies in a row count as no progress.
 	maxEmpty = 3
+
 	// closeTimeout bounds the CLOSE sent when a ctx has already ended.
 	closeTimeout = 5 * time.Second
 )
@@ -136,7 +140,7 @@ type Client struct {
 	once    sync.Once
 }
 
-// New returns a Client on rwc and starts its reader goroutine. The caller
+// New returns a [Client] on rwc and starts its reader goroutine. The caller
 // must call [Client.Init] before any other operation and [Client.Close] when
 // done.
 func New(rwc io.ReadWriteCloser, cfg Config) *Client {
@@ -177,15 +181,15 @@ func (c *Client) Close() error {
 	return err
 }
 
-// MaxRead returns the largest READ the client sends, as set by Init.
+// MaxRead returns the largest READ the client sends, as set by [Client.Init].
 func (c *Client) MaxRead() int { return int(c.maxRead.Load()) }
 
 // fail records cause, closes the connection and wakes every waiter. Only the
 // first call has an effect; it returns the connection's close error.
 //
-// done is closed together with setting err, under mu: send returns err as
-// soon as it is set, and a caller that gets it must already see the client
-// dead in Done, or it takes a lost connection for an ordinary error and does
+// done is closed together with setting err, under mu: send returns err as soon
+// as it is set, and a caller that gets it must already see the client dead in
+// [Client.Done], or it takes a lost connection for an ordinary error and does
 // not retry. Closing the connection can take a while, so it comes after.
 func (c *Client) fail(cause error) (closeErr error) {
 	c.once.Do(func() {

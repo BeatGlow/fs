@@ -28,7 +28,7 @@ const (
 )
 
 // newOwnerBase returns a string that identifies this client to the server
-// and differs for every Dial.
+// and differs for every [Dial].
 func newOwnerBase() (string, error) {
 	var r [16]byte
 	if _, err := rand.Read(r[:]); err != nil {

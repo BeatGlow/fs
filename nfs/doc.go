@@ -1,10 +1,12 @@
-// Package nfs is a read-only NFS client that implements [io/fs.FS].
+// Package nfs implements a Network File System client.
+//
+// The client is read-only and implements [io/fs.FS].
 //
 // [Dial] connects to the server in an nfs:// URL and mounts its export; the
-// returned [*FS] serves io/fs paths relative to that export. The package
-// speaks NFSv4 and is registered with the github.com/BeatGlow/fs registry as
-// "nfs", so fs.Open(ctx, "nfs://host/export/dir") works after importing this
-// package.
+// returned [*FS] serves [io/fs] paths relative to that export. The package
+// speaks NFSv4 and is registered with the [github.com/BeatGlow/fs] registry as
+// "nfs", so [github.com/BeatGlow/fs.Open](ctx, "nfs://host/export/dir") works
+// after importing this package.
 //
 // # Paths and symlinks
 //
@@ -20,7 +22,7 @@
 //
 // Failures are [*io/fs.PathError] values. When the server answered with an
 // NFS status the wrapped error is an [*Error], which unwraps to the
-// matching io/fs sentinel ([io/fs.ErrNotExist], [io/fs.ErrPermission],
+// matching [io/fs] sentinel ([io/fs.ErrNotExist], [io/fs.ErrPermission],
 // [io/fs.ErrInvalid] or [io/fs.ErrExist]) when there is one. After
 // [FS.Close] every call fails with [io/fs.ErrClosed].
 //
@@ -33,7 +35,7 @@
 // Every [Options] field with a url tag has a query parameter of that name:
 // vers, uid, gid, gids, anonymous, dialtimeout, timeout, retrytimeout,
 // maxopen, maxinflight, rsize, maxrecord, maxreadfile, readahead and
-// privilegedport. Durations use time.ParseDuration syntax. Unknown and
+// privilegedport. Durations use [time.ParseDuration] syntax. Unknown and
 // repeated parameters are errors.
 //
 // The default port is 2049. The whole URL path is the export, so
@@ -45,9 +47,9 @@
 // # Contexts
 //
 // [FS] and [File] implement the context-aware interfaces of package
-// github.com/BeatGlow/fs. Every operation has a Context variant (OpenContext,
-// StatContext, ReadDirContext, ReadFileContext on the FS; ReadContext,
-// ReadAtContext, SeekContext, ReadDirContext on a File), and the plain
+// [github.com/BeatGlow/fs]. Every operation has a Context variant (OpenContext,
+// StatContext, ReadDirContext, ReadFileContext on the [FS]; ReadContext,
+// ReadAtContext, SeekContext, ReadDirContext on a [File]), and the plain
 // method is the same call with a nil context. A context that ends
 // interrupts the call in flight; [FS.Close] interrupts all calls. Each
 // protocol call also runs under [Options.CallTimeout].

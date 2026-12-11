@@ -43,7 +43,7 @@ type Tree struct {
 func (t *Tree) Session() *Session { return t.sess }
 
 // TreeConnect connects to \\server\share (MS-SMB2 section 3.2.4.2.4). A
-// share that does not exist gives a *StatusError with
+// share that does not exist gives a [*StatusError] with
 // STATUS_BAD_NETWORK_NAME.
 func (s *Session) TreeConnect(ctx context.Context, server, share string) (*Tree, error) {
 	if server == "" || share == "" || strings.ContainsAny(server+share, `\/`) {

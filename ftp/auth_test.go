@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -32,22 +32,22 @@ func TestLogin(t *testing.T) {
 		name    string
 		opts    *ftptest.Options
 		url     func(*ftptest.Server) string
-		creds   pfs.CredentialsProvider
+		creds   fs.CredentialsProvider
 		wantErr error
 	}{
 		{name: "anonymous", url: func(s *ftptest.Server) string { return userURL(s, "", "", "") }},
 		{name: "password in URL", opts: users, url: func(s *ftptest.Server) string { return userURL(s, "alice", "secret", "tls=none") }},
 		{name: "user option", opts: users, url: func(s *ftptest.Server) string { return userURL(s, "", "", "user=alice&tls=none") },
-			creds: pfs.StaticCredentials(pfs.Credentials{Password: "secret"})},
+			creds: fs.StaticCredentials(fs.Credentials{Password: "secret"})},
 		{name: "provider", opts: users, url: func(s *ftptest.Server) string { return userURL(s, "alice", "", "tls=none") },
-			creds: pfs.StaticCredentials(pfs.Credentials{Username: "alice", Password: "secret"})},
+			creds: fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "secret"})},
 		{name: "provider declines, URL password", opts: users, url: func(s *ftptest.Server) string { return userURL(s, "alice", "secret", "tls=none") },
-			creds: pfs.CredentialsFunc(func(context.Context, pfs.CredentialRequest) (pfs.Credentials, error) {
-				return pfs.Credentials{}, pfs.ErrNoCredentials
+			creds: fs.CredentialsFunc(func(context.Context, fs.CredentialRequest) (fs.Credentials, error) {
+				return fs.Credentials{}, fs.ErrNoCredentials
 			})},
 		{name: "wrong password", opts: users, url: func(s *ftptest.Server) string { return userURL(s, "alice", "wrong", "tls=none") }, wantErr: ErrAuth},
 		{name: "provider gives up", opts: users, url: func(s *ftptest.Server) string { return userURL(s, "alice", "", "tls=none") },
-			creds: pfs.StaticCredentials(pfs.Credentials{Password: "wrong"}), wantErr: ErrAuth},
+			creds: fs.StaticCredentials(fs.Credentials{Password: "wrong"}), wantErr: ErrAuth},
 		{name: "anonymous refused", opts: users, url: func(s *ftptest.Server) string { return userURL(s, "", "", "") }, wantErr: ErrAuth},
 		{name: "plain password refused with requiretls", opts: users, url: func(s *ftptest.Server) string { return userURL(s, "alice", "secret", "tls=none&requiretls") },
 			wantErr: ErrPlainLogin},
@@ -60,9 +60,9 @@ func TestLogin(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			srv := start(t, testTree(), tc.opts)
-			var opts []pfs.OpenOption
+			var opts []fs.OpenOption
 			if tc.creds != nil {
-				opts = append(opts, pfs.WithCredentials(tc.creds))
+				opts = append(opts, fs.WithCredentials(tc.creds))
 			}
 			f, err := Dial(context.Background(), tc.url(srv), opts...)
 			if tc.wantErr != nil {
@@ -89,7 +89,7 @@ func TestProviderAskedAgainAfterWrongPassword(t *testing.T) {
 		mu       sync.Mutex
 		attempts []int
 	)
-	prov := pfs.CredentialsFunc(func(_ context.Context, req pfs.CredentialRequest) (pfs.Credentials, error) {
+	prov := fs.CredentialsFunc(func(_ context.Context, req fs.CredentialRequest) (fs.Credentials, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		attempts = append(attempts, req.Attempt)
@@ -97,11 +97,11 @@ func TestProviderAskedAgainAfterWrongPassword(t *testing.T) {
 			t.Errorf("request URL %v carries a password or lacks the user", req.URL)
 		}
 		if req.Attempt == 1 {
-			return pfs.Credentials{Password: "typo"}, nil
+			return fs.Credentials{Password: "typo"}, nil
 		}
-		return pfs.Credentials{Password: "secret"}, nil
+		return fs.Credentials{Password: "secret"}, nil
 	})
-	f, err := Dial(context.Background(), userURL(srv, "alice", "", "maxconns=2&tls=none"), pfs.WithCredentials(prov))
+	f, err := Dial(context.Background(), userURL(srv, "alice", "", "maxconns=2&tls=none"), fs.WithCredentials(prov))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestPlainPasswordWarning(t *testing.T) {
 	var buf bytes.Buffer
 	var mu sync.Mutex
 	h := slog.NewTextHandler(&lockedWriter{w: &buf, mu: &mu}, &slog.HandlerOptions{Level: slog.LevelDebug})
-	f, err := Dial(context.Background(), userURL(srv, "alice", "secret", "tls=none"), pfs.WithLogger(slog.New(h)))
+	f, err := Dial(context.Background(), userURL(srv, "alice", "secret", "tls=none"), fs.WithLogger(slog.New(h)))
 	if err != nil {
 		t.Fatal(err)
 	}

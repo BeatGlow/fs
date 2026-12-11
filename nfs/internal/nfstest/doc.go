@@ -1,7 +1,8 @@
-// Package nfstest is an in-process NFSv4 server for unit tests of the NFS
-// client. It serves any [io/fs.FS], usually a [testing/fstest.MapFS], over
-// TCP on a loopback port or over [net.Pipe], and it speaks NFSv4.0, 4.1 and
-// 4.2 read-only.
+// Package nfstest implements an in-process NFS server for tests.
+//
+// It serves any [io/fs.FS], usually a [testing/fstest.MapFS], to the NFS
+// client's unit tests over TCP on a loopback port or over [net.Pipe], and it
+// speaks NFSv4.0, 4.1 and 4.2 read-only.
 //
 // The server is written from RFC 5531, RFC 7530, RFC 8881 and RFC 7862 only.
 // It is a test double and not a conforming server: it enforces the rules a
@@ -13,7 +14,7 @@
 //	conn, err := srv.Dial() // or net.Dial("tcp", srv.Addr())
 //	client := sunrpc.NewClient(conn, sunrpc.Config{Prog: 100003, Vers: 4})
 //
-// Change the fs.FS only inside [Server.Update]. Set Options.Faults to a
+// Change the [io/fs.FS] only inside [Server.Update]. Set Options.Faults to a
 // [Faults] value to inject failures, and Options.Memory with
 // testing/synctest to run on a fake clock without sockets.
 //
@@ -25,7 +26,7 @@
 // the mount point crossing. Filehandles are 16 opaque bytes that stay the
 // same for a path for the life of the server. A handle the server never
 // issued is NFS4ERR_STALE, a malformed one is NFS4ERR_BADHANDLE, and the
-// handle of an object that has left the fs.FS is NFS4ERR_STALE.
+// handle of an object that has left the [io/fs.FS] is NFS4ERR_STALE.
 //
 // Symlinks come from [io/fs.ReadLinkFS]. A [testing/fstest.MapFS] entry with
 // mode [io/fs.ModeSymlink] and the target as data is one. The server never
@@ -47,7 +48,7 @@
 // TEST_STATEID, FREE_STATEID and OPEN with CLAIM_FH. SETCLIENTID,
 // SETCLIENTID_CONFIRM, OPEN_CONFIRM, RENEW and RELEASE_LOCKOWNER answer
 // NFS4ERR_NOTSUPP there. NFSv4.2 adds READ_PLUS and SEEK; zero runs of 512
-// bytes or more count as holes, since an fs.FS has no sparse files.
+// bytes or more count as holes, since an [io/fs.FS] has no sparse files.
 //
 // Write operations (WRITE, CREATE, REMOVE, RENAME, LINK, SETATTR, COMMIT,
 // ALLOCATE, DEALLOCATE, COPY, CLONE, WRITE_SAME) and OPEN with write access
@@ -76,7 +77,7 @@
 //
 // # Concurrency
 //
-// A Server is safe for concurrent use. One goroutine serves each
+// A [Server] is safe for concurrent use. One goroutine serves each
 // connection, and one lock serializes COMPOUND execution, so the results
 // are deterministic. Close stops every goroutine and waits for it.
 package nfstest

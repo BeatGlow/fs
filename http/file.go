@@ -39,7 +39,7 @@ func (f *file) Stat() (fs.FileInfo, error) {
 	return f.info, nil
 }
 
-// Close releases the file. A second Close returns fs.ErrClosed.
+// Close releases the file. A second Close returns [fs.ErrClosed].
 func (f *file) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
 		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
@@ -65,7 +65,7 @@ func (f *file) check(ctx context.Context, op string) error {
 // ReadDir fails: a file has no entries.
 func (f *file) ReadDir(n int) ([]fs.DirEntry, error) { return f.ReadDirContext(noCtx, n) }
 
-// ReadDirContext fails with fs.ErrInvalid.
+// ReadDirContext fails with [fs.ErrInvalid].
 func (f *file) ReadDirContext(ctx context.Context, _ int) ([]fs.DirEntry, error) {
 	if err := f.check(ctx, "readdir"); err != nil {
 		return nil, err
@@ -73,7 +73,7 @@ func (f *file) ReadDirContext(ctx context.Context, _ int) ([]fs.DirEntry, error)
 	return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fs.ErrInvalid}
 }
 
-// Read implements io.Reader.
+// Read implements [io.Reader].
 func (f *file) Read(p []byte) (int, error) { return f.ReadContext(noCtx, p) }
 
 // ReadContext reads at the current offset. Reads are served from a
@@ -119,11 +119,11 @@ func (f *file) ReadContext(ctx context.Context, p []byte) (int, error) {
 	return n, nil
 }
 
-// ReadAt implements io.ReaderAt.
+// ReadAt implements [io.ReaderAt].
 func (f *file) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext(noCtx, p, off) }
 
 // ReadAtContext reads len(p) bytes at off with Range requests of at most
-// Options.MaxRangeBytes each. It returns io.EOF when fewer bytes remain. It
+// Options.MaxRangeBytes each. It returns [io.EOF] when fewer bytes remain. It
 // does not move the offset and may be called concurrently.
 func (f *file) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if err := f.check(ctx, "read"); err != nil {
@@ -163,13 +163,13 @@ func (f *file) readAt(ctx context.Context, p []byte, off int64) (int, error) {
 	return total, nil
 }
 
-// Seek implements io.Seeker.
+// Seek implements [io.Seeker].
 func (f *file) Seek(offset int64, whence int) (int64, error) {
 	return f.SeekContext(noCtx, offset, whence)
 }
 
 // SeekContext sets the offset for the next Read. Seeking past the end is
-// allowed; the next Read returns io.EOF. It makes no request.
+// allowed; the next Read returns [io.EOF]. It makes no request.
 func (f *file) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if err := f.check(ctx, "seek"); err != nil {
 		return 0, err
@@ -226,7 +226,7 @@ func (d *dir) Stat() (fs.FileInfo, error) {
 	return d.info, nil
 }
 
-// Close releases the directory. A second Close returns fs.ErrClosed.
+// Close releases the directory. A second Close returns [fs.ErrClosed].
 func (d *dir) Close() error {
 	if !d.closed.CompareAndSwap(false, true) {
 		return &fs.PathError{Op: "close", Path: d.name, Err: fs.ErrClosed}
@@ -259,7 +259,7 @@ func (d *dir) invalid(ctx context.Context, op string) error {
 // Read fails: a directory has no bytes.
 func (d *dir) Read(p []byte) (int, error) { return d.ReadContext(noCtx, p) }
 
-// ReadContext fails with fs.ErrInvalid.
+// ReadContext fails with [fs.ErrInvalid].
 func (d *dir) ReadContext(ctx context.Context, _ []byte) (int, error) {
 	return 0, d.invalid(ctx, "read")
 }
@@ -267,7 +267,7 @@ func (d *dir) ReadContext(ctx context.Context, _ []byte) (int, error) {
 // ReadAt fails: a directory has no bytes.
 func (d *dir) ReadAt(p []byte, off int64) (int, error) { return d.ReadAtContext(noCtx, p, off) }
 
-// ReadAtContext fails with fs.ErrInvalid.
+// ReadAtContext fails with [fs.ErrInvalid].
 func (d *dir) ReadAtContext(ctx context.Context, _ []byte, _ int64) (int, error) {
 	return 0, d.invalid(ctx, "read")
 }
@@ -277,17 +277,17 @@ func (d *dir) Seek(offset int64, whence int) (int64, error) {
 	return d.SeekContext(noCtx, offset, whence)
 }
 
-// SeekContext fails with fs.ErrInvalid.
+// SeekContext fails with [fs.ErrInvalid].
 func (d *dir) SeekContext(ctx context.Context, _ int64, _ int) (int64, error) {
 	return 0, d.invalid(ctx, "seek")
 }
 
-// ReadDir implements fs.ReadDirFile.
+// ReadDir implements [fs.ReadDirFile].
 func (d *dir) ReadDir(n int) ([]fs.DirEntry, error) { return d.ReadDirContext(noCtx, n) }
 
-// ReadDirContext follows fs.ReadDirFile: with n <= 0 it returns all
+// ReadDirContext follows [fs.ReadDirFile]: with n <= 0 it returns all
 // remaining entries and a nil error; with n > 0 it returns at most n and
-// io.EOF once none are left.
+// [io.EOF] once none are left.
 func (d *dir) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
 	if err := d.check(ctx, "readdir"); err != nil {
 		return nil, err

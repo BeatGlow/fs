@@ -35,7 +35,7 @@ type TransformHeader struct {
 	// OriginalMessageSize is the length of the plaintext message.
 	OriginalMessageSize uint32
 
-	// Flags is TransformEncrypted.
+	// Flags is [TransformEncrypted].
 	Flags uint16
 
 	// SessionID names the session whose keys encrypted the message.

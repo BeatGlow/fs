@@ -24,7 +24,7 @@ const (
 	// of the body (After bytes, default half), then drops the connection.
 	FaultTruncate
 
-	// FaultStall behaves like FaultTruncate but keeps the connection open
+	// FaultStall behaves like [FaultTruncate] but keeps the connection open
 	// and silent until the server closes or the client gives up.
 	FaultStall
 
@@ -67,17 +67,17 @@ type Fault struct {
 	// means one; a negative value means all.
 	Count int
 
-	// Status is the code for FaultStatus.
+	// Status is the code for [FaultStatus].
 	Status int
 
-	// RetryAfter is the Retry-After header value for FaultStatus.
+	// RetryAfter is the Retry-After header value for [FaultStatus].
 	RetryAfter string
 
-	// After is the number of body bytes sent by FaultTruncate and
+	// After is the number of body bytes sent by [FaultTruncate] and
 	// FaultStall. Zero means half the declared length.
 	After int
 
-	// Size is the number of extra bytes for FaultOversize.
+	// Size is the number of extra bytes for [FaultOversize].
 	Size int
 }
 
@@ -113,7 +113,7 @@ func (fs *Faults) Clear() {
 	fs.rules = nil
 }
 
-// match returns the fault applying to r. With stale set only FaultStaleNonce
+// match returns the fault applying to r. With stale set only [FaultStaleNonce]
 // rules are considered; otherwise all the others are.
 func (fs *Faults) match(r *http.Request, stale bool) *Fault {
 	fs.mu.Lock()

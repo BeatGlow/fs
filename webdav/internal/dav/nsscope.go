@@ -9,7 +9,7 @@ const (
 )
 
 // nsScope resolves namespace prefixes for the raw tokens of an
-// xml.Decoder. encoding/xml's Token does the same, but it boxes every start
+// [xml.Decoder]. [encoding/xml]'s Token does the same, but it boxes every start
 // and end element a second time and keeps its scope in a map with a linked
 // stack, which showed up as a fifth of the allocations of a PROPFIND reply.
 // nsScope reproduces Token's rules, including its quirks:
@@ -52,7 +52,7 @@ func (s *nsScope) start(e xml.StartElement) PropName {
 }
 
 // end closes the innermost element, which must be the one e names. The error
-// is an *xml.SyntaxError with the messages encoding/xml uses; line is the
+// is an [*xml.SyntaxError] with the messages [encoding/xml] uses; line is the
 // decoder's current line.
 func (s *nsScope) end(e xml.EndElement, line int) error {
 	if len(s.frames) == 0 {

@@ -42,7 +42,7 @@ type Share struct {
 	// Remark is the server's description of the share; often empty.
 	Remark string
 
-	// Type is the share type: ShareDisk, possibly with ShareTemporary.
+	// Type is the share type: ShareDisk, possibly with [ShareTemporary].
 	Type uint32
 }
 
@@ -426,7 +426,7 @@ func shareListError(err error) error {
 	return fmt.Errorf("%w (%w)", errNoShareList, convert(err))
 }
 
-// shareInfo is the FileInfo of the host root (with an empty Share) and of
+// shareInfo is the FileInfo of the host root (with an empty [Share]) and of
 // share roots in host mode. Both are synthetic directories with no times,
 // so a share reads the same in the root listing and in Stat.
 type shareInfo struct {
@@ -459,7 +459,7 @@ func (si *shareInfo) IsDir() bool         { return true }
 func (si *shareInfo) FSType() string      { return kind }
 func (si *shareInfo) String() string      { return fs.FormatFileInfo(si) }
 
-// Sys returns a copy of the *Share, or nil for the host root.
+// Sys returns a copy of the [*Share], or nil for the host root.
 func (si *shareInfo) Sys() any {
 	if si.s.Name == "" {
 		return nil
@@ -468,7 +468,7 @@ func (si *shareInfo) Sys() any {
 	return &s
 }
 
-// shareEntry adapts a shareInfo to fs.DirEntry.
+// shareEntry adapts a shareInfo to [io/fs.DirEntry].
 type shareEntry struct{ info *shareInfo }
 
 func (e shareEntry) Name() string                 { return e.info.Name() }

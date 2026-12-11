@@ -1,6 +1,8 @@
-// Package sunrpc implements the client side of ONC RPC version 2
-// (RFC 5531) over a stream connection, with record marking (RFC 5531 §11),
-// AUTH_NONE and AUTH_SYS credentials, and XID-based call multiplexing.
+// Package sunrpc implements an ONC RPC client.
+//
+// It speaks version 2 (RFC 5531) over a stream connection, with record marking
+// (RFC 5531 §11), AUTH_NONE and AUTH_SYS credentials, and XID-based call
+// multiplexing.
 //
 // # Concurrency
 //
@@ -21,14 +23,13 @@
 //
 // # Failure model
 //
-// Cancelling a call's context abandons that call only. Anything that leaves
-// the byte stream in an unknown state makes the whole client unusable. That
-// covers a read or write error, a record that breaks the framing rules or
-// exceeds [Config.MaxRecordSize], and a reply whose RPC header cannot be
-// decoded. The client then closes the connection, fails every pending call, closes the
-// channel returned by [Client.Done] and reports the cause from
-// [Client.Err]. A dead client never recovers; the caller creates a new one
-// on a new connection.
+// Cancelling a call's context abandons that call only. Anything that leaves the
+// byte stream in an unknown state makes the whole client unusable. That covers
+// a read or write error, a record that breaks the framing rules or exceeds
+// [Config.MaxRecordSize], and a reply whose RPC header cannot be decoded. The
+// client then closes the connection, fails every pending call, closes the
+// channel returned by [Client.Done] and reports the cause from [Client.Err]. A
+// dead client never recovers; the caller creates a new one on a new connection.
 //
 // A reply that the server accepted but did not execute successfully
 // (for example PROC_UNAVAIL) or that it denied is not a connection failure.

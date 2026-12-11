@@ -5,15 +5,15 @@ import (
 	"fmt"
 	"net/url"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
-func init() { pfs.Register("upnp", openURL) }
+func init() { fs.Register("upnp", openURL) }
 
 // openURL is the registry opener.
-func openURL(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, error) {
+func openURL(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 	f, err := open(ctx, u, cfg)
 	if err != nil {
 		return nil, err // not f: a nil *FS in an interface is not nil
@@ -21,8 +21,8 @@ func openURL(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (pfs.FS, erro
 	return f, nil
 }
 
-// open is the code path of the registry opener and of Dial.
-func open(ctx context.Context, u *url.URL, cfg *pfs.OpenConfig) (*FS, error) {
+// open is the code path of the registry opener and of [Dial].
+func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error) {
 	var o Options
 	if err := urlopt.Decode(&o, u.Query()); err != nil {
 		return nil, fmt.Errorf("upnp: URL %q: %w", u.Redacted(), err)

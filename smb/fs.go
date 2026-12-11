@@ -83,8 +83,9 @@ type core struct {
 }
 
 // FS is a read-only file system on one SMB share. It implements
-// [fs.FS], [fs.TypedStatFS], [io/fs.SubFS] and [io/fs.ReadFileFS]. It is
-// safe for concurrent use. Call [FS.Close] to disconnect.
+// [github.com/BeatGlow/fs.FS], [github.com/BeatGlow/fs.TypedStatFS],
+// [io/fs.SubFS] and [io/fs.ReadFileFS]. It is safe for concurrent use. Call
+// [FS.Close] to disconnect.
 type FS struct {
 	c    *core
 	root string // slash-separated path inside the share, "." for the share root
@@ -155,7 +156,7 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 }
 
 // convertLogin returns login errors with the internal status errors
-// converted; errors that already match ErrAuth or name the share pass
+// converted; errors that already match [ErrAuth] or name the share pass
 // unchanged.
 func convertLogin(err error) error {
 	var se *session.StatusError
@@ -169,7 +170,7 @@ func convertLogin(err error) error {
 func (f *FS) Type() string { return kind }
 
 // Close disconnects from the share and the server. Files opened from the
-// FS stop working. It is safe to call more than once; Sub views share the
+// FS stop working. It is safe to call more than once; [FS.Sub] views share the
 // connection, and closing any of them closes it.
 func (f *FS) Close() error {
 	c := f.c
@@ -235,9 +236,9 @@ func (c *core) begin(ctx context.Context, op, name string) (context.Context, con
 	return ctx, func() {}, nil
 }
 
-// check validates name: an io/fs path without characters SMB cannot
+// check validates name: an [io/fs] path without characters SMB cannot
 // carry in a name (backslash, colon, NUL). Symbolic link targets pass the
-// same check (see client.ValidPath).
+// same check (see [client.ValidPath]).
 func check(op, name string) error {
 	if !client.ValidPath(name) {
 		return &gofs.PathError{Op: op, Path: name, Err: gofs.ErrInvalid}
@@ -266,7 +267,7 @@ func baseName(name string) string {
 // Stat returns file info for name, following symbolic links.
 func (f *FS) Stat(name string) (gofs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil means no cancellation
 
-// StatContext is Stat with a context. It costs one round trip.
+// StatContext is [FS.Stat] with a context. It costs one round trip.
 func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
 	fi, err := f.stat(ctx, name)
 	if err != nil {
@@ -313,12 +314,12 @@ func (f *FS) stat(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	return out, nil
 }
 
-// StatTyped is Stat returning a [fs.TypedFileInfo].
+// StatTyped is [FS.Stat] returning a [github.com/BeatGlow/fs.TypedFileInfo].
 func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// StatTypedContext is StatTyped with a context.
+// StatTypedContext is [FS.StatTyped] with a context.
 func (f *FS) StatTypedContext(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	fi, err := f.stat(ctx, name)
 	if err != nil {
@@ -332,7 +333,7 @@ func (f *FS) ReadDir(name string) ([]gofs.DirEntry, error) {
 	return f.ReadDirContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadDirContext is ReadDir with a context. A directory whose listing
+// ReadDirContext is [FS.ReadDir] with a context. A directory whose listing
 // fits in one buffer costs one round trip; the CLOSE is not waited for.
 func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	ctx, cancel, err := f.c.begin(ctx, "readdir", name)
@@ -386,7 +387,7 @@ func (f *FS) ReadFile(name string) ([]byte, error) {
 	return f.ReadFileContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadFileContext is ReadFile with a context. Files larger than
+// ReadFileContext is [FS.ReadFile] with a context. Files larger than
 // Options.MaxReadFile fail with an error that matches [io/fs.ErrInvalid].
 func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	file, err := f.open(ctx, "readfile", name)
@@ -448,7 +449,7 @@ func (f *FS) Open(name string) (gofs.File, error) {
 	return file, nil
 }
 
-// OpenContext is Open with a context. It costs one round trip.
+// OpenContext is [FS.Open] with a context. It costs one round trip.
 func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	file, err := f.open(ctx, "open", name)
 	if err != nil {

@@ -35,7 +35,7 @@ type Attr struct {
 	Size int64
 }
 
-// fileInfo implements fs.FileInfo and pfs.IdentityInfo.
+// fileInfo implements fs.FileInfo and [github.com/BeatGlow/fs.IdentityInfo].
 type fileInfo struct {
 	name string
 	size int64 // -1 when the server sent no length
@@ -64,7 +64,7 @@ func (fi *fileInfo) Mode() gofs.FileMode {
 	return 0o444
 }
 
-// Sys returns a copy of the properties as *Attr.
+// Sys returns a copy of the properties as [*Attr].
 func (fi *fileInfo) Sys() any { a := fi.attr; return &a }
 
 // FileID returns oc:fileid, or "" when the server has none.

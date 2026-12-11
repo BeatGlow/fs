@@ -16,12 +16,9 @@ type TLSMode int
 
 // TLS modes.
 const (
-	// TLSOff offers no TLS: AUTH is refused.
-	TLSOff TLSMode = iota
-	// TLSExplicit accepts AUTH TLS (RFC 4217).
-	TLSExplicit
-	// TLSImplicit starts TLS with the first byte.
-	TLSImplicit
+	TLSOff      TLSMode = iota // offers no TLS: AUTH is refused.
+	TLSExplicit                // accepts AUTH TLS (RFC 4217).
+	TLSImplicit                // starts TLS with the first byte.
 )
 
 // ListFormat is the format of LIST output.
@@ -31,8 +28,10 @@ type ListFormat int
 const (
 	// ListUnix is ls -l output.
 	ListUnix ListFormat = iota
+
 	// ListDOS is the DOS/IIS format.
 	ListDOS
+
 	// ListGarbage sends lines no parser understands, so clients fall back
 	// to NLST.
 	ListGarbage

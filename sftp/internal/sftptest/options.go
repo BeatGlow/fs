@@ -13,11 +13,11 @@ const (
 )
 
 // Options configures a [Server] or [Backend]. The zero value is a server
-// that accepts DefaultUser with DefaultPassword and speaks SFTP version 3
+// that accepts [DefaultUser] with [DefaultPassword] and speaks SFTP version 3
 // with limits@openssh.com.
 type Options struct {
 	// Users maps user names to passwords for password authentication.
-	// If it and AuthorizedKeys are both empty, DefaultUser is accepted.
+	// If it and AuthorizedKeys are both empty, [DefaultUser] is accepted.
 	Users map[string]string
 
 	// AuthorizedKeys lists public keys accepted for any user.

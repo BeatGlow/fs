@@ -77,7 +77,7 @@ var errTokenExpired = errors.New("webdav: sync token expired")
 
 // Changes reports what changed in the collection dir since token, using the
 // sync-collection report of RFC 6578. An empty token starts a full sync. The
-// names in the result are relative to dir, like the names ReadDir returns.
+// names in the result are relative to dir, like the names [FS.ReadDir] returns.
 //
 // Only the members of dir itself are reported (sync level 1); a change deeper
 // in the tree needs a call for each directory, and a directory's token does
@@ -90,7 +90,7 @@ var errTokenExpired = errors.New("webdav: sync token expired")
 // the collection does not advertise the report.
 //
 // Apache mod_dav does not implement sync-collection, so against it Changes
-// always returns ErrSyncUnsupported. SabreDAV, Nextcloud and ownCloud do.
+// always returns [ErrSyncUnsupported]. SabreDAV, Nextcloud and ownCloud do.
 func (f *FS) Changes(ctx context.Context, dir, token string) (*ChangeSet, error) {
 	if err := check("changes", dir); err != nil {
 		return nil, err

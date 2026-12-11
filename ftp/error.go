@@ -52,6 +52,7 @@ var (
 
 	errIsDir  = errors.New("is a directory")
 	errNotDir = fmt.Errorf("not a directory: %w", fs.ErrNotExist)
+
 	// errTooBig becomes a wrap of the shared fs.ErrFileTooLarge once the
 	// root package has it.
 	errTooBig  = fmt.Errorf("file exceeds MaxReadFile: %w", fs.ErrInvalid)
@@ -74,7 +75,7 @@ type Error struct {
 // Error implements error.
 func (e *Error) Error() string { return fmt.Sprintf("ftp %s: %d %q", e.Op, e.Code, e.Msg) }
 
-// Is maps reply codes to the io/fs errors. 550 is used by servers both for
+// Is maps reply codes to the [io/fs] errors. 550 is used by servers both for
 // a missing file and for one the user may not read; it matches
 // [io/fs.ErrPermission] when the text says so and [io/fs.ErrNotExist]
 // otherwise. 530 (not logged in) matches [io/fs.ErrPermission] and
@@ -105,7 +106,7 @@ func permissionText(msg string) bool {
 }
 
 // pathError converts err into the error returned to callers: a
-// *fs.PathError, with a server reply as an *Error.
+// [*io/fs.PathError], with a server reply as an [*Error].
 func (c *core) pathError(op, name string, err error) error {
 	if err == nil {
 		return nil

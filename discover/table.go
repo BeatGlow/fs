@@ -349,8 +349,8 @@ func identities(a registry.Announcement) []string {
 	return out
 }
 
-// serverPort returns the port the server's URL uses: that of the highest
-// priority observation that has an address.
+// serverPort returns the port the server's [Server.URL] uses: that of the
+// highest priority observation that has an address.
 func (s *Server) serverPort() uint16 { return s.info.Port }
 
 // matches reports whether observation o belongs to s: same kind and host
@@ -589,7 +589,7 @@ func (t *table) refresh(s *Server) {
 // pinnableHost reports whether a server may be opened by the host name h
 // that source src announced. Only an mDNS ".local" name qualifies: it names
 // the server for known_hosts, certificate and NTLM checks, and the
-// connection itself goes to the observed address (fs.WithAddress), so the
+// connection itself goes to the observed address ([fs.WithAddress]), so the
 // name is never resolved through unicast DNS. A bare NetBIOS or WS-Discovery
 // name is not a safe identity, so such a server is opened by the address it
 // answered from. A later mDNS name does not replace that: any host on the

@@ -8,13 +8,13 @@ import (
 )
 
 // WithTimeout returns a view of f in which every operation called with a nil
-// context, including the plain io/fs and io methods, gets a deadline of d.
+// context, including the plain [io/fs] and io methods, gets a deadline of d.
 // Operations called with a non-nil context use that context unchanged.
 //
 // The deadline applies to each call (Open, Stat, ReadDir, Read, ReadAt, Seek),
 // not to the lifetime of an open file, so long playback works while a stalled
 // read still fails. Files opened through the view keep the timeout for their
-// plain methods. The view keeps Type, StatTyped, IdentityInfo and Sub; the
+// plain methods. The view keeps Type, StatTyped, [IdentityInfo] and Sub; the
 // result of Sub keeps the timeout. If d is not positive, WithTimeout returns f
 // unchanged.
 //

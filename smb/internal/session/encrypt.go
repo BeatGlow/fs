@@ -9,7 +9,7 @@ import (
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
-// ErrEncryptionUnavailable means Config.Encryption is EncryptOn but the
+// ErrEncryptionUnavailable means Config.Encryption is [EncryptOn] but the
 // session cannot be encrypted: a 2.x dialect, no shared cipher, or a guest
 // or anonymous session, which has no key.
 var ErrEncryptionUnavailable = errors.New("smb session: encryption required but not available")

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	gofs "io/fs"
+	"io/fs"
 	"testing"
 	"testing/fstest"
 
@@ -19,7 +19,7 @@ func benchFS(b *testing.B, query string) *FS {
 	for i := range 200 {
 		tree[fmt.Sprintf("album/%03d.flac", i)] = &fstest.MapFile{Data: randomData(1000)}
 	}
-	srv, err := smbtest.NewServer(smbtest.Options{Credits: 64, Shares: map[string]gofs.FS{"share": tree}})
+	srv, err := smbtest.NewServer(smbtest.Options{Credits: 64, Shares: map[string]fs.FS{"share": tree}})
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -24,7 +24,7 @@ const (
 
 // node is a named object the server has handed a filehandle for. A pseudo
 // node is a directory of the synthetic tree that leads to the export; every
-// other node is a path inside the exported fs.FS.
+// other node is a path inside the exported [fs.FS].
 type node struct {
 	id     uint64
 	pseudo bool
@@ -106,7 +106,7 @@ func (ns *namespace) handle(n *node) []byte {
 
 // resolve maps a filehandle to its node. A malformed handle is BADHANDLE; a
 // well-formed handle for an unknown node, or for an object that no longer
-// exists in the fs.FS, is STALE.
+// exists in the [fs.FS], is STALE.
 func (ns *namespace) resolve(fh []byte) (*node, nfs4.Nfsstat4) {
 	if len(fh) != fhSize || string(fh[:4]) != fhMagic {
 		return nil, nfs4.NFS4ERR_BADHANDLE

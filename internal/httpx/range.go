@@ -15,9 +15,9 @@ import (
 	"github.com/BeatGlow/fs/internal/logx"
 )
 
-// maxRangeDiscard is how many leading bytes of a 200 response a RangeReader
+// maxRangeDiscard is how many leading bytes of a 200 response a [RangeReader]
 // reads and drops when the server ignores Range. Beyond it the read fails
-// with ErrRangeUnsupported instead of downloading the file prefix.
+// with [ErrRangeUnsupported] instead of downloading the file prefix.
 const maxRangeDiscard = 1 << 20
 
 // maxShortReplies is how many 206 replies in a row ReadAtContext accepts
@@ -27,7 +27,7 @@ const maxShortReplies = 8
 
 // Validator identifies the version of a resource.
 type Validator struct {
-	// ETag is the entity-tag as ParseETag returns it, with quotes and
+	// ETag is the entity-tag as [ParseETag] returns it, with quotes and
 	// without the W/ prefix. Empty: not known.
 	ETag string
 
@@ -43,12 +43,12 @@ type Validator struct {
 // RangeReader implements ReadAt over GET requests with a Range header
 // (RFC 9110 §14). It is safe for concurrent use.
 //
-// Each request carries If-Range with the validator. A 206 response must have
-// a Content-Range that matches the request and a validator that has not
-// changed. A 200 response means either that the resource changed (a
-// different validator or length: ErrChanged) or that the server ignores
-// Range, in which case up to 1 MiB of prefix is skipped, and ErrRangeUnsupported
-// is returned beyond that.
+// Each request carries If-Range with the validator. A 206 response must have a
+// Content-Range that matches the request and a validator that has not changed.
+// A 200 response means either that the resource changed (a different validator
+// or length: ErrChanged) or that the server ignores Range, in which case up to
+// 1 MiB of prefix is skipped, and [ErrRangeUnsupported] is returned beyond
+// that.
 type RangeReader struct {
 	c    *Client
 	u    *url.URL
@@ -56,9 +56,9 @@ type RangeReader struct {
 	v    Validator
 }
 
-// NewRangeReader returns a RangeReader for u. size is the length of the
+// NewRangeReader returns a [RangeReader] for u. size is the length of the
 // resource in bytes, or -1 when unknown; with a known size, reads at or past
-// it return io.EOF without a request.
+// it return [io.EOF] without a request.
 func NewRangeReader(c *Client, u *url.URL, size int64, validator Validator) *RangeReader {
 	uc := *u
 	if validator.ETag != "" && !strings.HasPrefix(validator.ETag, `"`) {
@@ -67,12 +67,12 @@ func NewRangeReader(c *Client, u *url.URL, size int64, validator Validator) *Ran
 	return &RangeReader{c: c, u: &uc, size: size, v: validator}
 }
 
-// ReadAt implements io.ReaderAt using context.Background.
+// ReadAt implements [io.ReaderAt] using [context.Background].
 func (r *RangeReader) ReadAt(p []byte, off int64) (int, error) {
 	return r.ReadAtContext(context.Background(), p, off)
 }
 
-// ReadAtContext reads len(p) bytes at offset off. It returns io.EOF when the
+// ReadAtContext reads len(p) bytes at offset off. It returns [io.EOF] when the
 // read reaches the end of the resource, together with the bytes read.
 func (r *RangeReader) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if off < 0 {

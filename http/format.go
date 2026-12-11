@@ -7,23 +7,16 @@ import (
 	"github.com/BeatGlow/fs/http/internal/index"
 )
 
-// Format is a listing syntax. The zero value, FormatAuto, lets the client
+// Format is a listing syntax. The zero value, [FormatAuto], lets the client
 // negotiate with an Accept header and sniff the response.
 type Format int
 
 // Listing formats.
 const (
-	// FormatAuto negotiates and sniffs. It is the default.
-	FormatAuto Format = iota
-
-	// FormatJSON is nginx "autoindex_format json" (and lighttpd "?json").
-	FormatJSON
-
-	// FormatXML is nginx "autoindex_format xml".
-	FormatXML
-
-	// FormatHTML is any HTML listing.
-	FormatHTML
+	FormatAuto Format = iota // negotiates and sniffs. It is the default.
+	FormatJSON               // nginx "autoindex_format json" (and lighttpd "?json").
+	FormatXML                // nginx "autoindex_format xml".
+	FormatHTML               // any HTML listing.
 )
 
 // String returns "auto", "json", "xml" or "html".

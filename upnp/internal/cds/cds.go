@@ -1,7 +1,3 @@
-// Package cds wraps the read-only ContentDirectory actions (ContentDirectory:4
-// clause 5.5): Browse with paging, GetSystemUpdateID and
-// GetSortCapabilities. It also picks the resource of an item that a file
-// system reads.
 package cds
 
 import (
@@ -154,8 +150,8 @@ type Listing struct {
 // §5.5.8.2), so a short page does not end the listing; an empty page or
 // reaching a known TotalMatches does. A server that ignores RequestedCount and
 // sends everything at once is fine. A page whose first object repeats the
-// previous page's first object ends with ErrPaging, and more than
-// MaxChildren objects with an error matching xmlx.ErrLimit.
+// previous page's first object ends with [ErrPaging], and more than
+// MaxChildren objects with an error matching [xmlx.ErrLimit].
 func (c *Client) List(ctx context.Context, a ListArgs) (*Listing, error) {
 	l := &Listing{}
 	start := 0

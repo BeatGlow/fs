@@ -52,7 +52,7 @@ func (s *subFS) full(op, name string) (string, error) {
 }
 
 // fixPath rewrites err's path from the parent's name for the file back to name.
-// Only a bare *PathError is rewritten; wrapped errors are returned unchanged.
+// Only a bare [*PathError] is rewritten; wrapped errors are returned unchanged.
 func (s *subFS) fixPath(err error, name string) error {
 	if pe, ok := err.(*PathError); ok { //nolint:errorlint // exact type on purpose
 		return &PathError{Op: pe.Op, Path: name, Err: pe.Err}
@@ -104,30 +104,30 @@ func (s *subFS) ReadFileContext(ctx context.Context, name string) ([]byte, error
 	return b, s.fixPath(err, name)
 }
 
-// ReadFile reads the named file from f. See io/fs.ReadFile.
+// ReadFile reads the named file from f. See [io/fs.ReadFile].
 func ReadFile(f FS, name string) ([]byte, error) { return f.ReadFileContext(noCtx, name) }
 
-// ReadDir reads the named directory from f. See io/fs.ReadDir.
+// ReadDir reads the named directory from f. See [io/fs.ReadDir].
 func ReadDir(f FS, name string) ([]DirEntry, error) { return f.ReadDirContext(noCtx, name) }
 
-// Stat returns file info for name in f. See io/fs.Stat.
+// Stat returns file info for name in f. See [io/fs.Stat].
 func Stat(f FS, name string) (FileInfo, error) { return f.StatContext(noCtx, name) }
 
-// Glob returns the names of all files in f matching pattern. See io/fs.Glob.
+// Glob returns the names of all files in f matching pattern. See [io/fs.Glob].
 func Glob(f FS, pattern string) ([]string, error) { return fs.Glob(f, pattern) }
 
-// WalkDir walks the file tree rooted at root in f. It is WalkDirContext with
-// a nil context. See io/fs.WalkDir.
+// WalkDir walks the file tree rooted at root in f. It is [WalkDirContext] with
+// a nil context. See [io/fs.WalkDir].
 func WalkDir(f FS, root string, fn WalkDirFunc) error { return WalkDirContext(noCtx, f, root, fn) }
 
-// WalkDirContext walks the file tree rooted at root in f like io/fs.WalkDir,
+// WalkDirContext walks the file tree rooted at root in f like [io/fs.WalkDir],
 // calling fn for each file and directory in lexical order, and passes ctx to
 // every StatContext and ReadDirContext call. A nil ctx means no cancellation.
 //
 // ctx is checked before each call to fn and each directory read. Once it is
-// done the walk stops and returns a *PathError that wraps ctx.Err(), whatever
-// fn would return; fn is not called with the cancellation error. fn, SkipDir
-// and SkipAll otherwise work as in io/fs.WalkDir.
+// done the walk stops and returns a [*PathError] that wraps ctx.Err(), whatever
+// fn would return; fn is not called with the cancellation error. fn, [SkipDir]
+// and [SkipAll] otherwise work as in [io/fs.WalkDir].
 func WalkDirContext(ctx context.Context, f FS, root string, fn WalkDirFunc) error {
 	if err := checkCtx(ctx, "walk", root); err != nil {
 		return err
@@ -192,10 +192,10 @@ type infoContexter interface {
 }
 
 // EntryInfoContext returns the file info of d, like d.Info, under ctx. If d
-// has a method InfoContext(ctx context.Context) (FileInfo, error) it is
+// has a method InfoContext(ctx [context.Context]) ([FileInfo], error) it is
 // called with ctx; otherwise d.Info is, which cannot be interrupted once it
 // starts. A nil ctx means no cancellation. When ctx is already done it does
-// no work and returns a *PathError that wraps ctx.Err().
+// no work and returns a [*PathError] that wraps ctx.Err().
 //
 // Most entries in this module answer Info from the directory listing without
 // a request. Use EntryInfoContext in walks that should stay cancellable on
@@ -210,10 +210,10 @@ func EntryInfoContext(ctx context.Context, d DirEntry) (FileInfo, error) {
 	return d.Info()
 }
 
-// ValidPath reports whether name is a valid io/fs path.
+// ValidPath reports whether name is a valid [io/fs] path.
 func ValidPath(name string) bool { return fs.ValidPath(name) }
 
-// FileInfoToDirEntry returns a DirEntry that returns information from info.
+// FileInfoToDirEntry returns a [DirEntry] that returns information from info.
 func FileInfoToDirEntry(info FileInfo) DirEntry { return fs.FileInfoToDirEntry(info) }
 
 // FormatFileInfo returns a formatted version of info for human readability.

@@ -1,7 +1,3 @@
-// Package pool keeps a bounded set of logged-in FTP control connections.
-// FTP runs one command at a time per connection, so concurrency comes from
-// holding several. Servers limit logins per address, so the bound is
-// small and is lowered when the server refuses a login for that reason.
 package pool
 
 import (
@@ -22,7 +18,7 @@ type Conn interface {
 	Close() error
 }
 
-// Config sets up a Pool.
+// Config sets up a [Pool].
 type Config[C Conn] struct {
 	// Dial makes a new logged-in connection.
 	Dial func(ctx context.Context) (C, error)
@@ -45,7 +41,7 @@ type Config[C Conn] struct {
 	// MaxIdle closes connections idle longer. Not positive: no limit.
 	MaxIdle time.Duration
 
-	// Now returns the time; nil uses time.Now.
+	// Now returns the time; nil uses [time.Now].
 	Now func() time.Time
 }
 
@@ -145,15 +141,15 @@ func (p *Pool[C]) revive(ctx context.Context, ic idleConn[C]) (C, bool) {
 	return ic.c, ok
 }
 
-// Adopt takes in c, a connection dialed outside the pool, as if it had
-// come from Get: it counts against the cap and goes back with Put.
+// Adopt takes in c, a connection dialed outside the pool, as if it had come
+// from [Pool.Get]: it counts against the cap and goes back with [Pool.Put].
 func (p *Pool[C]) Adopt(_ C) {
 	p.mu.Lock()
 	p.open++
 	p.mu.Unlock()
 }
 
-// Put returns c. A broken connection, or any after Close, is closed.
+// Put returns c. A broken connection, or any after [Pool.Close], is closed.
 func (p *Pool[C]) Put(c C) {
 	p.mu.Lock()
 	if p.closed || c.Broken() {
@@ -166,7 +162,7 @@ func (p *Pool[C]) Put(c C) {
 	p.mu.Unlock()
 }
 
-// Discard closes c, which came from Get, and frees its slot.
+// Discard closes c, which came from [Pool.Get], and frees its slot.
 func (p *Pool[C]) Discard(c C) { p.discard(c) }
 
 func (p *Pool[C]) discard(c C) {
@@ -200,7 +196,7 @@ func (p *Pool[C]) Stats() (open, idle int) {
 	return p.open, len(p.idle)
 }
 
-// Close closes the idle connections and makes Get fail. Connections in
+// Close closes the idle connections and makes [Pool.Get] fail. Connections in
 // use are closed when they are returned. The idle ones are closed at the
 // same time, so that Close takes as long as the slowest of them and not
 // the sum: a Conn.Close may wait for a server that never answers QUIT.

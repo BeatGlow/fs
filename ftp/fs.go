@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"log/slog"
 	"math"
 	"net/url"
@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ctrl"
 	"github.com/BeatGlow/fs/ftp/internal/data"
 	"github.com/BeatGlow/fs/ftp/internal/list"
@@ -30,13 +30,17 @@ import (
 const (
 	// maxRetries bounds the runs of one operation on fresh connections.
 	maxRetries = 3
-	// maxLoginAttempts bounds the passwords asked for at Dial.
+
+	// maxLoginAttempts bounds the passwords asked for at [Dial].
 	maxLoginAttempts = 3
+
 	// quitTimeout bounds the QUIT sent when a connection is closed.
 	quitTimeout = 2 * time.Second
+
 	// readFilePrealloc caps the buffer allocated up front for a transfer,
 	// since the size it is based on comes from the server.
 	readFilePrealloc = 16 << 20
+
 	// readCappedStart is the first buffer of a transfer of unknown size.
 	readCappedStart = 32 << 10
 )
@@ -104,8 +108,10 @@ type core struct {
 const (
 	// tlsUnknown: nothing decided yet.
 	tlsUnknown int32 = iota
+
 	// tlsPlain: TLS failed on an anonymous login; later logins skip it.
 	tlsPlain
+
 	// tlsProven: TLS has worked in full: a password login that was
 	// encrypted with protected data connections, or, for an anonymous
 	// login, a protected transfer that started. From then on a connection
@@ -132,17 +138,21 @@ const dirIndexMin = 64
 const (
 	// dirCacheTTL is how long a LIST result answers Stat calls.
 	dirCacheTTL = 5 * time.Second
+
 	// dirCacheMax bounds the cached listings.
 	dirCacheMax = 64
+
 	// dirCacheBudget bounds the entries held by all cached listings
 	// together, since a listing may have up to MaxDirEntries entries and
 	// the cache is only a shortcut for Stat. One listing may use all of
 	// it, pushing the others out; a longer one is not cached.
 	dirCacheBudget = 20000
+
 	// dirCacheBytes bounds the approximate memory of all cached listings,
 	// since names and the strings of an entry have no length limit of
 	// their own beyond the line length of the parsers.
 	dirCacheBytes = 16 << 20
+
 	// entryOverhead is what an entry costs besides its strings, rounded
 	// up, in the estimate dirBytes makes.
 	entryOverhead = 256
@@ -235,7 +245,7 @@ func (c *core) cachedEntry(dir, name string) (list.Entry, bool, bool) {
 
 // FS is a read-only view of a directory on an FTP or FTPS server. It
 // implements [io/fs.FS], [io/fs.ReadFileFS], [io/fs.ReadDirFS],
-// [io/fs.StatFS] and [io/fs.SubFS], and the github.com/BeatGlow/fs
+// [io/fs.StatFS] and [io/fs.SubFS], and the [github.com/BeatGlow/fs]
 // interfaces on top of them. All methods are safe for concurrent use.
 // Create one with [Dial] or fs.Open.
 type FS struct {
@@ -245,16 +255,16 @@ type FS struct {
 }
 
 var (
-	_ pfs.FS          = (*FS)(nil)
-	_ pfs.TypedStatFS = (*FS)(nil)
-	_ pfs.File        = (*File)(nil)
-	_ fs.ReadFileFS   = (*FS)(nil)
-	_ fs.ReadDirFS    = (*FS)(nil)
-	_ fs.StatFS       = (*FS)(nil)
-	_ fs.SubFS        = (*FS)(nil)
+	_ fs.FS           = (*FS)(nil)
+	_ fs.TypedStatFS  = (*FS)(nil)
+	_ fs.File         = (*File)(nil)
+	_ gofs.ReadFileFS = (*FS)(nil)
+	_ gofs.ReadDirFS  = (*FS)(nil)
+	_ gofs.StatFS     = (*FS)(nil)
+	_ gofs.SubFS      = (*FS)(nil)
 )
 
-// dialOptions is Dial with the options collected.
+// dialOptions is [Dial] with the options collected.
 func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPath string, rootCAs tlsRoots) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
@@ -321,7 +331,7 @@ func (c *core) firstLogin(ctx context.Context) (*conn, error) {
 			return cn, nil
 		}
 		if c.anon || c.opts.creds == nil || !errors.Is(err, ErrAuth) || attempt >= maxLoginAttempts ||
-			errors.Is(err, pfs.ErrNoCredentials) {
+			errors.Is(err, fs.ErrNoCredentials) {
 			return nil, err
 		}
 		c.credMu.Lock()
@@ -337,7 +347,7 @@ func (c *core) dial(ctx context.Context) (*conn, error) { return c.login(ctx, 0)
 // or 0 to use the cached password.
 func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	if c.closed.Load() {
-		return nil, fs.ErrClosed
+		return nil, gofs.ErrClosed
 	}
 	o := &c.opts
 	mode := ctrl.TLSPrefer
@@ -446,9 +456,9 @@ func (c *core) password(ctx context.Context, attempt int) (string, error) {
 		scheme = "ftps"
 	}
 	u := &url.URL{Scheme: scheme, Host: c.addr, User: url.User(c.user)}
-	cr, err := c.opts.creds.Credentials(ctx, pfs.CredentialRequest{URL: pfs.RequestURL(u), Attempt: attempt})
+	cr, err := c.opts.creds.Credentials(ctx, fs.CredentialRequest{URL: fs.RequestURL(u), Attempt: attempt})
 	switch {
-	case errors.Is(err, pfs.ErrNoCredentials) && attempt == 1 && c.opts.password != "":
+	case errors.Is(err, fs.ErrNoCredentials) && attempt == 1 && c.opts.password != "":
 		c.pass = c.opts.password
 		return c.pass, nil
 	case err != nil:
@@ -510,7 +520,7 @@ func (c *core) checkDir(ctx context.Context, cn *conn, root, p string) error {
 		err = errNotDir
 	}
 	if err != nil {
-		return fmt.Errorf("ftp: root %q: %w", p, c.pathError("stat", p, err).(*fs.PathError).Err) //nolint:errorlint,forcetypeassert // pathError always returns a *PathError
+		return fmt.Errorf("ftp: root %q: %w", p, c.pathError("stat", p, err).(*gofs.PathError).Err) //nolint:errorlint,forcetypeassert // pathError always returns a *PathError
 	}
 	return nil
 }
@@ -581,13 +591,13 @@ func (f *FS) Close() error {
 // the file system is closed; a nil ctx means no cancellation of its own.
 func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
 	if c.closed.Load() {
-		return nil, nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+		return nil, nil, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
+		return nil, nil, &gofs.PathError{Op: op, Path: name, Err: err}
 	}
 	if ctx == context.Background() {
 		// Nothing to merge: c.ctx is cancelled by Close, as the derived
@@ -622,7 +632,7 @@ func (c *core) get(ctx context.Context) (*conn, error) {
 	}
 	if err != nil {
 		if errors.Is(err, pool.ErrClosed) || c.closed.Load() {
-			return nil, fs.ErrClosed
+			return nil, gofs.ErrClosed
 		}
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			return nil, fmt.Errorf("ftp: no connection free within %v: %w", wait, err)
@@ -716,7 +726,7 @@ func (c *core) retry(ctx context.Context, err error, attempt int, start time.Tim
 	}
 }
 
-// join returns the server path of name, a valid io/fs path below the root.
+// join returns the server path of name, a valid [io/fs] path below the root.
 func (f *FS) join(name string) string {
 	if name == "." {
 		return f.root
@@ -735,11 +745,11 @@ func baseName(name string) string {
 }
 
 func check(op, name string) error {
-	if !fs.ValidPath(name) {
-		return &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
+	if !gofs.ValidPath(name) {
+		return &gofs.PathError{Op: op, Path: name, Err: gofs.ErrInvalid}
 	}
 	if ctrl.ValidArg(name) != nil {
-		return &fs.PathError{Op: op, Path: name, Err: errBadName}
+		return &gofs.PathError{Op: op, Path: name, Err: errBadName}
 	}
 	return nil
 }
@@ -983,7 +993,7 @@ func (c *core) fetch(ctx context.Context, cn *conn, r data.Request) ([]byte, err
 // readCapped.
 var errOverLimit = errors.New("ftp: data over the limit")
 
-// chunkReader is the part of a data.Transfer that readCapped uses.
+// chunkReader is the part of a [data.Transfer] that readCapped uses.
 type chunkReader interface {
 	Read(ctx context.Context, p []byte) (int, error)
 }
@@ -1042,12 +1052,12 @@ func readCapped(ctx context.Context, r chunkReader, limit, hint int64, fl *floor
 }
 
 // Stat returns the file info of name.
-func (f *FS) Stat(name string) (fs.FileInfo, error) {
+func (f *FS) Stat(name string) (gofs.FileInfo, error) {
 	return f.StatContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// StatContext is like Stat and honours ctx.
-func (f *FS) StatContext(ctx context.Context, name string) (pfs.FileInfo, error) {
+// StatContext is like [FS.Stat] and honours ctx.
+func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
 	fi, err := f.stat(ctx, "stat", name)
 	if err != nil {
 		return nil, err // not fi: a nil *fileInfo in an interface is not nil
@@ -1075,13 +1085,13 @@ func (f *FS) stat(ctx context.Context, op, name string) (*fileInfo, error) {
 	return newInfo(baseName(name), e), nil
 }
 
-// StatTyped is like Stat but also reports the file system type, "ftp".
-func (f *FS) StatTyped(name string) (pfs.TypedFileInfo, error) {
+// StatTyped is like [FS.Stat] but also reports the file system type, "ftp".
+func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// StatTypedContext is like StatTyped and honours ctx.
-func (f *FS) StatTypedContext(ctx context.Context, name string) (pfs.TypedFileInfo, error) {
+// StatTypedContext is like [FS.StatTyped] and honours ctx.
+func (f *FS) StatTypedContext(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	fi, err := f.stat(ctx, "stat", name)
 	if err != nil {
 		return nil, err
@@ -1090,15 +1100,15 @@ func (f *FS) StatTypedContext(ctx context.Context, name string) (pfs.TypedFileIn
 }
 
 // ReadDir lists the directory name, sorted by file name.
-func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
+func (f *FS) ReadDir(name string) ([]gofs.DirEntry, error) {
 	return f.ReadDirContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadDirContext is like ReadDir and honours ctx. It uses MLSD when the
+// ReadDirContext is like [FS.ReadDir] and honours ctx. It uses MLSD when the
 // server offers it and LIST otherwise; see the package documentation for
 // what LIST can't tell. Names that are not valid UTF-8, or that hold a
 // slash, are left out.
-func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, error) {
+func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	if err := check("readdir", name); err != nil {
 		return nil, err
 	}
@@ -1116,7 +1126,7 @@ func (f *FS) ReadDirContext(ctx context.Context, name string) ([]pfs.DirEntry, e
 
 // readDir lists the server directory dir as sorted entries. A failed
 // listing is told apart from a file with a stat.
-func (c *core) readDir(parent context.Context, dir string) ([]pfs.DirEntry, error) {
+func (c *core) readDir(parent context.Context, dir string) ([]fs.DirEntry, error) {
 	ctx, stop := context.WithTimeout(parent, c.opts.ListTimeout)
 	defer stop()
 	var ents []list.Entry
@@ -1143,7 +1153,7 @@ func (c *core) readDir(parent context.Context, dir string) ([]pfs.DirEntry, erro
 	if err != nil {
 		return nil, err
 	}
-	out := make([]pfs.DirEntry, 0, len(ents))
+	out := make([]fs.DirEntry, 0, len(ents))
 	infos := make([]fileInfo, len(ents)) // one allocation for all entries
 	for i := range ents {
 		e := &ents[i]
@@ -1154,8 +1164,8 @@ func (c *core) readDir(parent context.Context, dir string) ([]pfs.DirEntry, erro
 		infos[i] = fileInfo{name: e.Name, mode: modeOf(*e), e: *e}
 		out = append(out, dirEntry{info: &infos[i]})
 	}
-	slices.SortFunc(out, func(a, b pfs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
-	out = slices.CompactFunc(out, func(a, b pfs.DirEntry) bool { return a.Name() == b.Name() })
+	slices.SortFunc(out, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	out = slices.CompactFunc(out, func(a, b fs.DirEntry) bool { return a.Name() == b.Name() })
 	return out, nil
 }
 
@@ -1257,7 +1267,7 @@ func (fl *floor) exceeded(n int64) bool {
 }
 
 // err is the error of a transfer below the floor. It matches
-// context.DeadlineExceeded.
+// [context.DeadlineExceeded].
 func (fl *floor) err() error {
 	return fmt.Errorf("ftp: transfer slower than %d bytes/s: %w", minThroughput, context.DeadlineExceeded)
 }
@@ -1282,18 +1292,18 @@ func (f *FS) ReadFile(name string) ([]byte, error) {
 	return f.ReadFileContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadFileContext is like ReadFile and honours ctx.
+// ReadFileContext is like [FS.ReadFile] and honours ctx.
 func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	fi, err := f.stat(ctx, "readfile", name)
 	if err != nil {
 		return nil, err
 	}
 	if fi.IsDir() {
-		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errIsDir}
+		return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errIsDir}
 	}
 	limit := f.c.opts.MaxReadFile
 	if fi.Size() > limit {
-		return nil, &fs.PathError{Op: "readfile", Path: name, Err: errTooBig}
+		return nil, &gofs.PathError{Op: "readfile", Path: name, Err: errTooBig}
 	}
 	ctx, done, err := f.c.begin(ctx, "readfile", name)
 	if err != nil {
@@ -1323,7 +1333,7 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 		b, err := readCapped(ctx, tr, lim, fi.Size(), newFloor(f.c.opts.CallTimeout))
 		switch {
 		case errors.Is(err, errOverLimit) && exact:
-			return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+			return fmt.Errorf("ftp: %w", fs.ErrChanged)
 		case errors.Is(err, errOverLimit):
 			return errTooBig
 		case err != nil:
@@ -1343,19 +1353,19 @@ func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 
 // Sub returns a view of the directory dir. It shares the connections with
 // f. Closing the view does nothing.
-func (f *FS) Sub(dir string) (fs.FS, error) {
+func (f *FS) Sub(dir string) (gofs.FS, error) {
 	fi, err := f.stat(nil, "sub", dir) //nolint:staticcheck // nil means no cancellation
 	if err != nil {
 		return nil, err
 	}
 	if !fi.IsDir() {
-		return nil, &fs.PathError{Op: "sub", Path: dir, Err: errNotDir}
+		return nil, &gofs.PathError{Op: "sub", Path: dir, Err: errNotDir}
 	}
 	return &FS{c: f.c, root: f.join(dir), sub: true}, nil
 }
 
 // Open opens the named file or directory.
-func (f *FS) Open(name string) (fs.File, error) {
+func (f *FS) Open(name string) (gofs.File, error) {
 	file, err := f.OpenContext(nil, name) //nolint:staticcheck // nil means no cancellation
 	if err != nil {
 		return nil, err
@@ -1363,9 +1373,9 @@ func (f *FS) Open(name string) (fs.File, error) {
 	return file, nil
 }
 
-// OpenContext is like Open and honours ctx. Opening sends one stat; a
+// OpenContext is like [FS.Open] and honours ctx. Opening sends one stat; a
 // regular file holds no connection until it is read.
-func (f *FS) OpenContext(ctx context.Context, name string) (pfs.File, error) {
+func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	fi, err := f.stat(ctx, "open", name)
 	if err != nil {
 		return nil, err

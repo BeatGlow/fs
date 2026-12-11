@@ -26,31 +26,41 @@ const (
 type Options struct {
 	// MinorVersions lists the supported minor versions. Default {0, 1, 2}.
 	MinorVersions []uint32
+
 	// LeaseTime is the lease period. Default 10 seconds.
 	LeaseTime time.Duration
+
 	// MaxRead is the largest READ reply, in bytes. Default 64 KiB, small
 	// enough to force clients down their multi-READ paths.
 	MaxRead uint32
-	// Export is the pseudo path at which the root fs.FS appears. Default
+
+	// Export is the pseudo path at which the root [fs.FS] appears. Default
 	// "/export". "/" puts the export at the root of the namespace.
 	Export string
+
 	// ReaddirMax is the most entries one READDIR reply carries. Default 100.
 	ReaddirMax int
+
 	// MaxSlots caps the slot table of a session. Default 8.
 	MaxSlots int
+
 	// MaxFragment, when positive, splits every reply into fragments of at
 	// most this many bytes, to exercise record reassembly in clients.
 	MaxFragment int
-	// Memory serves connections made with [Server.Dial] over net.Pipe and
-	// does not listen on TCP. Tests that run in a testing/synctest bubble
+
+	// Memory serves connections made with [Server.Dial] over [net.Pipe] and
+	// does not listen on TCP. Tests that run in a [testing/synctest] bubble
 	// need it, because real sockets are not durably blocking and would stop
 	// the fake clock.
 	Memory bool
-	// Clock supplies the current time for lease accounting. Default time.Now,
+
+	// Clock supplies the current time for lease accounting. Default [time.Now],
 	// which is the fake clock inside a synctest bubble.
 	Clock func() time.Time
+
 	// Faults optionally injects failures.
 	Faults *Faults
+
 	// Logf receives one line per RPC call and per rejected operation.
 	// Default: no logging.
 	Logf func(format string, args ...any)
@@ -100,7 +110,7 @@ type Stats struct {
 	Sessions    int                    // sessions of live clients
 }
 
-// Server is an in-process NFSv4 server over an fs.FS.
+// Server is an in-process NFSv4 server over an [fs.FS].
 type Server struct {
 	opts   Options
 	faults *Faults
@@ -167,8 +177,8 @@ func (s *Server) Addr() string {
 }
 
 // Dial opens a client connection to the server. For a TCP server it dials
-// Addr; for a memory server it returns one end of a net.Pipe whose other end
-// the server already serves. The caller closes the connection.
+// [Server.Addr]; for a memory server it returns one end of a [net.Pipe] whose
+// other end the server already serves. The caller closes the connection.
 func (s *Server) Dial() (net.Conn, error) {
 	if s.ln != nil {
 		return net.Dial("tcp", s.ln.Addr().String())
@@ -206,7 +216,7 @@ func (s *Server) Close() error {
 	return errors.Join(errs...)
 }
 
-// Update runs fn while no call is executing, so fn may change the fs.FS the
+// Update runs fn while no call is executing, so fn may change the [fs.FS] the
 // server exports. A [testing/fstest.MapFS] is a plain map and not safe for
 // concurrent writes, and the server reads it while it serves calls.
 func (s *Server) Update(fn func()) {

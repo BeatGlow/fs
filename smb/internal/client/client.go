@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	gofs "io/fs"
+	"io/fs"
 	"log/slog"
 	"path"
 	"strings"
@@ -47,7 +47,7 @@ const (
 	DefaultMaxListBytes = 16 << 20
 
 	// entryOverhead is what one listed entry costs besides its name: the
-	// decoded wire.DirEntry (88 bytes plus append slack, up to twice that
+	// decoded [wire.DirEntry] (88 bytes plus append slack, up to twice that
 	// while a slice grows), the file info package smb builds from it (176
 	// bytes) and the fs.DirEntry slot that holds it (16 bytes). That is
 	// 280 to 370 bytes, rounded up to 384 so the budget is not undercounted.
@@ -84,12 +84,12 @@ var ErrTooManyEntries = errors.New("smb: directory has too many entries")
 var ErrSymlinkLoop = errors.New("smb: too many levels of symbolic links")
 
 // ErrSymlinkEscapes means a link points outside the root it must stay in
-// (see Client.Stat), or to an absolute path, which the client does not
+// (see [Client.Stat]), or to an absolute path, which the client does not
 // follow.
 var ErrSymlinkEscapes = errors.New("smb: symbolic link points outside the file system root")
 
 // ErrBadSymlink means a link's target is not a name the client would
-// accept from a caller (see ValidPath).
+// accept from a caller (see [ValidPath]).
 var ErrBadSymlink = errors.New("smb: symbolic link target is not a valid path")
 
 // Info describes a file: what the CREATE response reports plus its file
@@ -107,7 +107,7 @@ type Info struct {
 // IsDir reports whether the file is a directory.
 func (i *Info) IsDir() bool { return i.Attributes&wire.AttrDirectory != 0 }
 
-// Config configures a Client. Zero fields take their defaults.
+// Config configures a [Client]. Zero fields take their defaults.
 type Config struct {
 	// DirBuffer is the QUERY_DIRECTORY output buffer size in bytes.
 	// Default 64 KiB.
@@ -122,12 +122,12 @@ type Config struct {
 
 	// MaxEntries bounds the entries the server may send for one listing,
 	// "." and ".." and entries the client skips included; a longer one
-	// fails with ErrTooManyEntries. Default 100000.
+	// fails with [ErrTooManyEntries]. Default 100000.
 	MaxEntries int
 
 	// MaxListBytes bounds the memory one listing holds, counted as the
 	// bytes of each name plus a fixed overhead per entry; a larger one
-	// fails with ErrTooManyEntries. Default DefaultMaxListBytes.
+	// fails with [ErrTooManyEntries]. Default [DefaultMaxListBytes].
 	MaxListBytes int
 
 	// Log receives Debug records.
@@ -146,7 +146,7 @@ type Client struct {
 	maxBytes int
 }
 
-// New returns a Client on tree. The server's limits lower the sizes in
+// New returns a [Client] on tree. The server's limits lower the sizes in
 // cfg; without multi-credit support no request carries more than 64 KiB.
 // New reads the volume serial number, which file ids are qualified with,
 // in one compound round trip.
@@ -244,7 +244,7 @@ func (c *Client) queryDirReq(id wire.FileID, flags uint8) *session.Request {
 	return req
 }
 
-// statusOf returns a *session.StatusError for a failed response.
+// statusOf returns a [*session.StatusError] for a failed response.
 func statusOf(cmd wire.Command, r *session.Response) error {
 	if st := r.Header.Status; st != wire.StatusSuccess {
 		return &session.StatusError{Command: cmd, Status: st}
@@ -265,12 +265,12 @@ func queryInfoData(r *session.Response) ([]byte, error) {
 }
 
 // ValidPath reports whether name is a path the client sends: a valid
-// io/fs path in UTF-8 without characters SMB cannot carry in a name
+// [io/fs] path in UTF-8 without characters SMB cannot carry in a name
 // (backslash, colon, NUL). A colon would name an alternate data stream.
 // Package smb checks caller paths with it, and the client checks every
 // symbolic link target the same way.
 func ValidPath(name string) bool {
-	return gofs.ValidPath(name) && utf8.ValidString(name) && !strings.ContainsAny(name, "\\:\x00")
+	return fs.ValidPath(name) && utf8.ValidString(name) && !strings.ContainsAny(name, "\\:\x00")
 }
 
 // linkTargetChars are characters a link target must not hold besides those
@@ -415,7 +415,7 @@ func cleanInShare(p string) (string, error) {
 	return path.Join(out...), nil
 }
 
-// wireName converts a valid io/fs path to the form CREATE takes:
+// wireName converts a valid [io/fs] path to the form CREATE takes:
 // backslash separators, "" for the root.
 func wireName(name string) string {
 	if name == "." {
@@ -428,8 +428,8 @@ func wireName(name string) string {
 // compound round trip per link crossed (CREATE, QUERY_INFO, CLOSE). name is
 // relative to the share and lies in root, the directory that links below
 // it must not leave ("." for the whole share). A link that leaves root
-// fails with ErrSymlinkEscapes, one whose target is not a valid path with
-// ErrBadSymlink. Open and List follow links the same way.
+// fails with [ErrSymlinkEscapes], one whose target is not a valid path with
+// ErrBadSymlink. [Client.Open] and [Client.List] follow links the same way.
 func (c *Client) Stat(ctx context.Context, root, name string) (*Info, error) {
 	var info *Info
 	_, err := c.withLinks(root, name, func(wn string) (*session.Response, error) {
@@ -452,7 +452,7 @@ func (c *Client) Stat(ctx context.Context, root, name string) (*Info, error) {
 	return info, err
 }
 
-// createdInfo builds an Info from a CREATE response and the response to
+// createdInfo builds an [Info] from a CREATE response and the response to
 // the FileInternalInformation query compounded with it.
 func createdInfo(create, query *session.Response) (*Info, error) {
 	if err := statusOf(wire.CmdCreate, create); err != nil {
@@ -483,8 +483,8 @@ type Handle struct {
 }
 
 // Open opens name in root for reading (files) or listing (directories),
-// following symbolic links as Stat does. The CREATE and the file id query
-// share one round trip.
+// following symbolic links as [Client.Stat] does. The CREATE and the file id
+// query share one round trip.
 func (c *Client) Open(ctx context.Context, root, name string) (*Handle, error) {
 	var h *Handle
 	final, err := c.withLinks(root, name, func(wn string) (*session.Response, error) {
@@ -545,7 +545,7 @@ func (c *Client) closeDetached(id wire.FileID) {
 
 // ReadDir returns the next batch of entries of the open directory h,
 // without "." and "..". restart starts the listing over. It returns
-// io.EOF when there are no more entries. A batch may be empty when the
+// [io.EOF] when there are no more entries. A batch may be empty when the
 // server sent only entries the client skips.
 func (c *Client) ReadDir(ctx context.Context, h *Handle, restart bool) ([]wire.DirEntry, error) {
 	r, err := c.queryDir(ctx, h.ID, restart)
@@ -570,7 +570,7 @@ func (c *Client) queryDir(ctx context.Context, id wire.FileID, restart bool) (*s
 
 // dirEntries decodes one QUERY_DIRECTORY response. It returns the usable
 // entries and how many entries the server sent in all, skipped ones
-// included, or io.EOF at the end of the listing.
+// included, or [io.EOF] at the end of the listing.
 func (c *Client) dirEntries(r *session.Response) (out []wire.DirEntry, sent int, err error) {
 	switch r.Header.Status {
 	case wire.StatusNoMoreFiles:
@@ -607,7 +607,7 @@ func (c *Client) dirEntries(r *session.Response) (out []wire.DirEntry, sent int,
 }
 
 // listing collects the pages of one directory listing within the limits
-// of its Client.
+// of its [Client].
 type listing struct {
 	c   *Client
 	out []wire.DirEntry
@@ -622,9 +622,9 @@ type listing struct {
 	empty int
 }
 
-// add adds the entries of one QUERY_DIRECTORY response. It returns io.EOF
-// at the end of the listing, ErrTooManyEntries when the listing passes a
-// limit, and an error matching session.ErrProtocol when the server keeps
+// add adds the entries of one QUERY_DIRECTORY response. It returns [io.EOF]
+// at the end of the listing, [ErrTooManyEntries] when the listing passes a
+// limit, and an error matching [session.ErrProtocol] when the server keeps
 // sending pages with nothing usable on them.
 func (l *listing) add(r *session.Response) error {
 	batch, sent, err := l.c.dirEntries(r)
@@ -672,7 +672,7 @@ func (c *Client) ListOpen(ctx context.Context, h *Handle) ([]wire.DirEntry, erro
 }
 
 // List returns the entries of directory name in root, following symbolic
-// links in the path as Stat does. The CREATE and two QUERY_DIRECTORY
+// links in the path as [Client.Stat] does. The CREATE and two QUERY_DIRECTORY
 // requests share one round trip: when the second one reports
 // STATUS_NO_MORE_FILES, a directory that fits in one buffer needs no more.
 // Further pages use the same handle. The CLOSE is sent without waiting for

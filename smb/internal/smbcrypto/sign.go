@@ -44,7 +44,7 @@ type Signer struct {
 	sum [sha256.Size]byte
 }
 
-// NewSigner returns a Signer for alg with key, which is the session key
+// NewSigner returns a [Signer] for alg with key, which is the session key
 // for HMAC-SHA256 (2.0.2 and 2.1) and the 16-byte derived signing key for
 // AES-CMAC and AES-GMAC (3.x).
 func NewSigner(alg uint16, key []byte) (*Signer, error) {

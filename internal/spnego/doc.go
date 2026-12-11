@@ -1,9 +1,11 @@
-// Package spnego encodes and decodes SPNEGO negotiation tokens
-// (NegTokenInit and NegTokenResp, RFC 4178 with the changes in MS-SPNG) and
-// runs one authentication mechanism through them. The DER encoding uses
-// golang.org/x/crypto/cryptobyte.
+// Package spnego implements SPNEGO negotiation for one authentication
+// mechanism.
 //
-// An Initiator offers a single Mechanism, sends its first token in the
+// It encodes and decodes the NegTokenInit and NegTokenResp tokens of RFC 4178,
+// with the changes in MS-SPNG. The DER encoding uses
+// [golang.org/x/crypto/cryptobyte].
+//
+// An [Initiator] offers a single [Mechanism], sends its first token in the
 // NegTokenInit, and passes the server's responseTokens to it until the server
 // reports accept-completed. When the mechanism has a session key, the
 // Initiator sends a mechListMIC and verifies the server's when one comes. It

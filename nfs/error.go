@@ -32,7 +32,7 @@ func (e *Error) Error() string {
 	return msg
 }
 
-// Unwrap returns the io/fs sentinel that matches the status: ErrNotExist,
+// Unwrap returns the [io/fs] sentinel that matches the status: ErrNotExist,
 // ErrPermission, ErrInvalid or ErrExist. It returns nil for other statuses.
 func (e *Error) Unwrap() error {
 	se := &proto.StatusError{Status: e.Status}

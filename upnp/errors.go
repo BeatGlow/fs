@@ -50,9 +50,9 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("upnp: error %d (%s)", e.Code, e.Description)
 }
 
-// Unwrap returns the io/fs sentinel that matches the code: [io/fs.ErrNotExist]
-// for 701, [io/fs.ErrInvalid] for 402, 600 and 601, [errors.ErrUnsupported]
-// for 401 and 602, and nil otherwise.
+// Unwrap returns the [io/fs] sentinel that matches the code:
+// [io/fs.ErrNotExist] for 701, [io/fs.ErrInvalid] for 402, 600 and 601,
+// [errors.ErrUnsupported] for 401 and 602, and nil otherwise.
 func (e *Error) Unwrap() error {
 	switch e.Code {
 	case cds.CodeNoSuchObject:
@@ -66,7 +66,7 @@ func (e *Error) Unwrap() error {
 }
 
 // wrapErr converts an internal error into the error returned to callers:
-// UPnP faults become *Error and limit errors match ErrLimit.
+// UPnP faults become [*Error] and limit errors match [ErrLimit].
 func wrapErr(err error) error {
 	var f *soap.Fault
 	switch {
@@ -83,7 +83,7 @@ func wrapErr(err error) error {
 	return err
 }
 
-// pathError wraps err in a *fs.PathError for op and name.
+// pathError wraps err in a [*io/fs.PathError] for op and name.
 func (c *core) pathError(op, name string, err error) error {
 	if err == nil {
 		return nil

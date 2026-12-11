@@ -1,4 +1,5 @@
-// Package data makes FTP data connections and runs transfers on them.
+// Package data implements FTP data connections and the transfers that run on
+// them.
 //
 // Passive mode asks with EPSV (RFC 2428) and falls back to PASV, whose
 // reply is parsed leniently (RFC 1123 §4.1.2.6). The data host is the

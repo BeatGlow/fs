@@ -2,9 +2,9 @@ package fs
 
 import "context"
 
-// TypedFileInfo is a FileInfo that also reports the Type of the file system
-// that actually serves the file. For composite file systems such as Union
-// and Mount this is the type of the underlying layer or mounted FS, not
+// TypedFileInfo is a [FileInfo] that also reports the Type of the file system
+// that actually serves the file. For composite file systems such as [Union]
+// and [Mount] this is the type of the underlying layer or mounted FS, not
 // "union" or the base type.
 type TypedFileInfo interface {
 	FileInfo
@@ -21,7 +21,7 @@ type TypedStatFS interface {
 }
 
 // StatTyped is a variant of Stat that also reports the Type of the file
-// system serving name. If f implements TypedStatFS its StatTyped method is
+// system serving name. If f implements [TypedStatFS] its StatTyped method is
 // used; otherwise the result of Stat is tagged with f.Type().
 func StatTyped(f FS, name string) (TypedFileInfo, error) {
 	if tf, ok := f.(TypedStatFS); ok {
@@ -71,7 +71,7 @@ func WithFSType(fi FileInfo, kind string) TypedFileInfo {
 	return typedFileInfo{FileInfo: fi, kind: kind}
 }
 
-// typedIdentityInfo keeps the IdentityInfo methods visible after tagging.
+// typedIdentityInfo keeps the [IdentityInfo] methods visible after tagging.
 type typedIdentityInfo struct {
 	typedFileInfo
 	id IdentityInfo

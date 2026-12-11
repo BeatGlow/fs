@@ -149,7 +149,7 @@ type Options struct {
 	// pins are the fingerprints from fs.TrustFingerprints.
 	pins []string
 
-	// Dialer connects the TCP socket. Default: a net.Dialer. Go only.
+	// Dialer connects the TCP socket. Default: a [net.Dialer]. Go only.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// DialTimeout bounds TCP connect, SSH handshake, authentication and
@@ -203,7 +203,7 @@ type Options struct {
 	// credentials provider is set.
 	password string
 
-	// agentSock is the agent socket; Dial fills it from SSH_AUTH_SOCK.
+	// agentSock is the agent socket; [Dial] fills it from SSH_AUTH_SOCK.
 	agentSock string
 
 	// creds comes from fs.WithCredentials.
@@ -327,7 +327,8 @@ func WithMaxReadFile(n int64) Option {
 	return func(o *Options) { o.MaxReadFile = n }
 }
 
-// errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
+// errInvalidOption wraps option errors so [errors.Is](err, fs.ErrInvalid)
+// holds.
 var errInvalidOption = fmt.Errorf("sftp: invalid option: %w", fs.ErrInvalid)
 
 // resolved returns a copy of o with every default applied and every value
@@ -432,7 +433,7 @@ func (o *Options) sessionConfig(addr, host string) session.Config {
 }
 
 // trustProvider returns the provider that decides about host keys: the one
-// from WithTrust, or known_hosts with the ask the policy selects.
+// from [WithTrust], or known_hosts with the ask the policy selects.
 func (o *Options) trustProvider() fs.TrustProvider {
 	if o.trust != nil {
 		return o.trust

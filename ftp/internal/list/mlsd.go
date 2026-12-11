@@ -1,8 +1,3 @@
-// Package list parses FTP directory listings: the machine-readable MLSD and
-// MLST facts of RFC 3659, and, as a best effort, the LIST output of Unix and
-// DOS/IIS servers, which no standard defines. All input is untrusted: the
-// parsers never panic, bound what they keep, and skip lines they do not
-// understand.
 package list
 
 import (
@@ -18,20 +13,13 @@ type Type int
 
 // Entry types.
 const (
-	// TypeUnknown is an entry whose type the listing did not say.
-	TypeUnknown Type = iota
-	// TypeFile is a regular file.
-	TypeFile
-	// TypeDir is a directory.
-	TypeDir
-	// TypeLink is a symbolic link.
-	TypeLink
-	// TypeOther is a device, pipe or anything else.
-	TypeOther
-	// TypeCurrent is the listed directory itself (MLSD cdir).
-	TypeCurrent
-	// TypeParent is the parent directory (MLSD pdir).
-	TypeParent
+	TypeUnknown Type = iota // an entry whose type the listing did not say.
+	TypeFile                // a regular file.
+	TypeDir                 // a directory.
+	TypeLink                // a symbolic link.
+	TypeOther               // a device, pipe or anything else.
+	TypeCurrent             // the listed directory itself (MLSD cdir).
+	TypeParent              // the parent directory (MLSD pdir).
 )
 
 // Entry is one listed name with what the listing said about it.
@@ -85,11 +73,11 @@ type Entry struct {
 	Group string
 
 	// HasFacts says the entry came from MLSD or MLST, so RawFacts and
-	// FactMap are meaningful. It is false for LIST.
+	// [Entry.FactMap] are meaningful. It is false for LIST.
 	HasFacts bool
 
 	// RawFacts is the fact list as sent, "type=file;size=1;" without the
-	// name. It shares memory with Name; FactMap parses it on demand, so a
+	// name. It shares memory with Name; [Entry.FactMap] parses it on demand, so a
 	// large listing does not hold a map per entry.
 	RawFacts string
 }
@@ -165,7 +153,7 @@ var knownFacts = [...]string{
 
 // factName returns the lower-case form of the fact name k. A name that
 // matches a known one in ASCII case-insensitively returns the shared
-// constant, which avoids the allocation strings.ToLower makes for a name
+// constant, which avoids the allocation [strings.ToLower] makes for a name
 // such as "UNIX.mode".
 func factName(k string) string {
 	for _, name := range knownFacts {

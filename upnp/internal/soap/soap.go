@@ -1,13 +1,3 @@
-// Package soap is the UPnP control client: SOAP 1.1 over HTTP as the UPnP
-// Device Architecture 1.1 §3.2 uses it, with RPC-style bodies and UPnPError
-// faults.
-//
-// A request is "POST <control URL>" with a SOAPACTION header naming the
-// service type and action, and an envelope whose body holds one element per
-// action with one child per in argument. The response body holds
-// "<actionResponse>" with the out arguments, or a Fault whose detail carries
-// a UPnPError with an error code. Responses are read with a token loop under
-// a byte limit (the caller's) and an element limit (this package's).
 package soap
 
 import (
@@ -57,6 +47,7 @@ const (
 
 	// maxArgs bounds the out arguments kept from one response.
 	maxArgs = 32
+
 	// maxSmallArg bounds every out argument except the one named in
 	// Call.BigArg.
 	maxSmallArg = 4096
@@ -117,7 +108,7 @@ type Call struct {
 }
 
 // Do invokes the action and returns its out arguments by name. A fault comes
-// back as a *Fault; HTTP failures as httpx errors.
+// back as a [*Fault]; HTTP failures as httpx errors.
 func (c *Call) Do(ctx context.Context) (map[string]string, error) {
 	body := Envelope(c.ServiceType, c.Action, c.Args)
 	req := &http.Request{
@@ -158,8 +149,8 @@ func (c *Call) Do(ctx context.Context) (map[string]string, error) {
 }
 
 // ParseResponse reads a SOAP response envelope for action. It returns the
-// out arguments, or a *Fault. bigArg may be up to maxBig bytes; other
-// arguments are cut at 4 KiB. A body without "<actionResponse>" or a Fault is
+// out arguments, or a [*Fault]. bigArg may be up to maxBig bytes; other
+// arguments are cut at 4 KiB. A body without "<actionResponse>" or a [Fault] is
 // ErrMalformed: some servers answer 200 with an empty envelope.
 func ParseResponse(r io.Reader, action, bigArg string, maxBig int) (map[string]string, error) {
 	x := xmlx.NewReader(r, xmlx.Limits{}, false)
@@ -255,7 +246,7 @@ func textOrLimit(x *xmlx.Reader, limit int) (string, error) {
 	return v, nil
 }
 
-// readFault reads a Fault element and returns its UPnPError.
+// readFault reads a [Fault] element and returns its UPnPError.
 func readFault(x *xmlx.Reader) (*Fault, error) {
 	f := &Fault{}
 	depth := x.Depth()

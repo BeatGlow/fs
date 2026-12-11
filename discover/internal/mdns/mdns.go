@@ -28,7 +28,7 @@ const (
 	packetQueue         = 256
 )
 
-// Config configures a Backend. The zero value browses every service type on
+// Config configures a [Backend]. The zero value browses every service type on
 // every suitable interface with one-shot queries.
 type Config struct {
 	// Network supplies interfaces and sockets. Default: the operating
@@ -100,17 +100,17 @@ func (c Config) resolved() Config {
 	return c
 }
 
-// Backend is the mDNS discovery backend. It implements registry.Backend.
+// Backend is the mDNS discovery backend. It implements [registry.Backend].
 type Backend struct {
 	cfg Config
 }
 
 var _ registry.Backend = (*Backend)(nil)
 
-// New returns a Backend for cfg.
+// New returns a [Backend] for cfg.
 func New(cfg Config) *Backend { return &Backend{cfg: cfg.resolved()} }
 
-// Source returns registry.MDNS.
+// Source returns [registry.MDNS].
 func (*Backend) Source() registry.Source { return source }
 
 // linkKey identifies a socket by interface name, family and mode.
@@ -149,7 +149,7 @@ type session struct {
 	qDelay  time.Duration
 }
 
-// Run browses until ctx is done. See registry.Backend.
+// Run browses until ctx is done. See [registry.Backend].
 func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) error {
 	cfg := b.cfg
 	types := wantedTypes(cfg.Kinds)

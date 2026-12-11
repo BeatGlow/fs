@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -35,7 +35,7 @@ func TestTLSStateRace(t *testing.T) {
 		},
 	}
 	srv := start(t, testTree(), o)
-	f := dialURL(t, urlFor(srv, "ftp", "/", "maxconns=4"), pfs.WithRootCAs(srv.RootCAs),
+	f := dialURL(t, urlFor(srv, "ftp", "/", "maxconns=4"), fs.WithRootCAs(srv.RootCAs),
 		WithTimeouts(2*time.Second, 2*time.Second, 5*time.Second, 0))
 
 	var wg sync.WaitGroup

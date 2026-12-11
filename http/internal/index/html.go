@@ -14,7 +14,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-// Flavor names the server layout ParseHTML recognized.
+// Flavor names the server layout [ParseHTML] recognized.
 type Flavor int
 
 // Recognized layouts.
@@ -394,7 +394,7 @@ search:
 	return t, size, false, ok
 }
 
-// splitWords splits b around white space as strings.Fields does, appending
+// splitWords splits b around white space as [strings.Fields] does, appending
 // the words to dst.
 func splitWords(dst [][]byte, b []byte) [][]byte {
 	start := -1
@@ -440,9 +440,9 @@ var isoLayouts = [...]string{"2006-01-02T15:04:05Z", "2006-01-02T15:04:05Z07:00"
 
 // parseTimeAt reads a time from the front of words and returns the number of
 // words it used. It accepts the layouts in twoWordLayouts and isoLayouts, with
-// the strictness of time.ParseInLocation. A hand-written reader takes the
+// the strictness of [time.ParseInLocation]. A hand-written reader takes the
 // plain forms; a word shaped like a date that it rejects goes to
-// time.ParseInLocation, so the two never disagree.
+// [time.ParseInLocation], so the two never disagree.
 func parseTimeAt(words [][]byte, loc *time.Location) (time.Time, int, bool) {
 	w := words[0]
 	if len(w) >= 20 && w[4] == '-' && w[10] == 'T' {

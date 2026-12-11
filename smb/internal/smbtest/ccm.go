@@ -13,7 +13,7 @@ import (
 // written from RFC 3610 alone and separate from the client's.
 
 // ccm is CCM mode over a 128-bit block cipher (RFC 3610 2). It implements
-// cipher.AEAD.
+// [cipher.AEAD].
 type ccm struct {
 	block     cipher.Block
 	nonceSize int // 15 - L
@@ -54,7 +54,7 @@ func (c *ccm) maxLen() uint64 {
 // Seal encrypts and authenticates plaintext and appends the ciphertext
 // and the encrypted tag U to dst (RFC 3610 2.2 to 2.4). It panics on a
 // nonce of the wrong size or a message longer than the length field holds,
-// as cipher.AEAD implementations do.
+// as [cipher.AEAD] implementations do.
 func (c *ccm) Seal(dst, nonce, plaintext, additionalData []byte) []byte {
 	if len(nonce) != c.nonceSize {
 		panic("smbtest: CCM nonce of the wrong size")

@@ -81,7 +81,7 @@ func (l *login) allowRelogin() bool {
 //
 // charge, when set, is called once when the response is produced, before
 // it can be sent. If it returns false the response is dropped and
-// Continue fails with ErrReloginLimit, so nothing leaves the client.
+// Continue fails with [ErrReloginLimit], so nothing leaves the client.
 type sentMech struct {
 	spnego.Mechanism
 	charge   func() bool
@@ -375,7 +375,7 @@ func (e *loginError) Unwrap() error { return e.err }
 // enough here", so that other credentials might work. For an anonymous or
 // guest session a missing share counts too: some servers (TrueNAS among
 // them) answer STATUS_BAD_NETWORK_NAME when the user cannot enter the
-// share's directory. Encryption that the server or EncryptOn asks
+// share's directory. Encryption that the server or [EncryptOn] asks
 // for counts only after such a session, which has no keys: a user session
 // that cannot encrypt (a 2.x dialect, no shared cipher) will not encrypt
 // with other credentials either. An empty password is the exception: a
@@ -401,9 +401,9 @@ func retryable(err error, weak bool) bool {
 	return false
 }
 
-// final turns the last refusal into the error Dial returns: one that
-// names the share and matches io/fs.ErrNotExist for a share that does not
-// exist, one that matches ErrAuth for a refusal, and err itself otherwise.
+// final turns the last refusal into the error [Dial] returns: one that
+// names the share and matches [io/fs.ErrNotExist] for a share that does not
+// exist, one that matches [ErrAuth] for a refusal, and err itself otherwise.
 func (l *login) final(err error, share string, anonymous bool) error {
 	if errors.Is(err, ErrUnsigned) {
 		return fmt.Errorf("%w (share %q)", ErrUnsigned, share)

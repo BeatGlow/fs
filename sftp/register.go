@@ -27,7 +27,7 @@ func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 	return f, nil
 }
 
-// openConfig is the code path of the registry opener and of Dial.
+// openConfig is the code path of the registry opener and of [Dial].
 func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error) {
 	host := u.Hostname()
 	if host == "" {
@@ -95,16 +95,18 @@ func rootArg(p string) string {
 // directory: sftp://host/~/music is the "music" directory inside it, and an
 // empty path or sftp://host/~ is the login directory itself. A password in
 // the URL is a static fallback for when no credentials provider is given;
-// avoid it, and pass [pfs.WithCredentials] instead.
+// avoid it, and pass [github.com/BeatGlow/fs.WithCredentials] instead.
 //
-// Dial uses the query parameters and options as [pfs.Open] does: the url
-// tags of [Options] first, then opts in the order given. opts mix this
-// package's [Option] values with [pfs.WithCredentials] and [pfs.WithLogger];
-// an option for another kind of file system fails with [pfs.ErrOptionKind].
+// Dial uses the query parameters and options as [github.com/BeatGlow/fs.Open]
+// does: the url tags of [Options] first, then opts in the order given. opts mix
+// this package's [Option] values with [github.com/BeatGlow/fs.WithCredentials]
+// and [github.com/BeatGlow/fs.WithLogger]; an option for another kind of file
+// system fails with [github.com/BeatGlow/fs.ErrOptionKind].
 //
-// With [pfs.WithAddress] Dial connects to that address instead of resolving
-// the URL's host, on the URL's port; the host key check, known_hosts and
-// trust requests still use the URL's host. A custom Dialer gets the address.
+// With [github.com/BeatGlow/fs.WithAddress] Dial connects to that address
+// instead of resolving the URL's host, on the URL's port; the host key check,
+// known_hosts and trust requests still use the URL's host. A custom Dialer gets
+// the address.
 //
 // ctx bounds connecting only. Call [FS.Close] to release the connection.
 func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {

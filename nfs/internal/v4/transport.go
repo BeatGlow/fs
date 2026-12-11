@@ -105,7 +105,7 @@ func (t *transport) null(ctx context.Context) error {
 // budget it tries once.
 //
 // Reconnects are serialized, but a caller waits for its turn only as long as
-// ctx lives, and [transport.close] ends a reconnect in progress.
+// ctx lives, and transport.close ends a reconnect in progress.
 func (t *transport) reconnect(ctx context.Context) error {
 	select {
 	case t.reconnecting <- struct{}{}:

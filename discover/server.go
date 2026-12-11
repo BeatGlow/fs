@@ -18,7 +18,7 @@ import (
 	"github.com/BeatGlow/fs"
 )
 
-// ServerInfo describes a discovered server. It is a snapshot; Server.Info
+// ServerInfo describes a discovered server. It is a snapshot; [Server.Info]
 // returns a new one each call.
 type ServerInfo struct {
 	// ID identifies the server within the neighbourhood: kind, host
@@ -35,7 +35,7 @@ type ServerInfo struct {
 	// Host is the host name the server announced, or "" if only addresses
 	// are known. The URL uses an mDNS ".local" name, so host keys and
 	// certificates stay bound to it, and the connection goes to the first
-	// observed address through fs.WithAddress, never through unicast DNS,
+	// observed address through [fs.WithAddress], never through unicast DNS,
 	// which a rogue DHCP or DNS server controls. Any other name (NetBIOS,
 	// WS-Discovery) is for display only: the URL holds the first observed
 	// address.
@@ -164,10 +164,11 @@ func hostOfAddr(a netip.Addr) string {
 }
 
 // Server is a discovered service. It is a file system of its own kind: its
-// methods connect on first use through fs.Open with the options discover
-// was given (credentials only with WithDiscoveredCredentials), and cache the connection. A Server of a kind that no package
-// has registered reports Supported false and fails every file operation with
-// an error wrapping errors.ErrUnsupported.
+// methods connect on first use through [fs.Open] with the options discover was
+// given (credentials only with [WithDiscoveredCredentials]), and cache the
+// connection. A Server of a kind that no package has registered reports
+// Supported false and fails every file operation with an error wrapping
+// [errors.ErrUnsupported].
 //
 // A Server whose open fails is not retried without limit: after three failed
 // opens within ten minutes, file operations return an error wrapping the
@@ -189,7 +190,7 @@ type Server struct {
 	pin  *urlPin // URL fields fixed by the first observation
 
 	// origin is the source whose observation created the server and so set
-	// its URL.
+	// its [Server.URL].
 	origin Source
 
 	omu     sync.Mutex
@@ -208,8 +209,8 @@ type Server struct {
 }
 
 const (
-	// maxFailedOpens is how many failed opens a Server tolerates within
-	// failedOpenWindow before it stops calling fs.Open.
+	// maxFailedOpens is how many failed opens a [Server] tolerates within
+	// failedOpenWindow before it stops calling [fs.Open].
 	maxFailedOpens   = 3
 	failedOpenWindow = 10 * time.Minute
 )
@@ -264,7 +265,7 @@ func (s *Server) Info() ServerInfo {
 	return s.info.clone()
 }
 
-// URL returns the URL fs.Open is given to connect. It never has a password.
+// URL returns the URL [fs.Open] is given to connect. It never has a password.
 // Once a server has a URL, later announcements do not change its host, port,
 // path, user name or the address it uses; a conflicting announcement becomes
 // a server of its own.
@@ -284,7 +285,7 @@ func (s *Server) URL() *url.URL {
 func (s *Server) Supported() bool { return slices.Contains(fs.Kinds(), s.kind) }
 
 // Close closes the connection, if one was opened. Later file operations fail
-// with an error wrapping fs.ErrClosed. Closing twice is not an error.
+// with an error wrapping [fs.ErrClosed]. Closing twice is not an error.
 func (s *Server) Close() error {
 	s.omu.Lock()
 	if s.closed {
@@ -405,10 +406,10 @@ func (s *Server) fs(ctx context.Context, op, name string) (*connection, error) {
 	}
 }
 
-// pinnedName returns the name a credentials or trust prompt shows: the one
-// the server's first observation carried. A later announcement from any
-// machine on the network can replace Info().Name, and a prompt must not
-// change under a user who already decided about this server.
+// pinnedName returns the name a credentials or trust prompt shows: the one the
+// server's first observation carried. A later announcement from any machine on
+// the network can replace [Server.Info]().Name, and a prompt must not change
+// under a user who already decided about this server.
 func (s *Server) pinnedName() string {
 	s.tbl.mu.RLock()
 	defer s.tbl.mu.RUnlock()
@@ -430,12 +431,12 @@ func (s *Server) pinnedAddr() netip.Addr {
 }
 
 // provider returns the credentials provider for opening this server. It
-// names the server in every request: Name is the advertised name and Source
+// names the server in every request: Name is the advertised name and [Source]
 // the mechanism that announced it.
 //
 // With share set, p also answers logins and keeps its KeyProvider method, if
 // it has one. Without it the provider answers every login with
-// fs.ErrNoCredentials. Either way it is a fs.TrustProvider: a file system
+// [fs.ErrNoCredentials]. Either way it is a [fs.TrustProvider]: a file system
 // that finds none decides about unknown host keys by itself (SFTP appends
 // them to known_hosts), and a discovered server is not one the user chose.
 // Trust goes to p if p is a TrustProvider and declines otherwise.
@@ -467,7 +468,7 @@ func (s *Server) provider(p fs.CredentialsProvider, share bool) fs.CredentialsPr
 	return fs.NewHelper(h)
 }
 
-// connect opens the file system for the server's URL.
+// connect opens the file system for the server's [Server.URL].
 func (s *Server) connect(ctx context.Context) (fs.FS, error) {
 	s.handedOut.Store(false)
 	return fs.Open(ctx, s.URL().String(), s.tbl.openOptions(s)...)

@@ -68,13 +68,13 @@ func (s *Session) Conn() *Conn { return s.conn }
 
 // SessionSetup authenticates a new session with mech, wrapped in SPNEGO
 // (MS-SMB2 sections 3.2.4.2.3 and 3.2.5.3). A rejected login is returned
-// as a *StatusError for SESSION_SETUP, for example STATUS_LOGON_FAILURE.
+// as a [*StatusError] for SESSION_SETUP, for example STATUS_LOGON_FAILURE.
 //
 // A session with a key (a user login) signs every request and requires a
 // valid signature on every response, the final SESSION_SETUP response
 // included, on every dialect. The one exception is an unsigned final
 // response flagged guest or null, which makes an unsigned session. Guest
-// and anonymous sessions are unsigned, and fail with ErrSigningUnavailable
+// and anonymous sessions are unsigned, and fail with [ErrSigningUnavailable]
 // when Config.RequireSigning is set.
 func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Session, error) {
 	n := c.Negotiated()
@@ -178,18 +178,18 @@ func (c *Conn) SessionSetup(ctx context.Context, mech spnego.Mechanism) (*Sessio
 //     for a session that is neither guest nor null (MS-SMB2 section
 //     3.3.5.5.3, step 12), and it can only sign with the key of the user's
 //     password, so a valid signature next to IS_GUEST or IS_NULL is a
-//     contradiction and fails with ErrProtocol. So does a missing
+//     contradiction and fails with [ErrProtocol]. So does a missing
 //     mechListMIC the server asked for.
 //   - An unsigned final response must carry IS_GUEST or IS_NULL: step 12
 //     makes the server sign every other one, on every dialect. Without
-//     either flag it fails with ErrProtocol.
+//     either flag it fails with [ErrProtocol].
 //   - An unsigned response with IS_GUEST or IS_NULL makes an unsigned
 //     session, as for a mechanism without a key. That is how a server that
 //     maps a bad password to guest answers. Anyone on the path can forge
 //     such a response, but smb refuses a guest session for a user login
 //     and the refusal is final (the provider is not asked again), so the
 //     forgery gains no access and collects no further attempt. A refused
-//     answer carries ErrUnsignedGuest next to the reason (encryption or
+//     answer carries [ErrUnsignedGuest] next to the reason (encryption or
 //     signing) that made the session unusable.
 func (c *Conn) finishSession(s *Session, mech spnego.Mechanism, preauth *smbcrypto.PreauthHash, final *Response, missingMIC error) error {
 	n := c.Negotiated()
@@ -300,7 +300,7 @@ func (s *Session) Logoff(ctx context.Context) error {
 
 // Echo sends an ECHO request on the session (MS-SMB2 section 2.2.28) and
 // waits for the answer. It is the keepalive: it fails when the connection
-// is dead and returns a *StatusError when the server has dropped or
+// is dead and returns a [*StatusError] when the server has dropped or
 // expired the session.
 func (s *Session) Echo(ctx context.Context) error {
 	resp, _, err := s.conn.roundTrip(ctx, &Request{Command: wire.CmdEcho, SessionID: s.ID, Body: wire.AppendEmpty4})

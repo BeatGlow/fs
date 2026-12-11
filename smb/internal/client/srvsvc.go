@@ -76,7 +76,7 @@ var ErrShareEnum = errors.New("smb: share enumeration failed")
 // ListShares returns the shares of the server tree is connected to. tree
 // must be a connection to IPC$. It opens the srvsvc pipe, binds the
 // interface and calls NetrShareEnum at level 1 (MS-SRVS section 3.1.4.8).
-// A server that refuses the pipe gives the *session.StatusError of the
+// A server that refuses the pipe gives the [*session.StatusError] of the
 // CREATE.
 func ListShares(ctx context.Context, tree *session.Tree, log logx.Logger) ([]Share, error) {
 	r := &wire.CreateRequest{
@@ -130,7 +130,7 @@ func ListShares(ctx context.Context, tree *session.Tree, log logx.Logger) ([]Sha
 }
 
 // rpcError wraps a DCE/RPC failure; transport errors pass unchanged. A
-// broken PDU also matches session.ErrProtocol, like any other protocol
+// broken PDU also matches [session.ErrProtocol], like any other protocol
 // violation by the server.
 func rpcError(err error) error {
 	var fault *dcerpc.FaultError
@@ -233,7 +233,7 @@ type pipe struct {
 	id   wire.FileID
 }
 
-// Transceive implements dcerpc.Transport.
+// Transceive implements [dcerpc.Transport].
 func (p *pipe) Transceive(ctx context.Context, pdu []byte) ([]byte, error) {
 	r := &wire.IoctlRequest{CtlCode: wire.FsctlPipeTransceive, FileID: p.id, Input: pdu, MaxOutputResponse: pipeBuffer}
 	req := p.tree.Request(wire.CmdIoctl, func(b []byte, base int) ([]byte, error) {
@@ -254,7 +254,7 @@ func (p *pipe) Transceive(ctx context.Context, pdu []byte) ([]byte, error) {
 	return checkPipeData(out.Output)
 }
 
-// Read implements dcerpc.Transport.
+// Read implements [dcerpc.Transport].
 func (p *pipe) Read(ctx context.Context) ([]byte, error) {
 	r := &wire.ReadRequest{FileID: p.id, Length: pipeBuffer}
 	req := p.tree.Request(wire.CmdRead, func(b []byte, base int) ([]byte, error) {

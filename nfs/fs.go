@@ -27,8 +27,8 @@ const (
 	maxResolveWalk = 4096 // path components looked at, links expanded
 )
 
-// Attr holds the attributes the server reported for a file. [FileInfo.Sys]
-// returns a *Attr.
+// Attr holds the attributes the server reported for a file.
+// [io/fs.FileInfo.Sys] returns a *Attr.
 type Attr = proto.Attr
 
 // FileType is the kind of object an [Attr] describes.
@@ -70,16 +70,17 @@ type core struct {
 	dirLimits dirLimits
 }
 
-// dirLimits bounds one directory listing; see [maxDirEntries].
+// dirLimits bounds one directory listing; see maxDirEntries.
 type dirLimits struct{ entries, pages int }
 
 // FS is a read-only NFS file system. It implements [io/fs.FS],
-// [io/fs.ReadFileFS], [io/fs.ReadDirFS], [io/fs.StatFS] and [io/fs.SubFS],
-// and the github.com/BeatGlow/fs interfaces on top of them. All methods are safe for
-// concurrent use.
+// [io/fs.ReadFileFS], [io/fs.ReadDirFS], [io/fs.StatFS] and [io/fs.SubFS], and
+// the [github.com/BeatGlow/fs] interfaces on top of them. All methods are safe
+// for concurrent use.
 type FS struct {
 	c    *core
 	root proto.Entry
+
 	// rel is the export-relative path of the root of this view; empty for
 	// the export itself.
 	rel []string
@@ -97,18 +98,20 @@ var (
 )
 
 // Dial connects to the NFS server named by rawURL and mounts its export. The
-// URL has the form accepted by [fs.Open] (see the package documentation):
-// "nfs://host[:port]/export[?param=value...]". It tries the versions of
-// [WithVersions] (default 4.2, 4.1, 4.0) in order and uses the first one the
-// server supports.
+// URL has the form accepted by [github.com/BeatGlow/fs.Open] (see the package
+// documentation): "nfs://host[:port]/export[?param=value...]". It tries the
+// versions of [WithVersions] (default 4.2, 4.1, 4.0) in order and uses the
+// first one the server supports.
 //
-// opts mix the root package's options ([fs.WithLogger], [fs.WithCredentials])
-// with this package's [Option] values. Dial treats them as [fs.Open] does: URL
+// opts mix the root package's options ([github.com/BeatGlow/fs.WithLogger],
+// [github.com/BeatGlow/fs.WithCredentials]) with this package's [Option]
+// values. Dial treats them as [github.com/BeatGlow/fs.Open] does: URL
 // parameters first, then options in order, and an option for another kind of
-// file system fails with [fs.ErrOptionKind].
+// file system fails with [github.com/BeatGlow/fs.ErrOptionKind].
 //
-// With [fs.WithAddress] the connection goes to that address (with the URL's
-// port) instead of the resolved URL host, through a custom Dialer too.
+// With [github.com/BeatGlow/fs.WithAddress] the connection goes to that address
+// (with the URL's port) instead of the resolved URL host, through a custom
+// Dialer too.
 //
 // ctx bounds connecting only. Call [FS.Close] to release the connection.
 func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {
@@ -130,7 +133,7 @@ func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error
 	return openConfig(ctx, u, cfg, nil)
 }
 
-// dialOptions is Dial with the options already collected.
+// dialOptions is [Dial] with the options already collected.
 func dialOptions(ctx context.Context, addr, export string, opts *Options) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
@@ -361,7 +364,7 @@ func hasPrefix(s, prefix []string) bool {
 // Stat returns the file info of name, following symlinks.
 func (f *FS) Stat(name string) (gofs.FileInfo, error) { return f.StatContext(nil, name) } //nolint:staticcheck // nil means no cancellation
 
-// StatContext is like Stat and honours ctx.
+// StatContext is like [FS.Stat] and honours ctx.
 func (f *FS) StatContext(ctx context.Context, name string) (gofs.FileInfo, error) {
 	ctx, done, err := f.c.begin(ctx, "stat", name)
 	if err != nil {
@@ -381,12 +384,12 @@ func (f *FS) StatContext(ctx context.Context, name string) (gofs.FileInfo, error
 	return f.c.newInfo(baseName(name), attr), nil
 }
 
-// StatTyped is like Stat but also reports the file system type, "nfs".
+// StatTyped is like [FS.Stat] but also reports the file system type, "nfs".
 func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// StatTypedContext is like StatTyped and honours ctx.
+// StatTypedContext is like [FS.StatTyped] and honours ctx.
 func (f *FS) StatTypedContext(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	fi, err := f.StatContext(ctx, name)
 	if err != nil {
@@ -412,8 +415,8 @@ func (f *FS) Open(name string) (gofs.File, error) {
 	return file, nil
 }
 
-// OpenContext is like Open and honours ctx while resolving and opening. The
-// file itself outlives ctx.
+// OpenContext is like [FS.Open] and honours ctx while resolving and opening.
+// The file itself outlives ctx.
 func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	ctx, done, err := f.c.begin(ctx, "open", name)
 	if err != nil {
@@ -455,7 +458,7 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 // ReadFile returns the contents of the named file.
 func (f *FS) ReadFile(name string) ([]byte, error) { return f.ReadFileContext(nil, name) } //nolint:staticcheck // nil means no cancellation
 
-// ReadFileContext is like ReadFile and honours ctx.
+// ReadFileContext is like [FS.ReadFile] and honours ctx.
 func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	ctx, done, err := f.c.begin(ctx, "readfile", name)
 	if err != nil {
@@ -551,8 +554,8 @@ func readLimit(size uint64, maxFile int64) int64 {
 
 // readAll reads of to the end. size is only a hint: it comes from the
 // server, so the buffer grows with the data that arrives, and a file that
-// yields more than size plus [readFileSlack] bytes, or more than maxFile,
-// fails with [errBigFile].
+// yields more than size plus readFileSlack bytes, or more than maxFile,
+// fails with errBigFile.
 func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk int, maxFile int64) ([]byte, error) {
 	chunk = max(chunk, 4096)
 	limit := readLimit(size, maxFile)
@@ -583,7 +586,7 @@ func readAll(ctx context.Context, of proto.OpenFile, size uint64, chunk int, max
 // file name.
 func (f *FS) ReadDir(name string) ([]gofs.DirEntry, error) { return f.ReadDirContext(nil, name) } //nolint:staticcheck // nil means no cancellation
 
-// ReadDirContext is like ReadDir and honours ctx.
+// ReadDirContext is like [FS.ReadDir] and honours ctx.
 func (f *FS) ReadDirContext(ctx context.Context, name string) ([]gofs.DirEntry, error) {
 	d, err := f.OpenContext(ctx, name)
 	if err != nil {

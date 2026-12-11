@@ -1,12 +1,3 @@
-// Package netbios is the NetBIOS name service backend. It sends NODE STATUS
-// requests (RFC 1002 section 4.2.17) for the name "*" to the broadcast
-// address of each IPv4 interface from an ephemeral UDP port, then asks each
-// responder again by unicast before believing it. A host with an active
-// unique <20> name (the file server service) is reported as an SMB server
-// named after that name, in the workgroup named by its group <00> name.
-//
-// The backend only asks questions. It never registers, defends, queries
-// or releases names, and it never answers anyone.
 package netbios
 
 import (
@@ -18,7 +9,7 @@ import (
 	"github.com/BeatGlow/fs/internal/logx"
 )
 
-// Options configures a Backend. The zero value selects the defaults.
+// Options configures a [Backend]. The zero value selects the defaults.
 type Options struct {
 	// Interfaces limits the system sockets to the named interfaces. Default:
 	// every interface that is up, broadcast-capable and not loopback.
@@ -51,7 +42,7 @@ type Options struct {
 	// transports. It is called once by Run.
 	Endpoints func(ctx context.Context) ([]Endpoint, error)
 
-	// Now replaces time.Now.
+	// Now replaces [time.Now].
 	Now func() time.Time
 
 	// Log receives debug messages. A nil Logger (the zero value) logs nothing.

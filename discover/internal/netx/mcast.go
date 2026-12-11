@@ -85,6 +85,6 @@ func ListenShared(ctx context.Context, network, addr string) (*net.UDPConn, erro
 	return pc.(*net.UDPConn), nil //nolint:forcetypeassert // ListenPacket on a udp network returns a *UDPConn
 }
 
-// ErrShareUnsupported is returned by ListenShared where binding a port that
+// ErrShareUnsupported is returned by [ListenShared] where binding a port that
 // other programs also use is not implemented.
 var ErrShareUnsupported = errors.New("netx: sharing a UDP port is not supported on this platform")

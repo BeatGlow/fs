@@ -32,12 +32,12 @@ const (
 )
 
 // authError is a sentinel authentication failure. It also matches
-// fs.ErrPermission.
+// [fs.ErrPermission].
 type authError struct{ msg string }
 
 func (e *authError) Error() string { return e.msg }
 
-// Is reports whether target is fs.ErrPermission.
+// Is reports whether target is [fs.ErrPermission].
 func (e *authError) Is(target error) bool { return target == fs.ErrPermission }
 
 var (
@@ -67,7 +67,7 @@ type Auth struct {
 
 	// Credentials supplies the user name and password for Basic and Digest.
 	// It is called when the server asks, with Attempt counting from 1 for
-	// each origin and realm. The client stops after fs.ErrNoCredentials or
+	// each origin and realm. The client stops after [fs.ErrNoCredentials] or
 	// 3 attempts. Nil: Basic and Digest are not available.
 	Credentials fs.CredentialsProvider
 

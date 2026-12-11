@@ -1,8 +1,10 @@
-// Package mdns is the DNS-SD browser behind the discover package. It sends
-// multicast DNS queries (RFC 6762) for the file service types of RFC 6763,
-// resolves PTR, SRV, TXT, A and AAAA records into registry.Announcement
-// values and keeps a TTL cache so that expiry and goodbyes become
-// announcements with Gone set.
+// Package mdns implements the multicast DNS service discovery backend of
+// package discover.
+//
+// It sends multicast DNS queries (RFC 6762) for the file service types of RFC
+// 6763, resolves PTR, SRV, TXT, A and AAAA records into [registry.Announcement]
+// values and keeps a TTL cache so that expiry and goodbyes become announcements
+// with Gone set.
 //
 // The backend never answers queries and never publishes records. It starts
 // with one-shot queries from an ephemeral port (RFC 6762 sections 5.1 and

@@ -3,7 +3,7 @@ package http_test
 import (
 	"context"
 	"net"
-	nethttp "net/http"
+	gohttp "net/http"
 	"net/netip"
 	"net/url"
 	"sync/atomic"
@@ -17,7 +17,7 @@ import (
 func TestOpenWithAddress(t *testing.T) {
 	t.Parallel()
 	loopback := netip.MustParseAddr("127.0.0.1")
-	noProxy := http.WithProxy(func(*nethttp.Request) (*url.URL, error) { return nil, nil })
+	noProxy := http.WithProxy(func(*gohttp.Request) (*url.URL, error) { return nil, nil })
 	tests := []struct {
 		name      string
 		tls       bool

@@ -101,8 +101,8 @@ func (f *FS) open(ctx context.Context, op, name string) (*File, error) {
 }
 
 // PreferredReadSize is the read size that suits the server; package
-// github.com/BeatGlow/fs uses it as the io.Copy buffer size. It spans a whole
-// pipelined read-ahead window.
+// [github.com/BeatGlow/fs] uses it as the [io.Copy] buffer size. It spans a
+// whole pipelined read-ahead window.
 func (f *File) PreferredReadSize() int {
 	w := f.c.opts.ReadAhead
 	if w <= 0 {
@@ -126,7 +126,7 @@ func (f *File) begin(ctx context.Context, op string) (context.Context, context.C
 	return f.c.begin(ctx, op, f.name)
 }
 
-// fail wraps err for the caller; io.EOF passes through unchanged.
+// fail wraps err for the caller; [io.EOF] passes through unchanged.
 func (f *File) fail(op string, err error) error {
 	if err == nil || err == io.EOF { //nolint:errorlint // io.EOF is returned as is by contract
 		return err
@@ -195,7 +195,7 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64) (int, error) {
 // in one pipelined request, and serves small reads from that buffer.
 func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //nolint:staticcheck // nil means no cancellation
 
-// ReadContext is like Read and honours ctx.
+// ReadContext is like [File.Read] and honours ctx.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.dir {
 		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
@@ -248,8 +248,8 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	return m, nil
 }
 
-// readBuffered serves a Read from the read-ahead buffer without starting an
-// operation. It declines whenever the slow path has something to say: an
+// readBuffered serves a [File.Read] from the read-ahead buffer without starting
+// an operation. It declines whenever the slow path has something to say: an
 // empty p, a closed file or file system, a finished ctx, or a miss.
 func (f *File) readBuffered(ctx context.Context, p []byte) (n int, ok bool) {
 	if len(p) == 0 || f.closed.Load() || f.c.closed.Load() || (ctx != nil && ctx.Err() != nil) {
@@ -270,7 +270,7 @@ func (f *File) readBuffered(ctx context.Context, p []byte) (n int, ok bool) {
 // together. At the end of the file it returns the bytes read and [io.EOF].
 func (f *File) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext(nil, p, off) } //nolint:staticcheck // nil means no cancellation
 
-// ReadAtContext is like ReadAt and honours ctx.
+// ReadAtContext is like [File.ReadAt] and honours ctx.
 func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.dir {
 		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errIsDir)}
@@ -287,14 +287,14 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	return n, f.fail("read", err)
 }
 
-// Seek sets the offset for the next Read. [io.SeekEnd] is relative to the
-// size the server reported at Open; it fails when the server reported none.
+// Seek sets the offset for the next [File.Read]. [io.SeekEnd] is relative to
+// the size the server reported at Open; it fails when the server reported none.
 func (f *File) Seek(offset int64, whence int) (int64, error) {
 	return f.SeekContext(nil, offset, whence) //nolint:staticcheck // nil means no cancellation
 }
 
-// SeekContext is like Seek. It sends no request, so ctx only matters if it
-// is already done.
+// SeekContext is like [File.Seek]. It sends no request, so ctx only matters if
+// it is already done.
 func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.dir {
 		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errIsDir)}
@@ -371,7 +371,7 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 	return append([]fs.DirEntry(nil), rest...), nil
 }
 
-// Close releases the file and its server handle. Like os.File, a second
+// Close releases the file and its server handle. Like [os.File], a second
 // Close reports [io/fs.ErrClosed].
 func (f *File) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {

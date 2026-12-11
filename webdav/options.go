@@ -84,12 +84,12 @@ type Options struct {
 	// of it gets the flag; otherwise the client uses a new configuration
 	// with TLS 1.2 as the minimum. Ignored when Transport is set. A warning
 	// ("TLS certificate verification is disabled", with the redacted URL)
-	// goes to Logger once per Dial. Not settable from a URL, so a pasted
+	// goes to Logger once per [Dial]. Not settable from a URL, so a pasted
 	// link cannot turn it on.
 	InsecureSkipVerify bool
 
 	// Proxy chooses a proxy for each request. Default:
-	// http.ProxyFromEnvironment. Not available from a URL.
+	// [http.ProxyFromEnvironment]. Not available from a URL.
 	Proxy func(*http.Request) (*url.URL, error)
 
 	// Transport replaces the transport built from the timeout and
@@ -451,7 +451,8 @@ func (o *Options) httpConfig() httpx.Config {
 // maxReadAheadBytes is the largest accepted ReadAheadBytes.
 const maxReadAheadBytes = 64 << 20
 
-// errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
+// errInvalidOption wraps option errors so [errors.Is](err, fs.ErrInvalid)
+// holds.
 var errInvalidOption = fmt.Errorf("webdav: invalid option: %w", fs.ErrInvalid)
 
 var errNoHost = errors.New("webdav: URL has no host")

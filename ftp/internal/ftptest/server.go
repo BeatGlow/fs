@@ -1,7 +1,3 @@
-// Package ftptest is an in-process FTP server backed by an io/fs.FS, for
-// tests of package ftp. It speaks enough RFC 959, 2389, 2428, 3659 and 4217
-// for a read-only client, on real TCP sockets, and has switches for the
-// faults and dialects that real servers show.
 package ftptest
 
 import (
@@ -499,7 +495,7 @@ func (ss *session) resolve(arg string) (string, bool) {
 	return p, true
 }
 
-// fsPath maps an absolute path to the io/fs name.
+// fsPath maps an absolute path to the [io/fs] name.
 func fsPath(p string) string {
 	p = strings.TrimPrefix(p, "/")
 	if p == "" {

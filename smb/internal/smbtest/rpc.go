@@ -100,6 +100,7 @@ var (
 		0x12, 0x78, 0x5a, 0x47, 0xbf, 0x6e, 0xe1, 0x88,
 		3, 0, 0, 0,
 	}
+
 	// ndrSyntax is the NDR transfer syntax, version 2 ([C706] Appendix I):
 	// 8a885d04-1ceb-11c9-9fe8-08002b104860.
 	ndrSyntax = syntaxID{

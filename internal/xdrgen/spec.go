@@ -25,7 +25,7 @@ type Spec struct {
 	Programs []*Program
 }
 
-// Def is a named type definition: *Typedef, *Enum, *Struct or *Union.
+// Def is a named type definition: *Typedef, [*Enum], [*Struct] or [*Union].
 type Def interface {
 	// DefName returns the specification name of the type.
 	DefName() string
@@ -160,38 +160,38 @@ type Program struct {
 	File     string
 }
 
-// DefName implements Def.
+// DefName implements [Def].
 func (t *Typedef) DefName() string { return t.Decl.Name }
 
-// DefLine implements Def.
+// DefLine implements [Def].
 func (t *Typedef) DefLine() int { return t.Decl.Line }
 
-// DefFile implements Def.
+// DefFile implements [Def].
 func (t *Typedef) DefFile() string { return t.File }
 
-// DefName implements Def.
+// DefName implements [Def].
 func (e *Enum) DefName() string { return e.Name }
 
-// DefLine implements Def.
+// DefLine implements [Def].
 func (e *Enum) DefLine() int { return e.Line }
 
-// DefFile implements Def.
+// DefFile implements [Def].
 func (e *Enum) DefFile() string { return e.File }
 
-// DefName implements Def.
+// DefName implements [Def].
 func (s *Struct) DefName() string { return s.Name }
 
-// DefLine implements Def.
+// DefLine implements [Def].
 func (s *Struct) DefLine() int { return s.Line }
 
-// DefFile implements Def.
+// DefFile implements [Def].
 func (s *Struct) DefFile() string { return s.File }
 
-// DefName implements Def.
+// DefName implements [Def].
 func (u *Union) DefName() string { return u.Name }
 
-// DefLine implements Def.
+// DefLine implements [Def].
 func (u *Union) DefLine() int { return u.Line }
 
-// DefFile implements Def.
+// DefFile implements [Def].
 func (u *Union) DefFile() string { return u.File }

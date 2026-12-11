@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"math"
 	"net/http"
 	"net/url"
@@ -13,22 +13,22 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 )
 
-// preferredReadSize is the read size File suggests to io.Copy.
+// preferredReadSize is the read size [File] suggests to [io.Copy].
 const preferredReadSize = 256 << 10
 
 // maxSkip is the longest prefix a stream discards when a server answers a
-// ranged GET with the whole body (the same bound httpx.RangeReader uses).
+// ranged GET with the whole body (the same bound [httpx.RangeReader] uses).
 const maxSkip = 1 << 20
 
 var (
-	_ pfs.File       = (*File)(nil)
-	_ io.ReaderAt    = (*File)(nil)
-	_ io.Seeker      = (*File)(nil)
-	_ fs.ReadDirFile = (*File)(nil)
+	_ fs.File          = (*File)(nil)
+	_ io.ReaderAt      = (*File)(nil)
+	_ io.Seeker        = (*File)(nil)
+	_ gofs.ReadDirFile = (*File)(nil)
 )
 
 // File is an open item or container. An item implements [io/fs.File],
@@ -66,31 +66,31 @@ func (f *FS) newFile(name string, info *fileInfo) *File {
 }
 
 // PreferredReadSize is the read size that suits the server; package
-// github.com/BeatGlow/fs uses it as the io.Copy buffer size.
+// [github.com/BeatGlow/fs] uses it as the [io.Copy] buffer size.
 func (f *File) PreferredReadSize() int { return preferredReadSize }
 
 // Stat returns the file info taken at Open.
-func (f *File) Stat() (fs.FileInfo, error) {
+func (f *File) Stat() (gofs.FileInfo, error) {
 	if f.closed.Load() || f.c.closed.Load() {
-		return nil, &fs.PathError{Op: "stat", Path: f.name, Err: fs.ErrClosed}
+		return nil, &gofs.PathError{Op: "stat", Path: f.name, Err: gofs.ErrClosed}
 	}
 	return f.info, nil
 }
 
 func (f *File) begin(ctx context.Context, op string) (context.Context, context.CancelFunc, error) {
 	if f.closed.Load() {
-		return nil, nil, &fs.PathError{Op: op, Path: f.name, Err: fs.ErrClosed}
+		return nil, nil, &gofs.PathError{Op: op, Path: f.name, Err: gofs.ErrClosed}
 	}
 	return f.c.begin(ctx, op, f.name)
 }
 
-// fail wraps err for the caller; io.EOF passes through unchanged.
+// fail wraps err for the caller; [io.EOF] passes through unchanged.
 func (f *File) fail(op string, err error) error {
 	if err == nil || err == io.EOF { //nolint:errorlint // io.EOF is returned as is by contract
 		return err
 	}
 	if f.closed.Load() {
-		err = fs.ErrClosed
+		err = gofs.ErrClosed
 	}
 	return f.c.pathError(op, f.name, err)
 }
@@ -98,11 +98,11 @@ func (f *File) fail(op string, err error) error {
 // Read reads from the current offset.
 func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //nolint:staticcheck // nil means no cancellation
 
-// ReadContext is like Read and honours ctx. If ctx ends during the read, the
-// open response is dropped and the next Read starts a new one.
+// ReadContext is like [File.Read] and honours ctx. If ctx ends during the read,
+// the open response is dropped and the next [File.Read] starts a new one.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.info.IsDir() {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
 	ctx, done, err := f.begin(ctx, "read")
 	if err != nil {
@@ -179,7 +179,7 @@ func (f *File) closeBody() {
 // openBody sends a GET for u starting at off and returns the body
 // positioned at off. A 200 reply to a ranged request means the server
 // ignores ranges: up to 1 MiB of prefix is discarded, more fails with an
-// error matching errors.ErrUnsupported. A 416 reply is io.EOF.
+// error matching [errors.ErrUnsupported]. A 416 reply is [io.EOF].
 func (c *core) openBody(ctx context.Context, u *url.URL, off int64) (io.ReadCloser, error) {
 	hdr := http.Header{"Accept-Encoding": {"identity"}}
 	if off > 0 {
@@ -226,10 +226,10 @@ func (c *core) openBody(ctx context.Context, u *url.URL, off int64) (io.ReadClos
 // offset. At the end of the file it returns the bytes read and [io.EOF].
 func (f *File) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext(nil, p, off) } //nolint:staticcheck // nil means no cancellation
 
-// ReadAtContext is like ReadAt and honours ctx.
+// ReadAtContext is like [File.ReadAt] and honours ctx.
 func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.info.IsDir() {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errIsDir)}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errIsDir)}
 	}
 	ctx, done, err := f.begin(ctx, "read")
 	if err != nil {
@@ -237,7 +237,7 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	}
 	defer done()
 	if off < 0 {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", fs.ErrInvalid)}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", gofs.ErrInvalid)}
 	}
 	if f.rr == nil {
 		return 0, f.fail("read", f.info.resErr)
@@ -246,16 +246,16 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	return n, f.fail("read", err)
 }
 
-// Seek sets the offset for the next Read. [io.SeekEnd] is relative to the
-// size; it fails when the size is unknown.
+// Seek sets the offset for the next [File.Read]. [io.SeekEnd] is relative to
+// the size; it fails when the size is unknown.
 func (f *File) Seek(offset int64, whence int) (int64, error) {
 	return f.SeekContext(nil, offset, whence) //nolint:staticcheck // nil means no cancellation
 }
 
-// SeekContext is like Seek. It sends no request.
+// SeekContext is like [File.Seek]. It sends no request.
 func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.info.IsDir() {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errIsDir)}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errIsDir)}
 	}
 	_, done, err := f.begin(ctx, "seek")
 	if err != nil {
@@ -271,28 +271,28 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 		base = f.pos
 	case io.SeekEnd:
 		if f.info.size < 0 {
-			return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: the size is unknown", fs.ErrInvalid)}
+			return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: the size is unknown", gofs.ErrInvalid)}
 		}
 		base = f.info.size
 	default:
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: whence %d", fs.ErrInvalid, whence)}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: whence %d", gofs.ErrInvalid, whence)}
 	}
 	if offset > 0 && base > math.MaxInt64-offset || base+offset < 0 {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", fs.ErrInvalid)}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", gofs.ErrInvalid)}
 	}
 	f.pos = base + offset
 	return f.pos, nil
 }
 
 // ReadDir reads directory entries like [io/fs.ReadDirFile].
-func (f *File) ReadDir(n int) ([]fs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
+func (f *File) ReadDir(n int) ([]gofs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
 
 // ReadDirContext reads directory entries like [io/fs.ReadDirFile]. The first
 // call lists the whole container, because entry names depend on all
 // siblings; later calls page through that listing.
-func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
+func (f *File) ReadDirContext(ctx context.Context, n int) ([]gofs.DirEntry, error) {
 	if !f.info.IsDir() {
-		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errNotDir)}
+		return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errNotDir)}
 	}
 	ctx, done, err := f.begin(ctx, "readdir")
 	if err != nil {
@@ -316,7 +316,7 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 		rest = rest[:min(n, len(rest))]
 	}
 	f.dirPos += len(rest)
-	out := make([]fs.DirEntry, len(rest))
+	out := make([]gofs.DirEntry, len(rest))
 	for i, e := range rest {
 		out[i] = dirEntry{e}
 	}
@@ -327,7 +327,7 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 // reports [io/fs.ErrClosed].
 func (f *File) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
-		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
+		return &gofs.PathError{Op: "close", Path: f.name, Err: gofs.ErrClosed}
 	}
 	f.mu.Lock()
 	f.closeBody()

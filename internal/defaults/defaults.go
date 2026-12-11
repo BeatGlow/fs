@@ -1,12 +1,3 @@
-// Package defaults holds the defaults shared by the protocol packages, so
-// that a file system opened without options behaves the same whatever its
-// protocol: timeouts, and the limits that protect the caller rather than
-// follow from a wire format.
-//
-// Each protocol package still exports its own Default* constants, set from
-// these. A package that needs a different value defines it locally and says
-// why in a comment next to it. Defaults shared only by the HTTP-based
-// packages live in internal/httpx.
 package defaults
 
 import "time"

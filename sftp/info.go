@@ -29,7 +29,8 @@ type Attr struct {
 	Flags uint32
 }
 
-// fileInfo implements fs.FileInfo, pfs.IdentityInfo and pfs.TypedFileInfo.
+// fileInfo implements fs.FileInfo, [github.com/BeatGlow/fs.IdentityInfo] and
+// [github.com/BeatGlow/fs.TypedFileInfo].
 type fileInfo struct {
 	name  string
 	size  int64
@@ -96,7 +97,7 @@ func (fi *fileInfo) ModTime() time.Time  { return fi.mod }
 func (fi *fileInfo) Mode() gofs.FileMode { return fi.mode }
 func (fi *fileInfo) IsDir() bool         { return fi.mode.IsDir() }
 
-// Sys returns the raw attributes as *Attr.
+// Sys returns the raw attributes as [*Attr].
 func (fi *fileInfo) Sys() any {
 	a := &Attr{UID: fi.attrs.UID, GID: fi.attrs.GID, Perm: fi.attrs.Perm, Flags: fi.attrs.Flags}
 	if fi.attrs.HasTimes() {

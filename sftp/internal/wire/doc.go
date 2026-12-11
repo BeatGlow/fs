@@ -1,6 +1,7 @@
-// Package wire is a hand-written codec for the SSH File Transfer Protocol
-// version 3 (draft-ietf-secsh-filexfer-02), limited to what a read-only
-// client and a test server need.
+// Package wire implements a codec for the SSH File Transfer Protocol.
+//
+// It is hand-written, covers version 3 (draft-ietf-secsh-filexfer-02), and is
+// limited to what a read-only client and a test server need.
 //
 // Framing is a uint32 length (counting the type byte and the payload), a type
 // byte and the payload. Integers are big-endian; a string is a uint32 length
@@ -22,7 +23,7 @@
 //
 // Each packet type is a struct implementing [Message]. [Marshal] frames a
 // message and [Unmarshal] turns a type byte and payload into a message.
-// Unmarshal returns [ErrUnknownType] for types it does not implement (the
+// [Unmarshal] returns [ErrUnknownType] for types it does not implement (the
 // write operations among them) and [PeekID] lets a server answer such a
 // request with SSH_FX_OP_UNSUPPORTED.
 package wire

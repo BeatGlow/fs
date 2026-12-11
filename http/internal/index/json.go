@@ -16,7 +16,7 @@ import (
 
 const httpDate = "Mon, 02 Jan 2006 15:04:05 GMT"
 
-// maxJSONDepth bounds the nesting that ParseJSON skips inside an object.
+// maxJSONDepth bounds the nesting that [ParseJSON] skips inside an object.
 const maxJSONDepth = 8
 
 // ParseJSON reads a JSON listing: an array of objects with "name", "type"

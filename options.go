@@ -12,7 +12,7 @@ import (
 )
 
 // OpenConfig holds the options passed to Open. Openers read it; callers
-// set it through OpenOption values.
+// set it through [OpenOption] values.
 type OpenConfig struct {
 	// Credentials supplies user names and secrets when the server asks
 	// for them. Nil means only credentials in the URL, if any, are used.
@@ -20,7 +20,7 @@ type OpenConfig struct {
 
 	// Logger receives log records from the file system. It is nil when no
 	// WithLogger option was given, which means nothing is logged; Open sets
-	// it to slog.Default() for WithLogger(nil). Protocol packages wrap it
+	// it to [slog.Default]() for [WithLogger](nil). Protocol packages wrap it
 	// with internal/logx.
 	Logger *slog.Logger
 
@@ -37,10 +37,10 @@ type protocolOption struct {
 	value any
 }
 
-// AddProtocolOption records v as an option for the file system kinds
-// listed. Protocol packages call it from the ApplyOpen method of their
-// option type; their opener reads the values back with ProtocolOptions.
-// Open fails if an option does not list the kind being opened.
+// AddProtocolOption records v as an option for the file system kinds listed.
+// Protocol packages call it from the ApplyOpen method of their option type;
+// their opener reads the values back with [OpenConfig.ProtocolOptions]. Open
+// fails if an option does not list the kind being opened.
 func (c *OpenConfig) AddProtocolOption(v any, kinds ...string) {
 	lower := make([]string, len(kinds))
 	for i, k := range kinds {
@@ -50,7 +50,7 @@ func (c *OpenConfig) AddProtocolOption(v any, kinds ...string) {
 }
 
 // ProtocolOptions returns, in the order given to Open, the values added
-// for kind with AddProtocolOption.
+// for kind with [OpenConfig.AddProtocolOption].
 func (c *OpenConfig) ProtocolOptions(kind string) []any {
 	kind = strings.ToLower(kind)
 	var out []any
@@ -62,7 +62,7 @@ func (c *OpenConfig) ProtocolOptions(kind string) []any {
 	return out
 }
 
-// OpenOption configures Open. The fs package provides WithCredentials and
+// OpenOption configures Open. The fs package provides [WithCredentials] and
 // WithLogger; protocol packages provide options of their own (for example
 // http.WithStatMissing) whose ApplyOpen calls AddProtocolOption.
 type OpenOption interface {
@@ -81,8 +81,8 @@ func WithCredentials(p CredentialsProvider) OpenOption {
 
 // WithLogger makes the file system log through l. Without WithLogger
 // nothing is logged, not even warnings. WithLogger(nil) logs through
-// slog.Default(), so the application's slog.SetDefault controls output.
-// Other logging libraries plug in through a slog.Handler.
+// [slog.Default](), so the application's [slog.SetDefault] controls output.
+// Other logging libraries plug in through a [slog.Handler].
 func WithLogger(l *slog.Logger) OpenOption {
 	return openOptionFunc(func(c *OpenConfig) {
 		if l == nil {
@@ -97,9 +97,9 @@ func WithLogger(l *slog.Logger) OpenOption {
 // option with an nfs:// URI.
 var ErrOptionKind = errors.New("fs: option does not apply to this file system kind")
 
-// NewOpenConfig applies opts, in order, to a new OpenConfig for the file
+// NewOpenConfig applies opts, in order, to a new [OpenConfig] for the file
 // system kind and checks that every protocol option lists kind; otherwise it
-// returns an error wrapping ErrOptionKind. Nil options are skipped. Open uses
+// returns an error wrapping [ErrOptionKind]. Nil options are skipped. Open uses
 // it, and protocol packages call it from their Dial functions so that Dial and
 // Open take the same path: the caller then reads cfg.Credentials, cfg.Logger
 // and cfg.ProtocolOptions(kind).
@@ -124,15 +124,15 @@ func NewOpenConfig(kind string, opts ...OpenOption) (*OpenConfig, error) {
 
 // WithRootCAs makes TLS-using file systems verify servers against pool
 // instead of the system roots, for example to trust an internal CA. It
-// replaces the system roots (add them with x509.SystemCertPool and
+// replaces the system roots (add them with [x509.SystemCertPool] and
 // CertPool.AppendCertsFromPEM if both are wanted). A protocol's own
 // WithTLSConfig takes precedence. A nil pool restores the system roots.
 func WithRootCAs(pool *x509.CertPool) OpenOption {
 	return openOptionFunc(func(c *OpenConfig) { c.roots = pool })
 }
 
-// WithRootCAFiles is like WithRootCAs for the certificates in the PEM files
-// at paths. Certificates from a WithRootCAs option given earlier are kept.
+// WithRootCAFiles is like [WithRootCAs] for the certificates in the PEM files
+// at paths. Certificates from a [WithRootCAs] option given earlier are kept.
 // A file that can't be read, or that holds no certificate, makes Open fail.
 func WithRootCAFiles(paths ...string) OpenOption {
 	return openOptionFunc(func(c *OpenConfig) {
@@ -158,7 +158,7 @@ func WithRootCAFiles(paths ...string) OpenOption {
 	})
 }
 
-// RootCAs returns the pool set with WithRootCAs or WithRootCAFiles, or nil
+// RootCAs returns the pool set with [WithRootCAs] or [WithRootCAFiles], or nil
 // for the system roots. Protocols with TLS use it unless the caller gave a
 // TLS configuration of their own.
 func (c *OpenConfig) RootCAs() *x509.CertPool { return c.roots }
@@ -176,7 +176,7 @@ func WithAddress(addr netip.Addr) OpenOption {
 	return openOptionFunc(func(c *OpenConfig) { c.addr = addr })
 }
 
-// Address returns the address set with WithAddress, or the zero (invalid)
-// netip.Addr when the URL's host is to be resolved as usual. A zone, as in
+// Address returns the address set with [WithAddress], or the zero (invalid)
+// [netip.Addr] when the URL's host is to be resolved as usual. A zone, as in
 // fe80::1%en0, is kept.
 func (c *OpenConfig) Address() netip.Addr { return c.addr }

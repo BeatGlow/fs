@@ -1,12 +1,12 @@
 package ftp
 
 import (
-	"io/fs"
+	gofs "io/fs"
 	"strconv"
 	"strings"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/list"
 )
 
@@ -46,48 +46,49 @@ type Attr struct {
 	Approx bool
 }
 
-// fileInfo implements fs.FileInfo, pfs.IdentityInfo and pfs.TypedFileInfo.
+// fileInfo implements [io/fs.FileInfo], [github.com/BeatGlow/fs.IdentityInfo]
+// and [github.com/BeatGlow/fs.TypedFileInfo].
 type fileInfo struct {
 	name string
-	mode fs.FileMode
+	mode gofs.FileMode
 	e    list.Entry
 }
 
 var (
-	_ pfs.IdentityInfo  = (*fileInfo)(nil)
-	_ pfs.TypedFileInfo = (*fileInfo)(nil)
+	_ fs.IdentityInfo  = (*fileInfo)(nil)
+	_ fs.TypedFileInfo = (*fileInfo)(nil)
 )
 
 func newInfo(name string, e list.Entry) *fileInfo {
 	return &fileInfo{name: name, mode: modeOf(e), e: e}
 }
 
-// modeOf maps a listed entry to an fs.FileMode. Permissions come from
+// modeOf maps a listed entry to an [io/fs.FileMode]. Permissions come from
 // UNIX.mode or the LIST column; else from the perm fact, where r makes a
 // file readable and e or l a directory; else a file is 0444 and a
 // directory 0555. Nothing is ever writable through this package, but the
 // bits are reported as the server gave them.
-func modeOf(e list.Entry) fs.FileMode {
-	var m fs.FileMode
+func modeOf(e list.Entry) gofs.FileMode {
+	var m gofs.FileMode
 	switch e.Type {
 	case list.TypeDir:
-		m = fs.ModeDir
+		m = gofs.ModeDir
 	case list.TypeLink:
-		m = fs.ModeSymlink
+		m = gofs.ModeSymlink
 	case list.TypeOther:
-		m = fs.ModeIrregular
+		m = gofs.ModeIrregular
 	}
 	switch {
 	case e.HasMode:
-		m |= fs.FileMode(e.Mode & 0o777)
+		m |= gofs.FileMode(e.Mode & 0o777)
 		if e.Mode&0o4000 != 0 {
-			m |= fs.ModeSetuid
+			m |= gofs.ModeSetuid
 		}
 		if e.Mode&0o2000 != 0 {
-			m |= fs.ModeSetgid
+			m |= gofs.ModeSetgid
 		}
 		if e.Mode&0o1000 != 0 {
-			m |= fs.ModeSticky
+			m |= gofs.ModeSticky
 		}
 	case e.Perm != "" && e.Type == list.TypeDir:
 		if strings.ContainsAny(strings.ToLower(e.Perm), "el") {
@@ -105,16 +106,16 @@ func modeOf(e list.Entry) fs.FileMode {
 	return m
 }
 
-func (fi *fileInfo) Name() string       { return fi.name }
-func (fi *fileInfo) Size() int64        { return fi.e.Size }
-func (fi *fileInfo) ModTime() time.Time { return fi.e.ModTime }
-func (fi *fileInfo) Mode() fs.FileMode  { return fi.mode }
-func (fi *fileInfo) IsDir() bool        { return fi.mode.IsDir() }
+func (fi *fileInfo) Name() string        { return fi.name }
+func (fi *fileInfo) Size() int64         { return fi.e.Size }
+func (fi *fileInfo) ModTime() time.Time  { return fi.e.ModTime }
+func (fi *fileInfo) Mode() gofs.FileMode { return fi.mode }
+func (fi *fileInfo) IsDir() bool         { return fi.mode.IsDir() }
 
 // hasSize reports whether the server reported the size.
 func (fi *fileInfo) hasSize() bool { return fi.e.HasSize }
 
-// Sys returns an *Attr.
+// Sys returns an [*Attr].
 func (fi *fileInfo) Sys() any {
 	return &Attr{
 		Facts:   fi.e.FactMap(),
@@ -157,13 +158,13 @@ func (fi *fileInfo) Version() string {
 // FSType returns "ftp".
 func (fi *fileInfo) FSType() string { return "ftp" }
 
-func (fi *fileInfo) String() string { return pfs.FormatFileInfo(fi) }
+func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
 
-// dirEntry adapts a fileInfo to fs.DirEntry.
+// dirEntry adapts a fileInfo to [io/fs.DirEntry].
 type dirEntry struct{ info *fileInfo }
 
-func (e dirEntry) Name() string               { return e.info.name }
-func (e dirEntry) IsDir() bool                { return e.info.IsDir() }
-func (e dirEntry) Type() fs.FileMode          { return e.info.mode.Type() }
-func (e dirEntry) Info() (fs.FileInfo, error) { return e.info, nil }
-func (e dirEntry) String() string             { return pfs.FormatDirEntry(e) }
+func (e dirEntry) Name() string                 { return e.info.name }
+func (e dirEntry) IsDir() bool                  { return e.info.IsDir() }
+func (e dirEntry) Type() gofs.FileMode          { return e.info.mode.Type() }
+func (e dirEntry) Info() (gofs.FileInfo, error) { return e.info, nil }
+func (e dirEntry) String() string               { return fs.FormatDirEntry(e) }

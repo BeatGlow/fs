@@ -5,7 +5,7 @@ import (
 	"crypto/tls"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -28,9 +28,9 @@ func TestTLSConfigKeepsRoots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			srv := start(t, testTree(), &ftptest.Options{TLS: ftptest.TLSExplicit})
-			opts := []pfs.OpenOption{WithTLSConfig(tc.cfg)}
+			opts := []fs.OpenOption{WithTLSConfig(tc.cfg)}
 			if tc.roots {
-				opts = append(opts, pfs.WithRootCAs(srv.RootCAs))
+				opts = append(opts, fs.WithRootCAs(srv.RootCAs))
 			}
 			f, err := Dial(context.Background(), urlFor(srv, "ftp", "/", "tls=explicit"), opts...)
 			if (err != nil) != tc.wantErr {

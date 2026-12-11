@@ -42,11 +42,14 @@ type fakeServer struct {
 	// failSeq returns a status other than OK to answer SEQUENCE with; the
 	// request is not executed.
 	failSeq func(n int, a *nfs4.SEQUENCE4args) nfs4.Nfsstat4
+
 	// lose makes the call fail at the transport after the server executed it.
 	lose func(n int) bool
+
 	// exchange and create may replace the reply status of those operations.
 	exchange func(n int) nfs4.Nfsstat4
 	create   func(n int) nfs4.Nfsstat4
+
 	// hold blocks a successful SEQUENCE after the slot is marked busy.
 	hold func(n int)
 

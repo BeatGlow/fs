@@ -70,7 +70,7 @@ const (
 // request, such as an oplock break notification.
 const UnsolicitedMessageID = 0xFFFFFFFFFFFFFFFF
 
-// Header is an SMB2 packet header, either form. When FlagAsyncCommand is set
+// Header is an SMB2 packet header, either form. When [FlagAsyncCommand] is set
 // AsyncID is used and TreeID is not on the wire; otherwise the reverse.
 type Header struct {
 	// CreditCharge is the number of credits the request consumes.
@@ -110,7 +110,7 @@ type Header struct {
 	Signature [16]byte
 }
 
-// IsResponse reports whether the header carries FlagServerToRedir.
+// IsResponse reports whether the header carries [FlagServerToRedir].
 func (h *Header) IsResponse() bool { return h.Flags&FlagServerToRedir != 0 }
 
 // IsAsync reports whether the header has the async form.

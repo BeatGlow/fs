@@ -55,7 +55,7 @@ func ReadFrame(r io.Reader, limit uint32) (Type, []byte, error) {
 	return Type(body[0]), body[1:], nil
 }
 
-// ParseFrame is ReadFrame over a byte slice that holds exactly one frame.
+// ParseFrame is [ReadFrame] over a byte slice that holds exactly one frame.
 func ParseFrame(b []byte, limit uint32) (Type, []byte, error) {
 	r := bytes.NewReader(b)
 	t, p, err := ReadFrame(r, limit)

@@ -44,7 +44,7 @@ var (
 )
 
 // Mechanism is one GSS-API mechanism carried inside SPNEGO, such as NTLM.
-// The Initiator calls Start once, then Continue for every responseToken the
+// The [Initiator] calls Start once, then Continue for every responseToken the
 // server sends, and uses MIC and VerifyMIC for the mechListMIC exchange of
 // RFC 4178 section 5. Implementations need not be safe for concurrent use.
 type Mechanism interface {

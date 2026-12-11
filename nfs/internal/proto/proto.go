@@ -1,10 +1,3 @@
-// Package proto defines the version-neutral interface between the public nfs
-// package and the protocol backends (NFSv4.x today, NFSv3 later).
-//
-// A [Backend] resolves names to opaque [Handle]s, reads attributes,
-// directories, symlinks and file data, and nothing else: the library is
-// read-only. Backends report server failures as [*StatusError], which maps
-// the common statuses to the io/fs sentinel errors.
 package proto
 
 import (
@@ -41,15 +34,18 @@ const (
 // Attr holds the attributes of a file object.
 type Attr struct {
 	Type FileType
+
 	// Mode holds permission bits only; the FS layer adds the type bits.
 	Mode         fs.FileMode
 	Size, FileID uint64
 	NLink        uint32
+
 	// Owner and Group are "user@domain" or numeric strings in v4 and
 	// decimal uid/gid in v3.
 	Owner, Group        string
 	ATime, MTime, CTime time.Time
 	FSID                [2]uint64
+
 	// Change is the v4 change attribute; v3 derives it from the ctime.
 	Change uint64
 }
@@ -61,7 +57,7 @@ type Entry struct {
 	Attr   Attr
 }
 
-// DirEntry is one directory entry. Handle and Attr are nil when the server
+// DirEntry is one directory entry. Handle and [Attr] are nil when the server
 // did not return them.
 type DirEntry struct {
 	Name   string
@@ -158,6 +154,7 @@ type StatusError struct {
 	Op      string // operation, for example "LOOKUP"
 	Status  uint32
 	Name    string // path component involved, if any
+
 	// Text is the symbolic status name when the backend knows it.
 	Text string
 }
@@ -175,7 +172,7 @@ func (e *StatusError) Error() string {
 	return msg
 }
 
-// Is maps the status to the io/fs sentinel errors: NOENT and STALE to
+// Is maps the status to the [io/fs] sentinel errors: NOENT and STALE to
 // [fs.ErrNotExist], PERM and ACCESS to [fs.ErrPermission], INVAL, bad
 // handle and name too long to [fs.ErrInvalid], and EXIST to [fs.ErrExist].
 func (e *StatusError) Is(target error) bool {

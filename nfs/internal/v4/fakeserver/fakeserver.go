@@ -1,6 +1,3 @@
-// Package fakeserver is a minimal in-memory NFSv4 RPC endpoint for unit
-// tests of the client packages. It answers NULL and hands every COMPOUND to
-// a test-supplied function; it holds no file system of its own.
 package fakeserver
 
 import (
@@ -20,7 +17,7 @@ type Server struct {
 	Compound func(args *nfs4.COMPOUND4args) *nfs4.COMPOUND4res
 
 	// Accept, when non-zero, is sent as the RPC accept_stat of every call
-	// instead of executing it. With AcceptProgMismatch it also carries the
+	// instead of executing it. With [AcceptProgMismatch] it also carries the
 	// supported range 2..3.
 	Accept uint32
 }

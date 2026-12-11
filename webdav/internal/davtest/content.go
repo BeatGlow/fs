@@ -8,7 +8,7 @@ import (
 	"sort"
 )
 
-// content serves GET and HEAD. http.ServeContent implements the range and
+// content serves GET and HEAD. [http.ServeContent] implements the range and
 // validator rules (RFC 9110 §13, §14): If-Match, If-None-Match,
 // If-Unmodified-Since, If-Modified-Since, Range, If-Range, 206 and 416.
 func (s *Server) content(_ *http.Request, name string, info fs.FileInfo) *reply {

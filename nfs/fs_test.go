@@ -179,7 +179,7 @@ func TestStatTypedAndInterfaces(t *testing.T) {
 		t.Errorf("StatTyped error = %v", err)
 	}
 	if ti, err := fs.StatTyped(fsys, "dir"); err != nil || ti.FSType() != "nfs" {
-		t.Errorf("pfs.StatTyped = %v, %v", ti, err)
+		t.Errorf("fs.StatTyped = %v, %v", ti, err)
 	}
 }
 

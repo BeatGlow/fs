@@ -5,14 +5,14 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"net"
 	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -30,11 +30,11 @@ func TestReadFile(t *testing.T) {
 	if _, err := f.ReadFile("music"); err == nil {
 		t.Error("ReadFile(dir) succeeded")
 	}
-	if _, err := f.ReadFile("missing"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.ReadFile("missing"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("ReadFile(missing) error = %v, want ErrNotExist", err)
 	}
 	small := dialTo(t, srv, "/", WithLimits(0, 0, 0, 10))
-	if _, err := small.ReadFile("big.bin"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := small.ReadFile("big.bin"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadFile over MaxReadFile error = %v, want ErrInvalid", err)
 	}
 }
@@ -90,7 +90,7 @@ func TestSequentialReadOneTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, pfs.NewReader(context.Background(), file.(pfs.File))); err != nil {
+	if _, err := io.Copy(&buf, fs.NewReader(context.Background(), file.(fs.File))); err != nil {
 		t.Fatal(err)
 	}
 	_ = file.Close()
@@ -137,7 +137,7 @@ func TestSeek(t *testing.T) {
 		off    int64
 		whence int
 	}{{-1, io.SeekStart}, {0, 7}} {
-		if _, err := sk.Seek(bad.off, bad.whence); !errors.Is(err, fs.ErrInvalid) {
+		if _, err := sk.Seek(bad.off, bad.whence); !errors.Is(err, gofs.ErrInvalid) {
 			t.Errorf("Seek(%d, %d) error = %v, want ErrInvalid", bad.off, bad.whence, err)
 		}
 	}
@@ -187,7 +187,7 @@ func TestNoREST(t *testing.T) {
 	if _, err := ra.ReadAt(p, 1000); err != nil || !bytes.Equal(p, data[1000:1010]) {
 		t.Errorf("ReadAt within the skip threshold = %v", err)
 	}
-	if _, err := ra.ReadAt(p, 2<<20); !errors.Is(err, ErrNoRestart) || !errors.Is(err, fs.ErrInvalid) {
+	if _, err := ra.ReadAt(p, 2<<20); !errors.Is(err, ErrNoRestart) || !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadAt far without REST error = %v, want ErrNoRestart", err)
 	}
 	// Reading on from the open transfer still works.
@@ -290,10 +290,10 @@ func TestDirectoryFile(t *testing.T) {
 	if _, err := df.Read(make([]byte, 1)); err == nil {
 		t.Error("Read on a directory succeeded")
 	}
-	if _, err := df.ReadAt(make([]byte, 1), 0); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := df.ReadAt(make([]byte, 1), 0); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadAt on a directory = %v, want ErrInvalid", err)
 	}
-	if _, err := df.Seek(0, io.SeekStart); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := df.Seek(0, io.SeekStart); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Seek on a directory = %v, want ErrInvalid", err)
 	}
 	first, err := df.ReadDir(2)
@@ -310,10 +310,10 @@ func TestDirectoryFile(t *testing.T) {
 	if err := df.Close(); err != nil {
 		t.Errorf("Close = %v", err)
 	}
-	if err := df.Close(); !errors.Is(err, fs.ErrClosed) {
+	if err := df.Close(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("second Close = %v, want ErrClosed", err)
 	}
-	if _, err := df.Stat(); !errors.Is(err, fs.ErrClosed) {
+	if _, err := df.Stat(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after Close = %v, want ErrClosed", err)
 	}
 
@@ -321,14 +321,14 @@ func TestDirectoryFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := file.(*File).ReadDir(1); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := file.(*File).ReadDir(1); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadDir on a file = %v, want ErrInvalid", err)
 	}
 	if n := file.(*File).PreferredReadSize(); n <= 0 {
 		t.Errorf("PreferredReadSize() = %d", n)
 	}
 	_ = file.Close()
-	if _, err := file.(*File).Read(make([]byte, 1)); !errors.Is(err, fs.ErrClosed) {
+	if _, err := file.(*File).Read(make([]byte, 1)); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Read after Close = %v, want ErrClosed", err)
 	}
 }
@@ -383,7 +383,7 @@ func TestCloseDuringTransfer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("ReadAt still blocked 5s after Close")
 	}
-	if _, err := f.Stat("slow.bin"); !errors.Is(err, fs.ErrClosed) {
+	if _, err := f.Stat("slow.bin"); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after Close = %v, want ErrClosed", err)
 	}
 	_ = file.Close()

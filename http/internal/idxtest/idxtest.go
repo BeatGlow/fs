@@ -1,8 +1,3 @@
-// Package idxtest is a fake autoindex web server for tests. It serves an
-// io/fs.FS the way nginx, Apache and lighttpd do: directories without a
-// trailing slash redirect to one with it, a directory URL answers with a
-// listing in the chosen flavor, and files come with ETag, Last-Modified and
-// Range support. Fault injection hooks let tests break any of that.
 package idxtest
 
 import (
@@ -39,13 +34,13 @@ const (
 	NoListing // directories answer 403, like autoindex off
 )
 
-// Options configure a Server. The zero value is nginx JSON with every
+// Options configure a [Server]. The zero value is nginx JSON with every
 // header on.
 type Options struct {
-	// Flavor is the listing format. Default NginxJSON.
+	// Flavor is the listing format. Default [NginxJSON].
 	Flavor Flavor
 
-	// NoETag omits the ETag header on files.
+	// NoETag omits the [ETag] header on files.
 	NoETag bool
 
 	// NoLastModified omits the Last-Modified header on files.
@@ -86,7 +81,7 @@ func New(fsys fs.FS, opts Options) *Server {
 	return s
 }
 
-// NewTLS is like New but serves https with a self-signed certificate. Pass
+// NewTLS is like [New] but serves https with a self-signed certificate. Pass
 // TLSConfig to the client under test.
 func NewTLS(fsys fs.FS, opts Options) *Server {
 	s := &Server{fsys: fsys, opts: opts}
@@ -95,7 +90,7 @@ func NewTLS(fsys fs.FS, opts Options) *Server {
 }
 
 // TLSConfig returns a client configuration that trusts the server's
-// certificate. It is only meaningful for servers made with NewTLS.
+// certificate. It is only meaningful for servers made with [NewTLS].
 func (s *Server) TLSConfig() *tls.Config {
 	pool := x509.NewCertPool()
 	pool.AddCert(s.Certificate())

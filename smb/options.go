@@ -69,11 +69,12 @@ const (
 )
 
 // Options configures [Dial]. Fields with a url tag can also be set from the
-// query string of an smb:// URL passed to fs.Open; the others only from Go
-// code.
+// query string of an smb:// URL passed to [github.com/BeatGlow/fs.Open]; the
+// others only from Go code.
 //
-// Secrets never appear here. Passwords come from fs.WithCredentials, or
-// from the userinfo of the URL as a static fallback.
+// Secrets never appear here. Passwords come from
+// [github.com/BeatGlow/fs.WithCredentials], or from the userinfo of the URL as
+// a static fallback.
 type Options struct {
 	// User is the login name. The user part of the URL is the starting
 	// value (smb://DOMAIN;user@host/share), so a query parameter or
@@ -198,7 +199,7 @@ type Options struct {
 	// Default 100000, at most 16777216. Query parameter: maxentries.
 	MaxEntries int `url:"maxentries"`
 
-	// Dialer connects the TCP socket. Default: a net.Dialer. Go only.
+	// Dialer connects the TCP socket. Default: a [net.Dialer]. Go only.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// password is the static password from the URL userinfo, used when no
@@ -206,21 +207,23 @@ type Options struct {
 	password    string
 	hasPassword bool
 
-	// creds comes from fs.WithCredentials.
+	// creds comes from [github.com/BeatGlow/fs.WithCredentials].
 	creds fs.CredentialsProvider
 
-	// log is built from fs.WithLogger; the nil Logger logs nothing.
+	// log is built from [github.com/BeatGlow/fs.WithLogger]; the nil Logger logs
+	// nothing.
 	log logx.Logger
 }
 
 // Option sets one or more fields of [Options]. Pass options to [Dial] or to
-// fs.Open; as an fs.OpenOption an Option applies only to the kind "smb".
-// Options apply in the order given, after the URL. Credentials and the
-// logger are not options of this package: pass fs.WithCredentials and
-// fs.WithLogger.
+// [github.com/BeatGlow/fs.Open]; as an [github.com/BeatGlow/fs.OpenOption] an
+// Option applies only to the kind "smb". Options apply in the order given,
+// after the URL. Credentials and the logger are not options of this package:
+// pass [github.com/BeatGlow/fs.WithCredentials] and
+// [github.com/BeatGlow/fs.WithLogger].
 type Option func(*Options)
 
-// ApplyOpen implements fs.OpenOption.
+// ApplyOpen implements [github.com/BeatGlow/fs.OpenOption].
 func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
@@ -329,7 +332,8 @@ func WithDialer(f func(ctx context.Context, network, addr string) (net.Conn, err
 	return func(o *Options) { o.Dialer = f }
 }
 
-// errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
+// errInvalidOption wraps option errors so [errors.Is](err, [io/fs.ErrInvalid])
+// holds.
 var errInvalidOption = fmt.Errorf("smb: invalid option: %w", fs.ErrInvalid)
 
 // resolved returns a copy of o with every default applied and every value

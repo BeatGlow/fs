@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,7 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/upnp/internal/upnptest"
 )
 
@@ -53,7 +53,7 @@ func newServer(t *testing.T, root *upnptest.Node) *upnptest.Server {
 	return s
 }
 
-func dialT(t *testing.T, s *upnptest.Server, opts ...pfs.OpenOption) *FS {
+func dialT(t *testing.T, s *upnptest.Server, opts ...fs.OpenOption) *FS {
 	t.Helper()
 	f, err := Dial(t.Context(), s.DescURL(), opts...)
 	if err != nil {
@@ -128,11 +128,11 @@ func TestReadFileAndMetadata(t *testing.T) {
 	if want := time.Date(2019, 5, 1, 0, 0, 0, 0, time.UTC); !fi.ModTime().Equal(want) {
 		t.Errorf("ModTime = %v, want %v", fi.ModTime(), want)
 	}
-	id, ok := pfs.FileID(fi)
+	id, ok := fs.FileID(fi)
 	if !ok || !strings.HasPrefix(id, s.UDN+"/") {
 		t.Errorf("FileID = %q", id)
 	}
-	if v := pfs.Version(fi); !strings.HasPrefix(v, "h:") {
+	if v := fs.Version(fi); !strings.HasPrefix(v, "h:") {
 		t.Errorf("Version = %q, want a hash", v)
 	}
 	tfi, err := f.StatTyped(album)
@@ -165,9 +165,9 @@ func TestIDPath(t *testing.T) {
 		name string
 		want error
 	}{
-		{"~id=nosuch", fs.ErrNotExist},
-		{"~id=%zz", fs.ErrInvalid},
-		{"~id=", fs.ErrInvalid},
+		{"~id=nosuch", gofs.ErrNotExist},
+		{"~id=%zz", gofs.ErrInvalid},
+		{"~id=", gofs.ErrInvalid},
 	} {
 		if _, err := f.Stat(tc.name); !errors.Is(err, tc.want) {
 			t.Errorf("Stat(%q) = %v, want %v", tc.name, err, tc.want)
@@ -188,16 +188,16 @@ func TestErrors(t *testing.T) {
 		call     func(string) error
 		want     error
 	}{
-		{"stat", "nosuch", func(n string) error { _, err := f.Stat(n); return err }, fs.ErrNotExist},
-		{"stat", album + "/01 First.mp3/x", func(n string) error { _, err := f.Stat(n); return err }, fs.ErrNotExist},
-		{"open", "../x", func(n string) error { _, err := f.Open(n); return err }, fs.ErrInvalid},
-		{"readdir", album + "/01 First.mp3", func(n string) error { _, err := f.ReadDir(n); return err }, fs.ErrInvalid},
+		{"stat", "nosuch", func(n string) error { _, err := f.Stat(n); return err }, gofs.ErrNotExist},
+		{"stat", album + "/01 First.mp3/x", func(n string) error { _, err := f.Stat(n); return err }, gofs.ErrNotExist},
+		{"open", "../x", func(n string) error { _, err := f.Open(n); return err }, gofs.ErrInvalid},
+		{"readdir", album + "/01 First.mp3", func(n string) error { _, err := f.ReadDir(n); return err }, gofs.ErrInvalid},
 		{"readfile", album, func(n string) error { _, err := f.ReadFile(n); return err }, nil},
 		{"sub", album + "/01 First.mp3", func(n string) error { _, err := f.Sub(n); return err }, nil},
 		{"stat", strings.Repeat("a/", 70) + "a", func(n string) error { _, err := f.Stat(n); return err }, ErrLimit},
 	} {
 		err := tc.call(tc.name)
-		var pe *fs.PathError
+		var pe *gofs.PathError
 		if !errors.As(err, &pe) {
 			t.Errorf("%s(%q) = %v, want a *PathError", tc.op, tc.name, err)
 			continue
@@ -216,7 +216,7 @@ func TestSubAndContainerPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fs.Stat(sub, "Album/Intro.mp3"); err != nil {
+	if _, err := gofs.Stat(sub, "Album/Intro.mp3"); err != nil {
 		t.Error(err)
 	}
 	_ = sub.(*FS).Close() // a view: does nothing
@@ -225,7 +225,7 @@ func TestSubAndContainerPath(t *testing.T) {
 	}
 
 	u := strings.Replace(s.URL, "http://", "upnp://", 1) + "/Music/Artist?desc=" + s.DescPath
-	g, err := pfs.Open(t.Context(), u)
+	g, err := fs.Open(t.Context(), u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestSubAndContainerPath(t *testing.T) {
 	}
 	for _, bad := range []string{"/nosuch", "/Music/Artist/Album/Intro.mp3"} {
 		u := strings.Replace(s.URL, "http://", "upnp://", 1) + bad + "?desc=" + s.DescPath
-		if _, err := pfs.Open(t.Context(), u); err == nil {
+		if _, err := fs.Open(t.Context(), u); err == nil {
 			t.Errorf("Open(%q) succeeded", u)
 		}
 	}
@@ -262,7 +262,7 @@ func TestOpenURLForms(t *testing.T) {
 		{"upnp:///x", false},
 		{"ftp://" + host + "/", false},
 	} {
-		f, err := pfs.Open(t.Context(), tc.url)
+		f, err := fs.Open(t.Context(), tc.url)
 		if (err == nil) != tc.ok {
 			t.Errorf("Open(%q) error = %v, want ok %v", tc.url, err, tc.ok)
 		}
@@ -273,7 +273,7 @@ func TestOpenURLForms(t *testing.T) {
 	if _, err := Dial(t.Context(), "ftp://"+host+"/"); err == nil {
 		t.Error("Dial(ftp) succeeded")
 	}
-	if _, err := Dial(t.Context(), s.DescURL(), WithPageSize(-1)); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := Dial(t.Context(), s.DescURL(), WithPageSize(-1)); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("Dial with a negative page size = %v", err)
 	}
 }
@@ -333,14 +333,14 @@ func TestReadSeek(t *testing.T) {
 				off    int64
 				whence int
 			}{{-1, io.SeekStart}, {0, 7}} {
-				if _, err := file.Seek(bad.off, bad.whence); !errors.Is(err, fs.ErrInvalid) {
+				if _, err := file.Seek(bad.off, bad.whence); !errors.Is(err, gofs.ErrInvalid) {
 					t.Errorf("Seek(%d, %d) = %v", bad.off, bad.whence, err)
 				}
 			}
-			if _, err := file.ReadAt(buf, -1); !errors.Is(err, fs.ErrInvalid) {
+			if _, err := file.ReadAt(buf, -1); !errors.Is(err, gofs.ErrInvalid) {
 				t.Errorf("ReadAt(-1) = %v", err)
 			}
-			if _, err := file.ReadDir(1); !errors.Is(err, fs.ErrInvalid) {
+			if _, err := file.ReadDir(1); !errors.Is(err, gofs.ErrInvalid) {
 				t.Errorf("ReadDir on a file = %v", err)
 			}
 		})
@@ -489,7 +489,7 @@ func TestFaults(t *testing.T) {
 		f := dialT(t, s)
 		_, err := f.Stat("~id=missing")
 		var ue *Error
-		if !errors.As(err, &ue) || ue.Code != 701 || ue.Description == "" || !errors.Is(err, fs.ErrNotExist) {
+		if !errors.As(err, &ue) || ue.Code != 701 || ue.Description == "" || !errors.Is(err, gofs.ErrNotExist) {
 			t.Errorf("fault with 200=%v: %v", ok200, err)
 		}
 		if ue != nil && !strings.Contains(ue.Error(), "701") {
@@ -500,7 +500,7 @@ func TestFaults(t *testing.T) {
 		code int
 		want error
 	}{
-		{402, fs.ErrInvalid}, {401, errors.ErrUnsupported}, {720, nil},
+		{402, gofs.ErrInvalid}, {401, errors.ErrUnsupported}, {720, nil},
 	} {
 		e := &Error{Code: tc.code}
 		if got := e.Unwrap(); got != tc.want { //nolint:errorlint // comparing sentinels
@@ -525,7 +525,7 @@ func TestLimits(t *testing.T) {
 		t.Errorf("ReadDir over MaxResponseSize = %v, want ErrLimit", err)
 	}
 	r := dialT(t, s, WithMaxReadFile(100))
-	if _, err := r.ReadFile(album + "/01 First.mp3"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := r.ReadFile(album + "/01 First.mp3"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadFile over MaxReadFile = %v", err)
 	}
 }
@@ -637,17 +637,17 @@ func TestClose(t *testing.T) {
 	if err := fl.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := fl.Close(); !errors.Is(err, fs.ErrClosed) {
+	if err := fl.Close(); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("second Close = %v", err)
 	}
-	if _, err := fl.Read(make([]byte, 1)); !errors.Is(err, fs.ErrClosed) {
+	if _, err := fl.Read(make([]byte, 1)); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Read after Close = %v", err)
 	}
 	_ = f.Close()
-	if _, err := f.Stat("."); !errors.Is(err, fs.ErrClosed) {
+	if _, err := f.Stat("."); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("Stat after FS Close = %v", err)
 	}
-	if _, err := f.SystemUpdateID(t.Context()); !errors.Is(err, fs.ErrClosed) {
+	if _, err := f.SystemUpdateID(t.Context()); !errors.Is(err, gofs.ErrClosed) {
 		t.Errorf("SystemUpdateID after Close = %v", err)
 	}
 }
@@ -746,7 +746,7 @@ func TestServerSortAndFilterFallback(t *testing.T) {
 		t.Errorf("%d Browse calls, want 3 (rejected, retried, then * directly)", n)
 	}
 	// A fault the filter cannot explain is returned as is.
-	if _, err := h.Stat("~id=nosuch"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := h.Stat("~id=nosuch"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Stat(~id=nosuch) = %v", err)
 	}
 }

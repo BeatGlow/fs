@@ -1,6 +1,8 @@
-// Package upnp is a read-only client for UPnP AV media servers (DLNA
-// servers such as MiniDLNA, Jellyfin, Plex and most NAS boxes) that
-// implements the file system interfaces of github.com/BeatGlow/fs.
+// Package upnp implements a UPnP/DLNA media server client.
+//
+// It reads UPnP AV media servers, such as MiniDLNA, Jellyfin, Plex and most NAS
+// boxes, as read-only file systems that implement the file system interfaces of
+// [github.com/BeatGlow/fs].
 //
 // [Dial] fetches the device description, finds the ContentDirectory service
 // and returns an [*FS] over it. The package registers the kind "upnp", so
@@ -29,12 +31,11 @@
 // adds a sibling.
 //
 // Titles and suffixes are not stable keys. [io/fs.FileInfo] values implement
-// fs.IdentityInfo: FileID is "<device UDN>/<object ID>", and the path
-// component "~id=<object ID, URL-escaped>" opens an object by ID without
-// resolving titles, for example "~id=64%241%242/~id=64%241%242%243". Object
-// IDs survive renames but not every server keeps them across rescans; a
-// server reports a missing ID as error 701, which matches
-// [io/fs.ErrNotExist].
+// [github.com/BeatGlow/fs.IdentityInfo]: FileID is "<device UDN>/<object ID>",
+// and the path component "~id=<object ID, URL-escaped>" opens an object by ID
+// without resolving titles, for example "~id=64%241%242/~id=64%241%242%243".
+// Object IDs survive renames but not every server keeps them across rescans; a
+// server reports a missing ID as error 701, which matches [io/fs.ErrNotExist].
 //
 // # Metadata
 //
@@ -81,8 +82,9 @@
 //
 // # Options and logging
 //
-// Every [Options] field has a With function. [Dial] and fs.Open accept them
-// next to fs.WithLogger, which this package does not duplicate. Without
-// fs.WithLogger nothing is logged; with it, the package logs protocol events
-// at Debug and the AllowCrossHost setting at Warn.
+// Every [Options] field has a With function. [Dial] and
+// [github.com/BeatGlow/fs.Open] accept them next to
+// [github.com/BeatGlow/fs.WithLogger], which this package does not duplicate.
+// Without [github.com/BeatGlow/fs.WithLogger] nothing is logged; with it, the
+// package logs protocol events at Debug and the AllowCrossHost setting at Warn.
 package upnp

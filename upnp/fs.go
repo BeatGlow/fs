@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/upnp/internal/cds"
@@ -64,12 +64,12 @@ type FS struct {
 }
 
 var (
-	_ pfs.FS          = (*FS)(nil)
-	_ pfs.StatFS      = (*FS)(nil)
-	_ pfs.ReadDirFS   = (*FS)(nil)
-	_ pfs.ReadFileFS  = (*FS)(nil)
-	_ pfs.SubFS       = (*FS)(nil)
-	_ pfs.TypedStatFS = (*FS)(nil)
+	_ fs.FS          = (*FS)(nil)
+	_ fs.StatFS      = (*FS)(nil)
+	_ fs.ReadDirFS   = (*FS)(nil)
+	_ fs.ReadFileFS  = (*FS)(nil)
+	_ fs.SubFS       = (*FS)(nil)
+	_ fs.TypedStatFS = (*FS)(nil)
 )
 
 // Dial connects to a MediaServer and returns its content directory as a
@@ -83,19 +83,19 @@ var (
 //
 // opts mix this package's [Option] values with fs.WithLogger. They apply
 // after the URL's query parameters, in the order given.
-func Dial(ctx context.Context, rawURL string, opts ...pfs.OpenOption) (*FS, error) {
+func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("upnp: bad URL: %w", errors.Unwrap(err))
 	}
-	cfg, err := pfs.NewOpenConfig("upnp", opts...)
+	cfg, err := fs.NewOpenConfig("upnp", opts...)
 	if err != nil {
 		return nil, err
 	}
 	return open(ctx, u, cfg)
 }
 
-// dial is Dial with the options collected.
+// dial is [Dial] with the options collected.
 func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
@@ -126,7 +126,7 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 			}
 			du, err := url.Parse("http://" + u.Host + p)
 			if err != nil {
-				return nil, fmt.Errorf("upnp: bad desc %q: %w", p, pfs.ErrInvalid)
+				return nil, fmt.Errorf("upnp: bad desc %q: %w", p, fs.ErrInvalid)
 			}
 			candidates = append(candidates, du)
 		}
@@ -138,8 +138,8 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 	default:
 		return nil, fmt.Errorf("upnp: unsupported URL scheme %q", u.Scheme)
 	}
-	if container != "" && !fs.ValidPath(container) {
-		return nil, fmt.Errorf("upnp: bad container path %q: %w", container, pfs.ErrInvalid)
+	if container != "" && !gofs.ValidPath(container) {
+		return nil, fmt.Errorf("upnp: bad container path %q: %w", container, fs.ErrInvalid)
 	}
 	client, err := httpx.New(o.httpConfig())
 	if err != nil {
@@ -164,7 +164,7 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 		}
 		if !info.IsDir() {
 			c.shutdown()
-			return nil, fmt.Errorf("upnp: %q is not a container: %w", container, pfs.ErrInvalid)
+			return nil, fmt.Errorf("upnp: %q is not a container: %w", container, fs.ErrInvalid)
 		}
 		f.rootID = info.obj.ID
 	}
@@ -221,7 +221,7 @@ func (c *core) connect(ctx context.Context, candidates []*url.URL) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if firstErr == nil || !errors.Is(err, fs.ErrNotExist) {
+		if firstErr == nil || !errors.Is(err, gofs.ErrNotExist) {
 			firstErr = err
 		}
 	}
@@ -296,13 +296,13 @@ func (c *core) resolveRef(ref string) (*url.URL, error) {
 // the file system is closed.
 func (c *core) begin(ctx context.Context, op, name string) (context.Context, context.CancelFunc, error) {
 	if c.closed.Load() {
-		return nil, nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrClosed}
+		return nil, nil, &gofs.PathError{Op: op, Path: name, Err: gofs.ErrClosed}
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, &fs.PathError{Op: op, Path: name, Err: err}
+		return nil, nil, &gofs.PathError{Op: op, Path: name, Err: err}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(c.ctx, cancel)
@@ -372,7 +372,7 @@ func (f *FS) resolve(ctx context.Context, name string) (*fileInfo, error) {
 		if strings.HasPrefix(p, idPrefix) {
 			id, err := url.PathUnescape(p[len(idPrefix):])
 			if err != nil || id == "" {
-				return nil, fmt.Errorf("%w: bad object ID component %q", fs.ErrInvalid, p)
+				return nil, fmt.Errorf("%w: bad object ID component %q", gofs.ErrInvalid, p)
 			}
 			cur, err = f.c.metadata(ctx, id)
 			if err != nil {
@@ -381,7 +381,7 @@ func (f *FS) resolve(ctx context.Context, name string) (*fileInfo, error) {
 			continue
 		}
 		if !cur.IsDir() {
-			return nil, fs.ErrNotExist
+			return nil, gofs.ErrNotExist
 		}
 		l, err := f.c.list(ctx, cur.obj.ID)
 		if err != nil {
@@ -389,7 +389,7 @@ func (f *FS) resolve(ctx context.Context, name string) (*fileInfo, error) {
 		}
 		next, ok := l.byName[p]
 		if !ok {
-			return nil, fs.ErrNotExist
+			return nil, gofs.ErrNotExist
 		}
 		cur = next
 	}

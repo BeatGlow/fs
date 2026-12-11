@@ -1,7 +1,9 @@
-// Package ftp is a read-only file system on an FTP or FTPS server. It
-// implements the github.com/BeatGlow/fs interfaces ([pfs.FS], [pfs.File],
-// [pfs.IdentityInfo]) on top of [io/fs], and registers the kinds "ftp" and
-// "ftps".
+// Package ftp implements a File Transfer Protocol client.
+//
+// It reads an FTP or FTPS server as a read-only file system, implements the
+// [github.com/BeatGlow/fs] interfaces ([github.com/BeatGlow/fs.FS],
+// [github.com/BeatGlow/fs.File], [github.com/BeatGlow/fs.IdentityInfo]) on top
+// of [io/fs], and registers the kinds "ftp" and "ftps".
 //
 // # Opening
 //
@@ -11,35 +13,36 @@
 //	fsys, err := fs.Open(ctx, "ftp://alice@nas.local/music?tls=explicit",
 //		fs.WithCredentials(provider))
 //
-// Without a user the login is anonymous. Query parameters set the
-// url-tagged fields of [Options]; [Option] values and the root options
-// fs.WithCredentials, fs.WithLogger, fs.WithRootCAs and fs.TrustFingerprints
-// come after them. See [Dial] for the path forms.
+// Without a user the login is anonymous. Query parameters set the url-tagged
+// fields of [Options]; [Option] values and the root options
+// [github.com/BeatGlow/fs.WithCredentials],
+// [github.com/BeatGlow/fs.WithLogger], [github.com/BeatGlow/fs.WithRootCAs] and
+// [github.com/BeatGlow/fs.TrustFingerprints] come after them. See [Dial] for
+// the path forms.
 //
 // # TLS
 //
 // ftp:// upgrades with AUTH TLS (RFC 4217) when the server lists it, and
-// otherwise stays in plain text; tls=explicit makes TLS mandatory, and
-// tls=none turns it off. A login with a password needs TLS and otherwise
-// fails with [ErrPlainLogin] before USER is sent (FEAT, AUTH and HOST may
-// have been), so that an attacker who strips AUTH TLS learns no user name
-// or password; tls=none is the opt-in to a plain-text password. When the
-// upgrade fails on an anonymous login, the file system warns and goes on
-// in plain text: public mirrors with a certificate for another name, or a
-// firewall that blocks TLS data connections, are common. Once TLS has
-// worked on a file system, later connections must use it, so a mirror
-// whose nodes differ in TLS support fails on the nodes without it.
-// requiretls forbids the anonymous fallback too. The user names
-// "anonymous" and "ftp", in any letter case, are anonymous logins: a
-// password given with them is ignored. ftps:// is implicit TLS on port
-// 990. TLS 1.2 is the minimum (RFC 8996), certificates are verified
-// against the system roots or fs.WithRootCAs, with fs.TrustFingerprints
-// pins and the credentials helper's trust provider for certificates that
-// fail, as in the http and webdav packages. Data connections use TLS too
-// (PROT P) and resume the control connection's TLS session, which many
-// servers insist on. A server that refuses the resumed session on TLS 1.3
-// may work with tlsmax=1.2. A password login over plain text under
-// tls=none logs a warning.
+// otherwise stays in plain text; tls=explicit makes TLS mandatory, and tls=none
+// turns it off. A login with a password needs TLS and otherwise fails with
+// [ErrPlainLogin] before USER is sent (FEAT, AUTH and HOST may have been), so
+// that an attacker who strips AUTH TLS learns no user name or password;
+// tls=none is the opt-in to a plain-text password. When the upgrade fails on an
+// anonymous login, the file system warns and goes on in plain text: public
+// mirrors with a certificate for another name, or a firewall that blocks TLS
+// data connections, are common. Once TLS has worked on a file system, later
+// connections must use it, so a mirror whose nodes differ in TLS support fails
+// on the nodes without it. requiretls forbids the anonymous fallback too. The
+// user names "anonymous" and "ftp", in any letter case, are anonymous logins: a
+// password given with them is ignored. The ftps scheme is implicit TLS on port
+// 990. TLS 1.2 is the minimum (RFC 8996), certificates are verified against the
+// system roots or [github.com/BeatGlow/fs.WithRootCAs], with
+// [github.com/BeatGlow/fs.TrustFingerprints] pins and the credentials helper's
+// trust provider for certificates that fail, as in the http and webdav
+// packages. Data connections use TLS too (PROT P) and resume the control
+// connection's TLS session, which many servers insist on. A server that refuses
+// the resumed session on TLS 1.3 may work with tlsmax=1.2. A password login
+// over plain text under tls=none logs a warning.
 //
 // # Data connections
 //
@@ -54,16 +57,16 @@
 //
 // # Listings
 //
-// Listings use MLSD (RFC 3659) when the server has it: sizes, UTC
-// modification times, the unique fact as [pfs.FileID] and the permission
-// facts. Without it, LIST output in the Unix ls -l and DOS/IIS forms is
-// parsed as a best effort: times have an unknown zone (read as UTC) and
-// often no year or seconds, there is no file ID, and [Attr.Approx] is set.
-// Lines in neither form fall back to NLST names. Stat uses MLST, or the
-// entry from a listing of the parent made within the last few seconds, or
-// CWD, SIZE and MDTM. [pfs.Version] is built from the size and the time as
-// the server wrote it. Names that are not valid UTF-8 are left out, and so
-// are listing lines longer than 8 KiB.
+// Listings use MLSD (RFC 3659) when the server has it: sizes, UTC modification
+// times, the unique fact as [github.com/BeatGlow/fs.FileID] and the permission
+// facts. Without it, LIST output in the Unix ls -l and DOS/IIS forms is parsed
+// as a best effort: times have an unknown zone (read as UTC) and often no year
+// or seconds, there is no file ID, and [Attr.Approx] is set. Lines in neither
+// form fall back to NLST names. Stat uses MLST, or the entry from a listing of
+// the parent made within the last few seconds, or CWD, SIZE and MDTM.
+// [github.com/BeatGlow/fs.Version] is built from the size and the time as the
+// server wrote it. Names that are not valid UTF-8 are left out, and so are
+// listing lines longer than 8 KiB.
 //
 // MLSD, MLST, EPSV, SIZE, MDTM, REST and OPTS UTF8 are tried whether or
 // not FEAT lists them, since some servers have commands they don't list
@@ -94,33 +97,34 @@
 // # Failures
 //
 // All methods return [*io/fs.PathError]. Server replies are wrapped in an
-// [*Error], which matches fs.ErrNotExist, fs.ErrPermission and
-// errors.ErrUnsupported where the reply code says so. 550 serves for both
-// a missing file and a forbidden one; the reply text decides. Listings,
-// stats and the start of a read run again on a fresh connection after a
-// lost connection or a transient reply (421, 425, 426, 450, 451), within
-// [Options.RetryTimeout]. Every command is bounded by [Options.CallTimeout]
-// and every data read by [Options.DataTimeout], and a cancelled context
-// stops a transfer at once. A server that sends a byte per read would
-// still hold a call for days, so a whole directory read is bounded by
-// [Options.ListTimeout]. A read that fills a buffer or a file (ReadFile, a
-// small file loaded into memory, ReadAt, and the skip over a gap) must
-// keep up with a floor of 4 KiB/s: it fails with a deadline error once it
-// has run longer than CallTimeout plus the bytes received so far at that
-// rate, and so overruns by at most one DataTimeout. A single Read of an
-// open file that streams returns as data arrives and is bounded by
-// DataTimeout only. A transfer cut short fails with [ErrTruncated]. So does one that ends before the size the server
-// gave for the file, though the server said 226; one that runs past that
-// size fails with fs.ErrChanged. A SIZE reply is exact. The size fact of
-// MLSD and MLST may be approximate (RFC 3659 §7.5.7), so when a transfer
-// ends at another length, SIZE decides: it agrees with the data and the
-// transfer is whole, it names another length and the transfer is cut short
-// or the file changed, and a server without SIZE is believed. A size read
-// from a LIST line is not held to, and nor is an unknown one.
+// [*Error], which matches [io/fs.ErrNotExist], [io/fs.ErrPermission] and
+// [errors.ErrUnsupported] where the reply code says so. 550 serves for both a
+// missing file and a forbidden one; the reply text decides. Listings, stats and
+// the start of a read run again on a fresh connection after a lost connection
+// or a transient reply (421, 425, 426, 450, 451), within
+// [Options.RetryTimeout]. Every command is bounded by [Options.CallTimeout] and
+// every data read by [Options.DataTimeout], and a cancelled context stops a
+// transfer at once. A server that sends a byte per read would still hold a call
+// for days, so a whole directory read is bounded by [Options.ListTimeout]. A
+// read that fills a buffer or a file (ReadFile, a small file loaded into
+// memory, ReadAt, and the skip over a gap) must keep up with a floor of 4
+// KiB/s: it fails with a deadline error once it has run longer than CallTimeout
+// plus the bytes received so far at that rate, and so overruns by at most one
+// DataTimeout. A single Read of an open file that streams returns as data
+// arrives and is bounded by DataTimeout only. A transfer cut short fails with
+// [ErrTruncated]. So does one that ends before the size the server gave for the
+// file, though the server said 226; one that runs past that size fails with
+// [github.com/BeatGlow/fs.ErrChanged]. A SIZE reply is exact. The size fact of
+// MLSD and MLST may be approximate (RFC 3659 §7.5.7), so when a transfer ends
+// at another length, SIZE decides: it agrees with the data and the transfer is
+// whole, it names another length and the transfer is cut short or the file
+// changed, and a server without SIZE is believed. A size read from a LIST line
+// is not held to, and nor is an unknown one.
 //
 // # Logging
 //
-// Nothing is logged unless the caller passes fs.WithLogger. Debug records
-// describe commands (never their arguments for PASS), retries and parser
-// fallbacks; a Warn record says that a password went over plain text.
+// Nothing is logged unless the caller passes
+// [github.com/BeatGlow/fs.WithLogger]. Debug records describe commands (never
+// their arguments for PASS), retries and parser fallbacks; a Warn record says
+// that a password went over plain text.
 package ftp

@@ -14,7 +14,7 @@ type FileTime uint64
 // and 1970-01-01.
 const filetimeEpochDelta = 116444736000000000
 
-// Time converts t to UTC. Zero gives the zero time.Time. Values above
+// Time converts t to UTC. Zero gives the zero [time.Time]. Values above
 // the largest int64 are clamped to it.
 func (t FileTime) Time() time.Time {
 	if t == 0 {
@@ -53,11 +53,8 @@ const (
 
 // Decoder limits for FSCC structures.
 const (
-	// maxNameBytes bounds one file name: 255 UTF-16 code units.
-	maxNameBytes = 255 * 2
-
-	// maxDirectoryBuffer bounds a QUERY_DIRECTORY output buffer.
-	maxDirectoryBuffer = 1 << 20
+	maxNameBytes       = 255 * 2 // bounds one file name: 255 UTF-16 code units.
+	maxDirectoryBuffer = 1 << 20 // bounds a QUERY_DIRECTORY output buffer.
 )
 
 // DirEntry is one FileIdBothDirectoryInformation entry (MS-FSCC section
@@ -66,7 +63,7 @@ type DirEntry struct {
 	Name string
 	FileTimes
 
-	// ReparseTag is set when Attributes has AttrReparsePoint; the EaSize
+	// ReparseTag is set when Attributes has [AttrReparsePoint]; the EaSize
 	// field carries it in that case.
 	ReparseTag uint32
 

@@ -14,7 +14,7 @@ import (
 )
 
 // optionKind is the kind name under which discover options are recorded in
-// an fs.OpenConfig. discover is not opened by URL, so no opener is
+// an [fs.OpenConfig]. discover is not opened by URL, so no opener is
 // registered for it.
 const optionKind = "discover"
 
@@ -36,7 +36,7 @@ const (
 	NetBIOS Source = Source(registry.NetBIOS)
 )
 
-// Defaults and limits for Options.
+// Defaults and limits for [Options].
 const (
 	DefaultScanInterval = 30 * time.Second
 	DefaultMaxTTL       = 2 * time.Hour
@@ -48,7 +48,7 @@ const (
 )
 
 // Options configures [Open], [Servers] and [Scan]. The zero value selects the
-// defaults. Set it with the With* functions, which are fs.OpenOption values.
+// defaults. Set it with the With* functions, which are [fs.OpenOption] values.
 // discover is not opened from a URL, so no field has a query parameter.
 type Options struct {
 	// Sources lists the discovery backends to run. Default: every
@@ -81,7 +81,7 @@ type Options struct {
 	// others expire. Default 1024; limit 65536.
 	MaxServers int
 
-	// DiscoveredCredentials passes the fs.WithCredentials provider given
+	// DiscoveredCredentials passes the [fs.WithCredentials] provider given
 	// to discover on to the servers it finds. Default false: discovered
 	// servers open without a provider, so they get no credentials and a
 	// server that insists on a login fails.
@@ -91,20 +91,20 @@ type Options struct {
 	// provider then sees carries CredentialRequest.Name (the advertised
 	// name) and CredentialRequest.Source ("mdns", "netbios", "wsd" or
 	// "ssdp"; the mechanism that announced the server). A provider must
-	// check Source and Addr, and answer only for servers it already
+	// check [Source] and Addr, and answer only for servers it already
 	// trusts, never with a blanket secret.
 	DiscoveredCredentials bool
 
-	// OpenOptions are passed to fs.Open for every server, after the
+	// OpenOptions are passed to [fs.Open] for every server, after the
 	// logger, root CAs and fingerprint pins discover inherited. An option
 	// meant for another kind than the server's is left out for that server,
-	// so WithOpenOptions(nfs.WithReadAhead(8)) affects only NFS servers.
+	// so [WithOpenOptions](nfs.WithReadAhead(8)) affects only NFS servers.
 	//
-	// OpenOptions must not carry fs.WithCredentials: discover refuses it,
+	// OpenOptions must not carry [fs.WithCredentials]: discover refuses it,
 	// because it would replace the provider discover wraps (the
-	// DiscoveredCredentials gate, the Name and Source of each request and
-	// the trust decisions). Give fs.WithCredentials to discover itself and
-	// set DiscoveredCredentials. It must not carry fs.WithAddress either:
+	// DiscoveredCredentials gate, the Name and [Source] of each request and
+	// the trust decisions). Give [fs.WithCredentials] to discover itself and
+	// set DiscoveredCredentials. It must not carry [fs.WithAddress] either:
 	// discover sets the address of each server, and a shared one would
 	// send every server to the same machine.
 	OpenOptions []fs.OpenOption
@@ -196,13 +196,13 @@ func touchesAddress(o fs.OpenOption) bool {
 	return false
 }
 
-// Option configures discovery. It implements fs.OpenOption, so it is passed
-// to [Open], [Servers] and [Scan] next to fs.WithCredentials and
-// fs.WithLogger. The defaults apply first, then the options in the order
+// Option configures discovery. It implements [fs.OpenOption], so it is passed
+// to [Open], [Servers] and [Scan] next to [fs.WithCredentials] and
+// [fs.WithLogger]. The defaults apply first, then the options in the order
 // given.
 type Option func(*Options)
 
-// ApplyOpen implements [pfs.OpenOption]. A nil Option does nothing.
+// ApplyOpen implements [fs.OpenOption]. A nil Option does nothing.
 func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
@@ -251,7 +251,7 @@ func WithMaxServers(n int) Option {
 }
 
 // WithDiscoveredCredentials sets Options.DiscoveredCredentials: the
-// fs.WithCredentials provider also serves the discovered servers. The
+// [fs.WithCredentials] provider also serves the discovered servers. The
 // provider must check CredentialRequest.Source and Addr before it answers.
 func WithDiscoveredCredentials() Option {
 	return func(o *Options) { o.DiscoveredCredentials = true }
@@ -268,7 +268,7 @@ func withBackends(b ...registry.Backend) Option {
 }
 
 // settings applies opts to a new OpenConfig for discover and returns the
-// resolved Options with the config, which carries the credentials and logger
+// resolved [Options] with the config, which carries the credentials and logger
 // the servers inherit. Options of other kinds are an error.
 func settings(opts []fs.OpenOption) (Options, *fs.OpenConfig, error) {
 	cfg, err := fs.NewOpenConfig(optionKind, opts...)

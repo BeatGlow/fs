@@ -1,5 +1,7 @@
-// Package smb is a read-only file system on an SMB 2 or 3 server,
-// registered for smb:// URLs:
+// Package smb implements a Windows file share client.
+//
+// It speaks Server Message Block 2 and 3 and reads a share as a read-only file
+// system, registered for smb:// URLs:
 //
 //	smb://[[DOMAIN;]user[:password]@]host[:port][/share[/path]][?param=value...]
 //
@@ -10,28 +12,27 @@
 //
 // # Logging in
 //
-// Without a user name in the URL the client tries an anonymous login
-// first, which sends no secret. An anonymous session is unsigned, so a
-// spoofed server (one that answered mDNS or DNS for the name first) can
-// accept it and serve tampered files, and the client cannot tell. The
-// client therefore refuses every unsigned session by default: guest and
-// anonymous sessions, and any session a server maps a user to without a
-// signing key. An anonymous login that succeeds counts as refused. The
-// client then asks the credentials provider from fs.WithCredentials, at
-// most three times, and without a provider fails with [ErrUnsigned], which
-// matches [ErrAuth]. For a server that only offers guest access, set
-// [Options].AllowUnsigned (?unsigned=true, [WithAllowUnsigned]); the user
-// "guest" with an empty password, which asks for the server's guest
-// account, needs it too, and so does any login with an empty password,
-// since its keys derive from values on the wire and prove nothing (such a
-// login also fails under [EncryptOn]). With it, anonymous access works as
-// before: when the server refuses, or answers that a share does not exist (some
-// NAS servers do that for users who may not enter it), the provider is
-// asked. With a user name in the URL the provider is asked straight away.
-// A password in the URL is used only without a provider and logs a
-// warning. The credentials that worked are kept in memory for the life of
-// the FS. [Options].RequireSigning (?sign=true) additionally announces
-// that the client requires signing; it contradicts AllowUnsigned.
+// Without a user name in the URL the client tries an anonymous login first,
+// which sends no secret. An anonymous session is unsigned, so a spoofed server
+// (one that answered mDNS or DNS for the name first) can accept it and serve
+// tampered files, and the client cannot tell. The client therefore refuses
+// every unsigned session by default: guest and anonymous sessions, and any
+// session a server maps a user to without a signing key. An anonymous login
+// that succeeds counts as refused. The client then asks the credentials
+// provider from [github.com/BeatGlow/fs.WithCredentials], at most three times,
+// and without a provider fails with [ErrUnsigned], which matches [ErrAuth]. For
+// a server that only offers guest access, set [Options].AllowUnsigned
+// (?unsigned=true, [WithAllowUnsigned]); the user "guest" with an empty
+// password, which asks for the server's guest account, needs it too, and so
+// does any login with an empty password, since its keys derive from values on
+// the wire and prove nothing (such a login also fails under [EncryptOn]). With
+// it, anonymous access works as before: when the server refuses, or answers
+// that a share does not exist (some NAS servers do that for users who may not
+// enter it), the provider is asked. With a user name in the URL the provider is
+// asked straight away. A password in the URL is used only without a provider
+// and logs a warning. The credentials that worked are kept in memory for the
+// life of the [FS]. [Options].RequireSigning (?sign=true) additionally
+// announces that the client requires signing; it contradicts AllowUnsigned.
 //
 // A user login that the server answers with a guest session fails for
 // good with an error that matches [ErrAuth] but does not say the password

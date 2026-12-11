@@ -24,7 +24,7 @@ const smbPort = 445
 // valid.
 const followUpWait = 10 * time.Second
 
-// Conn is the packet socket the backend uses. *net.UDPConn implements it.
+// Conn is the packet socket the backend uses. [*net.UDPConn] implements it.
 type Conn interface {
 	ReadFromUDPAddrPort(b []byte) (n int, addr netip.AddrPort, err error)
 	WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error)
@@ -41,14 +41,14 @@ type Endpoint struct {
 	Subnet netip.Prefix
 }
 
-// Backend is the NetBIOS backend. It implements registry.Backend.
+// Backend is the NetBIOS backend. It implements [registry.Backend].
 type Backend struct {
 	o Options
 }
 
 var _ registry.Backend = (*Backend)(nil)
 
-// New returns a Backend for o.
+// New returns a [Backend] for o.
 func New(o Options) (*Backend, error) {
 	o, err := o.resolved()
 	if err != nil {
@@ -57,7 +57,7 @@ func New(o Options) (*Backend, error) {
 	return &Backend{o: o}, nil
 }
 
-// Source implements registry.Backend.
+// Source implements [registry.Backend].
 func (*Backend) Source() registry.Source { return registry.NetBIOS }
 
 type entry struct {
@@ -89,7 +89,7 @@ type run struct {
 	asked   map[netip.Addr]struct{}
 }
 
-// Run implements registry.Backend.
+// Run implements [registry.Backend].
 func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) error {
 	open := b.o.Endpoints
 	if open == nil {

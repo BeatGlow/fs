@@ -2,7 +2,7 @@ package fs
 
 import "strconv"
 
-// IdentityInfo is implemented by FileInfo values that carry a stable file
+// IdentityInfo is implemented by [FileInfo] values that carry a stable file
 // identity and a change token. Indexers use it to skip unchanged files and
 // to recognise renames without reading file contents.
 type IdentityInfo interface {
@@ -29,7 +29,7 @@ func FileID(fi FileInfo) (string, bool) {
 }
 
 // Version returns a change token for fi. It uses the file system's own
-// token when fi implements IdentityInfo, and otherwise derives one from the
+// token when fi implements [IdentityInfo], and otherwise derives one from the
 // size, mode and modification time, which misses changes that keep all
 // three the same.
 func Version(fi FileInfo) string {

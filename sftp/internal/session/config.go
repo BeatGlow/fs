@@ -82,14 +82,9 @@ type AgentMode int
 
 // Agent modes. The zero value is [AgentAuto].
 const (
-	// AgentAuto uses the agent when SSH_AUTH_SOCK names a reachable one.
-	AgentAuto AgentMode = iota
-
-	// AgentOn requires the agent: an unreachable agent fails the dial.
-	AgentOn
-
-	// AgentOff never contacts the agent.
-	AgentOff
+	AgentAuto AgentMode = iota // uses the agent when SSH_AUTH_SOCK names a reachable one.
+	AgentOn                    // requires the agent: an unreachable agent fails the dial.
+	AgentOff                   // never contacts the agent.
 )
 
 // String returns the mode name used in URLs.
@@ -140,7 +135,7 @@ type Config struct {
 	Kind string
 	Host string
 
-	// Dialer connects the TCP socket. Default: a net.Dialer.
+	// Dialer connects the TCP socket. Default: a [net.Dialer].
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// DialTimeout bounds TCP connect, handshake, authentication and the

@@ -38,8 +38,10 @@ var (
 type StatusError struct {
 	// Op names the request, such as "stat".
 	Op string
+
 	// Code is the server's status code.
 	Code wire.Status
+
 	// Message is the server's text, which is not trusted.
 	Message string
 }
@@ -52,8 +54,8 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("sftp %s: %v: %s", e.Op, e.Code, e.Message)
 }
 
-// Is makes errors.Is(err, fs.ErrNotExist), fs.ErrPermission, fs.ErrInvalid
-// (for OP_UNSUPPORTED) and io.EOF work on the matching codes.
+// Is makes [errors.Is](err, [fs.ErrNotExist]), [fs.ErrPermission],
+// [fs.ErrInvalid] (for OP_UNSUPPORTED) and [io.EOF] work on the matching codes.
 func (e *StatusError) Is(target error) bool {
 	switch target {
 	case fs.ErrNotExist:

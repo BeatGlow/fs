@@ -80,7 +80,7 @@ func shadowed(ctx context.Context, l FS, name string) (bool, error) {
 // are returned as a merged view of all layers holding a directory at name.
 func (u *unionFS) Open(name string) (fs.File, error) { return openPlain(u, name) }
 
-// OpenContext is like Open but returns a File and passes ctx to the layers.
+// OpenContext is like Open but returns a [File] and passes ctx to the layers.
 func (u *unionFS) OpenContext(ctx context.Context, name string) (File, error) {
 	if err := checkCtx(ctx, "open", name); err != nil {
 		return nil, err
@@ -117,7 +117,7 @@ func (u *unionFS) OpenContext(ctx context.Context, name string) (File, error) {
 	return nil, &PathError{Op: "open", Path: name, Err: ErrNotExist}
 }
 
-// Stat returns the FileInfo of name from the first layer that has it.
+// Stat returns the [FileInfo] of name from the first layer that has it.
 func (u *unionFS) Stat(name string) (FileInfo, error) { return u.StatContext(noCtx, name) }
 
 // StatContext is like Stat but passes ctx to the layers.
@@ -317,7 +317,7 @@ func mergeSorted(a, b []DirEntry) []DirEntry {
 
 // Sub returns a union of the sub-trees rooted at dir in every layer in which
 // dir is a directory; the returned FS is itself a union. A layer holding dir
-// as a file hides dir in later layers, so Sub then fails with ErrNotExist if
+// as a file hides dir in later layers, so Sub then fails with [ErrNotExist] if
 // no earlier layer had it as a directory. It also fails if dir is invalid.
 func (u *unionFS) Sub(dir string) (fs.FS, error) {
 	if err := u.validate("sub", dir); err != nil {
@@ -404,7 +404,7 @@ func (d *unionDir) Close() error {
 
 func (d *unionDir) ReadDir(n int) ([]DirEntry, error) { return d.ReadDirContext(noCtx, n) }
 
-// ReadDirContext implements File. ctx covers the merge of the layers on the
+// ReadDirContext implements [File]. ctx covers the merge of the layers on the
 // first call.
 func (d *unionDir) ReadDirContext(ctx context.Context, n int) ([]DirEntry, error) {
 	if err := checkCtx(ctx, "readdir", d.name); err != nil {

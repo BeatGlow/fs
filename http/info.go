@@ -40,7 +40,7 @@ const (
 	modeFile = fs.FileMode(0o444)
 )
 
-// fileInfo implements fs.FileInfo, fs.DirEntry and fs.IdentityInfo.
+// fileInfo implements [fs.FileInfo], [fs.DirEntry] and [fs.IdentityInfo].
 type fileInfo struct {
 	name string
 	size int64
@@ -62,10 +62,10 @@ func (i *fileInfo) ModTime() time.Time { return i.mod }
 func (i *fileInfo) IsDir() bool        { return i.mode.IsDir() }
 func (i *fileInfo) Sys() any           { a := i.attr; return &a }
 
-// Type implements fs.DirEntry.
+// Type implements [fs.DirEntry].
 func (i *fileInfo) Type() fs.FileMode { return i.mode.Type() }
 
-// Info implements fs.DirEntry.
+// Info implements [fs.DirEntry].
 func (i *fileInfo) Info() (fs.FileInfo, error) { return i, nil }
 
 // FileID is always empty: HTTP has no file identity.

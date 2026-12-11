@@ -1,12 +1,3 @@
-// Package xmlx is the guarded XML token reader that the UPnP decoders share.
-//
-// Device descriptions, SOAP envelopes and DIDL-Lite documents all come from
-// the server and are untrusted. A Reader wraps encoding/xml's token decoder
-// and enforces limits on nesting depth and token count as it goes, refuses
-// DOCTYPE declarations with an internal subset, and accepts the two
-// encodings UPnP servers declare: UTF-8 and, from a few old servers,
-// ISO-8859-1. The byte budget is the caller's: wrap the source in a limited
-// reader first.
 package xmlx
 
 import (
@@ -19,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// ErrLimit reports a document that exceeds one of the Reader's limits.
+// ErrLimit reports a document that exceeds one of the [Reader]'s limits.
 var ErrLimit = errors.New("xml limit exceeded")
 
 // Limits bound one document. Zero fields take the defaults in parentheses.
@@ -45,7 +36,7 @@ type Reader struct {
 	stack  []xml.Name
 }
 
-// NewReader returns a Reader over r. Strict parsing is on unless lenient is
+// NewReader returns a [Reader] over r. Strict parsing is on unless lenient is
 // set; lenient also maps HTML entities such as &nbsp;, which some servers put
 // in DIDL-Lite, to their characters. Neither mode fetches external entities.
 func NewReader(r io.Reader, lim Limits, lenient bool) *Reader {
@@ -72,7 +63,7 @@ func (r *Reader) Depth() int { return len(r.stack) }
 // is reused by later calls.
 func (r *Reader) Path() []xml.Name { return r.stack }
 
-// Token returns the next token, or io.EOF at the end of the document. Start
+// Token returns the next token, or [io.EOF] at the end of the document. Start
 // and end elements, character data and nothing else are returned: comments,
 // processing instructions and directives are skipped (a DOCTYPE with an
 // internal subset is an error). The returned token is only valid until the

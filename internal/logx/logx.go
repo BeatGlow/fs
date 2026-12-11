@@ -1,16 +1,3 @@
-// Package logx is a small nil-safe wrapper around log/slog used by every
-// file system in this module.
-//
-// The nil Logger (a Logger with no slog.Logger, also the zero value) is disabled: its methods return immediately, so callers on
-// hot paths pay one branch and build no attributes. Packages hold a Logger
-// in an unexported field; only package fs exposes *slog.Logger, through
-// fs.WithLogger.
-//
-// Levels: Debug for protocol events (reconnects, retries, session rebuilds,
-// listing restarts), Warn for degraded or insecure behaviour (TLS
-// verification off, plain-text authentication, failed recovery). Errors are
-// returned to the caller, never logged and returned. Messages never contain
-// secrets: no passwords, credentials, URL userinfo or Authorization headers.
 package logx
 
 import (
@@ -37,7 +24,7 @@ type Logger struct {
 	l *slog.Logger
 }
 
-// New returns a Logger writing to l. A nil l gives a disabled Logger.
+// New returns a [Logger] writing to l. A nil l gives a disabled [Logger].
 func New(l *slog.Logger) Logger { return Logger{l: l} }
 
 // With returns a Logger that adds attrs to every record. On a disabled

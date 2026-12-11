@@ -102,7 +102,7 @@ const (
 	maxDirPages   = 1 << 18
 )
 
-// errDirLimit reports a listing that exceeds [maxDirEntries] or [maxDirPages].
+// errDirLimit reports a listing that exceeds maxDirEntries or maxDirPages.
 var errDirLimit = fmt.Errorf("%w: directory listing too large", gofs.ErrInvalid)
 
 // maxDirRestarts bounds how often one open directory restarts its listing
@@ -128,7 +128,7 @@ type File struct {
 }
 
 // PreferredReadSize is the read size that suits the server; package
-// github.com/BeatGlow/fs uses it as the io.Copy buffer size.
+// [github.com/BeatGlow/fs] uses it as the [io.Copy] buffer size.
 func (f *File) PreferredReadSize() int { return int(f.c.b.MaxRead()) }
 
 var (
@@ -156,7 +156,7 @@ func (f *File) Stat() (gofs.FileInfo, error) {
 // Read reads from the current offset.
 func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //nolint:staticcheck // nil means no cancellation
 
-// ReadContext is like Read and honours ctx.
+// ReadContext is like [File.Read] and honours ctx.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.of == nil {
 		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
@@ -189,7 +189,7 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 // offset. At the end of the file it returns the bytes read and [io.EOF].
 func (f *File) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext(nil, p, off) } //nolint:staticcheck // nil means no cancellation
 
-// ReadAtContext is like ReadAt and honours ctx.
+// ReadAtContext is like [File.ReadAt] and honours ctx.
 func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.of == nil {
 		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
@@ -215,14 +215,14 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	return n, nil
 }
 
-// Seek sets the offset for the next Read. [io.SeekEnd] is relative to the
-// size reported when the file was opened.
+// Seek sets the offset for the next [File.Read]. [io.SeekEnd] is relative to
+// the size reported when the file was opened.
 func (f *File) Seek(offset int64, whence int) (int64, error) {
 	return f.SeekContext(nil, offset, whence) //nolint:staticcheck // nil means no cancellation
 } //nolint:staticcheck // nil means no cancellation
 
-// SeekContext is like Seek. It makes no server call, so ctx only matters if
-// it is already done.
+// SeekContext is like [File.Seek]. It makes no server call, so ctx only matters
+// if it is already done.
 func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.of == nil {
 		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: errIsDir}
@@ -257,7 +257,7 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 	return f.pos, nil
 }
 
-// Close releases the file. Like os.File, a second Close reports
+// Close releases the file. Like [os.File], a second Close reports
 // [io/fs.ErrClosed].
 func (f *File) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
@@ -276,7 +276,7 @@ func (f *File) Close() error {
 // ReadDir implements [io/fs.ReadDirFile]. Entries come in server order.
 func (f *File) ReadDir(n int) ([]gofs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
 
-// ReadDirContext is like ReadDir and honours ctx.
+// ReadDirContext is like [File.ReadDir] and honours ctx.
 func (f *File) ReadDirContext(ctx context.Context, n int) ([]gofs.DirEntry, error) {
 	if f.dir == nil {
 		return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: errNotDir}

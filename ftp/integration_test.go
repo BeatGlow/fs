@@ -10,7 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,7 +20,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 )
 
 // The tests run against the vsftpd and pure-ftpd containers of
@@ -110,11 +110,11 @@ func (v variant) url(e integrationEnv) string {
 	return u.String()
 }
 
-func dialIntegration(t *testing.T, e integrationEnv, rawURL string, opts ...pfs.OpenOption) *FS {
+func dialIntegration(t *testing.T, e integrationEnv, rawURL string, opts ...fs.OpenOption) *FS {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	f, err := Dial(ctx, rawURL, append([]pfs.OpenOption{pfs.WithRootCAs(e.roots)}, opts...)...)
+	f, err := Dial(ctx, rawURL, append([]fs.OpenOption{fs.WithRootCAs(e.roots)}, opts...)...)
 	if err != nil {
 		t.Fatalf("Dial(%s): %v", redact(rawURL), err)
 	}
@@ -146,7 +146,7 @@ func checkTree(t *testing.T, f *FS) {
 	if err != nil {
 		t.Fatalf("ReadDir(.): %v", err)
 	}
-	have := map[string]fs.DirEntry{}
+	have := map[string]gofs.DirEntry{}
 	for _, d := range ents {
 		have[d.Name()] = d
 	}
@@ -181,10 +181,10 @@ func checkTree(t *testing.T, f *FS) {
 	if fi, err := f.Stat("dir/sub"); err != nil || !fi.IsDir() {
 		t.Errorf("Stat(dir/sub) = %v, %v", fi, err)
 	}
-	if _, err := f.Stat("missing"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.Stat("missing"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("Stat(missing) = %v, want ErrNotExist", err)
 	}
-	if _, err := f.ReadFile("missing"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := f.ReadFile("missing"); !errors.Is(err, gofs.ErrNotExist) {
 		t.Errorf("ReadFile(missing) = %v, want ErrNotExist", err)
 	}
 

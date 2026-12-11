@@ -9,7 +9,7 @@ import (
 
 // listenUDP opens a UDP socket on addr. With reuse it shares the port with
 // the system responder; where the platform cannot share a port that fails
-// with netx.ErrShareUnsupported, and the backend keeps its periodic one-shot
+// with [netx.ErrShareUnsupported], and the backend keeps its periodic one-shot
 // queries.
 func listenUDP(network, addr string, reuse bool) (*net.UDPConn, error) {
 	if reuse {

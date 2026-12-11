@@ -16,11 +16,11 @@ const (
 )
 
 // privilegedPortDialer connects from a source port in [low, high]. The zero
-// value uses the default range and a net.Dialer.
+// value uses the default range and a [net.Dialer].
 type privilegedPortDialer struct {
 	low, high int
 
-	// dialFrom connects from local port port; nil means a net.Dialer.
+	// dialFrom connects from local port port; nil means a [net.Dialer].
 	dialFrom func(ctx context.Context, port int, network, addr string) (net.Conn, error)
 }
 

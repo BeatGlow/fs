@@ -8,7 +8,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -22,15 +22,15 @@ func TestApproximateSizeFact(t *testing.T) {
 	tree := fstest.MapFS{"f": {Data: data, Mode: 0o644, ModTime: modTime}}
 	reads := []struct {
 		name string
-		opts []pfs.OpenOption
+		opts []fs.OpenOption
 		read func(f *FS) ([]byte, error)
 	}{
 		{name: "ReadFile", read: func(f *FS) ([]byte, error) { return f.ReadFile("f") }},
 		{name: "small file", read: func(f *FS) ([]byte, error) { return readAllFrom(f, "f") }},
-		{name: "stream Read", opts: []pfs.OpenOption{WithReads(0, -1)}, read: func(f *FS) ([]byte, error) {
+		{name: "stream Read", opts: []fs.OpenOption{WithReads(0, -1)}, read: func(f *FS) ([]byte, error) {
 			return readAllFrom(f, "f")
 		}},
-		{name: "stream small buffer", opts: []pfs.OpenOption{WithReads(0, -1)}, read: func(f *FS) ([]byte, error) {
+		{name: "stream small buffer", opts: []fs.OpenOption{WithReads(0, -1)}, read: func(f *FS) ([]byte, error) {
 			file, err := f.Open("f")
 			if err != nil {
 				return nil, err
@@ -49,7 +49,7 @@ func TestApproximateSizeFact(t *testing.T) {
 				}
 			}
 		}},
-		{name: "stream ReadAt", opts: []pfs.OpenOption{WithReads(0, -1)}, read: func(f *FS) ([]byte, error) {
+		{name: "stream ReadAt", opts: []fs.OpenOption{WithReads(0, -1)}, read: func(f *FS) ([]byte, error) {
 			file, err := f.Open("f")
 			if err != nil {
 				return nil, err

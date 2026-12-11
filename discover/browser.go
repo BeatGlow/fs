@@ -95,9 +95,9 @@ func (b *browser) stop() {
 // network interface) the sequence yields (nil, err) and ends.
 //
 // The yielded servers belong to the caller, who closes them with
-// Server.Close; they stay usable after the loop ends. Options are those of
-// [Open]; fs.WithLogger is inherited by the servers; fs.WithCredentials
-// only with WithDiscoveredCredentials.
+// [Server.Close]; they stay usable after the loop ends. Options are those of
+// [Open]; [fs.WithLogger] is inherited by the servers; [fs.WithCredentials]
+// only with [WithDiscoveredCredentials].
 func Servers(ctx context.Context, opts ...fs.OpenOption) iter.Seq2[*Server, error] {
 	return func(yield func(*Server, error) bool) {
 		b, err := startBrowser(ctx, opts)

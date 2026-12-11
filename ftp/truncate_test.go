@@ -6,7 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -33,16 +33,16 @@ func TestTruncatedTransferWith226(t *testing.T) {
 	srv := start(t, truncTree(), &ftptest.Options{ShortAfter: 60 << 10})
 	tests := []struct {
 		name string
-		opts []pfs.OpenOption
+		opts []fs.OpenOption
 		read func(f *FS) error
 	}{
 		{name: "ReadFile", read: func(f *FS) error { _, err := f.ReadFile("f"); return err }},
 		{name: "small file", read: func(f *FS) error { _, err := readAllFrom(f, "f"); return err }},
-		{name: "stream Read", opts: []pfs.OpenOption{WithReads(0, -1)}, read: func(f *FS) error {
+		{name: "stream Read", opts: []fs.OpenOption{WithReads(0, -1)}, read: func(f *FS) error {
 			_, err := readAllFrom(f, "f")
 			return err
 		}},
-		{name: "stream ReadAt", opts: []pfs.OpenOption{WithReads(0, -1)}, read: func(f *FS) error {
+		{name: "stream ReadAt", opts: []fs.OpenOption{WithReads(0, -1)}, read: func(f *FS) error {
 			file, err := f.Open("f")
 			if err != nil {
 				return err
@@ -93,10 +93,10 @@ func TestLongerThanStated(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		opts []pfs.OpenOption
+		opts []fs.OpenOption
 	}{
 		{name: "small file"},
-		{name: "stream", opts: []pfs.OpenOption{WithReads(0, -1)}},
+		{name: "stream", opts: []fs.OpenOption{WithReads(0, -1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -110,7 +110,7 @@ func TestLongerThanStated(t *testing.T) {
 			defer func() { _ = file.Close() }()
 			m.Set("f", &fstest.MapFile{Data: content(12, 2*truncSize), Mode: 0o644, ModTime: modTime})
 			got, err := io.ReadAll(file)
-			if !errors.Is(err, pfs.ErrChanged) {
+			if !errors.Is(err, fs.ErrChanged) {
 				t.Errorf("ReadAll = %d bytes, %v; want ErrChanged", len(got), err)
 			}
 		})
@@ -131,7 +131,7 @@ func TestReadFileLongerThanStated(t *testing.T) {
 		},
 	})
 	f := dialTo(t, srv, "/")
-	if _, err := f.ReadFile("f"); !errors.Is(err, pfs.ErrChanged) {
+	if _, err := f.ReadFile("f"); !errors.Is(err, fs.ErrChanged) {
 		t.Errorf("ReadFile error = %v, want ErrChanged", err)
 	}
 }

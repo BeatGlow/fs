@@ -19,6 +19,7 @@ type state struct {
 	clients  map[uint64]*client
 	sessions map[nfs4.Sessionid4]*session
 	opens    map[[nfs4.NFS4_OTHER_SIZE]byte]*openState
+
 	// expired remembers the stateids of clients whose lease lapsed, so the
 	// server can answer NFS4ERR_EXPIRED rather than NFS4ERR_BAD_STATEID.
 	expired map[[nfs4.NFS4_OTHER_SIZE]byte]struct{}

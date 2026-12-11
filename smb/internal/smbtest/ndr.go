@@ -26,8 +26,8 @@ type ShareInfo struct {
 	// Name is shi1_netname.
 	Name string
 
-	// Type is shi1_type: one of STypeDiskTree, STypePrintQ, STypeDevice
-	// and STypeIPC, optionally combined with STypeSpecial and
+	// Type is shi1_type: one of [STypeDiskTree], [STypePrintQ], [STypeDevice]
+	// and [STypeIPC], optionally combined with [STypeSpecial] and
 	// STypeTemporary. The server sends it unchecked.
 	Type uint32
 

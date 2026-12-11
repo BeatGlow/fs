@@ -157,7 +157,7 @@ func ParseUUID(s string) (UUID, error) {
 	return u, nil
 }
 
-// MustParseUUID is ParseUUID for constants; it panics on a bad string.
+// MustParseUUID is [ParseUUID] for constants; it panics on a bad string.
 func MustParseUUID(s string) UUID {
 	u, err := ParseUUID(s)
 	if err != nil {

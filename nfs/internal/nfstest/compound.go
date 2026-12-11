@@ -23,6 +23,7 @@ type request struct {
 	tag   nfs4.Utf8strCs
 	minor uint32
 	ops   []nfs4.NfsArgop4
+
 	// bad is the index of an operation that could not be decoded, or -1.
 	// An unknown opcode makes it the last operation (badStatus is OP_ILLEGAL);
 	// a known opcode with undecodable arguments gives BADXDR.

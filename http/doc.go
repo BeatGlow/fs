@@ -1,7 +1,8 @@
-// Package http reads a web server's directory listing as a read-only file
-// system. A URL that ends in "/" is a directory, found by parsing the
-// listing the server produces. Any other URL is a file, read with GET and
-// Range requests.
+// Package http implements a file system over web server directory listings.
+//
+// The file system is read-only. A URL that ends in "/" is a directory, found by
+// parsing the listing the server produces. Any other URL is a file, read with
+// GET and Range requests.
 //
 // No standard defines a listing. The package understands nginx
 // (autoindex_format json, xml and html), Apache mod_autoindex, lighttpd
@@ -9,22 +10,20 @@
 // directory. The parsers are best-effort: a server that hides entries, sorts
 // them oddly or truncates the page looks like a smaller directory.
 //
-// The package is named http and imports net/http as nethttp.
-//
 // # Opening
 //
-// Both http and https URLs are registered with the github.com/BeatGlow/fs
+// Both http and https URLs are registered with the [github.com/BeatGlow/fs]
 // registry:
 //
 //	fsys, err := fs.Open(ctx, "https://mirror.example.org/pub/?format=json&tz=Europe/Amsterdam")
 //
 // The query parameters are the url tags of [Options], and the URL path is the
-// directory to serve. [Dial] takes the same URL and treats it as fs.Open does;
-// settings are [Option] values such as [WithTimeouts], which apply after the
-// query in the order given. Passwords belong in an fs.CredentialsProvider
-// (fs.WithCredentials, for Dial and fs.Open alike), which is called only when
-// the server asks for a login. fs.WithLogger turns logging on: without it
-// nothing is logged.
+// directory to serve. [Dial] takes the same URL and treats it as [fs.Open]
+// does; settings are [Option] values such as [WithTimeouts], which apply after
+// the query in the order given. Passwords belong in an [fs.CredentialsProvider]
+// ([fs.WithCredentials], for [Dial] and [fs.Open] alike), which is called only
+// when the server asks for a login. [fs.WithLogger] turns logging on: without
+// it nothing is logged.
 //
 // # What a listing does not say
 //
@@ -33,7 +32,7 @@
 //     ("1.2K"), and some pages show none; [Attr.SizeExact] says whether a size
 //     can be trusted. Stat and Open give exact values from the server's
 //     headers. [Options.StatMissing] makes DirEntry.Info fetch them, at the
-//     cost of one HEAD request per file. fs.EntryInfoContext sends that
+//     cost of one HEAD request per file. [fs.EntryInfoContext] sends that
 //     request under a context.
 //   - A directory has no size, modification time, change token or file ID.
 //     Files have no file ID, permissions or symlink information.

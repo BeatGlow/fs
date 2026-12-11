@@ -1,11 +1,13 @@
-// Package webdav is a read-only WebDAV client that implements the file
-// system interfaces of github.com/BeatGlow/fs.
+// Package webdav implements a WebDAV client.
 //
-// [Dial] connects to a collection on a WebDAV server and returns an [*FS]
-// that serves names relative to it. The package registers the kinds "webdav"
-// (HTTP) and "webdavs" (HTTPS), so after importing it
-// fs.Open(ctx, "webdavs://host/dav/music/") works. Only OPTIONS, PROPFIND,
-// HEAD and GET are ever sent.
+// The client is read-only and implements the file system interfaces of
+// [github.com/BeatGlow/fs].
+//
+// [Dial] connects to a collection on a WebDAV server and returns an [*FS] that
+// serves names relative to it. The package registers the kinds "webdav" (HTTP)
+// and "webdavs" (HTTPS), so after importing it
+// [github.com/BeatGlow/fs.Open](ctx, "webdavs://host/dav/music/") works. Only
+// OPTIONS, PROPFIND, HEAD and GET are ever sent.
 //
 // # Paths
 //
@@ -56,14 +58,17 @@
 //
 // # Options
 //
-// Every [Options] field also has a With function, for example [WithTimeouts]
-// or [WithTLSConfig]. [Dial] and fs.Open accept them next to fs.WithCredentials
-// and fs.WithLogger, which this package does not duplicate. The precedence is
-// the defaults, then the URL query, then the With options in the order given.
+// Every [Options] field also has a With function, for example [WithTimeouts] or
+// [WithTLSConfig]. [Dial] and [github.com/BeatGlow/fs.Open] accept them next to
+// [github.com/BeatGlow/fs.WithCredentials] and
+// [github.com/BeatGlow/fs.WithLogger], which this package does not duplicate.
+// The precedence is the defaults, then the URL query, then the With options in
+// the order given.
 //
 // # Logging
 //
-// Without fs.WithLogger nothing is logged. With it, the package logs protocol
-// events at Debug and warnings (WithInsecure, WithInsecureAuth) at Warn. Logs
-// never contain passwords, tokens or URL userinfo.
+// Without [github.com/BeatGlow/fs.WithLogger] nothing is logged. With it, the
+// package logs protocol events at Debug and warnings ([WithInsecure],
+// [WithInsecureAuth]) at Warn. Logs never contain passwords, tokens or URL
+// userinfo.
 package webdav
