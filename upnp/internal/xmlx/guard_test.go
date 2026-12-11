@@ -114,8 +114,10 @@ func TestTagGuardAllocations(t *testing.T) {
 // TestTagGuardDeclarationBypass checks that nested '<' in a declaration, which
 // encoding/xml counts but a plain scan to the first '>' does not, cannot hide
 // a huge start tag from the guard.
+//
+// Not parallel: the allocation bound reads process-wide counters, and a
+// parallel test would overlap the other parallel tests of the package.
 func TestTagGuardDeclarationBypass(t *testing.T) {
-	t.Parallel()
 	bomb := `<r ` + strings.Repeat(`a="" `, 4<<20/5) + `z="?>"/>`
 	for _, tc := range []struct{ name, prefix string }{
 		{"pi", `<!X <<><?>>>`},
@@ -124,7 +126,6 @@ func TestTagGuardDeclarationBypass(t *testing.T) {
 		{"comment end", `<!DOCTYPE <<>-->>`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Not parallel: the allocation bound reads process-wide counters.
 			doc := []byte(tc.prefix + bomb)
 			var before, after runtime.MemStats
 			runtime.GC()
