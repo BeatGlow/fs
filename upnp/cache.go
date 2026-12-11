@@ -28,6 +28,12 @@ type flight struct {
 	done chan struct{}
 	l    *listing
 	err  error
+
+	// Guarded by the cache lock.
+	waiters   int
+	finished  bool // the fetch returned
+	abandoned bool // every waiter left; the fetch was cancelled
+	cancel    context.CancelFunc
 }
 
 // newListingCache returns a cache for listings of at most maxChildren
@@ -67,20 +73,27 @@ func (c *listingCache) touch(id string, t time.Time) {
 }
 
 // do fetches the listing of id with fetch, unless a fetch of id is already
-// running, in which case it waits for that one. The fetch runs under base,
-// the FS lifetime, so one caller giving up does not fail the others; ctx
-// only bounds this caller's wait.
+// running, in which case it waits for that one. The fetch runs under a child
+// of base, the FS lifetime, so one caller giving up does not fail the
+// others; ctx only bounds this caller's wait. When the last waiter gives up
+// the fetch is cancelled, its result is not cached, and the next caller
+// starts a new fetch.
 func (c *listingCache) do(ctx context.Context, base context.Context, id string, fetch func(context.Context, string) (*listing, error)) (*listing, error) {
 	c.mu.Lock()
 	f, running := c.flights[id]
 	if !running {
-		f = &flight{done: make(chan struct{})}
+		fctx, cancel := context.WithCancel(base)
+		f = &flight{done: make(chan struct{}), cancel: cancel}
 		c.flights[id] = f
 		go func() {
-			l, err := fetch(base, id)
+			l, err := fetch(fctx, id)
+			cancel()
 			c.mu.Lock()
-			delete(c.flights, id)
-			if err == nil {
+			f.finished = true
+			if c.flights[id] == f {
+				delete(c.flights, id)
+			}
+			if err == nil && !f.abandoned {
 				c.putLocked(id, l)
 			}
 			c.mu.Unlock()
@@ -88,11 +101,22 @@ func (c *listingCache) do(ctx context.Context, base context.Context, id string, 
 			close(f.done)
 		}()
 	}
+	f.waiters++
 	c.mu.Unlock()
 	select {
 	case <-f.done:
 		return f.l, f.err
 	case <-ctx.Done():
+		c.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 && !f.finished {
+			f.abandoned = true
+			if c.flights[id] == f {
+				delete(c.flights, id)
+			}
+			f.cancel()
+		}
+		c.mu.Unlock()
 		return nil, ctx.Err()
 	}
 }

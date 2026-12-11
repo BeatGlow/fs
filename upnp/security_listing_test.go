@@ -392,6 +392,86 @@ func TestDialZonedHost(t *testing.T) {
 	}
 }
 
+// dripServer starts a bubble server that pages n children one at a time, ten
+// seconds a page.
+func dripServer(t *testing.T, n int) (*upnptest.Server, *FS) {
+	t.Helper()
+	s, f := dialMem(t, manyKids(n))
+	s.Lock()
+	s.PageCap, s.ZeroTotal, s.Delay = 1, true, 10*time.Second
+	s.Unlock()
+	return s, f
+}
+
+func openFlights(f *FS) int {
+	f.c.cache.mu.Lock()
+	defer f.c.cache.mu.Unlock()
+	return len(f.c.cache.flights)
+}
+
+// TestAbandonedListingStops checks that a listing nobody waits for any more
+// stops, and that the next caller gets a fresh one.
+func TestAbandonedListingStops(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s, f := dripServer(t, 20)
+		ctx, cancel := context.WithCancel(t.Context())
+		errc := make(chan error, 1)
+		go func() { _, err := f.ReadDirContext(ctx, "."); errc <- err }()
+		time.Sleep(25 * time.Second)
+		cancel()
+		if err := <-errc; !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled ReadDir error = %v", err)
+		}
+		synctest.Wait()
+		if n := openFlights(f); n != 0 {
+			t.Errorf("%d listings in flight after the only waiter left", n)
+		}
+		stopped := s.Browses()
+		time.Sleep(time.Minute)
+		if got := s.Browses(); got != stopped {
+			t.Errorf("Browse calls went from %d to %d after the listing was abandoned", stopped, got)
+		}
+		if _, _, ok := f.c.cache.get("0"); ok {
+			t.Error("an abandoned listing was cached")
+		}
+		ents, err := f.ReadDir(".")
+		if err != nil || len(ents) != 20 {
+			t.Fatalf("ReadDir after abandonment = %d entries, %v", len(ents), err)
+		}
+	})
+}
+
+// TestListingSharedWaiterStays checks that one waiter leaving does not stop
+// a listing another one waits for.
+func TestListingSharedWaiterStays(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s, f := dripServer(t, 20)
+		ctx, cancel := context.WithCancel(t.Context())
+		errc := make(chan error, 1)
+		go func() { _, err := f.ReadDirContext(ctx, "."); errc <- err }()
+		type result struct {
+			n   int
+			err error
+		}
+		resc := make(chan result, 1)
+		go func() { ents, err := f.ReadDir("."); resc <- result{len(ents), err} }()
+		time.Sleep(25 * time.Second)
+		cancel()
+		if err := <-errc; !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled ReadDir error = %v", err)
+		}
+		r := <-resc
+		if r.err != nil || r.n != 20 {
+			t.Fatalf("the other ReadDir = %d entries, %v", r.n, r.err)
+		}
+		if n := s.Browses(); n > 21 {
+			t.Errorf("%d Browse calls, want one listing of 21", n)
+		}
+	})
+}
+
 // TestStatConcurrentTTL stats a nested path from many goroutines with a
 // listing TTL that has always run out, so every lookup revalidates the
 // cached listing and touches it while others read its age. Run with -race.

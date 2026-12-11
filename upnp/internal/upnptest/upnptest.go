@@ -54,6 +54,9 @@ type Node struct {
 	// RawRes, when set, replaces all <res> elements of the item.
 	RawRes string
 
+	// AlbumArtURI becomes upnp:albumArtURI when set.
+	AlbumArtURI string
+
 	// NoSize leaves out res@size.
 	NoSize bool
 
@@ -562,7 +565,7 @@ func (s *Server) didl(objs []*Node) string {
 		b.WriteString(">")
 		fmt.Fprintf(&b, `<dc:title>%s</dc:title><upnp:class>%s</upnp:class>`, esc(n.Title), esc(n.Class))
 		for _, p := range []struct{ tag, v string }{
-			{"upnp:artist", n.Artist}, {"upnp:album", n.Album}, {"dc:date", n.Date},
+			{"upnp:artist", n.Artist}, {"upnp:album", n.Album}, {"upnp:albumArtURI", n.AlbumArtURI}, {"dc:date", n.Date},
 			{"upnp:objectUpdateID", n.ObjectUpdateID}, {"upnp:containerUpdateID", n.ContainerUpdateID},
 		} {
 			if p.v != "" {

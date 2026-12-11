@@ -64,6 +64,7 @@ func TestSizeTracksHeap(t *testing.T) {
 			}
 			after := heapInUse()
 			runtime.KeepAlive(objs)
+			runtime.KeepAlive(doc) // the document was live while the objects were decoded
 			kept := after - before
 			t.Logf("%d objects: %d bytes of text, %d charged, %d kept", len(objs), len(doc), charged, kept)
 			if kept > 3*int64(charged) {
