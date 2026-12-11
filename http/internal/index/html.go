@@ -403,6 +403,10 @@ func (p *htmlParser) finish() ([]Entry, Flavor, error) {
 		}
 	}
 	title := strings.TrimSpace(p.title.String())
+	if !p.sawIIS && p.sawPre && isIISTitle(title, p.dirPath) {
+		// An IIS root with nothing in it has no parent link and no lines.
+		p.sawIIS = true
+	}
 	titled := strings.HasPrefix(title, "Index of ") || strings.HasPrefix(title, "Directory listing for ")
 	var f Flavor
 	switch {
@@ -448,40 +452,45 @@ search:
 	return t, size, false, ok
 }
 
-// iisLayouts are the dates IIS writes before a link with its default
-// showFlags (short date) and with LongDate, both in the en-US locale.
-var iisLayouts = [...]struct {
-	layout string
-	words  int
-}{
-	{"1/2/2006 3:04 PM", 3},
-	{"Monday, January 2, 2006 3:04 PM", 6},
-}
+// iisLongLayout is the date IIS writes before a link with showFlags LongDate
+// in the en-US locale.
+const iisLongLayout = "Monday, January 2, 2006 3:04 PM"
 
 // parseLead reads the IIS form "12/11/2026  5:30 PM  12345" from the text
-// before a link; dir reports "<dir>" in place of the size. A line in this
-// form marks the page as IIS. Without a date the size alone is taken only on
-// a page already known to be IIS, since a number before a link means nothing
-// elsewhere.
+// before a link; dir reports "<dir>" in place of the size. The date may also
+// be a long date, or a 24-hour clock after a numeric date (see iisTime).
+//
+// A 12-hour or long date marks the page as IIS. A 24-hour date counts only on
+// a page already known to be IIS or before "<dir>", because "2024-01-03 10:00
+// 12" is also the text after a link in other listings. Without a date the size
+// alone is taken only on a page known to be IIS.
 func (p *htmlParser) parseLead() (t time.Time, size int64, exact, dir, ok bool) {
 	words := splitWords(p.words[:0], p.curLead)
 	p.words = words[:0]
-	rest := words
-	for _, l := range iisLayouts {
-		if len(words) < l.words {
-			continue
+	var rest [][]byte
+	switch {
+	case len(words) >= 3 && isAMPM(words[2]):
+		if tm, good := iisTime(words[:3], p.loc); good {
+			t, ok, rest = tm, true, words[3:]
 		}
-		s := string(bytes.Join(words[:l.words], []byte(" ")))
-		if tm, err := time.ParseInLocation(l.layout, s, p.loc); err == nil {
-			t, ok, rest = tm.UTC(), true, words[l.words:]
-			p.sawIIS = true
-			break
+	case len(words) >= 6 && isAMPM(words[5]):
+		s := string(bytes.Join(words[:5], []byte(" "))) + " " + strings.ToUpper(string(words[5]))
+		if tm, err := time.ParseInLocation(iisLongLayout, s, p.loc); err == nil {
+			t, ok, rest = tm.UTC(), true, words[6:]
+		}
+	case len(words) >= 2:
+		if p.knownIIS() || (len(words) == 3 && string(words[2]) == "<dir>") {
+			if tm, good := iisTime(words[:2], p.loc); good {
+				t, ok, rest = tm, true, words[2:]
+			}
 		}
 	}
-	if !ok && !p.sawIIS {
-		return t, -1, false, false, false
-	}
-	if !ok && len(words) > 0 {
+	if ok {
+		p.sawIIS = true
+	} else {
+		if !p.knownIIS() || len(words) == 0 {
+			return t, -1, false, false, false
+		}
 		// A date in a form not read here: the size is still the last word.
 		rest = words[len(words)-1:]
 	}
@@ -495,6 +504,165 @@ func (p *htmlParser) parseLead() (t time.Time, size int64, exact, dir, ok bool) 
 		return t, n, true, false, true
 	}
 	return t, -1, false, false, ok
+}
+
+// knownIIS reports whether the page is already known to be IIS, by an
+// earlier line, a parent link or the title, which comes before the listing.
+func (p *htmlParser) knownIIS() bool {
+	if !p.sawIIS && !p.inTitle && isIISTitle(strings.TrimSpace(p.title.String()), p.dirPath) {
+		p.sawIIS = true
+	}
+	return p.sawIIS
+}
+
+// isAMPM reports whether w is "AM" or "PM" in any case.
+func isAMPM(w []byte) bool {
+	return bytes.EqualFold(w, []byte("AM")) || bytes.EqualFold(w, []byte("PM"))
+}
+
+// iisTime reads the date and time words of an IIS line: "M/D/YYYY h:mm AM"
+// (en-US, any case), or a 24-hour clock after a date with the year first
+// (Y-M-D, Y/M/D, Y.M.D) or last (D.M.Y, D/M/Y, D-M-Y). With AM or PM a
+// year-last date is read month first, without it day first; when that order
+// gives a month over 12 the other order is used. Seconds are accepted. The
+// time is read in loc.
+func iisTime(words [][]byte, loc *time.Location) (time.Time, bool) {
+	var pm, twelve bool
+	switch len(words) {
+	case 2:
+	case 3:
+		if !isAMPM(words[2]) {
+			return time.Time{}, false
+		}
+		twelve = true
+		pm = bytes.EqualFold(words[2], []byte("PM"))
+	default:
+		return time.Time{}, false
+	}
+	f, ok := dateFields(words[0])
+	if !ok {
+		return time.Time{}, false
+	}
+	var year, month, day int
+	switch {
+	case f[0].width == 4 && f[1].width <= 2 && f[2].width <= 2:
+		year, month, day = f[0].n, f[1].n, f[2].n
+	case f[2].width == 4 && f[0].width <= 2 && f[1].width <= 2:
+		year, month, day = f[2].n, f[1].n, f[0].n // day first
+		if twelve {
+			month, day = f[0].n, f[1].n
+		}
+		if month > 12 {
+			month, day = day, month
+		}
+	default:
+		return time.Time{}, false
+	}
+	if month < 1 || month > 12 || day < 1 || day > daysIn(month, year) {
+		return time.Time{}, false
+	}
+	hh, mm, ss, ok := clockFields(words[1])
+	if !ok {
+		return time.Time{}, false
+	}
+	if twelve {
+		if hh < 1 || hh > 12 {
+			return time.Time{}, false
+		}
+		hh %= 12
+		if pm {
+			hh += 12
+		}
+	} else if hh > 23 {
+		return time.Time{}, false
+	}
+	return time.Date(year, time.Month(month), day, hh, mm, ss, 0, loc).UTC(), true
+}
+
+// dateField is one number of a date with the count of digits it had.
+type dateField struct {
+	n, width int
+}
+
+// dateFields splits w into three numbers of one to four digits around one
+// separator, '/', '.' or '-', allowing a trailing separator ("20.08.2020.").
+func dateFields(w []byte) (f [3]dateField, ok bool) {
+	if len(w) < 5 || len(w) > 11 {
+		return f, false
+	}
+	i := bytes.IndexAny(w, "/.-")
+	if i < 0 {
+		return f, false
+	}
+	sep := w[i]
+	if w[len(w)-1] == sep {
+		w = w[:len(w)-1]
+	}
+	for k := range f {
+		j := bytes.IndexByte(w, sep)
+		part := w
+		if k < 2 {
+			if j < 0 {
+				return f, false
+			}
+			part, w = w[:j], w[j+1:]
+		} else if j >= 0 {
+			return f, false
+		}
+		n, good := digits(part)
+		if !good || len(part) > 4 {
+			return f, false
+		}
+		f[k] = dateField{n: n, width: len(part)}
+	}
+	return f, true
+}
+
+// clockFields reads "h:mm" or "h:mm:ss" with a one- or two-digit hour.
+func clockFields(w []byte) (hh, mm, ss int, ok bool) {
+	var parts [3][]byte
+	n := 0
+	for {
+		j := bytes.IndexByte(w, ':')
+		if n == 2 && j >= 0 {
+			return 0, 0, 0, false
+		}
+		if j < 0 {
+			parts[n] = w
+			n++
+			break
+		}
+		parts[n], w = w[:j], w[j+1:]
+		n++
+	}
+	if n < 2 || len(parts[0]) < 1 || len(parts[0]) > 2 || len(parts[1]) != 2 {
+		return 0, 0, 0, false
+	}
+	if hh, ok = digits(parts[0]); !ok {
+		return 0, 0, 0, false
+	}
+	if mm, ok = digits(parts[1]); !ok || mm > 59 {
+		return 0, 0, 0, false
+	}
+	if n == 3 {
+		if len(parts[2]) != 2 {
+			return 0, 0, 0, false
+		}
+		if ss, ok = digits(parts[2]); !ok || ss > 59 {
+			return 0, 0, 0, false
+		}
+	}
+	return hh, mm, ss, true
+}
+
+// isIISTitle reports whether title has the IIS form "host - /path/" for the
+// listed directory dirPath. IIS compares paths without regard to case.
+func isIISTitle(title, dirPath string) bool {
+	i := strings.Index(title, " - /")
+	if i <= 0 || strings.ContainsAny(title[:i], " \t") {
+		return false
+	}
+	return strings.EqualFold(strings.Trim(title[i+3:], "/"), strings.Trim(dirPath, "/"))
 }
 
 // splitWords splits b around white space as [strings.Fields] does, appending

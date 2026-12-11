@@ -54,7 +54,7 @@ func FuzzParseXML(f *testing.F) {
 }
 
 func FuzzParseHTML(f *testing.F) {
-	for _, n := range []string{"nginx.html", "nginx_rounded.html", "apache_table.html", "apache_pre.html", "lighttpd.html", "generic.html", "spa.html", "iis.html", "iis_long.html", "real_iis.html"} {
+	for _, n := range []string{"nginx.html", "nginx_rounded.html", "apache_table.html", "apache_pre.html", "lighttpd.html", "generic.html", "spa.html", "iis.html", "iis_long.html", "real_iis.html", "real_iis_files.html"} {
 		f.Add(fixture(f, n))
 	}
 	f.Fuzz(func(t *testing.T, in string) {
