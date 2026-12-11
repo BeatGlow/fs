@@ -1,0 +1,30 @@
+# Types a read-only NFSv3 client, a MOUNT v3 client and a portmapper client
+# need, and the fake server that answers them. Everything reachable from
+# these is generated, plus the constants of the input files.
+nfsstat3
+fattr3
+GETATTR3args
+GETATTR3res
+LOOKUP3args
+LOOKUP3res
+ACCESS3args
+ACCESS3res
+READLINK3args
+READLINK3res
+READ3args
+READ3res
+READDIR3args
+READDIR3res
+READDIRPLUS3args
+READDIRPLUS3res
+FSSTAT3args
+FSSTAT3res
+FSINFO3args
+FSINFO3res
+PATHCONF3args
+PATHCONF3res
+mountstat3
+dirpath
+mountres3
+export3res
+mapping
