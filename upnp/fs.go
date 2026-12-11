@@ -527,8 +527,8 @@ func (c *core) list(ctx context.Context, id string) (*listing, error) {
 	if c.opts.ListingTTL < 0 {
 		return c.fetchListing(ctx, id)
 	}
-	if l, ok := c.cache.get(id); ok {
-		if time.Since(l.fetched) < c.opts.ListingTTL {
+	if l, fetched, ok := c.cache.get(id); ok {
+		if time.Since(fetched) < c.opts.ListingTTL {
 			return l, nil
 		}
 		if l.hasID {

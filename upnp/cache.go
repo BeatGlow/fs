@@ -36,15 +36,19 @@ func newListingCache(maxChildren int) *listingCache {
 	}
 }
 
-func (c *listingCache) get(id string) (*listing, bool) {
+// get returns the cached listing of id and when it was fetched or last
+// confirmed fresh by [listingCache.touch]. The time is read under the lock,
+// so it does not race with touch.
+func (c *listingCache) get(id string) (*listing, time.Time, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	l, ok := c.m[id]
-	if ok {
-		c.clock++
-		l.used = c.clock
+	if !ok {
+		return nil, time.Time{}, false
 	}
-	return l, ok
+	c.clock++
+	l.used = c.clock
+	return l, l.fetched, true
 }
 
 // touch marks a cached listing as fresh at t.

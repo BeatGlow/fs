@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx/memnet"
@@ -82,4 +83,25 @@ func TestControlURLHostPolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestStatConcurrentTTL stats a nested path from many goroutines with a
+// listing TTL that has always run out, so every lookup revalidates the
+// cached listing and touches it while others read its age. Run with -race.
+func TestStatConcurrentTTL(t *testing.T) {
+	t.Parallel()
+	s := newServer(t, library())
+	f := dialT(t, s, WithListingTTL(time.Nanosecond))
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				if _, err := f.Stat(album + "/Intro.mp3"); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
