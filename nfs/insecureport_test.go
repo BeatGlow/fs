@@ -106,8 +106,9 @@ func TestEntryRefusalFake(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				f := new(nfstest.Faults)
-				tt.srv.Faults = f
-				srv := nfstest.NewServer(t, tree, &tt.srv)
+				so := tt.srv // a copy: the subtests run in parallel
+				so.Faults = f
+				srv := nfstest.NewServer(t, tree, &so)
 				tt.inject(f)
 				o := Options{Versions: tt.versions, PrivilegedPort: privileged, portmapAddr: srv.Addr()}
 				fsys, err := dialOptions(t.Context(), srv.Addr(), "/export", &o)
