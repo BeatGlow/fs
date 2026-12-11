@@ -70,7 +70,7 @@ func (p *DirPage) ReaddirplusRes() *READDIRPLUS3res {
 // dirReply decodes READDIR3res and READDIRPLUS3res. The generated decoders
 // take every entry the server sends, with names up to the decoder's opaque
 // limit. This one stops at [MaxDirEntries] entries, names over [MaxNameLen]
-// bytes and a reply (from the verifier on) over limit bytes.
+// bytes and a reply (from the verifier on) over [dirSlack] of limit bytes.
 type dirReply struct {
 	plus  bool
 	limit uint32 // count of READDIR, maxcount of READDIRPLUS
@@ -114,7 +114,7 @@ func (r *dirReply) UnmarshalXDR(d *xdr.Decoder) error {
 			return fmt.Errorf("%s.Entries[%d]: %w", name, len(r.page.Entries), err)
 		}
 		r.page.Entries = append(r.page.Entries, e)
-		if used := d.Offset() - start; int64(used) > int64(r.limit) {
+		if used := d.Offset() - start; int64(used) > dirSlack(r.limit) {
 			return fmt.Errorf("%w: %s has %d bytes of entries for a count of %d", ErrBadReply, name, used, r.limit)
 		}
 	}
@@ -122,11 +122,18 @@ func (r *dirReply) UnmarshalXDR(d *xdr.Decoder) error {
 	if r.page.EOF, err = d.Bool(); err != nil {
 		return fmt.Errorf("%s.Eof: %w", name, err)
 	}
-	if used := d.Offset() - start; int64(used) > int64(r.limit) {
+	if used := d.Offset() - start; int64(used) > dirSlack(r.limit) {
 		return fmt.Errorf("%w: %s has %d bytes for a count of %d", ErrBadReply, name, used, r.limit)
 	}
 	return nil
 }
+
+// dirSlack is how many bytes from the verifier on a reply may use for a
+// count of limit. RFC 1813 makes count an upper bound on the whole
+// READDIR3resok, but servers differ in what they count (some leave out the
+// verifier or the attributes), so twice the count plus a page is accepted.
+// The record size limit and [MaxDirEntries] bound the memory either way.
+func dirSlack(limit uint32) int64 { return 2*int64(limit) + 4096 }
 
 // entry decodes one entry3 or entryplus3, without the "next" flag.
 func (r *dirReply) entry(d *xdr.Decoder) (DirEntry, error) {

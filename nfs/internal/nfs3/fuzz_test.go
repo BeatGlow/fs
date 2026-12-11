@@ -130,7 +130,7 @@ func fuzzDir(f *testing.F, plus bool) {
 				}
 				size += 24 + (len(e.Name)+3)&^3
 			}
-			if uint64(size) > uint64(limit)+4 && len(r.page.Entries) > 0 {
+			if int64(size) > dirSlack(limit)+4 && len(r.page.Entries) > 0 {
 				t.Fatalf("%d bytes of entries for a limit of %d", size, limit)
 			}
 		}

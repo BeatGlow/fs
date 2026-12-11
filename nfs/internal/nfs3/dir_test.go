@@ -62,11 +62,12 @@ func TestReaddir(t *testing.T) {
 			reply: page(5, true).ReaddirRes(), want: page(5, true),
 		},
 		{
-			name:  "one byte over count",
+			name:  "over count within the slack",
 			count: encodedSize(t, page(5, true).ReaddirRes(), true) - 1,
-			reply: page(5, true).ReaddirRes(), wantErr: ErrBadReply,
+			reply: page(5, true).ReaddirRes(), want: page(5, true),
 		},
-		{name: "zero count", count: 0, reply: page(1, false).ReaddirRes(), wantErr: ErrBadReply},
+		{name: "zero count, small page", count: 0, reply: page(1, false).ReaddirRes(), want: page(1, false)},
+		{name: "past the slack", count: 0, reply: page(400, false).ReaddirRes(), wantErr: ErrBadReply},
 		{
 			name: "name too long", count: 1 << 20,
 			reply:   &READDIR3res{Resok: &READDIR3resok{Reply: Dirlist3{Entries: &Entry3{Name: Filename3(strings.Repeat("n", MaxNameLen+1))}}}},
@@ -140,10 +141,11 @@ func TestReaddirplus(t *testing.T) {
 			reply:    page(6, true).ReaddirplusRes(), want: page(6, true),
 		},
 		{
-			name:     "one byte over maxcount",
+			name:     "over maxcount within the slack",
 			maxcount: encodedSize(t, page(6, true).ReaddirplusRes(), true) - 1,
-			reply:    page(6, true).ReaddirplusRes(), wantErr: ErrBadReply,
+			reply:    page(6, true).ReaddirplusRes(), want: page(6, true),
 		},
+		{name: "past the slack", maxcount: 0, reply: page(100, false).ReaddirplusRes(), wantErr: ErrBadReply},
 		{name: "empty handle", maxcount: count, reply: emptyHandle.ReaddirplusRes(), wantErr: ErrBadReply},
 		{
 			name: "name too long", maxcount: 1 << 20,
