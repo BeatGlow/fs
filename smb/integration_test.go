@@ -218,6 +218,10 @@ func (p *countingCreds) Credentials(_ context.Context, req fs.CredentialRequest)
 	return p.c, nil
 }
 
+// signingMandatory reports whether the container runs with server signing =
+// mandatory (SMB_TEST_SIGNING=mandatory).
+func signingMandatory() bool { return os.Getenv("SMB_TEST_SIGNING") == "mandatory" }
+
 func TestIntegrationLogin(t *testing.T) {
 	t.Parallel()
 	addr := testAddr(t)
@@ -315,6 +319,12 @@ func TestIntegrationSignedTestFS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
+	if !f.c.cur.sess.Signed() {
+		t.Error("alice's session is not signed")
+	}
+	if signingMandatory() && !f.c.cur.conn.Negotiated().SigningRequired() {
+		t.Error("server signing = mandatory, but NEGOTIATE does not require signing")
+	}
 	// fstest reads every file in tiny pieces, so skip the 5 MiB big.bin.
 	sub, err := f.Sub("dir")
 	if err != nil {
@@ -629,7 +639,7 @@ func TestIntegrationRestartMidRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := f.c.cur
-	if out, err := exec.CommandContext(ctx, "docker", "restart", "-t", "1", name).CombinedOutput(); err != nil { //nolint:gosec // the container name comes from the test environment
+	if out, err := exec.CommandContext(ctx, "docker", "restart", "-t", "1", name).CombinedOutput(); err != nil { //nolint:gosec // the container name comes from the test runner
 		t.Fatalf("docker restart: %v: %s", err, out)
 	}
 	n, err := io.Copy(h, file)
