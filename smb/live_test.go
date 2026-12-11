@@ -368,8 +368,16 @@ func TestLiveDiscoverShares(t *testing.T) {
 			continue
 		}
 		n++
-		t.Logf("found %q at %s", s.Info().Name, s.URL())
-		liveListShares(t, s.URL().String(), "discovered", opts...)
+		info := s.Info()
+		t.Logf("found %q at %s %v", info.Name, s.URL(), info.Addrs)
+		// Connect to the address that answered, as a discovered Server
+		// does, instead of resolving the URL's .local name (which took 5 s
+		// for volumio.local on macOS).
+		dial := opts[:len(opts):len(opts)]
+		if len(info.Addrs) > 0 {
+			dial = append(dial, fs.WithAddress(info.Addrs[0].Addr()))
+		}
+		liveListShares(t, s.URL().String(), "discovered", dial...)
 		_ = s.Close()
 	}
 	if n == 0 {
@@ -395,7 +403,7 @@ func liveListShares(t *testing.T, rawURL, label string, opts ...fs.OpenOption) {
 	defer cancel()
 	start := time.Now()
 	f, err := Dial(ctx, rawURL, append(opts[:len(opts):len(opts)], WithAllowUnsigned(), WithDialects("all"))...)
-	if err != nil && len(opts) == 0 && errors.Is(err, ErrAuth) {
+	if _, haveCreds := liveCredentialsIfSet(); err != nil && !haveCreds && errors.Is(err, ErrAuth) {
 		// Without credentials a server that refuses anonymous access is
 		// right to; report it, but it is no failure of the client.
 		t.Logf("%s %s: needs credentials: %v", rawURL, label, err)

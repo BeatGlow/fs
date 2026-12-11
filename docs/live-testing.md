@@ -376,16 +376,20 @@ volumio.local: i/o timeout`. The test gave each dial 5 s, name lookup included.
 volumio.local` takes 5.0 s, and so does Go's default resolver, with and without cgo.
 Both answer 10.42.23.216. The live tests' dial deadline is now 15 s. This also explains
 the 5.2 s share list of the earlier run, which was put down to Samba starting its RPC
-service: without the lookup, the share list takes about 0.35 s. Discovery builds
-`smb://volumio.local/`, so a player that keeps that URL waits 5 s on every dial and
-reconnect.
+service: without the lookup, the share list takes about 0.35 s. That run dialled the
+discovered URL string `smb://volumio.local/` itself. A server opened through package
+discover connects to the address that answered (`fs.WithAddress`) and never looks the
+name up, so a player that uses it does not wait. The name stays in the URL because SMB
+uses it as the NTLM target name and in tree-connect paths, and because addresses move:
+Volumio was at 10.42.23.217 on 2026-12-10. `TestLiveDiscoverShares` now dials the
+observed address too. It has not been run since.
 
 **Unicast DNS gives another address for `volumio.local`.** Go's pure resolver
 (`GODEBUG=netdns=go`) answers 10.42.23.251 in 2 ms, which must come from the unicast
 DNS server, not from mDNS. That address was not contacted. A build whose resolver sends
 `.local` names to unicast DNS, such as Go's own resolver on Linux without an mDNS
 module in `nsswitch.conf`, would dial 10.42.23.251 instead of Volumio. On 2026-12-10
-discovery found Volumio at 10.42.23.217, so its address has changed since. The DNS
+discovery found Volumio at 10.42.23.217. The DNS
 record needs fixing in the network; the client uses whatever resolver the platform gives it.
 
 ### SFTP servers other than OpenSSH
