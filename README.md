@@ -17,10 +17,10 @@ It is pure Go (`CGO_ENABLED=0`). Its only dependencies are the standard library 
 | `fs/smb` | `smb://[DOMAIN;]user@host/share/path`, `smb://host/` | SMB 2.0.2 to 3.1.1: NTLMv2, signing, encryption; `smb://host/` lists the shares |
 | `fs/webdav` | `webdav://`, `webdavs://` | PROPFIND and Range reads, Basic, Digest and Bearer auth |
 | `fs/http` | `http://`, `https://` | Directory listings from nginx, Apache, lighttpd and similar servers |
+| `fs/ftp` | `ftp://`, `ftps://` | FTP and FTPS (explicit AUTH TLS or implicit), anonymous or user login |
 | `fs/upnp` | `upnp://host:port/?desc=/rootDesc.xml` | UPnP AV / DLNA media servers (MiniDLNA, Jellyfin, NAS boxes); tags from DIDL-Lite |
 | `fs/discover` | (no URL) | Finds servers on the LAN with mDNS, SSDP, WS-Discovery and NetBIOS |
-
-An FTP file system is planned.
+| `fs/all` | every scheme above | Imports every protocol package except `fs/discover` |
 
 ## Opening a share
 
@@ -41,6 +41,8 @@ func open(ctx context.Context) (fs.FS, error) {
 	return fs.Open(ctx, "nfs://nas.local/mnt/music?vers=4.2,4.1")
 }
 ```
+
+To register every supported scheme at once, import `github.com/BeatGlow/fs/all` instead.
 
 Query parameters set the protocol's options. The `Options` type of each package
 lists them, and an unknown or repeated parameter is an error. The same options exist
