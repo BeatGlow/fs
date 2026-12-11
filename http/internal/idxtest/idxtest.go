@@ -7,6 +7,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -61,6 +62,11 @@ type Options struct {
 	// Intercept runs before normal handling. If it returns true it has
 	// written the response and the request is not served further.
 	Intercept func(w http.ResponseWriter, r *http.Request) bool
+
+	// Listener, if set, is what [New] serves on instead of a loopback
+	// socket. A test that runs inside a [testing/synctest] bubble passes an
+	// in-memory listener here.
+	Listener net.Listener
 }
 
 // Server is a running fake autoindex server.
@@ -77,7 +83,14 @@ type Server struct {
 // New starts a server for fsys. Close it with Close.
 func New(fsys fs.FS, opts Options) *Server {
 	s := &Server{fsys: fsys, opts: opts}
-	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+	if opts.Listener == nil {
+		s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+		return s
+	}
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
+	_ = s.Listener.Close()
+	s.Listener = opts.Listener
+	s.Start()
 	return s
 }
 

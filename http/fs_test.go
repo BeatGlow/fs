@@ -12,11 +12,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/http"
 	"github.com/BeatGlow/fs/http/internal/idxtest"
+	"github.com/BeatGlow/fs/internal/httpx/memnet"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
@@ -60,6 +62,23 @@ func withPtr(o *http.Options) http.Option {
 func dial(t *testing.T, opts idxtest.Options, o *http.Options) (*http.FS, *idxtest.Server) {
 	t.Helper()
 	return dialTree(t, tree(), opts, o)
+}
+
+// dialMem is dial for a test inside a [synctest] bubble: the server listens on
+// an in-memory listener and the client dials it through a transport, so the
+// bubble's clock can advance while a request is in flight.
+func dialMem(t *testing.T, opts idxtest.Options, o *http.Options) (*http.FS, *idxtest.Server) {
+	t.Helper()
+	ln := memnet.NewListener()
+	opts.Listener = ln
+	srv := idxtest.New(tree(), opts)
+	t.Cleanup(srv.Close)
+	f, err := http.Dial(t.Context(), srv.URL+"/", withPtr(o), http.WithTransport(ln.Transport()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f, srv
 }
 
 func dialTree(t *testing.T, fsys fstest.MapFS, opts idxtest.Options, o *http.Options) (*http.FS, *idxtest.Server) {
@@ -518,24 +537,36 @@ func TestContextCancelled(t *testing.T) {
 		t.Errorf("SeekContext = %v", err)
 	}
 
-	// A context cancelled in flight interrupts the request.
-	block := make(chan struct{})
-	slow, _ := dial(t, idxtest.Options{Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
-		if r.Method == gohttp.MethodGet && r.URL.Path == "/docs/" {
-			select {
-			case <-block:
-			case <-r.Context().Done():
+}
+
+// TestContextDeadlineInFlight: a context that expires while the request is in
+// flight interrupts it. The bubble's clock makes the 50ms exact and keeps a
+// loaded runner from changing what the deadline covers.
+func TestContextDeadlineInFlight(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		block := make(chan struct{})
+		slow, _ := dialMem(t, idxtest.Options{Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method == gohttp.MethodGet && r.URL.Path == "/docs/" {
+				select {
+				case <-block:
+				case <-r.Context().Done():
+				}
+				return true
 			}
-			return true
+			return false
+		}}, nil)
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		defer close(block)
+		start := time.Now()
+		if _, err := slow.ReadDirContext(ctx, "docs"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("in-flight ReadDirContext = %v", err)
 		}
-		return false
-	}}, nil)
-	ctx2, cancel2 := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel2()
-	defer close(block)
-	if _, err := slow.ReadDirContext(ctx2, "docs"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("in-flight ReadDirContext = %v", err)
-	}
+		if d := time.Since(start); d != 50*time.Millisecond {
+			t.Errorf("ReadDirContext returned after %v, want 50ms", d)
+		}
+	})
 }
 
 func TestRegistry(t *testing.T) {
@@ -879,32 +910,34 @@ func TestStatMissing(t *testing.T) {
 	})
 	t.Run("fs.EntryInfoContext cancels the HEAD", func(t *testing.T) {
 		t.Parallel()
-		f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
-			if r.Method != gohttp.MethodHead {
+		synctest.Test(t, func(t *testing.T) {
+			f, _ := dialMem(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+				if r.Method != gohttp.MethodHead {
+					return false
+				}
+				// Answer only after the client gives up, or much later
+				// if it never does.
+				select {
+				case <-r.Context().Done():
+				case <-time.After(10 * time.Second):
+				}
 				return false
+			}}, &http.Options{StatMissing: true})
+			ents, err := f.ReadDir(".")
+			if err != nil {
+				t.Fatal(err)
 			}
-			// Answer only after the client gives up, or much later
-			// if it never does.
-			select {
-			case <-r.Context().Done():
-			case <-time.After(10 * time.Second):
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			_, err = fs.EntryInfoContext(ctx, entry(t, ents, "zero.txt"))
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("EntryInfoContext = %v; want context.DeadlineExceeded", err)
 			}
-			return false
-		}}, &http.Options{StatMissing: true})
-		ents, err := f.ReadDir(".")
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer cancel()
-		start := time.Now()
-		_, err = fs.EntryInfoContext(ctx, entry(t, ents, "zero.txt"))
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("EntryInfoContext = %v; want context.DeadlineExceeded", err)
-		}
-		if d := time.Since(start); d > 5*time.Second {
-			t.Errorf("EntryInfoContext returned after %v; the HEAD was not cancelled", d)
-		}
+			if d := time.Since(start); d != 50*time.Millisecond {
+				t.Errorf("EntryInfoContext returned after %v; want 50ms, the HEAD was not cancelled", d)
+			}
+		})
 	})
 	t.Run("context and retry after failure", func(t *testing.T) {
 		t.Parallel()
@@ -957,131 +990,135 @@ func TestReadAheadCapped(t *testing.T) {
 // ends instead of waiting for the network.
 func TestStatMissingSingleFlight(t *testing.T) {
 	t.Parallel()
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var heads atomic.Int32
-	f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
-		if r.Method == gohttp.MethodHead && r.URL.Path == "/zero.txt" {
-			if heads.Add(1) == 1 {
-				close(entered)
+	synctest.Test(t, func(t *testing.T) {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var heads atomic.Int32
+		f, _ := dialMem(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method == gohttp.MethodHead && r.URL.Path == "/zero.txt" {
+				if heads.Add(1) == 1 {
+					close(entered)
+				}
+				<-release
 			}
-			<-release
+			return false
+		}}, &http.Options{StatMissing: true})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(closeRelease) // runs before the server closes, so a failure cannot hang it
+		ents, err := f.ReadDir(".")
+		if err != nil {
+			t.Fatal(err)
 		}
-		return false
-	}}, &http.Options{StatMissing: true})
-	var releaseOnce sync.Once
-	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(closeRelease) // runs before the server closes, so a failure cannot hang it
-	ents, err := f.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lazy interface {
-		InfoContext(context.Context) (fs.FileInfo, error)
-	}
-	for _, e := range ents {
-		if e.Name() == "zero.txt" {
-			lazy = e.(interface {
-				InfoContext(context.Context) (fs.FileInfo, error)
-			})
+		var lazy interface {
+			InfoContext(context.Context) (fs.FileInfo, error)
 		}
-	}
-	if lazy == nil {
-		t.Fatal("no zero.txt entry")
-	}
+		for _, e := range ents {
+			if e.Name() == "zero.txt" {
+				lazy = e.(interface {
+					InfoContext(context.Context) (fs.FileInfo, error)
+				})
+			}
+		}
+		if lazy == nil {
+			t.Fatal("no zero.txt entry")
+		}
 
-	type result struct {
-		fi  fs.FileInfo
-		err error
-	}
-	leader := make(chan result, 1)
-	go func() {
-		fi, err := lazy.InfoContext(context.Background())
-		leader <- result{fi, err}
-	}()
-	<-entered
-
-	// A waiter with a short deadline returns on time.
-	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	waiter := make(chan error, 1)
-	go func() {
-		_, err := lazy.InfoContext(short)
-		waiter <- err
-	}()
-	select {
-	case err := <-waiter:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("waiter error = %v, want context.DeadlineExceeded", err)
+		type result struct {
+			fi  fs.FileInfo
+			err error
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("waiter still blocked after its context expired")
-	}
+		leader := make(chan result, 1)
+		go func() {
+			fi, err := lazy.InfoContext(context.Background())
+			leader <- result{fi, err}
+		}()
+		<-entered
 
-	// A patient waiter shares the leader's HEAD.
-	patient := make(chan result, 1)
-	go func() {
-		fi, err := lazy.InfoContext(context.Background())
-		patient <- result{fi, err}
-	}()
-	time.Sleep(50 * time.Millisecond)
-	closeRelease()
-	for name, ch := range map[string]chan result{"leader": leader, "patient waiter": patient} {
-		r := <-ch
-		if r.err != nil || r.fi == nil || !r.fi.Sys().(*http.Attr).SizeExact {
-			t.Errorf("%s: Info = %v, %v", name, r.fi, r.err)
+		// A waiter with a short deadline returns on time.
+		short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		waiter := make(chan error, 1)
+		go func() {
+			_, err := lazy.InfoContext(short)
+			waiter <- err
+		}()
+		select {
+		case err := <-waiter:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("waiter error = %v, want context.DeadlineExceeded", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("waiter still blocked after its context expired")
 		}
-	}
-	if n := heads.Load(); n != 1 {
-		t.Errorf("%d HEAD requests, want 1", n)
-	}
+
+		// A patient waiter shares the leader's HEAD.
+		patient := make(chan result, 1)
+		go func() {
+			fi, err := lazy.InfoContext(context.Background())
+			patient <- result{fi, err}
+		}()
+		synctest.Wait() // the waiter is blocked on the leader
+		closeRelease()
+		for name, ch := range map[string]chan result{"leader": leader, "patient waiter": patient} {
+			r := <-ch
+			if r.err != nil || r.fi == nil || !r.fi.Sys().(*http.Attr).SizeExact {
+				t.Errorf("%s: Info = %v, %v", name, r.fi, r.err)
+			}
+		}
+		if n := heads.Load(); n != 1 {
+			t.Errorf("%d HEAD requests, want 1", n)
+		}
+	})
 }
 
 // TestStatMissingLeaderCancelDoesNotFailWaiters: when the caller that runs the
 // HEAD gives up, a waiting caller with a live context fetches on its own.
 func TestStatMissingLeaderCancelDoesNotFailWaiters(t *testing.T) {
 	t.Parallel()
-	entered := make(chan struct{})
-	var heads atomic.Int32
-	f, _ := dial(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
-		if r.Method == gohttp.MethodHead && r.URL.Path == "/zero.txt" && heads.Add(1) == 1 {
-			close(entered)
-			<-r.Context().Done() // the first HEAD hangs until its caller cancels
-			return true
+	synctest.Test(t, func(t *testing.T) {
+		entered := make(chan struct{})
+		var heads atomic.Int32
+		f, _ := dialMem(t, idxtest.Options{Flavor: idxtest.Generic, Intercept: func(_ gohttp.ResponseWriter, r *gohttp.Request) bool {
+			if r.Method == gohttp.MethodHead && r.URL.Path == "/zero.txt" && heads.Add(1) == 1 {
+				close(entered)
+				<-r.Context().Done() // the first HEAD hangs until its caller cancels
+				return true
+			}
+			return false
+		}}, &http.Options{StatMissing: true})
+		ents, err := f.ReadDir(".")
+		if err != nil {
+			t.Fatal(err)
 		}
-		return false
-	}}, &http.Options{StatMissing: true})
-	ents, err := f.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var e fs.DirEntry
-	for _, x := range ents {
-		if x.Name() == "zero.txt" {
-			e = x
+		var e fs.DirEntry
+		for _, x := range ents {
+			if x.Name() == "zero.txt" {
+				e = x
+			}
 		}
-	}
-	lazy := e.(interface {
-		InfoContext(context.Context) (fs.FileInfo, error)
+		lazy := e.(interface {
+			InfoContext(context.Context) (fs.FileInfo, error)
+		})
+		leaderCtx, cancelLeader := context.WithCancel(t.Context())
+		leaderErr := make(chan error, 1)
+		go func() {
+			_, err := lazy.InfoContext(leaderCtx)
+			leaderErr <- err
+		}()
+		<-entered
+		waiter := make(chan error, 1)
+		go func() {
+			_, err := lazy.InfoContext(t.Context())
+			waiter <- err
+		}()
+		synctest.Wait() // the waiter is blocked on the leader
+		cancelLeader()
+		if err := <-leaderErr; !errors.Is(err, context.Canceled) {
+			t.Errorf("leader error = %v, want context.Canceled", err)
+		}
+		if err := <-waiter; err != nil {
+			t.Errorf("waiter error = %v, want success after retrying", err)
+		}
 	})
-	leaderCtx, cancelLeader := context.WithCancel(t.Context())
-	leaderErr := make(chan error, 1)
-	go func() {
-		_, err := lazy.InfoContext(leaderCtx)
-		leaderErr <- err
-	}()
-	<-entered
-	waiter := make(chan error, 1)
-	go func() {
-		_, err := lazy.InfoContext(t.Context())
-		waiter <- err
-	}()
-	time.Sleep(50 * time.Millisecond)
-	cancelLeader()
-	if err := <-leaderErr; !errors.Is(err, context.Canceled) {
-		t.Errorf("leader error = %v, want context.Canceled", err)
-	}
-	if err := <-waiter; err != nil {
-		t.Errorf("waiter error = %v, want success after retrying", err)
-	}
 }
