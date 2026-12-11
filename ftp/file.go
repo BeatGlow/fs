@@ -166,14 +166,13 @@ func (fi *fileInfo) checkLength(got int64, eof bool) error {
 
 // checkEnd checks a transfer that ended cleanly at got bytes against the
 // size the server stated. Against an exact size it is checkLength. A size
-// fact or a LIST size may be approximate, so when got differs from it the file is asked
-// for its SIZE on cn, which is idle now that the transfer's final reply is
-// in: if SIZE agrees with got the transfer is whole; if it names another
-// length the transfer was cut short (got less) or the file changed (got
-// more). A server that has no SIZE, or answers it with an error reply,
-// cannot contradict the data, which is then accepted. A SIZE that fails
-// because the connection fails leaves the mismatch unchecked, so the
-// transfer is reported as cut short.
+// fact or a LIST size may be approximate, so when got differs from it, checkEnd
+// asks SIZE on cn, which is idle now that the transfer's final reply is in. If
+// SIZE matches got, the transfer is whole; if it names another length, the
+// transfer was cut short (got less) or the file changed (got more). A server
+// that has no SIZE, or answers it with an error reply, cannot contradict the
+// data, which is then accepted. When SIZE fails because the connection fails,
+// the mismatch stays unchecked and the transfer is reported as cut short.
 func (c *core) checkEnd(ctx context.Context, cn *conn, fi *fileInfo, p string, got int64) error {
 	class := fi.sizeClass()
 	if class == sizeNone && fi.e.HasSize && fi.e.Type == list.TypeFile && fi.e.Approx {

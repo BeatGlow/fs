@@ -120,11 +120,12 @@
 // file, though the server said 226; one that runs past that size fails with
 // [github.com/BeatGlow/fs.ErrChanged]. A SIZE reply is exact. The size fact of
 // MLSD and MLST may be approximate (RFC 3659 §7.5.7), and so may a size read
-// from a LIST line, so when a transfer ends at another length, SIZE decides: it
-// agrees with the data and the transfer is whole, it names another length and
-// the transfer is cut short or the file changed, and a server without SIZE is
-// believed. A SIZE that fails on I/O after a mismatch gives [ErrTruncated]. A
-// file of unknown size is not checked.
+// from a LIST line, so when a transfer ends at another length the client asks
+// SIZE. If SIZE matches the bytes received, the transfer is whole; if it names
+// another length, the transfer was cut short or the file changed. When the
+// server has no SIZE or refuses it, the data is accepted. A SIZE that fails on
+// I/O after a mismatch gives [ErrTruncated]. A file of unknown size is not
+// checked.
 //
 // # Logging
 //
