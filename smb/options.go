@@ -106,10 +106,10 @@ type Options struct {
 
 	// AllowUnsigned lets the client use anonymous and guest sessions,
 	// logins with an empty password (whose keys anyone on the network can
-	// compute), and any session the server does not sign. They cannot be told from a
-	// spoofed server's, which can serve tampered files, so they are
-	// refused by default: an anonymous login that succeeds counts as
-	// refused and the credentials provider is asked, and without one
+	// compute), and any session the server does not sign. They cannot be
+	// told from a spoofed server's, which can serve tampered files, so
+	// they are refused by default: an anonymous login that succeeds counts
+	// as refused and the credentials provider is asked, and without one
 	// Dial fails with [ErrUnsigned]. Set it for servers that only offer
 	// guest access. An FS opened with it may log in again anonymously
 	// after a reconnect to another server (see [ErrServerChanged]).
@@ -121,9 +121,9 @@ type Options struct {
 	// fails the dial when it cannot: that needs SMB 3.0 or later, a cipher
 	// both sides support, and a user login with a password, since guest
 	// and anonymous sessions have no key and an empty password gives one
-	// that anyone on the network can compute. [EncryptOff] encrypts only what the server
-	// demands, per session or per share. Query parameter: encrypt (auto,
-	// on or off).
+	// that anyone on the network can compute. [EncryptOff] encrypts only
+	// what the server demands, per session or per share. Query parameter:
+	// encrypt (auto, on or off).
 	Encryption EncryptionMode `url:"encrypt"`
 
 	// ClientName is the workstation name sent in the NTLM login, at most
