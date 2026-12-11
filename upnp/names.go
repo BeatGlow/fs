@@ -47,6 +47,8 @@ func clean(s string) string {
 			return '∕'
 		case r == '\u2028' || r == '\u2029':
 			return ' '
+		case r == '\u200c' || r == '\u200d':
+			return r // joiners shape Persian, Indic and emoji text
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
 			return -1
 		}
