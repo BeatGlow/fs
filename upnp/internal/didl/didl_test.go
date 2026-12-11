@@ -118,6 +118,22 @@ func TestLenientFallback(t *testing.T) {
 	}
 }
 
+func TestAttributeBomb(t *testing.T) {
+	t.Parallel()
+	for name, bomb := range map[string]string{
+		"strict":  strings.Repeat(`a="" `, 1<<20/5),
+		"lenient": strings.Repeat("a ", 1<<20/2),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := decodeAll(t, head+`<item id="1" `+bomb+`/></DIDL-Lite>`, Limits{})
+			if !errors.Is(err, xmlx.ErrLimit) {
+				t.Errorf("err = %v, want xmlx.ErrLimit", err)
+			}
+		})
+	}
+}
+
 func TestPropertyCaps(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
