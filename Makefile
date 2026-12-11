@@ -575,7 +575,20 @@ smb-specs:
 #   SMB_LIVE_URLS=smb://nas/music,smb://volumio/ make live-smb
 .PHONY: live-smb
 live-smb:
-	go test -tags live -count=1 -v -run '^TestLive' ./smb/
+	go test -tags live -count=1 -v -run '^TestLive' -skip '^TestLiveBench$$' ./smb/
+
+# Walk and tag-read timings on real SMB servers (TestLiveBench). Run by hand:
+#   SMB_LIVE_URLS=smb://nas/media/music/artist SMB_LIVE_BENCH=300 make live-smb-bench
+.PHONY: live-smb-bench
+live-smb-bench:
+	SMB_LIVE_BENCH=$${SMB_LIVE_BENCH:-1} go test -tags live -count=1 -v -timeout 30m -run '^TestLiveBench$$' ./smb/
+
+# Compares SHA-256 sums of the same files over several protocols. Run by hand:
+#   LIVE_SUM_URLS="nfs://nas/export sftp://user@nas/export smb://user@nas/share" \
+#   LIVE_SUM_FILES="$$(cat files.txt)" make live-sums
+.PHONY: live-sums
+live-sums:
+	go test -tags live -count=1 -v -timeout 30m -run '^TestLiveSums$$' ./all/
 
 .PHONY: integration-all
 integration-all: integration-up webdav-up http-up sftp-up smb-up ftp-up

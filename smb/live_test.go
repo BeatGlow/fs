@@ -11,6 +11,8 @@
 // package discover finds), and D7, with SMB_LIVE_LONGREAD set to a file path
 // below the first URL, reads that file slowly for SMB_LIVE_LONGREAD_TIME
 // (default 2m) while the user restarts the server or drops the network.
+// TestLiveBench, with SMB_LIVE_BENCH set, times a full walk and tag reads of
+// audio files (make live-smb-bench).
 
 package smb
 
@@ -24,6 +26,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,7 +37,11 @@ import (
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
 
-const liveDialTimeout = 5 * time.Second
+// liveDialTimeout bounds TestLiveConnect and TestLiveNegotiate, name lookup
+// included. macOS takes about 5 s to resolve some .local names (seen with
+// volumio.local), so a 5 s deadline failed there before the client sent
+// anything.
+const liveDialTimeout = 15 * time.Second
 
 // liveURLs returns the URLs in SMB_LIVE_URLS, or skips the test.
 func liveURLs(t *testing.T) []*url.URL {
@@ -480,4 +487,204 @@ func TestLiveLongRead(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Logf("read %d bytes over %v on %d connection(s)", total, d, gen)
+}
+
+// Settings of TestLiveBench.
+const (
+	liveTagBytes      = 64 << 10 // read at the start and at the end of each file
+	liveBenchFiles    = 300      // tag reads per pass, unless SMB_LIVE_BENCH says otherwise
+	liveBenchTimeout  = 15 * time.Minute
+	liveBenchProgress = 10 * time.Second
+)
+
+// liveAudioExt lists the extensions TestLiveBench reads tags from.
+var liveAudioExt = map[string]bool{
+	".flac": true, ".mp3": true, ".m4a": true, ".ogg": true, ".opus": true,
+	".wav": true, ".aiff": true, ".aif": true, ".wv": true, ".ape": true, ".dsf": true,
+}
+
+// TestLiveBench measures what a music player does on each URL that names a
+// share (and maybe a directory below it): a walk that calls Info on every
+// entry, on a new FS and again on the same FS, then a tag read of up to
+// SMB_LIVE_BENCH audio files (default 300): open, 64 KiB at the start, 64 KiB
+// at the end, close. Files the server refuses are skipped and counted. The
+// tag read runs twice over the same files; the first pass may hit the
+// server's disks, the second its cache. SMB_LIVE_BENCH_SKIP passes over that
+// many audio files first, so a second run can start on files the server has
+// not cached yet. It runs only when
+// SMB_LIVE_BENCH is set ("1" keeps the default count). The login is
+// SMB_LIVE_USER when set, else a guest session.
+func TestLiveBench(t *testing.T) {
+	raw := os.Getenv("SMB_LIVE_BENCH")
+	if raw == "" {
+		t.Skip("SMB_LIVE_BENCH is not set")
+	}
+	count := liveBenchFiles
+	if n, err := strconv.Atoi(raw); err == nil && n > 1 {
+		count = n
+	}
+	skip := 0
+	if s := os.Getenv("SMB_LIVE_BENCH_SKIP"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 {
+			t.Fatalf("SMB_LIVE_BENCH_SKIP: want a count of files, got %q", s)
+		}
+		skip = n
+	}
+	for _, u := range liveURLs(t) {
+		addr := liveAddr(u)
+		t.Run(addr+u.EscapedPath(), func(t *testing.T) {
+			if strings.Trim(u.Path, "/") == "" {
+				t.Skip("needs a share")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), liveBenchTimeout)
+			defer cancel()
+			clean := url.URL{Scheme: "smb", Host: u.Host, Path: u.Path, RawQuery: u.RawQuery}
+			opts := []fs.OpenOption{WithDialects("all")}
+			if creds, ok := liveCredentialsIfSet(); ok {
+				opts = append(opts, WithUser(creds.Username, creds.Domain), fs.WithCredentials(fs.StaticCredentials(creds)))
+			} else {
+				opts = append(opts, WithAllowUnsigned())
+			}
+			start := time.Now()
+			f, err := Dial(ctx, clean.String(), opts...)
+			if err != nil {
+				t.Fatalf("dial %s: %v", addr, err)
+			}
+			defer func() { _ = f.Close() }()
+			t.Logf("%-28s dial %v, dialect %v", addr, time.Since(start).Round(time.Millisecond), f.c.cur.conn.Negotiated().Dialect)
+
+			var audio []string
+			for pass, label := range []string{"cold", "warm"} {
+				w := liveBenchWalk(ctx, t, f)
+				t.Logf("%-28s walk %s: %d entries (%d dirs, %d files, %d audio, %.1f GB) in %v, %.0f entries/s; %d errors",
+					addr, label, w.dirs+w.files, w.dirs, w.files, len(w.audio), float64(w.bytes)/1e9, w.elapsed.Round(time.Millisecond),
+					float64(w.dirs+w.files)/w.elapsed.Seconds(), w.errs)
+				if pass == 0 {
+					audio = w.audio
+				}
+			}
+			audio = audio[min(skip, len(audio)):]
+			if len(audio) == 0 {
+				t.Logf("%-28s no audio files, no tag read", addr)
+				return
+			}
+			for _, label := range []string{"first", "second"} {
+				var r liveTagStats
+				audio, r = liveBenchTags(ctx, t, f, audio, count)
+				n := len(audio)
+				t.Logf("%-28s tag read %s pass: %d files in %v, %.1f files/s, %.1f ms per file, slowest %v; %d unreadable files skipped",
+					addr, label, n, r.elapsed.Round(time.Millisecond), float64(n)/r.elapsed.Seconds(),
+					float64(r.elapsed.Microseconds())/1e3/float64(max(n, 1)), r.slowest.Round(time.Millisecond), r.errs)
+			}
+		})
+	}
+}
+
+// liveWalkStats is what one walk of TestLiveBench saw.
+type liveWalkStats struct {
+	dirs, files, errs int
+	bytes             int64
+	elapsed           time.Duration
+	audio             []string
+}
+
+// liveBenchWalk walks f in full, calling Info on every entry as a music
+// library scan does, and collects the audio files in walk order.
+func liveBenchWalk(ctx context.Context, t *testing.T, f *FS) liveWalkStats {
+	t.Helper()
+	var w liveWalkStats
+	start := time.Now()
+	next := start.Add(liveBenchProgress)
+	err := gofs.WalkDir(f, ".", func(p string, d gofs.DirEntry, err error) error {
+		if err != nil {
+			w.errs++
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if now := time.Now(); now.After(next) {
+			t.Logf("  ... %d entries after %v", w.dirs+w.files, now.Sub(start).Round(time.Second))
+			next = now.Add(liveBenchProgress)
+		}
+		info, err := fs.EntryInfoContext(ctx, d)
+		if err != nil {
+			w.errs++
+			return nil
+		}
+		switch {
+		case d.IsDir():
+			w.dirs++
+		case d.Type().IsRegular():
+			w.files++
+			w.bytes += info.Size()
+			if liveAudioExt[strings.ToLower(pathExt(p))] && info.Size() >= 2*liveTagBytes {
+				w.audio = append(w.audio, p)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+	w.elapsed = time.Since(start)
+	return w
+}
+
+// liveTagStats is what one tag-read pass of TestLiveBench saw.
+type liveTagStats struct {
+	elapsed, slowest time.Duration
+	errs             int
+}
+
+// liveBenchTags reads the first and last liveTagBytes of names until count
+// reads succeed and returns the names it read. A file that fails (the
+// server's permissions can refuse some) is logged, counted and skipped, so
+// the time covers successful reads only.
+func liveBenchTags(ctx context.Context, t *testing.T, f *FS, names []string, count int) ([]string, liveTagStats) {
+	t.Helper()
+	var r liveTagStats
+	var read []string
+	buf := make([]byte, liveTagBytes)
+	for _, name := range names {
+		if len(read) >= count {
+			break
+		}
+		one := time.Now()
+		err := liveTagRead(ctx, f, name, buf)
+		took := time.Since(one)
+		if err != nil {
+			r.errs++
+			if r.errs <= 3 {
+				t.Logf("tag read %s: %v", name, err)
+			}
+			continue
+		}
+		r.elapsed += took
+		r.slowest = max(r.slowest, took)
+		read = append(read, name)
+	}
+	return read, r
+}
+
+// liveTagRead opens name and reads len(buf) bytes at its start and its end.
+func liveTagRead(ctx context.Context, f *FS, name string, buf []byte) error {
+	file, err := f.OpenContext(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	r := file.(*File)
+	info, err := r.Stat()
+	if err != nil {
+		return err
+	}
+	if _, err := r.ReadAtContext(ctx, buf, 0); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if _, err := r.ReadAtContext(ctx, buf, max(info.Size()-int64(len(buf)), 0)); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
 }

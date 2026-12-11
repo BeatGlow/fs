@@ -12,7 +12,8 @@
 // every file in full through each URL with fs.Open and fails if the sizes or
 // SHA-256 sums differ. SFTP logs in with the ssh-agent's keys. SMB logs in as
 // SMB_LIVE_USER (or the URL's user) with SMB_LIVE_PASSWORD, the same
-// variables make live-smb uses; the password never goes in a URL.
+// variables make live-smb uses; the password never goes in a URL. With
+// neither, SMB opens a guest session.
 
 package all_test
 
@@ -31,6 +32,7 @@ import (
 	"github.com/BeatGlow/fs"
 	_ "github.com/BeatGlow/fs/all"
 	"github.com/BeatGlow/fs/sftp"
+	"github.com/BeatGlow/fs/smb"
 )
 
 // liveSum is one read of one file through one URL.
@@ -120,6 +122,10 @@ func liveOptions(u *url.URL) []fs.OpenOption {
 		creds := fs.Credentials{Username: user, Password: os.Getenv("SMB_LIVE_PASSWORD")}
 		if domain, name, ok := strings.Cut(user, ";"); ok {
 			creds.Domain, creds.Username = domain, name
+		}
+		if user == "" {
+			// A guest session is unsigned, which smb refuses unless told.
+			return []fs.OpenOption{smb.WithAllowUnsigned()}
 		}
 		return []fs.OpenOption{fs.WithCredentials(fs.StaticCredentials(creds))}
 	}
