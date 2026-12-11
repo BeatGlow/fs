@@ -71,12 +71,24 @@ type Service struct {
 // ContentDirectory returns the first ContentDirectory service with a control
 // URL, of any version.
 func (d *Device) ContentDirectory() (Service, error) {
+	all := d.ContentDirectories()
+	if len(all) == 0 {
+		return Service{}, ErrNoContentDirectory
+	}
+	return all[0], nil
+}
+
+// ContentDirectories returns every ContentDirectory service with a control
+// URL, of any version, in document order. A caller that refuses the control
+// URL of one can try the next.
+func (d *Device) ContentDirectories() []Service {
+	var out []Service
 	for _, s := range d.Services {
 		if IsServiceType(s.Type, "ContentDirectory") && s.Control != nil {
-			return s, nil
+			out = append(out, s)
 		}
 	}
-	return Service{}, ErrNoContentDirectory
+	return out
 }
 
 // IsServiceType reports whether typ is "urn:<domain>:service:<name>:<v>" for
@@ -114,7 +126,7 @@ func Parse(r io.Reader, base *url.URL) (*Device, error) {
 			switch {
 			case depth == 1:
 				if name != "root" {
-					return nil, fmt.Errorf("upnp: device description: document element is <%s>, not <root>", name)
+					return nil, fmt.Errorf("upnp: device description: document element is %q, not \"root\"", xmlx.TruncateString(name, 64))
 				}
 				sawRoot = true
 			case depth == 2 && name == "URLBase":

@@ -112,6 +112,42 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
+func TestWrongRootNameIsCut(t *testing.T) {
+	t.Parallel()
+	name := strings.Repeat("a", 500)
+	_, err := Parse(strings.NewReader("<"+name+"/>"), nil)
+	if err == nil {
+		t.Fatal("Parse succeeded")
+	}
+	if msg := err.Error(); len(msg) > 200 {
+		t.Errorf("error is %d bytes, want the element name cut: %q", len(msg), msg)
+	}
+}
+
+func TestContentDirectories(t *testing.T) {
+	t.Parallel()
+	svc := func(typ, ctl string) string {
+		return "<service><serviceType>" + typ + "</serviceType><controlURL>" + ctl + "</controlURL></service>"
+	}
+	doc := "<root><device><UDN>u</UDN><serviceList>" +
+		svc("urn:schemas-upnp-org:service:ContentDirectory:1", "/a") +
+		svc("urn:schemas-upnp-org:service:ConnectionManager:1", "/m") +
+		svc("urn:schemas-upnp-org:service:ContentDirectory:1", "") +
+		svc("urn:schemas-upnp-org:service:ContentDirectory:2", "/b") +
+		"</serviceList></device></root>"
+	d, err := Parse(strings.NewReader(doc), &url.URL{Scheme: "http", Host: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := d.ContentDirectories()
+	if len(all) != 2 || all[0].Control == nil || all[0].Control.Path != "/a" || all[1].Control.Path != "/b" {
+		t.Errorf("ContentDirectories = %+v, want /a then /b", all)
+	}
+	if first, err := d.ContentDirectory(); err != nil || first.Control.Path != "/a" {
+		t.Errorf("ContentDirectory = %+v, %v", first, err)
+	}
+}
+
 func TestServiceCap(t *testing.T) {
 	t.Parallel()
 	svc := "<service><serviceType>urn:x:service:Other:1</serviceType></service>"
