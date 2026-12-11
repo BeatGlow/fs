@@ -97,8 +97,9 @@ var (
 	ErrAuth = session.ErrAuth
 )
 
-// Options configures [Dial]. The zero value selects the defaults. Fields with a url tag can also be set from the query string of
-// an sftp:// URL passed to fs.Open; the others only from Go code. Settings
+// Options configures [Dial]. The zero value selects the defaults. Fields
+// with a url tag can also be set from the query string of an sftp:// URL
+// passed to fs.Open; the others only from Go code. Settings
 // that choose local files or weaken host key checking (KeyFiles,
 // KnownHosts, the accept-new and insecure policies) have no url tag, so a
 // pasted link cannot use them.
@@ -115,7 +116,8 @@ type Options struct {
 	// KeyFiles lists private key files to offer for public key
 	// authentication, after the ssh-agent keys. An encrypted key's
 	// passphrase comes from the credentials provider (the Password field,
-	// realm "key:<fingerprint>"). A file that cannot be read or decrypted is
+	// realm "key:<fingerprint>"; for a legacy PEM key that does not store its
+	// public key in the clear, "key:<path>" of the file). A file that cannot be read or decrypted is
 	// skipped and named in the error if authentication fails. Default: none.
 	// Go only: a URL must not choose which local files are read.
 	KeyFiles []string
@@ -131,8 +133,9 @@ type Options struct {
 	// keys, and trust on first use otherwise, as OpenSSH's accept-new does.
 	// strict accepts only keys in known_hosts, accept-new always records an
 	// unknown host and rejects a changed key, insecure checks nothing.
-	// Fingerprints pinned with fs.TrustFingerprints are accepted first.
-	// A file system pins the host key accepted on the first connect: a
+	// Fingerprints pinned with fs.TrustFingerprints are accepted first. A
+	// key that known_hosts marks @revoked is refused, also when it was
+	// pinned or recorded earlier and on reconnect. A file system pins the host key accepted on the first connect: a
 	// reconnect that sees a different key fails with [ErrHostKey] (Changed)
 	// without asking the trust provider or sending credentials.
 	// Query parameter: hostkey (default or strict); it refuses accept-new
@@ -146,7 +149,9 @@ type Options struct {
 	// is read but never created or written. A missing file is skipped. When
 	// the list is set from Go (WithKnownHosts), the first file is created if
 	// missing and receives new and changed keys, and the others are only
-	// read. Go only: it has no URL parameter.
+	// read. Host names match case-insensitively (ASCII) and ignore one
+	// trailing dot; new entries are recorded lowercased. Go only: it has no
+	// URL parameter.
 	KnownHosts []string
 
 	// HostKeyCallback replaces the host key policy, the known_hosts files

@@ -381,3 +381,30 @@ func TestReopenChecksFileType(t *testing.T) {
 		})
 	}
 }
+
+func TestReadDirChecksPath(t *testing.T) {
+	t.Parallel()
+	dir := &fstest.MapFile{Mode: gofs.ModeDir | 0o755, ModTime: modTime}
+	file := &fstest.MapFile{Data: []byte("x"), Mode: 0o644, ModTime: modTime}
+	sw := newSwapFS(fstest.MapFS{"jail": dir, "jail/p": dir, "jail/p/d": dir, "jail/p/d/f": file, "outside": dir, "outside/d": dir, "outside/d/secret": file})
+	srv := start(t, sw, nil)
+	f := dialTo(t, srv, "/jail")
+	d, err := f.Open("p/d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	sw.set(fstest.MapFS{
+		"jail":    dir,
+		"jail/p":  {Data: []byte("/outside"), Mode: gofs.ModeSymlink | 0o777, ModTime: modTime},
+		"outside": dir, "outside/d": dir, "outside/d/secret": file,
+	})
+	before := srv.Stats().Requests[wire.TypeOpenDir]
+	ents, err := d.(gofs.ReadDirFile).ReadDir(-1)
+	if !errors.Is(err, ErrChanged) || len(ents) != 0 {
+		t.Fatalf("ReadDir = %d entries, %v; want ErrChanged", len(ents), err)
+	}
+	if got := srv.Stats().Requests[wire.TypeOpenDir]; got != before {
+		t.Fatalf("OPENDIR sent after the swap: %d -> %d", before, got)
+	}
+}

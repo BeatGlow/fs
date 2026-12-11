@@ -24,7 +24,8 @@ var AcceptNew fs.TrustProvider = fs.TrustFunc(func(_ context.Context, req fs.Tru
 // ask with Changed true, and only if ask accepts does it replace the lines
 // of that host. A nil ask declines both. Declining gives a [*HostKeyError].
 // A missing file is created with mode 0600, and its directory with 0700.
-// Access is serialized and the file is read again on every call, so edits by
+// Host names match case-insensitively (ASCII) and ignore one trailing dot,
+// and new entries are recorded lowercased. Access is serialized and the file is read again on every call, so edits by
 // other processes (ssh-keygen -R, an editor) are seen.
 //
 // TrustEntries lists one entry per key line. The Host is the first host
