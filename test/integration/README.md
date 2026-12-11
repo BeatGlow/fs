@@ -49,6 +49,14 @@ All servers export the same directory structure at `/export`, `/dav/`, or `/json
 - `many/` (directory with 1500 files f0000–f1499)
 - `ünïcödé.txt` (file with UTF-8 name, content: "unicode\n")
 
+Some servers add more, generated at container start:
+
+- `large/`: files f000000, f000001, ..., each holding its own name. 100000 on Apache, 50000 on
+  nginx, 10000 on OpenSSH, vsftpd and pure-ftpd. NFS-Ganesha and Samba have none.
+- `names/` (Apache and nginx): `100%.txt`, `a+b.txt`, `c#d.txt`, `with space.txt`,
+  `ñandú 日本.txt` and `sub %+# dir/inner.txt`.
+- `sparse2g.bin` (Apache): 2 GiB, sparse, ending in the 16 bytes `END-OF-SPARSE-2G`.
+
 ## NFS-Ganesha (port 20490)
 
 The NFSv4 server on `127.0.0.1:20490` supports versions 4.0, 4.1, and 4.2 over TCP. Configuration:
