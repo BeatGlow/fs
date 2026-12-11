@@ -89,8 +89,10 @@ services:
     hostname: runner
     volumes:
       - ./discover.test:/discover.test:ro
+      - ../sftp/keys:/keys:ro
     environment:
       DISCOVER_TEST: "1"
+      DISCOVER_TEST_KEY: /keys/test_ed25519
       DISCOVER_TEST_WSD: ${DISCOVER_TEST_WSD:-}
       DISCOVER_TEST_NETBIOS: ${DISCOVER_TEST_NETBIOS:-}
       DISCOVER_TEST_DEBUG: ${DISCOVER_TEST_DEBUG:-}
