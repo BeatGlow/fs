@@ -46,6 +46,9 @@ func StaticKeys(keys ...Key) KeyProvider {
 // gave, after the server accepted or rejected it. A keychain can use it to
 // save a password only once it worked, or to forget one that stopped working.
 //
+// A key passphrase (Realm "key:<fingerprint>") never reaches the server, so
+// its result says whether it decrypted the key.
+//
 // It is not called for a password in the URL, for an answer the protocol
 // never sent (an error, or [ErrNoCredentials]), or when the login failed for
 // another reason, such as a lost connection.
