@@ -3,6 +3,7 @@ package webdav
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -194,5 +195,59 @@ func TestListingLimits(t *testing.T) {
 	}
 	if got := clipHref("short"); got != "short" {
 		t.Errorf("clipHref = %q", got)
+	}
+}
+
+// TestListingEntryLimit checks that MaxEntries counts the members of a
+// listing and not the collection's own response.
+func TestListingEntryLimit(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		self    bool
+		members int
+		wantErr bool
+	}{
+		{name: "exactly the limit with self", self: true, members: 10},
+		{name: "exactly the limit without self", members: 10},
+		{name: "one over with self", self: true, members: 11, wantErr: true},
+		{name: "one over without self", members: 11, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var sb strings.Builder
+			sb.WriteString(msHead)
+			if tc.self {
+				sb.WriteString(entry("/dav/", dirProps))
+			}
+			for i := range tc.members {
+				sb.WriteString(entry(fmt.Sprintf("/dav/f%02d", i), fileProps("1")))
+			}
+			sb.WriteString(msTail)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodOptions {
+					w.Header().Set("DAV", "1")
+					return
+				}
+				multistatus(w, sb.String())
+			}))
+			defer srv.Close()
+			f, err := Dial(t.Context(), srv.URL+"/dav/", use(&Options{MaxEntries: 10}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = f.Close() }()
+			entries, err := f.ReadDir(".")
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "too many") {
+					t.Errorf("ReadDir error = %v, want too many", err)
+				}
+				return
+			}
+			if err != nil || len(entries) != tc.members {
+				t.Errorf("ReadDir = %d entries, %v; want %d", len(entries), err, tc.members)
+			}
+		})
 	}
 }

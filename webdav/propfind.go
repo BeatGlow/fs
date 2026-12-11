@@ -3,8 +3,10 @@ package webdav
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -138,7 +140,14 @@ func (f *FS) list(ctx context.Context, name string) ([]dirEntry, error) {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	dec := dav.NewDecoder(resp.Body, f.c.decoderConfig())
+	// MaxEntries counts members. The reply also holds the collection's own
+	// response, so allow one more element and count the members below.
+	limit := f.c.opts.MaxEntries
+	cfg := f.c.decoderConfig()
+	if limit < math.MaxInt {
+		cfg.MaxResponses = limit + 1
+	}
+	dec := dav.NewDecoder(resp.Body, cfg)
 	var out []dirEntry
 	seen := map[string]struct{}{}
 	for {
@@ -164,6 +173,9 @@ func (f *FS) list(ctx context.Context, name string) ([]dirEntry, error) {
 				f.c.log.Debug(ctx, "webdav: duplicate entry", slog.String("name", ref.Name))
 			}
 			continue
+		}
+		if len(out) == limit {
+			return nil, fmt.Errorf("%w (limit %d)", dav.ErrTooManyResponses, limit)
 		}
 		seen[ref.Name] = struct{}{}
 		props, perr := r.Props()

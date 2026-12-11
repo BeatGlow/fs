@@ -140,8 +140,10 @@ type Options struct {
 	// Default: 32 MiB. Query parameter: maxresponse.
 	MaxResponseBytes int64 `url:"maxresponse"`
 
-	// MaxEntries caps the response elements in one multistatus reply, and
-	// the members one Changes call collects over all its requests.
+	// MaxEntries caps the members of one directory listing (the collection's
+	// own response is not counted), the response elements of other
+	// multistatus replies, and the members one Changes call collects over all
+	// its requests.
 	// Default: 100000. Query parameter: maxentries.
 	MaxEntries int `url:"maxentries"`
 
