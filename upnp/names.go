@@ -127,12 +127,7 @@ func joinName(base, suffix, ext string) string {
 		ext = ""
 		room = maxNameBytes - len(suffix)
 	}
-	b := xmlx.TruncateString(base, room)
-	if b == "" && base != "" {
-		_, size := utf8.DecodeRuneInString(base)
-		b = base[:size]
-	}
-	return b + suffix + ext
+	return cutName(base, room) + suffix + ext
 }
 
 // assignNames gives each entry of one container a unique name. The first
@@ -157,14 +152,25 @@ func assignNames(ents []*fileInfo) {
 		taken[n] = true
 		e.name = n
 	}
-	// Suffixes below next[k] are all taken: names are never freed.
-	type key struct{ base, ext string }
+	// A suffixed name is built from a stem cut so that the longest suffix
+	// fits: joinName then never truncates it, and titles that share their
+	// first bytes share a key. Suffixes below next[k] are all taken, because
+	// names are never freed.
+	type key struct{ stem, ext string }
+	digits := len(strconv.Itoa(len(ents) + 2))
 	next := make(map[key]int)
 	for _, e := range dups {
-		k := key{e.base, e.ext}
+		ext := e.ext
+		room := maxNameBytes - len(" ()") - digits - len(ext)
+		if room < 1 {
+			ext = ""
+			room = maxNameBytes - len(" ()") - digits
+		}
+		stem := cutName(e.base, room)
+		k := key{stem, ext}
 		i := max(next[k], 2)
 		for ; ; i++ {
-			n := joinName(e.base, " ("+strconv.Itoa(i)+")", e.ext)
+			n := joinName(stem, " ("+strconv.Itoa(i)+")", ext)
 			if !taken[n] {
 				taken[n] = true
 				e.name = n
@@ -173,6 +179,17 @@ func assignNames(ents []*fileInfo) {
 		}
 		next[k] = i + 1
 	}
+}
+
+// cutName cuts base to at most room bytes on a rune boundary, keeping its
+// first rune when even that does not fit.
+func cutName(base string, room int) string {
+	b := xmlx.TruncateString(base, room)
+	if b == "" && base != "" {
+		_, size := utf8.DecodeRuneInString(base)
+		b = base[:size]
+	}
+	return b
 }
 
 // nameParts returns the base and extension of the entry for o, whose chosen

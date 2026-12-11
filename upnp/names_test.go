@@ -154,7 +154,9 @@ func TestAssignNames(t *testing.T) {
 			got, ref := infos(tt.specs), infos(tt.specs)
 			assignNames(got)
 			assignNamesQuadratic(ref)
-			if g, r := namesOf(got), namesOf(ref); !slices.Equal(g, r) {
+			// Long titles are cut shorter than before, so that a suffix
+			// never forces a second cut; the others must not change.
+			if g, r := namesOf(got), namesOf(ref); len(tt.specs[0]) < 100 && !slices.Equal(g, r) {
 				t.Errorf("names = %q, the old algorithm gave %q", g, r)
 			}
 			if tt.want != nil {
@@ -199,6 +201,52 @@ func TestAssignNamesLinear(t *testing.T) {
 	checkNames(t, ents)
 	if ents[0].name != "same.mp3" || ents[1].name != "same (2).mp3" || ents[n-1].name != "same ("+strconv.Itoa(n)+").mp3" {
 		t.Errorf("names start %q, %q and end %q", ents[0].name, ents[1].name, ents[n-1].name)
+	}
+}
+
+// TestAssignNamesLinearTruncated names entries whose long titles share their
+// first 255 bytes, so every suffixed name is cut to the same prefix.
+func TestAssignNamesLinearTruncated(t *testing.T) {
+	t.Parallel()
+	const n = 40000
+	pad := strings.Repeat("a", 300)
+	// Second variant: first-pass names differ in their last bytes, but the
+	// suffixed forms are cut shorter and meet.
+	pad2 := strings.Repeat("a", 249)
+	tests := []struct {
+		name  string
+		specs func() []string
+	}{
+		{"same first 255 bytes", func() []string {
+			specs := make([]string, n)
+			for i := range specs {
+				specs[i] = pad + strconv.Itoa(i) + "|.mp3"
+			}
+			return specs
+		}},
+		{"differ only in the cut-off tail", func() []string {
+			var specs []string
+			for len(specs) < n {
+				for c1 := 'a'; c1 <= 'z'; c1++ {
+					for c2 := 'a'; c2 <= 'z'; c2++ {
+						specs = append(specs, pad2+string(c1)+string(c2)+"|.mp3")
+					}
+				}
+			}
+			return specs
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ents := infos(tt.specs())
+			start := time.Now()
+			assignNames(ents)
+			if d := time.Since(start); d > 3*time.Second {
+				t.Errorf("assignNames took %v for %d entries", d, len(ents))
+			}
+			checkNames(t, ents)
+		})
 	}
 }
 
