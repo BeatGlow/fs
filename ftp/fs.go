@@ -391,7 +391,7 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 		return fail(fmt.Errorf("%w: set tls=none to allow a plain-text password", ErrPlainLogin))
 	case !cc.Secure() && !c.anon:
 		c.warnOnce.Do(func() {
-			c.log.Warn(ctx, "ftp password login over plain text", slog.String("user", c.user))
+			c.log.Warn(ctx, "ftp password login over plain text")
 		})
 	}
 	if !c.anon {
@@ -1001,6 +1001,9 @@ func readCapped(ctx context.Context, r chunkReader, limit, hint int64, fl *floor
 	if ceiling < math.MaxInt64 {
 		ceiling++
 	}
+	// A slice cannot be longer than MaxInt: on 32-bit builds a limit of
+	// 2 GiB or more would otherwise panic in make instead of failing.
+	ceiling = min(ceiling, int64(math.MaxInt))
 	first := int64(readCappedStart)
 	if hint > 0 {
 		// hint+1 would overflow for a hint of MaxInt64.

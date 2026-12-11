@@ -145,8 +145,8 @@ func TestPlainPasswordWarning(t *testing.T) {
 	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "plain text") {
 		t.Errorf("log lacks the plain-text warning:\n%s", out)
 	}
-	if strings.Contains(out, "secret") {
-		t.Errorf("log contains the password:\n%s", out)
+	if strings.Contains(out, "secret") || strings.Contains(out, "alice") {
+		t.Errorf("log contains a credential (password or user name):\n%s", out)
 	}
 	if !strings.Contains(out, "cmd=RETR") || strings.Contains(out, "cmd=PASS") {
 		t.Errorf("debug log should list RETR and never PASS:\n%s", out)
