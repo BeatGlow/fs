@@ -160,13 +160,57 @@ func (k *KnownHosts) readable(files []string) []string {
 	return out
 }
 
-// verify checks key for addr against the files, which the caller has read
-// access to and holds khMu for. A nil result means a file lists the key. In
-// the default list the application's file is authoritative for the hosts it
-// lists: once the user accepted a changed key there, the old key that
-// ~/.ssh/known_hosts still holds is no longer accepted. A revoked key is
-// refused wherever it is marked.
+// verify checks key for every spelling of addr (see [candidates]) and merges
+// the answers: a revoked key under any spelling is revoked, a key that any
+// spelling lists is known, and a host that any spelling lists with other
+// keys is changed, with the keys of all spellings. Only when no spelling
+// matches is the host unknown. The caller holds khMu.
 func (k *KnownHosts) verify(files []string, addr string, key ssh.PublicKey) error {
+	var (
+		listed bool
+		other  error
+		want   []knownhosts.KnownKey
+		first  error
+	)
+	for _, c := range candidates(addr) {
+		err := k.verifyOne(files, c, key)
+		var re *knownhosts.RevokedError
+		var ke *knownhosts.KeyError
+		switch {
+		case err == nil:
+			listed = true
+		case errors.As(err, &re):
+			return err
+		case errors.As(err, &ke):
+			if first == nil {
+				first = err
+			}
+			for _, w := range ke.Want {
+				if !slices.ContainsFunc(want, func(x knownhosts.KnownKey) bool { return x.Filename == w.Filename && x.Line == w.Line }) {
+					want = append(want, w)
+				}
+			}
+		case other == nil:
+			other = err
+		}
+	}
+	switch {
+	case other != nil:
+		return other
+	case listed:
+		return nil
+	case len(want) > 0:
+		return &knownhosts.KeyError{Want: want}
+	}
+	return first
+}
+
+// verifyOne checks key for one spelling of the address. A nil result means a
+// file lists the key. In the default list the application's file is
+// authoritative for the hosts it lists: once the user accepted a changed key
+// there, the old key that ~/.ssh/known_hosts still holds is no longer
+// accepted. A revoked key is refused wherever it is marked.
+func (k *KnownHosts) verifyOne(files []string, addr string, key ssh.PublicKey) error {
 	check, err := knownhosts.New(k.readable(files)...)
 	if err != nil {
 		return fmt.Errorf("sftp: known_hosts: %w", err)
@@ -194,7 +238,6 @@ func (k *KnownHosts) verify(files []string, addr string, key ssh.PublicKey) erro
 // Revoked reports whether a file marks key as revoked for addr. It is false
 // when the files cannot be read.
 func (k *KnownHosts) Revoked(addr string, key ssh.PublicKey) bool {
-	addr = normAddr(addr)
 	files, err := k.paths()
 	if err != nil {
 		return false
@@ -235,13 +278,46 @@ func hostAddr(u *url.URL) (string, error) {
 	if port == "" {
 		port = "22"
 	}
-	return net.JoinHostPort(normHost(u.Hostname()), port), nil
+	return net.JoinHostPort(u.Hostname(), port), nil
 }
 
-// normHost lowercases a host name and drops one trailing dot, so NAS.local,
-// nas.local. and nas.local are one host.
+// asciiLower lowercases A-Z only. Unicode case folding would map characters
+// such as the Kelvin sign to ASCII letters and make two hosts one.
+func asciiLower(h string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, h)
+}
+
+// normHost lowercases a host name (ASCII only) and drops one trailing dot,
+// so NAS.local, nas.local. and nas.local are one host. New entries are
+// written in this form.
 func normHost(h string) string {
-	return strings.TrimSuffix(strings.ToLower(h), ".")
+	return strings.TrimSuffix(asciiLower(h), ".")
+}
+
+// candidates returns the spellings of addr (host:port) to look up, because
+// existing entries may have been written in any of them: as given, normalised,
+// lowercased, and normalised with a trailing dot. Duplicates are left out.
+func candidates(addr string) []string {
+	h, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		h, port = addr, ""
+	}
+	var out []string
+	for _, x := range []string{h, normHost(h), asciiLower(h), normHost(h) + "."} {
+		c := x
+		if port != "" {
+			c = net.JoinHostPort(x, port)
+		}
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // normAddr applies normHost to the host of a host:port address.
@@ -282,7 +358,7 @@ func (k *KnownHosts) Trust(ctx context.Context, req fs.TrustRequest) (bool, erro
 	if he.Revoked || k.ask == nil {
 		return false, he
 	}
-	release, err := lockAsk(ctx, addr)
+	release, err := lockAsk(ctx, normAddr(addr))
 	if err != nil {
 		return false, err
 	}
@@ -350,7 +426,6 @@ func (k *KnownHosts) lookup(files []string, addr string, key ssh.PublicKey) (*Ho
 
 // check is lookup for a caller that holds khMu.
 func (k *KnownHosts) check(files []string, addr string, key ssh.PublicKey) (*HostKeyError, error) {
-	addr = normAddr(addr)
 	if !k.def {
 		if err := ensureFile(files[0]); err != nil {
 			return nil, fmt.Errorf("sftp: known_hosts: %w", err)
@@ -371,13 +446,24 @@ func (k *KnownHosts) check(files []string, addr string, key ssh.PublicKey) (*Hos
 // files list for addr, or nil when they list none. The caller offers them
 // so that a host with an RSA entry is not shown an ed25519 key first.
 func (k *KnownHosts) HostKeyAlgorithms(addr string) []string {
-	addr = normAddr(addr)
 	files, err := k.paths()
 	if err != nil {
 		return nil
 	}
 	khMu.Lock()
 	defer khMu.Unlock()
+	var algs []string
+	for _, c := range candidates(addr) {
+		for _, a := range k.algorithmsOne(files, c) {
+			if !slices.Contains(algs, a) {
+				algs = append(algs, a)
+			}
+		}
+	}
+	return algs
+}
+
+func (k *KnownHosts) algorithmsOne(files []string, addr string) []string {
 	if k.def && len(files) > 1 {
 		// The application's file is authoritative for the hosts it lists.
 		if _, err := os.Stat(files[0]); err == nil {
@@ -472,10 +558,14 @@ func render(lines []line) []byte {
 }
 
 // matchHost reports whether a host pattern of a known_hosts line names addr
-// exactly. Wildcard and negated patterns never match, so rewriting a file
-// leaves them alone.
+// exactly, under any spelling of it. Wildcard and negated patterns never
+// match, so rewriting a file leaves them alone.
 func matchHost(pattern, addr string) bool {
-	norm := knownhosts.Normalize(normAddr(addr))
+	return slices.ContainsFunc(candidates(addr), func(c string) bool { return matchOne(pattern, c) })
+}
+
+func matchOne(pattern, addr string) bool {
+	norm := knownhosts.Normalize(addr)
 	if strings.HasPrefix(pattern, "|1|") {
 		parts := strings.Split(pattern, "|")
 		if len(parts) != 4 {
