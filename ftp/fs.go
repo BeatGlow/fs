@@ -1015,6 +1015,11 @@ func readCapped(ctx context.Context, r chunkReader, limit, hint int64, fl *floor
 	buf := make([]byte, 0, min(first, readFilePrealloc, ceiling))
 	for {
 		if len(buf) == cap(buf) {
+			if int64(cap(buf)) >= ceiling {
+				// Only reachable when the ceiling was clamped to MaxInt:
+				// the buffer cannot grow, so the data is over what fits.
+				return nil, errOverLimit
+			}
 			next := make([]byte, len(buf), min(2*int64(cap(buf)), ceiling))
 			copy(next, buf)
 			buf = next
