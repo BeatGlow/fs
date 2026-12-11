@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BeatGlow/fs/nfs/internal/nfs3"
 	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
 
@@ -32,7 +33,17 @@ type Faults struct {
 	expired        int
 	minorMismatch  map[uint32]int
 	renameEntries  map[string]string
+	failProcs      map[string]procFail
+	dropProcs      map[string]int
+	stallProcs     map[string]int
+	failMount      procFail
 	clock          func() time.Time // set by NewServer
+}
+
+// procFail is a status to answer the next n calls of a procedure with.
+type procFail struct {
+	status int32
+	n      int
 }
 
 func (f *Faults) now() time.Time {
@@ -144,7 +155,103 @@ func (f *Faults) RejectMinor(v uint32, n int) {
 	f.minorMismatch[v] = n
 }
 
-// RenameDirEntries makes READDIR report the entry named k as v, for every
+// The faults below act on NFSv3, MOUNT and portmapper procedures. A procedure
+// is named by its program and its name without the NFSPROC3_, MOUNTPROC3_ or
+// PMAPPROC_ prefix: "v3:READ", "v3:READDIRPLUS", "mount:MNT", "pmap:GETPORT".
+// A name that matches no procedure never triggers. The counts in
+// [Stats.Calls] use the same names.
+
+// FailProc makes the next n calls of the NFSv3 procedure proc (for example
+// "v3:LOOKUP") answer with status instead of running. The reply has the
+// failing status and no attributes. NULL has no failure result and ignores
+// the fault. A zero n clears it.
+func (f *Faults) FailProc(proc string, status nfs3.Nfsstat3, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failProcs == nil {
+		f.failProcs = make(map[string]procFail)
+	}
+	f.failProcs[proc] = procFail{status: int32(status), n: n}
+}
+
+// JukeboxProc makes the next n calls of the NFSv3 procedure proc answer
+// NFS3ERR_JUKEBOX, the status that asks the client to retry later.
+func (f *Faults) JukeboxProc(proc string, n int) { f.FailProc(proc, nfs3.NFS3ERR_JUKEBOX, n) }
+
+// FailMount makes the next n MNT calls answer with status instead of the
+// root handle.
+func (f *Faults) FailMount(status nfs3.Mountstat3, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failMount = procFail{status: int32(status), n: n}
+}
+
+// DropProc makes the server close the connection, without answering, on
+// each of the next n calls of proc, for example "v3:READ" or "pmap:GETPORT".
+func (f *Faults) DropProc(proc string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dropProcs == nil {
+		f.dropProcs = make(map[string]int)
+	}
+	f.dropProcs[proc] = n
+}
+
+// StallProc makes the next n calls of proc never get an answer: the server
+// keeps the connection open and stops serving it until the server closes.
+// It plays a server that hangs, for call timeouts.
+func (f *Faults) StallProc(proc string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stallProcs == nil {
+		f.stallProcs = make(map[string]int)
+	}
+	f.stallProcs[proc] = n
+}
+
+func (f *Faults) takeFailProc(proc string) (nfs3.Nfsstat3, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pf := f.failProcs[proc]
+	if pf.n <= 0 {
+		return 0, false
+	}
+	pf.n--
+	f.failProcs[proc] = pf
+	return nfs3.Nfsstat3(pf.status), true
+}
+
+func (f *Faults) takeFailMount() (nfs3.Mountstat3, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failMount.n <= 0 {
+		return 0, false
+	}
+	f.failMount.n--
+	return nfs3.Mountstat3(f.failMount.status), true
+}
+
+func (f *Faults) takeDropProc(proc string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dropProcs[proc] > 0 {
+		f.dropProcs[proc]--
+		return true
+	}
+	return false
+}
+
+func (f *Faults) takeStallProc(proc string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stallProcs[proc] > 0 {
+		f.stallProcs[proc]--
+		return true
+	}
+	return false
+}
+
+// RenameDirEntries makes READDIR (and, for NFSv3, READDIRPLUS) report the entry named k as v, for every
 // pair in names, until it is called again. The name need not be valid: it
 // lets a test play a server that sends empty names, names with a slash or
 // NUL, "." and "..", or the same name twice. Cookies are unchanged.

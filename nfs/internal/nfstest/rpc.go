@@ -25,6 +25,7 @@ const (
 	acceptProgMismatch = 2
 	acceptProcUnavail  = 3
 	acceptGarbageArgs  = 4
+	acceptSystemErr    = 5
 
 	rejectRPCMismatch = 0
 	rejectAuthError   = 1
@@ -129,30 +130,60 @@ func (cn *conn) handleCall(rec []byte) (xid uint32, reply []byte, ok bool) {
 	}
 	prog, vers, proc := hdr[1], hdr[2], hdr[3]
 	cn.s.opts.Logf("nfstest: call xid=%d prog=%d vers=%d proc=%d", xid, prog, vers, proc)
-	switch {
-	case prog != nfsProgram:
-		return xid, acceptReply(xid, acceptProgUnavail), true
-	case vers != nfsVersion:
-		return xid, progMismatch(xid, nfsVersion, nfsVersion), true
-	}
 	args := rec[d.Offset():]
+	switch prog {
+	case nfsProgram:
+		low, high := cn.s.nfsVersions()
+		switch {
+		case vers < low || vers > high:
+			return xid, progMismatch(xid, low, high), true
+		case vers == nfsVersion3:
+			reply, ok = cn.serveNFS3(xid, proc, args)
+			return xid, reply, ok
+		}
+		reply, ok = cn.serveNFS4(xid, proc, args, len(rec))
+		return xid, reply, ok
+	case mountProgram:
+		if !cn.s.opts.V3 {
+			return xid, acceptReply(xid, acceptProgUnavail), true
+		}
+		if vers != mountVersion {
+			return xid, progMismatch(xid, mountVersion, mountVersion), true
+		}
+		reply, ok = cn.serveMount(xid, proc, args)
+		return xid, reply, ok
+	case pmapProgram:
+		if !cn.s.opts.V3 {
+			return xid, acceptReply(xid, acceptProgUnavail), true
+		}
+		if vers != pmapVersion {
+			return xid, progMismatch(xid, pmapVersion, pmapVersion), true
+		}
+		reply, ok = cn.servePortmap(xid, proc, args)
+		return xid, reply, ok
+	}
+	return xid, acceptReply(xid, acceptProgUnavail), true
+}
+
+// serveNFS4 runs a call of NFS version 4.
+func (cn *conn) serveNFS4(xid, proc uint32, args []byte, recLen int) (reply []byte, ok bool) {
 	switch proc {
 	case procNull:
 		cn.s.mu.Lock()
 		cn.s.st.nullCalls++
 		cn.s.mu.Unlock()
 		if len(args) != 0 {
-			return xid, acceptReply(xid, acceptGarbageArgs), true
+			return acceptReply(xid, acceptGarbageArgs), true
 		}
-		return xid, acceptReply(xid, acceptSuccess), true
+		return acceptReply(xid, acceptSuccess), true
 	case procCompound:
-		res, garbage := cn.s.compound(cn, args, len(rec))
+		res, garbage := cn.s.compound(cn, args, recLen)
 		if garbage {
-			return xid, acceptReply(xid, acceptGarbageArgs), true
+			return acceptReply(xid, acceptGarbageArgs), true
 		}
-		return xid, append(acceptReply(xid, acceptSuccess), res...), true
+		return append(acceptReply(xid, acceptSuccess), res...), true
 	}
-	return xid, acceptReply(xid, acceptProcUnavail), true
+	return acceptReply(xid, acceptProcUnavail), true
 }
 
 func readAuth(d *xdr.Decoder) (flavor uint32, err error) {

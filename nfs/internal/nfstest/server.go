@@ -3,7 +3,9 @@ package nfstest
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -12,8 +14,17 @@ import (
 )
 
 const (
-	nfsProgram = 100003
-	nfsVersion = 4
+	nfsProgram   = 100003
+	nfsVersion   = 4
+	nfsVersion3  = 3
+	mountProgram = 100005
+	mountVersion = 3
+	pmapProgram  = 100000
+	pmapVersion  = 2
+
+	// memoryPort is the port the portmapper reports for a server with
+	// Options.Memory, which listens on no port.
+	memoryPort = 2049
 
 	procNull     = 0
 	procCompound = 1
@@ -58,6 +69,32 @@ type Options struct {
 	// which is the fake clock inside a synctest bubble.
 	Clock func() time.Time
 
+	// V3 makes the server speak NFS version 3, MOUNT version 3 and portmapper
+	// version 2 on the same listener, next to NFS version 4. The v3 server
+	// shares the namespace and the file handles of v4. Default false: a
+	// server that answers MOUNT and portmapper calls with PROG_UNAVAIL and
+	// NFS version 3 with PROG_MISMATCH.
+	V3 bool
+
+	// NoV4 answers NFS version 4 calls with PROG_MISMATCH and the range 3 to
+	// 3, as a v3-only server does, so tests can check the version fallback.
+	// It implies V3. Default false.
+	NoV4 bool
+
+	// NoReaddirplus answers READDIRPLUS with NFS3ERR_NOTSUPP, so tests can
+	// check the fallback to READDIR. Default false. It has no effect without
+	// V3.
+	NoReaddirplus bool
+
+	// MountFlavors lists the authentication flavors that MNT reports.
+	// Default {AUTH_SYS}, that is {1}. It has no effect without V3.
+	MountFlavors []int32
+
+	// NoMountV3 makes the portmapper answer 0 for MOUNT version 3, as if the
+	// mount daemon were not registered. MNT itself still works for a client
+	// that knows the port. Default false. It has no effect without V3.
+	NoMountV3 bool
+
 	// Faults optionally injects failures.
 	Faults *Faults
 
@@ -89,6 +126,14 @@ func (o *Options) resolve() Options {
 	if r.MaxSlots <= 0 {
 		r.MaxSlots = 8
 	}
+	if r.NoV4 {
+		r.V3 = true
+	}
+	if len(r.MountFlavors) == 0 {
+		r.MountFlavors = []int32{flavorSys}
+	} else {
+		r.MountFlavors = slices.Clone(r.MountFlavors)
+	}
 	if r.Clock == nil {
 		r.Clock = time.Now
 	}
@@ -108,6 +153,13 @@ type Stats struct {
 	OpenStates  int                    // open stateids held by live clients
 	Clients     int                    // client IDs whose lease has not lapsed
 	Sessions    int                    // sessions of live clients
+
+	// Calls counts the calls received per procedure of NFSv3, MOUNT and the
+	// portmapper, including NULL and calls that a fault answered or dropped.
+	// The keys are "v3:READ", "mount:MNT" and "pmap:GETPORT": the program
+	// prefix and the procedure name without its NFSPROC3_, MOUNTPROC3_ or
+	// PMAPPROC_ prefix. A procedure never called has no entry.
+	Calls map[string]int
 }
 
 // Server is an in-process NFSv4 server over an [fs.FS].
@@ -176,6 +228,32 @@ func (s *Server) Addr() string {
 	return s.ln.Addr().String()
 }
 
+// Port returns the TCP port the server listens on, which is also what its
+// portmapper reports for the programs it serves. A server created with
+// Options.Memory has no port; it reports 2049.
+func (s *Server) Port() uint16 {
+	if s.ln == nil {
+		return memoryPort
+	}
+	a, ok := s.ln.Addr().(*net.TCPAddr)
+	if !ok {
+		return memoryPort
+	}
+	return uint16(a.Port) //nolint:gosec // a port fits 16 bits
+}
+
+// nfsVersions returns the lowest and highest NFS version the server answers.
+func (s *Server) nfsVersions() (low, high uint32) {
+	low, high = nfsVersion, nfsVersion
+	if s.opts.V3 {
+		low = nfsVersion3
+	}
+	if s.opts.NoV4 {
+		high = nfsVersion3
+	}
+	return low, high
+}
+
 // Dial opens a client connection to the server. For a TCP server it dials
 // [Server.Addr]; for a memory server it returns one end of a [net.Pipe] whose
 // other end the server already serves. The caller closes the connection.
@@ -239,6 +317,7 @@ func (s *Server) Stats() Stats {
 		Connections: s.st.connections,
 		OpenConns:   open,
 		Ops:         make(map[nfs4.NfsOpnum4]int, len(s.st.opCount)),
+		Calls:       maps.Clone(s.st.calls),
 		OpenStates:  len(s.st.opens),
 	}
 	for k, v := range s.st.opCount {

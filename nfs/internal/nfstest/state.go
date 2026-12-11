@@ -15,6 +15,7 @@ type state struct {
 	nullCalls   int
 	connections int
 	opCount     map[nfs4.NfsOpnum4]int
+	calls       map[string]int // per v3, mount and portmapper procedure
 
 	clients  map[uint64]*client
 	sessions map[nfs4.Sessionid4]*session
@@ -29,6 +30,7 @@ func newState(seed int64) state {
 	return state{
 		boot:     uint32(seed) | 1, //nolint:gosec // truncation is intended: any 32 bits do
 		opCount:  make(map[nfs4.NfsOpnum4]int),
+		calls:    make(map[string]int),
 		clients:  make(map[uint64]*client),
 		sessions: make(map[nfs4.Sessionid4]*session),
 		opens:    make(map[[nfs4.NFS4_OTHER_SIZE]byte]*openState),
