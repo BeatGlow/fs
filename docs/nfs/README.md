@@ -72,8 +72,8 @@ specific feature (Kerberos, TLS, NFSv3 fallback), **P3** = background.
 | `xattr_prot.x`, `rfc9754_open_deleg.x`, `rfc8275_umask.x` | RFC 8276, 9754, 8275 | `///` extraction (fragments that extend the 4.2 XDR). |
 | `rpcsec_gss_v2.x`, `rpcsec_gss_v3.x` | RFC 5403, 7861 | `///` extraction. |
 | `rpc_prot.x` | RFC 5531 §8–9, App. A | Heuristic extraction of the RPC message and AUTH_SYS types. |
-| `nfs3_prot.x`, `mount3_prot.x`, `nlm4_prot.x` | RFC 1813 | Heuristic extraction. **Review before use.** `FSINFOargs` (an RFC typo) renamed to `FSINFO3args`. NLM v4 appendix only gives v4 data types; procedures are described in prose and XNFS. |
-| `portmap_prot.x` | RFC 1833 §3 | Heuristic extraction. Note `struct *pmaplist` is the RFC's own notation, not valid rpcgen. rpcbind v3/v4 (§2) is not extracted. |
+| `nfs3_prot.x`, `mount3_prot.x`, `nlm4_prot.x` | RFC 1813 | Heuristic extraction. **Review before use.** `FSINFOargs` (an RFC typo) renamed to `FSINFO3args`. In `mount3_prot.x`, `case MNT_OK` (an RFC typo) is `MNT3_OK`, and the `mountlist`, `groups` and `exports` typedefs of pointers became optional fields (`mountbody *ml_next`), as RFC 4506 writes linked lists. NLM v4 appendix only gives v4 data types; procedures are described in prose and XNFS. |
+| `portmap_prot.x` | RFC 1833 §3 | Heuristic extraction. The RFC writes `struct *pmaplist`, which is not valid RPC language; here `pmaplist` is a plain struct with `pmaplist *next`. rpcbind v3/v4 (§2) is not extracted. |
 
 ## Not included (and why)
 

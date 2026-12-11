@@ -33,10 +33,10 @@ program MOUNT_PROGRAM {
    version MOUNT_V3 {
       void      MOUNTPROC3_NULL(void)    = 0;
       mountres3 MOUNTPROC3_MNT(dirpath)  = 1;
-      mountlist MOUNTPROC3_DUMP(void)    = 2;
+      mountbody MOUNTPROC3_DUMP(void)    = 2;
       void      MOUNTPROC3_UMNT(dirpath) = 3;
       void      MOUNTPROC3_UMNTALL(void) = 4;
-      exports   MOUNTPROC3_EXPORT(void)  = 5;
+      exportnode MOUNTPROC3_EXPORT(void) = 5; /* RFC: exports, an optional exportnode */
    } = 3;
 } = 100005;
 
@@ -46,31 +46,25 @@ struct mountres3_ok {
 };
 
 union mountres3 switch (mountstat3 fhs_status) {
-case MNT_OK:
+case MNT3_OK:
      mountres3_ok  mountinfo;
 default:
      void;
 };
 
-typedef struct mountbody *mountlist;
-
 struct mountbody {
      name       ml_hostname;
      dirpath    ml_directory;
-     mountlist  ml_next;
+     mountbody  *ml_next;
 };
-
-typedef struct groupnode *groups;
 
 struct groupnode {
-     name     gr_name;
-     groups   gr_next;
+     name       gr_name;
+     groupnode  *gr_next;
 };
 
-typedef struct exportnode *exports;
-
 struct exportnode {
-     dirpath  ex_dir;
-     groups   ex_groups;
-     exports  ex_next;
+     dirpath    ex_dir;
+     groupnode  *ex_groups;
+     exportnode *ex_next;
 };
