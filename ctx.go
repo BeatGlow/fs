@@ -11,7 +11,7 @@ import (
 // A nil context is valid everywhere in this module and means no cancellation.
 var noCtx context.Context
 
-// orBackground returns ctx, or context.Background when ctx is nil.
+// orBackground returns ctx, or [context.Background] when ctx is nil.
 func orBackground(ctx context.Context) context.Context {
 	if ctx == nil {
 		return context.Background()
@@ -19,7 +19,7 @@ func orBackground(ctx context.Context) context.Context {
 	return ctx
 }
 
-// checkCtx returns a *PathError wrapping ctx.Err() if ctx is done. A nil ctx
+// checkCtx returns a [*PathError] wrapping ctx.Err() if ctx is done. A nil ctx
 // is never done.
 func checkCtx(ctx context.Context, op, name string) error {
 	if ctx == nil {
@@ -32,7 +32,7 @@ func checkCtx(ctx context.Context, op, name string) error {
 }
 
 // dirNoSeek provides the random-access methods of a directory, which all fail
-// with ErrInvalid. Embed it in directory File implementations.
+// with [ErrInvalid]. Embed it in directory [File] implementations.
 type dirNoSeek struct{ dirPath string }
 
 func (d dirNoSeek) ReadAt(p []byte, off int64) (int, error) { return d.ReadAtContext(noCtx, p, off) }
@@ -56,7 +56,7 @@ func (d dirNoSeek) SeekContext(ctx context.Context, _ int64, _ int) (int64, erro
 }
 
 // notDir provides ReadDirContext for a regular file, which fails with
-// ErrInvalid. Embed it in regular File implementations.
+// ErrInvalid. Embed it in regular [File] implementations.
 type notDir struct{ filePath string }
 
 func (f notDir) ReadDirContext(ctx context.Context, _ int) ([]DirEntry, error) {
@@ -66,7 +66,7 @@ func (f notDir) ReadDirContext(ctx context.Context, _ int) ([]DirEntry, error) {
 	return nil, invalid("readdir", f.filePath)
 }
 
-// defaultChunk is the read size of Reader.WriteTo.
+// defaultChunk is the read size of [Reader.WriteTo].
 const (
 	defaultChunk = 32 << 10
 	minChunk     = 4 << 10
@@ -81,9 +81,10 @@ var chunkPool = sync.Pool{New: func() any {
 	return &b
 }}
 
-// Reader binds a context to a File so that it can be used where an io.Reader,
-// io.ReaderAt, io.Seeker or io.WriterTo is expected. Every call goes to the
-// matching Context method of the file with the context given to NewReader.
+// Reader binds a context to a [File] so that it can be used where an
+// [io.Reader], [io.ReaderAt], [io.Seeker] or [io.WriterTo] is expected. Every
+// call goes to the matching Context method of the file with the context given
+// to [NewReader].
 //
 // Reader is the one place in this module that stores a context. Like the
 // file's own offset, a Reader is not safe for concurrent use, except that
@@ -101,7 +102,7 @@ var (
 	_ io.WriterTo = (*Reader)(nil)
 )
 
-// NewReader returns a Reader that reads f using ctx. A nil ctx means no
+// NewReader returns a [Reader] that reads f using ctx. A nil ctx means no
 // cancellation. WriteTo reads in chunks of 32 KiB, or of f's
 // PreferredReadSize if f has such a method that returns a positive size,
 // clamped to between 4 KiB and 16 MiB.
@@ -115,18 +116,18 @@ func NewReader(ctx context.Context, f File) *Reader {
 	return &Reader{ctx: orBackground(ctx), f: f, size: size}
 }
 
-// Read implements io.Reader.
+// Read implements [io.Reader].
 func (r *Reader) Read(p []byte) (int, error) { return r.f.ReadContext(r.ctx, p) }
 
-// ReadAt implements io.ReaderAt.
+// ReadAt implements [io.ReaderAt].
 func (r *Reader) ReadAt(p []byte, off int64) (int, error) { return r.f.ReadAtContext(r.ctx, p, off) }
 
-// Seek implements io.Seeker.
+// Seek implements [io.Seeker].
 func (r *Reader) Seek(offset int64, whence int) (int64, error) {
 	return r.f.SeekContext(r.ctx, offset, whence)
 }
 
-// WriteTo implements io.WriterTo. It copies the rest of the file to w and
+// WriteTo implements [io.WriterTo]. It copies the rest of the file to w and
 // returns the number of bytes written. A clean end of file is not an error.
 func (r *Reader) WriteTo(w io.Writer) (int64, error) {
 	var buf []byte

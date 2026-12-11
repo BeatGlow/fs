@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"math"
 	"strconv"
 	"strings"
@@ -13,12 +13,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/data"
 	"github.com/BeatGlow/fs/ftp/internal/list"
 )
 
-// preferredReadSize is the read size File suggests for io.Copy.
+// preferredReadSize is the read size [File] suggests for [io.Copy].
 const preferredReadSize = 64 << 10
 
 // stream is an open RETR transfer at a known offset, with the control
@@ -64,7 +64,7 @@ type File struct {
 	mu      sync.Mutex // guards pos and the listing
 	pos     int64
 	listed  bool
-	listing []pfs.DirEntry
+	listing []fs.DirEntry
 	dirPos  int
 
 	smu   sync.Mutex // guards cur, live and timer
@@ -78,31 +78,31 @@ type File struct {
 }
 
 // PreferredReadSize is the read size that suits the file; package
-// github.com/BeatGlow/fs uses it as the io.Copy buffer size.
+// [github.com/BeatGlow/fs] uses it as the [io.Copy] buffer size.
 func (f *File) PreferredReadSize() int { return preferredReadSize }
 
 // Stat returns the file info taken at Open.
-func (f *File) Stat() (fs.FileInfo, error) {
+func (f *File) Stat() (gofs.FileInfo, error) {
 	if f.closed.Load() || f.c.closed.Load() {
-		return nil, &fs.PathError{Op: "stat", Path: f.name, Err: fs.ErrClosed}
+		return nil, &gofs.PathError{Op: "stat", Path: f.name, Err: gofs.ErrClosed}
 	}
 	return f.info, nil
 }
 
 func (f *File) begin(ctx context.Context, op string) (context.Context, context.CancelFunc, error) {
 	if f.closed.Load() {
-		return nil, nil, &fs.PathError{Op: op, Path: f.name, Err: fs.ErrClosed}
+		return nil, nil, &gofs.PathError{Op: op, Path: f.name, Err: gofs.ErrClosed}
 	}
 	return f.c.begin(ctx, op, f.name)
 }
 
-// fail wraps err for the caller; io.EOF passes through unchanged.
+// fail wraps err for the caller; [io.EOF] passes through unchanged.
 func (f *File) fail(op string, err error) error {
 	if err == nil || err == io.EOF { //nolint:errorlint // io.EOF is returned as is by contract
 		return err
 	}
 	if f.closed.Load() {
-		err = fs.ErrClosed
+		err = gofs.ErrClosed
 	}
 	return f.c.pathError(op, f.name, err)
 }
@@ -115,10 +115,12 @@ const (
 	// link's own length), or for something that is not a regular file. A
 	// transfer is not held to it.
 	sizeNone sizeClass = iota
+
 	// sizeFact: the size fact of MLSD or MLST. RFC 3659 §7.5.7 allows it
 	// to be approximate, so a transfer that ends at another length is
 	// checked with SIZE before it counts as cut short or changed.
 	sizeFact
+
 	// sizeExact: a SIZE reply (RFC 3659 §4), exact for the transfer.
 	sizeExact
 )
@@ -149,7 +151,7 @@ func (fi *fileInfo) checkLength(got int64, eof bool) error {
 	case !ok:
 		return nil
 	case got > size:
-		return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+		return fmt.Errorf("ftp: %w", fs.ErrChanged)
 	case eof && got < size:
 		return fmt.Errorf("%w: %d of %d bytes", data.ErrTruncated, got, size)
 	}
@@ -189,7 +191,7 @@ func (c *core) checkEnd(ctx context.Context, cn *conn, fi *fileInfo, p string, g
 		case perr != nil || n < 0 || n == got:
 			return nil
 		case got > n:
-			return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+			return fmt.Errorf("ftp: %w", fs.ErrChanged)
 		}
 		return fmt.Errorf("%w: %d of %d bytes", data.ErrTruncated, got, n)
 	}
@@ -227,7 +229,7 @@ func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
 		}
 		if errors.Is(err, errOverLimit) {
 			// The size reported at Open was at most SmallFile.
-			return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+			return fmt.Errorf("ftp: %w", fs.ErrChanged)
 		}
 		if err == nil {
 			err = f.c.checkEnd(ctx, cn, f.info, f.real, int64(len(b)))
@@ -242,8 +244,8 @@ func (f *File) loadSmall(ctx context.Context) ([]byte, error) {
 }
 
 // readAt reads into p at off. With full set it fills p unless the file
-// ends (io.ReaderAt); without, it returns what one read of the transfer
-// gives (io.Reader).
+// ends ([io.ReaderAt]); without, it returns what one read of the transfer
+// gives ([io.Reader]).
 func (f *File) readAt(ctx context.Context, p []byte, off int64, full bool) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -396,7 +398,7 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 		if f.streamed.Load() {
 			if err := f.verify(ctx, cn); err != nil {
 				f.c.pool.Put(cn)
-				if errors.Is(err, pfs.ErrChanged) || !f.c.retry(ctx, err, attempt, t0) {
+				if errors.Is(err, fs.ErrChanged) || !f.c.retry(ctx, err, attempt, t0) {
 					return nil, err
 				}
 				continue
@@ -430,7 +432,7 @@ func (f *File) start(ctx context.Context, off int64) (*stream, error) {
 // a transfer restarts in the middle of it. Only facts that the server gave
 // then and gives now are compared: size, modify and unique. It does nothing
 // when MLST is not available, or does not answer with a regular file. A
-// file that changed fails with [pfs.ErrChanged].
+// file that changed fails with [github.com/BeatGlow/fs.ErrChanged].
 func (f *File) verify(ctx context.Context, cn *conn) error {
 	c := f.c
 	if c.opts.DisableMLSD || c.noMLST.Load() {
@@ -461,13 +463,13 @@ func (f *File) verify(ctx context.Context, cn *conn) error {
 				!was.ModTime.IsZero() && !now.ModTime.IsZero() && !was.ModTime.Equal(now.ModTime) ||
 				was.Unique != "" && now.Unique != "" && was.Unique != now.Unique)
 	if changed {
-		return fmt.Errorf("ftp: %w", pfs.ErrChanged)
+		return fmt.Errorf("ftp: %w", fs.ErrChanged)
 	}
 	return nil
 }
 
 // started counts a new stream and registers the file with the core, so
-// that Close of the FS can end it.
+// that [File.Close] of the FS can end it.
 func (f *File) started() {
 	f.smu.Lock()
 	defer f.smu.Unlock()
@@ -479,7 +481,7 @@ func (f *File) started() {
 
 // ended counts a released stream. The file leaves the core's list with
 // its last stream: a parked stream of a file whose other stream just
-// ended must still be cut by Close of the FS.
+// ended must still be cut by [File.Close] of the FS.
 func (f *File) ended() {
 	f.smu.Lock()
 	defer f.smu.Unlock()
@@ -564,10 +566,10 @@ func (f *File) dropStream(hard bool) {
 // Read reads from the current offset.
 func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //nolint:staticcheck // nil means no cancellation
 
-// ReadContext is like Read and honours ctx.
+// ReadContext is like [File.Read] and honours ctx.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.dir {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
 	}
 	ctx, done, err := f.begin(ctx, "read")
 	if err != nil {
@@ -588,10 +590,10 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 // offset. At the end of the file it returns the bytes read and [io.EOF].
 func (f *File) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext(nil, p, off) } //nolint:staticcheck // nil means no cancellation
 
-// ReadAtContext is like ReadAt and honours ctx.
+// ReadAtContext is like [File.ReadAt] and honours ctx.
 func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.dir {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errIsDir)}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errIsDir)}
 	}
 	ctx, done, err := f.begin(ctx, "read")
 	if err != nil {
@@ -599,23 +601,24 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	}
 	defer done()
 	if off < 0 {
-		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", fs.ErrInvalid)}
+		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: negative offset", gofs.ErrInvalid)}
 	}
 	n, err := f.readAt(ctx, p, off, true)
 	return n, f.fail("read", err)
 }
 
-// Seek sets the offset for the next Read. It sends nothing: the next Read
-// continues the open transfer or starts one. [io.SeekEnd] is relative to
-// the size reported at Open, and fails when the server reported none.
+// Seek sets the offset for the next [File.Read]. It sends nothing: the next
+// [File.Read] continues the open transfer or starts one. [io.SeekEnd] is
+// relative to the size reported at Open, and fails when the server reported
+// none.
 func (f *File) Seek(offset int64, whence int) (int64, error) {
 	return f.SeekContext(nil, offset, whence) //nolint:staticcheck // nil means no cancellation
 }
 
-// SeekContext is like Seek. ctx only matters if it is already done.
+// SeekContext is like [File.Seek]. ctx only matters if it is already done.
 func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.dir {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errIsDir)}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errIsDir)}
 	}
 	_, done, err := f.begin(ctx, "seek")
 	if err != nil {
@@ -631,34 +634,34 @@ func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64
 		base = f.pos
 	case io.SeekEnd:
 		if !f.info.hasSize() {
-			return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: the server did not report the size", fs.ErrInvalid)}
+			return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: the server did not report the size", gofs.ErrInvalid)}
 		}
 		base = f.info.Size()
 	default:
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: whence %d", fs.ErrInvalid, whence)}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: whence %d", gofs.ErrInvalid, whence)}
 	}
 	if offset > 0 && base > math.MaxInt64-offset || base+offset < 0 {
-		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", fs.ErrInvalid)}
+		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: offset out of range", gofs.ErrInvalid)}
 	}
 	f.pos = base + offset
 	return f.pos, nil
 }
 
 // ReadDir reads directory entries like [io/fs.ReadDirFile].
-func (f *File) ReadDir(n int) ([]fs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
+func (f *File) ReadDir(n int) ([]gofs.DirEntry, error) { return f.ReadDirContext(nil, n) } //nolint:staticcheck // nil means no cancellation
 
 // ReadDirContext reads directory entries like [io/fs.ReadDirFile]. The first
 // call lists the whole directory, sorted by name; later calls page through
 // that listing. On a regular file it fails with an error matching
 // [io/fs.ErrInvalid].
-func (f *File) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error) {
+func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
 	if !f.dir {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
-				return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: err}
+				return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: err}
 			}
 		}
-		return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errNotDir)}
+		return nil, &gofs.PathError{Op: "readdir", Path: f.name, Err: fmt.Errorf("%w: %w", gofs.ErrInvalid, errNotDir)}
 	}
 	ctx, done, err := f.begin(ctx, "readdir")
 	if err != nil {
@@ -682,14 +685,14 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]pfs.DirEntry, error
 		rest = rest[:min(n, len(rest))]
 	}
 	f.dirPos += len(rest)
-	return append([]pfs.DirEntry(nil), rest...), nil
+	return append([]fs.DirEntry(nil), rest...), nil
 }
 
 // Close ends the file's transfer, if one is open, and returns its
 // connection. Like os.File, a second Close reports [io/fs.ErrClosed].
 func (f *File) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
-		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
+		return &gofs.PathError{Op: "close", Path: f.name, Err: gofs.ErrClosed}
 	}
 	f.mu.Lock()
 	f.listing = nil

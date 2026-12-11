@@ -13,10 +13,10 @@ import (
 )
 
 // File is an open file or directory on an SMB share. It implements
-// [fs.File], [io.ReaderAt], [io.Seeker] and [io/fs.ReadDirFile]. Reads at
-// an offset (ReadAt) are safe for concurrent use; Read, Seek and ReadDir
-// share the file offset and listing position and must not be used
-// concurrently.
+// [github.com/BeatGlow/fs.File], [io.ReaderAt], [io.Seeker] and
+// [io/fs.ReadDirFile]. Reads at an offset (ReadAt) are safe for concurrent use;
+// Read, Seek and ReadDir share the file offset and listing position and must
+// not be used concurrently.
 //
 // A File holds one server handle and one open-file slot until
 // [File.Close]. When the connection is lost and dialed again, the handle
@@ -56,7 +56,7 @@ var (
 )
 
 // PreferredReadSize is the read size that suits the server; package
-// github.com/BeatGlow/fs uses it as the io.Copy buffer size. It spans a
+// [github.com/BeatGlow/fs] uses it as the [io.Copy] buffer size. It spans a
 // whole read-ahead window, or one READ when read-ahead is off.
 func (f *File) PreferredReadSize() int {
 	if f.c.readAhead > 0 {
@@ -160,7 +160,7 @@ func (f *File) chunk() int {
 // Read reads up to len(p) bytes at the file offset.
 func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //nolint:staticcheck // nil means no cancellation
 
-// ReadContext is Read with a context.
+// ReadContext is [File.Read] with a context.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.info.IsDir() {
 		return 0, &gofs.PathError{Op: "read", Path: f.name, Err: errIsDir}
@@ -210,7 +210,8 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	return f.readResult(0, err)
 }
 
-// readResult maps a ReadAt result to Read's: io.EOF only with no data.
+// readResult maps a [File.ReadAt] result to [File.Read]'s: [io.EOF] only with
+// no data.
 func (f *File) readResult(n int, err error) (int, error) {
 	if errors.Is(err, io.EOF) {
 		if n > 0 {
@@ -229,7 +230,7 @@ func (f *File) ReadAt(p []byte, off int64) (int, error) {
 	return f.ReadAtContext(nil, p, off) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadAtContext is ReadAt with a context.
+// ReadAtContext is [File.ReadAt] with a context.
 func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.info.IsDir() {
 		return 0, &gofs.PathError{Op: "readat", Path: f.name, Err: gofs.ErrInvalid}
@@ -252,13 +253,13 @@ func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, err
 	return n, err
 }
 
-// Seek sets the offset for the next Read, like [io.Seeker]. Seeking
+// Seek sets the offset for the next [File.Read], like [io.Seeker]. Seeking
 // relative to the end uses the size as of Open.
 func (f *File) Seek(offset int64, whence int) (int64, error) {
 	return f.SeekContext(nil, offset, whence) //nolint:staticcheck // nil means no cancellation
 }
 
-// SeekContext is Seek with a context. It sends nothing to the server.
+// SeekContext is [File.Seek] with a context. It sends nothing to the server.
 func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.info.IsDir() {
 		return 0, &gofs.PathError{Op: "seek", Path: f.name, Err: gofs.ErrInvalid}
@@ -296,7 +297,7 @@ func (f *File) ReadDir(n int) ([]gofs.DirEntry, error) {
 	return f.ReadDirContext(nil, n) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadDirContext is ReadDir with a context. Entries come in the server's
+// ReadDirContext is [File.ReadDir] with a context. Entries come in the server's
 // order. The listing is fetched on the first call.
 func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error) {
 	if !f.info.IsDir() {
@@ -353,11 +354,11 @@ func (f *File) ReadDirContext(ctx context.Context, n int) ([]fs.DirEntry, error)
 	return out, nil
 }
 
-// Close closes the file. It sends CLOSE to the server without waiting for
-// the answer. It waits for a Read, Seek or ReadDir in progress, which may be
-// reconnecting for up to RetryTimeout; cancel that call's context to end
-// it sooner. It is safe to call more than once; later calls return an
-// error that matches [io/fs.ErrClosed].
+// Close closes the file. It sends CLOSE to the server without waiting for the
+// answer. It waits for a [File.Read], [File.Seek] or [File.ReadDir] in
+// progress, which may be reconnecting for up to RetryTimeout; cancel that
+// call's context to end it sooner. It is safe to call more than once; later
+// calls return an error that matches [io/fs.ErrClosed].
 func (f *File) Close() error {
 	f.mu.Lock()
 	if f.closed {

@@ -7,19 +7,19 @@ import (
 	"io/fs"
 )
 
-// FS is a read-only file system. It is a superset of io/fs.FS that also
+// FS is a read-only file system. It is a superset of [io/fs.FS] that also
 // reports the kind of file system it is (for example "file", "memory",
 // "union") and offers a context-aware variant of each operation.
 //
 // The plain Open method is OpenContext with a nil context. The dynamic type
-// of the file it returns implements File. A nil context is valid in every
+// of the file it returns implements [File]. A nil context is valid in every
 // Context method and means no cancellation and no deadline. When ctx is
-// already done, a Context method does no work and returns a *PathError that
+// already done, a Context method does no work and returns a [*PathError] that
 // wraps ctx.Err().
 //
 // Implementations should also provide Stat, ReadDir and ReadFile as the plain
 // forms of StatContext, ReadDirContext and ReadFileContext, so that they
-// satisfy StatFS, ReadDirFS and ReadFileFS.
+// satisfy [StatFS], [ReadDirFS] and [ReadFileFS].
 type FS interface {
 	fs.FS
 	// Type reports the kind of the file system, e.g. "file" or "memory".
@@ -34,56 +34,56 @@ type FS interface {
 	ReadFileContext(ctx context.Context, name string) ([]byte, error)
 }
 
-// File is an open file or directory. It extends io/fs.File with Context
+// File is an open file or directory. It extends [io/fs.File] with Context
 // variants of the read operations.
 //
 // Implementations in this module also provide the plain io forms: Read,
-// ReadAt and Seek (io.Reader, io.ReaderAt, io.Seeker), each equal to its
-// Context variant with a nil context, and ReadDir (io/fs.ReadDirFile) on
-// directories. Use NewReader to bind a context to the io interfaces.
+// ReadAt and Seek ([io.Reader], [io.ReaderAt], [io.Seeker]), each equal to its
+// Context variant with a nil context, and ReadDir ([io/fs.ReadDirFile]) on
+// directories. Use [NewReader] to bind a context to the io interfaces.
 //
 // ReadAtContext and SeekContext on a directory, and ReadDirContext on a
-// regular file, return a *PathError that wraps ErrInvalid. ReadDirContext
-// follows the io/fs.ReadDirFile rules for n.
+// regular file, return a [*PathError] that wraps [ErrInvalid]. ReadDirContext
+// follows the [io/fs.ReadDirFile] rules for n.
 type File interface {
 	fs.File
 	// ReadContext reads up to len(p) bytes at the current offset.
 	ReadContext(ctx context.Context, p []byte) (int, error)
-	// ReadAtContext reads len(p) bytes at offset off, like io.ReaderAt.
+	// ReadAtContext reads len(p) bytes at offset off, like [io.ReaderAt].
 	ReadAtContext(ctx context.Context, p []byte, off int64) (int, error)
-	// SeekContext sets the offset for the next read, like io.Seeker.
+	// SeekContext sets the offset for the next read, like [io.Seeker].
 	SeekContext(ctx context.Context, offset int64, whence int) (int64, error)
 	// ReadDirContext reads directory entries, like io/fs.ReadDirFile.ReadDir.
 	ReadDirContext(ctx context.Context, n int) ([]DirEntry, error)
 }
 
-// Re-exported io/fs types so callers rarely need to import io/fs.
+// Re-exported [io/fs] types so callers rarely need to import [io/fs].
 type (
-	// FileInfo is an alias for io/fs.FileInfo.
+	// FileInfo is an alias for [io/fs.FileInfo].
 	FileInfo = fs.FileInfo
-	// DirEntry is an alias for io/fs.DirEntry.
+	// DirEntry is an alias for [io/fs.DirEntry].
 	DirEntry = fs.DirEntry
-	// FileMode is an alias for io/fs.FileMode.
+	// FileMode is an alias for [io/fs.FileMode].
 	FileMode = fs.FileMode
-	// PathError is an alias for io/fs.PathError.
+	// PathError is an alias for [io/fs.PathError].
 	PathError = fs.PathError
-	// ReadDirFile is an alias for io/fs.ReadDirFile.
+	// ReadDirFile is an alias for [io/fs.ReadDirFile].
 	ReadDirFile = fs.ReadDirFile
-	// ReadDirFS is an alias for io/fs.ReadDirFS.
+	// ReadDirFS is an alias for [io/fs.ReadDirFS].
 	ReadDirFS = fs.ReadDirFS
-	// ReadFileFS is an alias for io/fs.ReadFileFS.
+	// ReadFileFS is an alias for [io/fs.ReadFileFS].
 	ReadFileFS = fs.ReadFileFS
-	// StatFS is an alias for io/fs.StatFS.
+	// StatFS is an alias for [io/fs.StatFS].
 	StatFS = fs.StatFS
-	// GlobFS is an alias for io/fs.GlobFS.
+	// GlobFS is an alias for [io/fs.GlobFS].
 	GlobFS = fs.GlobFS
-	// SubFS is an alias for io/fs.SubFS.
+	// SubFS is an alias for [io/fs.SubFS].
 	SubFS = fs.SubFS
-	// WalkDirFunc is an alias for io/fs.WalkDirFunc.
+	// WalkDirFunc is an alias for [io/fs.WalkDirFunc].
 	WalkDirFunc = fs.WalkDirFunc
 )
 
-// Re-exported io/fs errors.
+// Re-exported [io/fs] errors.
 var (
 	ErrInvalid    = fs.ErrInvalid
 	ErrPermission = fs.ErrPermission
@@ -107,7 +107,7 @@ var (
 	ErrFileTooLarge = fmt.Errorf("file exceeds MaxReadFile: %w", fs.ErrInvalid)
 )
 
-// Re-exported io/fs file mode bits.
+// Re-exported [io/fs] file mode bits.
 const (
 	ModeDir        = fs.ModeDir
 	ModeAppend     = fs.ModeAppend
@@ -126,15 +126,15 @@ const (
 	ModePerm       = fs.ModePerm
 )
 
-// Wrap adapts a plain io/fs.FS into an FS reporting the given kind.
+// Wrap adapts a plain [io/fs.FS] into an FS reporting the given kind.
 // If f already implements FS it is returned unchanged.
 //
 // The Context methods of the result check ctx before they call f; they cannot
-// interrupt a call that f has already started. The optional ReadFileFS,
-// ReadDirFS and StatFS interfaces of f are used so io/fs helpers keep their
-// fast paths. Files are wrapped to implement File: ReadAt and Seek use the
-// io.ReaderAt and io.Seeker of the underlying file and fail with ErrInvalid
-// when it has none.
+// interrupt a call that f has already started. The optional [ReadFileFS],
+// ReadDirFS and [StatFS] interfaces of f are used so [io/fs] helpers keep their
+// fast paths. Files are wrapped to implement [File]: ReadAt and Seek use the
+// [io.ReaderAt] and [io.Seeker] of the underlying file and fail with
+// [ErrInvalid] when it has none.
 func Wrap(kind string, f fs.FS) FS {
 	if ff, ok := f.(FS); ok {
 		return ff
@@ -207,7 +207,7 @@ func (w *wrapped) Sub(dir string) (fs.FS, error) {
 }
 
 // openPlain is the plain Open of f: OpenContext with a nil context. It takes
-// care not to return a typed nil File inside a non-nil fs.File.
+// care not to return a typed nil [File] inside a non-nil [fs.File].
 func openPlain(f FS, name string) (fs.File, error) {
 	file, err := f.OpenContext(noCtx, name)
 	if err != nil {
@@ -216,8 +216,8 @@ func openPlain(f FS, name string) (fs.File, error) {
 	return file, nil
 }
 
-// wrapFile makes f a File named name. A f that already is a File is returned
-// as is. On error f is closed.
+// wrapFile makes f a [File] named name. A f that already is a [File] is
+// returned as is. On error f is closed.
 func wrapFile(name string, f fs.File) (File, error) {
 	if ff, ok := f.(File); ok {
 		return ff, nil
@@ -230,7 +230,7 @@ func wrapFile(name string, f fs.File) (File, error) {
 	return wrapFileInfo(name, f, info), nil
 }
 
-// wrapFileInfo makes f, which is not a File and whose Stat is info, a File
+// wrapFileInfo makes f, which is not a [File] and whose Stat is info, a [File]
 // named name.
 func wrapFileInfo(name string, f fs.File, info FileInfo) File {
 	if rd, ok := f.(fs.ReadDirFile); ok && info.IsDir() {
@@ -239,7 +239,7 @@ func wrapFileInfo(name string, f fs.File, info FileInfo) File {
 	return &wrappedFile{notDir: notDir{name}, f: f, path: name}
 }
 
-// wrappedFile is a regular file of an io/fs.FS.
+// wrappedFile is a regular file of an [io/fs.FS].
 type wrappedFile struct {
 	notDir
 	f    fs.File
@@ -286,7 +286,7 @@ func (f *wrappedFile) SeekContext(ctx context.Context, offset int64, whence int)
 	return sk.Seek(offset, whence)
 }
 
-// wrappedDir is a directory of an io/fs.FS.
+// wrappedDir is a directory of an [io/fs.FS].
 type wrappedDir struct {
 	dirNoSeek
 	f    fs.ReadDirFile

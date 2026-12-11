@@ -1,10 +1,3 @@
-// Package xdr implements the External Data Representation standard
-// (RFC 4506) used by ONC RPC and NFS.
-//
-// Encoding appends to a byte slice and cannot fail except for values that
-// violate a declared limit. Decoding operates on a complete in-memory
-// buffer (one RPC record) and enforces Limits so that untrusted input
-// cannot cause large allocations.
 package xdr
 
 import (
@@ -27,21 +20,23 @@ type Unmarshaler interface {
 var (
 	// ErrShortBuffer is returned when the input ends before a value is complete.
 	ErrShortBuffer = errors.New("xdr: short buffer")
+
 	// ErrTooLarge is returned when a length exceeds a declared or configured limit.
 	ErrTooLarge = errors.New("xdr: length exceeds limit")
+
 	// ErrInvalid is returned for malformed values, such as a non-zero
 	// padding byte, a boolean other than 0 or 1, or an unknown union arm.
 	ErrInvalid = errors.New("xdr: invalid value")
 )
 
-// Limits bounds what a Decoder accepts. A zero field means "use the default".
+// Limits bounds what a [Decoder] accepts. A zero field means "use the default".
 type Limits struct {
 	MaxOpaque int // maximum variable-length opaque or string length in bytes
 	MaxArray  int // maximum number of elements in a variable-length array
 	MaxDepth  int // maximum nesting depth for optional-data (linked list) chains
 }
 
-// DefaultLimits are used for zero Limits fields.
+// DefaultLimits are used for zero [Limits] fields.
 var DefaultLimits = Limits{MaxOpaque: 1 << 20, MaxArray: 1 << 16, MaxDepth: 1 << 16}
 
 func (l Limits) withDefaults() Limits {
@@ -65,7 +60,7 @@ type Encoder struct {
 	buf []byte
 }
 
-// NewEncoder returns an Encoder that appends to buf.
+// NewEncoder returns an [Encoder] that appends to buf.
 func NewEncoder(buf []byte) *Encoder { return &Encoder{buf: buf} }
 
 // Bytes returns the encoded bytes.
@@ -105,7 +100,7 @@ func (e *Encoder) FixedOpaque(b []byte) {
 }
 
 // Opaque encodes variable-length opaque data. maxLen is the declared maximum
-// (0 means unbounded); exceeding it returns ErrTooLarge.
+// (0 means unbounded); exceeding it returns [ErrTooLarge].
 func (e *Encoder) Opaque(b []byte, maxLen int) error {
 	if int64(len(b)) > math.MaxUint32 || (maxLen > 0 && len(b) > maxLen) {
 		return fmt.Errorf("opaque of %d bytes, max %d: %w", len(b), maxLen, ErrTooLarge)
@@ -144,7 +139,7 @@ type Decoder struct {
 	alias  int // opaque values of at least this many bytes alias buf; 0 means always copy
 }
 
-// NewDecoder returns a Decoder reading buf with the given limits.
+// NewDecoder returns a [Decoder] reading buf with the given limits.
 func NewDecoder(buf []byte, limits Limits) *Decoder {
 	return &Decoder{buf: buf, limits: limits.withDefaults()}
 }
@@ -208,7 +203,7 @@ func (d *Decoder) Int64() (int64, error) {
 	return int64(v), err
 }
 
-// Bool decodes a bool; values other than 0 and 1 are ErrInvalid.
+// Bool decodes a bool; values other than 0 and 1 are [ErrInvalid].
 func (d *Decoder) Bool() (bool, error) {
 	v, err := d.Uint32()
 	if err != nil {
@@ -321,7 +316,7 @@ func (d *Decoder) ArrayLen(maxLen int) (int, error) {
 }
 
 // Enter is called by generated code before decoding optional data
-// (XDR "*T"), and Leave after it, to bound recursion depth.
+// (XDR "*T"), and [Decoder.Leave] after it, to bound recursion depth.
 func (d *Decoder) Enter() error {
 	d.depth++
 	if d.depth > d.limits.MaxDepth {
@@ -330,5 +325,5 @@ func (d *Decoder) Enter() error {
 	return nil
 }
 
-// Leave undoes one Enter.
+// Leave undoes one [Decoder.Enter].
 func (d *Decoder) Leave() { d.depth-- }

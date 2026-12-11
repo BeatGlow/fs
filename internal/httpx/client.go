@@ -49,7 +49,7 @@ const (
 	backoffMax   = 5 * time.Second
 )
 
-// Config builds a Client. Zero values mean the defaults noted on each field.
+// Config builds a [Client]. Zero values mean the defaults noted on each field.
 type Config struct {
 	// TLSConfig is used for https. Default nil: system roots, TLS 1.2 or
 	// newer. A TLSConfig without a MinVersion gets TLS 1.2.
@@ -75,7 +75,7 @@ type Config struct {
 	// stands for. Ignored without Address.
 	Origin *url.URL
 
-	// Proxy chooses a proxy per request. Default http.ProxyFromEnvironment.
+	// Proxy chooses a proxy per request. Default [http.ProxyFromEnvironment].
 	Proxy func(*http.Request) (*url.URL, error)
 
 	// Transport replaces the transport built from the fields below, which
@@ -92,7 +92,7 @@ type Config struct {
 	// ResponseHeaderTimeout bounds the wait for response headers. Default 30s.
 	ResponseHeaderTimeout time.Duration
 
-	// StallTimeout fails a response body, with ErrStalled, that delivers
+	// StallTimeout fails a response body, with [ErrStalled], that delivers
 	// fewer than 64 KiB in this much read time: a server that stops sending,
 	// or one that sends a byte at a time. Only time spent inside Read
 	// counts, so a body the caller isn't reading doesn't time out. Default
@@ -131,7 +131,7 @@ type Config struct {
 	Logger logx.Logger
 }
 
-// Client sends HTTP requests with the policy described in Config. It is safe
+// Client sends HTTP requests with the policy described in [Config]. It is safe
 // for concurrent use.
 type Client struct {
 	rt           http.RoundTripper
@@ -145,7 +145,7 @@ type Client struct {
 	userAgent    string
 }
 
-// New returns a Client for cfg.
+// New returns a [Client] for cfg.
 func New(cfg Config) (*Client, error) {
 	c := &Client{
 		rt:           cfg.Transport,
@@ -260,7 +260,7 @@ func (c *Client) CloseIdleConnections() {
 // with a body needs GetBody, which Do uses for every send; Do closes
 // req.Body. The caller closes the response body.
 //
-// A non-2xx status is not an error; see StatusError.
+// A non-2xx status is not an error; see [StatusError].
 func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()

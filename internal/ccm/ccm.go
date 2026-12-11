@@ -39,9 +39,9 @@ var (
 	errOpen = errors.New("ccm: message authentication failed")
 )
 
-// ccm is a cipher.AEAD for one block cipher, nonce size and tag size. It
+// ccm is a [cipher.AEAD] for one block cipher, nonce size and tag size. It
 // holds no mutable state, so it is safe for concurrent use whenever the
-// block cipher is, as crypto/aes ciphers are.
+// block cipher is, as [crypto/aes] ciphers are.
 type ccm struct {
 	b         cipher.Block
 	nonceSize int
@@ -50,7 +50,7 @@ type ccm struct {
 }
 
 // New returns CCM mode (RFC 3610) over b, a cipher with 16-byte blocks such
-// as AES, as a cipher.AEAD with the given nonce size (7 to 13 bytes) and tag
+// as AES, as a [cipher.AEAD] with the given nonce size (7 to 13 bytes) and tag
 // size (4, 6, 8, 10, 12, 14 or 16 bytes). The key is the one b was created
 // with. SMB 3.x uses a nonce size of 11 and a tag size of 16.
 //
@@ -77,19 +77,19 @@ func New(b cipher.Block, nonceSize, tagSize int) (cipher.AEAD, error) {
 	return &ccm{b: b, nonceSize: nonceSize, tagSize: tagSize, maxLen: maxLen}, nil
 }
 
-// NonceSize returns the nonce size given to New.
+// NonceSize returns the nonce size given to [New].
 func (c *ccm) NonceSize() int { return c.nonceSize }
 
-// Overhead returns the tag size given to New.
+// Overhead returns the tag size given to [New].
 func (c *ccm) Overhead() int { return c.tagSize }
 
 // Seal encrypts and authenticates plaintext, authenticates additionalData
-// and appends the ciphertext and tag to dst. As cipher.AEAD requires, dst
+// and appends the ciphertext and tag to dst. As [cipher.AEAD] requires, dst
 // and plaintext must overlap exactly or not at all; Seal cannot detect a
 // partial overlap without package unsafe, so it does not check.
 //
 // Seal panics if the nonce has the wrong length or plaintext is longer than
-// the length field allows, as crypto/cipher's GCM does.
+// the length field allows, as [crypto/cipher]'s GCM does.
 func (c *ccm) Seal(dst, nonce, plaintext, additionalData []byte) []byte {
 	if len(nonce) != c.nonceSize {
 		panic("ccm: incorrect nonce length given to CCM")
@@ -110,7 +110,7 @@ func (c *ccm) Seal(dst, nonce, plaintext, additionalData []byte) []byte {
 // Open authenticates additionalData and ciphertext (encrypted message then
 // tag), decrypts the message and appends it to dst. On failure it returns
 // nil and ErrOpen, and zeroes the bytes it may have written past len(dst),
-// so no unauthenticated plaintext is released. As cipher.AEAD requires,
+// so no unauthenticated plaintext is released. As [cipher.AEAD] requires,
 // dst and ciphertext must overlap exactly or not at all.
 //
 // Open panics if the nonce has the wrong length.
@@ -146,9 +146,9 @@ func (c *ccm) Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error
 //
 // The counter block A_i is a flags byte (L-1), the nonce, then i in the
 // last L bytes. The length check in Seal and Open keeps i below 2^(8L), so
-// the 128-bit big-endian increment of cipher.NewCTR never carries out of
+// the 128-bit big-endian increment of [cipher.NewCTR] never carries out of
 // the counter field and matches the RFC layout. NewCTR also gets the
-// stdlib's assembly AES-CTR path when b comes from crypto/aes.
+// stdlib's assembly AES-CTR path when b comes from [crypto/aes].
 func (c *ccm) crypt(nonce, dst, src []byte) [blockSize]byte {
 	var a [blockSize]byte
 	a[0] = byte(15 - c.nonceSize - 1) //nolint:gosec // New limits nonceSize to 7..13

@@ -9,7 +9,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -164,7 +164,7 @@ func TestRestartChecksTheFile(t *testing.T) {
 			}
 			tc.change(m)
 			_, err = ra.ReadAt(make([]byte, 100), 2<<20) // a jump: a new transfer
-			if got := errors.Is(err, pfs.ErrChanged); got != tc.wantErr {
+			if got := errors.Is(err, fs.ErrChanged); got != tc.wantErr {
 				t.Errorf("ReadAt after the change: error = %v, want ErrChanged = %v", err, tc.wantErr)
 			}
 		})

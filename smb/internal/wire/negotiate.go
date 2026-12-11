@@ -86,7 +86,7 @@ const (
 )
 
 // CipherName returns the specification's name of cipher id, such as
-// "AES-128-GCM", "none" for CipherNone, or "cipher(0x0009)" for an unknown
+// "AES-128-GCM", "none" for [CipherNone], or "cipher(0x0009)" for an unknown
 // id.
 func CipherName(id uint16) string {
 	switch id {
@@ -155,7 +155,7 @@ const negotiateRequestSize = 36
 
 // AppendNegotiateRequest appends the body of r to b. The SMB2 header that
 // offsets are measured from starts at b[base]; the body must follow it
-// directly, so len(b) must be base+HeaderSize.
+// directly, so len(b) must be base + [HeaderSize].
 func AppendNegotiateRequest(b []byte, base int, r *NegotiateRequest) ([]byte, error) {
 	if err := afterHeader(b, base); err != nil {
 		return b, err
@@ -249,7 +249,7 @@ func appendIDList(b []byte, ids []uint16) []byte {
 }
 
 // NegotiateResponse is a decoded SMB2 NEGOTIATE response. SecurityBuffer
-// and the context data alias the message passed to DecodeNegotiateResponse.
+// and the context data alias the message passed to [DecodeNegotiateResponse].
 type NegotiateResponse struct {
 	SecurityMode    uint16
 	Dialect         Dialect
@@ -262,7 +262,7 @@ type NegotiateResponse struct {
 	ServerStartTime uint64
 	SecurityBuffer  []byte
 
-	// Contexts are decoded only when Dialect is 3.1.1.
+	// Contexts are decoded only when [Dialect] is 3.1.1.
 	Contexts []NegotiateContext
 }
 

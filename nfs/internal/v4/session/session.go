@@ -22,14 +22,17 @@ import (
 var (
 	// ErrClosed is returned by [Session.Do] after [Session.Close].
 	ErrClosed = errors.New("session: closed")
+
 	// ErrMinorVersion means the server rejected the minor version in
 	// EXCHANGE_ID with NFS4ERR_MINOR_VERS_MISMATCH.
 	ErrMinorVersion = errors.New("session: minor version not supported by server")
+
 	// ErrConnLost is wrapped by a [Caller] error that means the connection
 	// is gone and the request may or may not have been executed. With
 	// [Config.Reconnect] set, the session replaces the connection and
 	// repeats the request on the same slot.
 	ErrConnLost = errors.New("session: connection lost")
+
 	// ErrProtocol reports a server reply that breaks the protocol.
 	ErrProtocol = errors.New("session: protocol violation")
 )
@@ -44,6 +47,7 @@ const (
 	initialBackoff   = 50 * time.Millisecond
 	maxBackoff       = 2 * time.Second
 	minRenewInterval = 100 * time.Millisecond
+
 	// renewFraction: the session renews after lease/renewFraction of idle
 	// time, well before the half-lease the specification suggests.
 	renewFraction = 3
@@ -73,12 +77,15 @@ type Hooks struct {
 	// lease, administratively or recallably revoked state, a moved lease or
 	// a restart that needs reclaim. Stateids from before are suspect.
 	StateRevoked func(flags uint32)
+
 	// SessionReplaced is called after a new session replaced one the server
 	// lost. Stateids remain valid because the client ID survived.
 	SessionReplaced func()
+
 	// ClientIDReplaced is called after the server forgot the client ID and
 	// a new one was established. All stateids are gone.
 	ClientIDReplaced func()
+
 	// RecoveryFailed is called when re-creating the session failed. The
 	// session keeps its old state and retries on the next request.
 	RecoveryFailed func(err error)
@@ -88,25 +95,32 @@ type Hooks struct {
 type Config struct {
 	// Caller sends compounds. Required.
 	Caller Caller
+
 	// Minor is the minor version, 1 or 2.
 	Minor uint32
+
 	// MaxSlots caps the slot table; zero means 64.
 	MaxSlots int
+
 	// MaxRequestSize and MaxResponseSize are the largest RPC messages
 	// proposed for the fore channel; zero means no preference (1 MiB).
 	MaxRequestSize, MaxResponseSize uint32
+
 	// CallTimeout bounds the compounds the session sends on its own:
 	// setup, recovery, lease renewal and teardown. Zero means no bound.
 	CallTimeout time.Duration
+
 	// RetryTimeout bounds retries of NFS4ERR_DELAY from SEQUENCE.
 	RetryTimeout time.Duration
 	Logger       logx.Logger
 	Hooks        Hooks
-	// Reconnect replaces a broken connection under the Caller. It must be
+
+	// Reconnect replaces a broken connection under the [Caller]. It must be
 	// a no-op when the connection is healthy, so that several goroutines
 	// may call it for the same failure. When nil, a lost connection is
 	// reported to the caller of Do.
 	Reconnect func(ctx context.Context) error
+
 	// Owner overrides the generated client owner string. Tests only.
 	Owner string
 }
@@ -135,6 +149,7 @@ type Session struct {
 
 	recMu     sync.Mutex // serializes recovery and reconnects
 	connEpoch atomic.Uint64
+
 	// bindDone counts the BIND_CONN_TO_SESSION calls that succeeded. A
 	// request that finds its connection unbound while a bind is under way
 	// can tell, by this count, that the bind has finished since.
@@ -434,7 +449,7 @@ func (s *Session) reclaimComplete(ctx context.Context, g *generation) error {
 }
 
 // exchange sends cp with SEQUENCE on a slot of g, once, and reports the
-// full reply (SEQUENCE included). It is the setup variant of Do: no
+// full reply (SEQUENCE included). It is the setup variant of [Session.Do]: no
 // recovery, no retries. SEQUENCE problems come back as an error.
 func (s *Session) exchange(ctx context.Context, g *generation, cp *nfs4.Compound) (*nfs4.Result, error) {
 	ctx, cancel := s.withCallTimeout(ctx)
@@ -814,7 +829,7 @@ func cacheable(cp *nfs4.Compound) bool {
 	return !cp.HasOp(nfs4.OP_READ, nfs4.OP_READ_PLUS, nfs4.OP_READDIR)
 }
 
-// lostConn handles a Caller error. ok is false when err is not a lost
+// lostConn handles a [Caller] error. ok is false when err is not a lost
 // connection, or reconnecting is not possible or has been tried too often;
 // the caller then reports err. Otherwise the connection has been replaced
 // (err is nil) and bound to the session, or the session itself had to be
@@ -933,7 +948,7 @@ func (s *Session) recover(ctx context.Context, failed *generation) error {
 	return s.recoverLocked(ctx, failed)
 }
 
-// recoverLocked is [Session.recover] with recMu held.
+// recoverLocked is Session.recover with recMu held.
 func (s *Session) recoverLocked(ctx context.Context, failed *generation) error {
 	if s.closed.Load() {
 		return ErrClosed

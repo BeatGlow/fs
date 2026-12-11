@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"io/fs"
+	gofs "io/fs"
 	"net/url"
 	"reflect"
 	"testing"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
@@ -90,7 +90,7 @@ func TestOptionErrors(t *testing.T) {
 		{name: "bad active address", o: Options{ActiveAddress: "nas.local"}},
 	}
 	for _, tc := range tests {
-		if _, err := tc.o.resolved(); !errors.Is(err, fs.ErrInvalid) {
+		if _, err := tc.o.resolved(); !errors.Is(err, gofs.ErrInvalid) {
 			t.Errorf("%s: resolved() error = %v, want ErrInvalid", tc.name, err)
 		}
 	}
@@ -145,7 +145,7 @@ func TestWithOptions(t *testing.T) {
 		o.MaxReadFile != 4 || o.SmallFile != 6 || o.ListTimeout != 7*time.Second || !o.DisableUTF8 {
 		t.Errorf("With* options = %+v", o)
 	}
-	if _, err := o.resolved(); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := o.resolved(); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("WithPort(0) resolved() = %v, want ErrInvalid", err)
 	}
 }
@@ -158,11 +158,11 @@ func TestDialErrors(t *testing.T) {
 			t.Errorf("Dial(%q) succeeded", u)
 		}
 	}
-	if _, err := Dial(ctx, "ftp://h/", pfs.WithLogger(nil), optFor("nfs")); !errors.Is(err, pfs.ErrOptionKind) {
+	if _, err := Dial(ctx, "ftp://h/", fs.WithLogger(nil), optFor("nfs")); !errors.Is(err, fs.ErrOptionKind) {
 		t.Errorf("Dial with an nfs option = %v, want ErrOptionKind", err)
 	}
 	srv := start(t, testTree(), nil)
-	f, err := pfs.Open(ctx, urlFor(srv, "ftp", "/music", ""), WithMaxConns(1))
+	f, err := fs.Open(ctx, urlFor(srv, "ftp", "/music", ""), WithMaxConns(1))
 	if err != nil {
 		t.Fatalf("fs.Open: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestDialErrors(t *testing.T) {
 		t.Errorf("Type() = %q", f.Type())
 	}
 	_ = f.(*FS).Close()
-	if _, err := pfs.Open(ctx, urlFor(srv, "ftp", "/missing", "")); err == nil {
+	if _, err := fs.Open(ctx, urlFor(srv, "ftp", "/missing", "")); err == nil {
 		t.Error("fs.Open of a missing root succeeded")
 	}
 }
@@ -178,4 +178,4 @@ func TestDialErrors(t *testing.T) {
 // optFor is a protocol option for another kind.
 type optFor string
 
-func (o optFor) ApplyOpen(c *pfs.OpenConfig) { c.AddProtocolOption(o, string(o)) }
+func (o optFor) ApplyOpen(c *fs.OpenConfig) { c.AddProtocolOption(o, string(o)) }

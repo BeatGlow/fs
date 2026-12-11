@@ -31,7 +31,7 @@ const DefaultKnownHosts = "~/.ssh/known_hosts"
 // connections to one unknown host cannot both ask and both append.
 var khMu sync.Mutex
 
-// KnownHosts is a [pfs.ManagedTrustProvider] over OpenSSH known_hosts files.
+// KnownHosts is a [fs.ManagedTrustProvider] over OpenSSH known_hosts files.
 // See sftp.KnownHosts for the documented behavior.
 type KnownHosts struct {
 	files []string
@@ -40,7 +40,7 @@ type KnownHosts struct {
 
 var _ fs.ManagedTrustProvider = (*KnownHosts)(nil)
 
-// NewKnownHosts returns a KnownHosts over files. The first file is the one
+// NewKnownHosts returns a [KnownHosts] over files. The first file is the one
 // that is created, appended to and rewritten; the others are only read. An
 // empty list means [DefaultKnownHosts]. A nil ask declines every key that
 // the files do not list.
@@ -88,7 +88,7 @@ func hostAddr(u *url.URL) (string, error) {
 
 var probeRemote = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 22}
 
-// Trust implements [pfs.TrustProvider]. A key that a file lists for the host
+// Trust implements [fs.TrustProvider]. A key that a file lists for the host
 // is accepted without asking. Otherwise Trust asks, and on acceptance
 // records the key: an unknown host gets a new hashed line, a changed key
 // replaces the lines of that host. A decline is a [*HostKeyError].
@@ -371,7 +371,7 @@ func entryID(l line) string {
 	return p + strconv.Itoa(l.no) + ":" + ssh.FingerprintSHA256(l.key)
 }
 
-// TrustEntries implements [pfs.ManagedTrustProvider]: one entry per key line
+// TrustEntries implements [fs.ManagedTrustProvider]: one entry per key line
 // of the first file. Host is the line's first host pattern, or "" when the
 // line is hashed. Lines with @revoked or @cert-authority are listed with an
 // ID that starts with "R" and cannot be removed.
@@ -406,10 +406,10 @@ func (k *KnownHosts) TrustEntries(ctx context.Context) ([]fs.TrustEntry, error) 
 	return out, nil
 }
 
-// RemoveTrust implements [pfs.ManagedTrustProvider]. It rewrites the first
+// RemoveTrust implements [fs.ManagedTrustProvider]. It rewrites the first
 // file through a temporary file and a rename and leaves every other line,
 // comments included, as it was. Removing a read-only entry fails with an
-// error that matches fs.ErrPermission.
+// error that matches [fs.ErrPermission].
 func (k *KnownHosts) RemoveTrust(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err

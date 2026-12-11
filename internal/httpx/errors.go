@@ -1,10 +1,3 @@
-// Package httpx is the HTTP layer shared by the HTTP-family file systems
-// (webdav, the directory-index package and upnp).
-//
-// It wraps net/http with the policy those file systems need: redirects that
-// keep the method and body, retries with Retry-After, a limit on concurrent
-// requests, a stall timer on response bodies, authentication (Basic, Digest
-// and Bearer) and a ReaderAt over HTTP Range requests.
 package httpx
 
 import (
@@ -17,7 +10,7 @@ import (
 )
 
 var (
-	// ErrTooLarge is returned by readers made with LimitBody when the
+	// ErrTooLarge is returned by readers made with [LimitBody] when the
 	// source holds more than the allowed number of bytes.
 	ErrTooLarge = errors.New("httpx: response body too large")
 
@@ -59,7 +52,8 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%s %s: %d %s", e.Method, e.URL, e.Status, http.StatusText(e.Status))
 }
 
-// Is maps 404 and 410 to fs.ErrNotExist and 401 and 403 to fs.ErrPermission.
+// Is maps 404 and 410 to [fs.ErrNotExist] and 401 and 403 to
+// [fs.ErrPermission].
 func (e *Error) Is(target error) bool {
 	switch e.Status {
 	case http.StatusNotFound, http.StatusGone:
@@ -70,7 +64,7 @@ func (e *Error) Is(target error) bool {
 	return false
 }
 
-// StatusError returns an *Error describing resp. It does not read or close
+// StatusError returns an [*Error] describing resp. It does not read or close
 // the body.
 func StatusError(resp *http.Response) error {
 	e := &Error{Status: resp.StatusCode}

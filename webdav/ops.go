@@ -54,7 +54,8 @@ func (f *FS) Stat(name string) (gofs.FileInfo, error) {
 	return f.StatContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// StatContext is like Stat and honours ctx. It sends a PROPFIND with Depth 0.
+// StatContext is like [FS.Stat] and honours ctx. It sends a PROPFIND with Depth
+// 0.
 func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
 	if err := check("stat", name); err != nil {
 		return nil, err
@@ -76,8 +77,8 @@ func (f *FS) ReadDir(name string) ([]gofs.DirEntry, error) {
 	return f.ReadDirContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadDirContext is like ReadDir and honours ctx. It sends one PROPFIND with
-// Depth 1. Each entry carries its attributes, so DirEntry.Info makes no
+// ReadDirContext is like [FS.ReadDir] and honours ctx. It sends one PROPFIND
+// with Depth 1. Each entry carries its attributes, so DirEntry.Info makes no
 // request. The entries are sorted by name.
 func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	if err := check("readdir", name); err != nil {
@@ -188,12 +189,13 @@ func (f *FS) Sub(dir string) (gofs.FS, error) {
 	return &FS{c: f.c, prefix: f.join(dir), sub: true}, nil
 }
 
-// StatTyped is like Stat and also reports the type of the file system, "webdav".
+// StatTyped is like [FS.Stat] and also reports the type of the file system,
+// "webdav".
 func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// StatTypedContext is like StatTyped and honours ctx.
+// StatTypedContext is like [FS.StatTyped] and honours ctx.
 func (f *FS) StatTypedContext(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	fi, err := f.StatContext(ctx, name)
 	if err != nil {

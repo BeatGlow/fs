@@ -22,16 +22,19 @@ const (
 	// Advance means the server executed SEQUENCE successfully, so the
 	// sequence ID is consumed. The next request on the slot uses seq+1.
 	Advance Outcome = iota
+
 	// Keep means SEQUENCE failed with an error. RFC 8881 section 2.10.6.1.2
 	// says the server leaves the slot untouched, so the next request
 	// reuses the same sequence ID.
 	Keep
+
 	// Unknown means no reply arrived: so the server may or may not have seen the
 	// request. The slot is flagged and the next user must probe it first
 	// (see [Slot.Uncertain]).
 	Unknown
+
 	// Retire means the slot's state is out of sync and cannot be repaired. It
-	// is never handed out again by this Sequencer.
+	// is never handed out again by this [Sequencer].
 	Retire
 )
 
@@ -39,10 +42,13 @@ const (
 // until it is passed to [Sequencer.Release].
 type Slot struct {
 	ID uint32
+
 	// Seq is the sequence ID to send.
 	Seq uint32
+
 	// Highest is the highest slot ID in use, this one included.
 	Highest uint32
+
 	// Uncertain reports that an earlier request on this slot got no reply.
 	// Send a SEQUENCE-only probe with the same Seq before anything else.
 	Uncertain bool
@@ -236,7 +242,7 @@ func (q *Sequencer) Live() int {
 	return n
 }
 
-// Close makes every current and future Acquire fail with
+// Close makes every current and future [Sequencer.Acquire] fail with
 // [ErrSequencerClosed]. It is safe to call more than once.
 func (q *Sequencer) Close() {
 	q.mu.Lock()

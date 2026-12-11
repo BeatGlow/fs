@@ -1,6 +1,8 @@
-// Package client is a request/response multiplexer for the SFTP version 3
-// subsystem, over an io.ReadWriteCloser that carries the subsystem's byte
-// stream (an SSH channel, or one end of a net.Pipe in tests).
+// Package client implements a request/response multiplexer for the SFTP
+// subsystem.
+//
+// It speaks version 3 over an [io.ReadWriteCloser] that carries the subsystem's
+// byte stream (an SSH channel, or one end of a [net.Pipe] in tests).
 //
 // # Concurrency
 //

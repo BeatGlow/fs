@@ -1,7 +1,3 @@
-// Package portrange holds user-configured ranges of local ports and binds
-// listeners inside them. Protocols that must accept a connection from a
-// server, such as FTP in active mode, take their ports from here so that a
-// firewall can be opened for a known range.
 package portrange
 
 import (
@@ -71,7 +67,7 @@ func (r Range) String() string {
 // Size returns the number of ports in the range.
 func (r Range) Size() int { return int(r.End) - int(r.Start) + 1 }
 
-// maxTries bounds the ports Listen tries in one call.
+// maxTries bounds the ports [Listen] tries in one call.
 const maxTries = 256
 
 // Listen opens a TCP listener on ip at a port from ranges. It starts at a

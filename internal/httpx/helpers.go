@@ -36,7 +36,7 @@ var (
 )
 
 // parseIMFFixdate reads the canonical form "Mon, 02 Jan 2006 15:04:05 GMT"
-// that servers send, without time.Parse. It reports ok=false for anything
+// that servers send, without [time.Parse]. It reports ok=false for anything
 // else, including valid dates in other spellings, which the caller parses the
 // slow way.
 func parseIMFFixdate(s string) (time.Time, bool) {
@@ -176,7 +176,7 @@ func parseNonNegative(s string) (int64, error) {
 }
 
 // LimitBody returns a reader that reads at most n bytes from r and fails
-// with ErrTooLarge when r holds more. A negative n is treated as zero.
+// with [ErrTooLarge] when r holds more. A negative n is treated as zero.
 func LimitBody(r io.Reader, n int64) io.Reader {
 	return &limitedBody{r: r, n: max(n, 0)}
 }
@@ -221,10 +221,10 @@ func (l *limitedBody) Read(p []byte) (int, error) {
 	return k, err
 }
 
-// InsecureTLSMessage is the text of the warning WarnInsecureTLS logs.
+// InsecureTLSMessage is the text of the warning [WarnInsecureTLS] logs.
 const InsecureTLSMessage = "TLS certificate verification is disabled"
 
-// InsecureAuthMessage is the text of the warning WarnInsecureAuth logs.
+// InsecureAuthMessage is the text of the warning [WarnInsecureAuth] logs.
 const InsecureAuthMessage = "Basic and Bearer authentication are allowed over plain http"
 
 // WarnInsecureAuth logs the warning that a file system may send a password or

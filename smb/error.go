@@ -49,7 +49,7 @@ var (
 	ErrProtocol = session.ErrProtocol
 
 	// errEmptyPasswordNoEncrypt refuses a login with an empty password
-	// under EncryptOn: anyone on the network can compute its keys.
+	// under [EncryptOn]: anyone on the network can compute its keys.
 	errEmptyPasswordNoEncrypt = fmt.Errorf("%w: a login with an empty password cannot be encrypted securely", session.ErrEncryptionUnavailable)
 
 	errNoHost = errors.New("smb: URL has no host")
@@ -80,7 +80,7 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("smb %s: %v", e.Op, wire.Status(e.Status))
 }
 
-// Is maps statuses to the io/fs errors: the not-found family to
+// Is maps statuses to the [io/fs] errors: the not-found family to
 // [io/fs.ErrNotExist], access and sharing violations to
 // [io/fs.ErrPermission], logon failures to [ErrAuth], invalid names to
 // [io/fs.ErrInvalid] and DFS redirections to [errors.ErrUnsupported].
@@ -151,13 +151,13 @@ func convert(err error) error {
 
 // transportDown reports whether err says the transport failed: the peer
 // closed the connection, a read or write on it failed, or it was closed
-// locally. Context errors do not count, though they implement net.Error.
+// locally. Context errors do not count, though they implement [net.Error].
 func transportDown(err error) bool {
 	var op *net.OpError
 	return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.As(err, &op)
 }
 
-// pathError wraps err for op on name. Context errors and io.EOF pass
+// pathError wraps err for op on name. Context errors and [io.EOF] pass
 // through the conversion unchanged.
 func (c *core) pathError(op, name string, err error) error {
 	if err == nil {

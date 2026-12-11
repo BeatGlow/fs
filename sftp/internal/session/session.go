@@ -22,6 +22,7 @@ import (
 const (
 	backoffStart = 100 * time.Millisecond
 	backoffMax   = 2 * time.Second
+
 	// subsystemRequest is the payload of the "subsystem" channel request
 	// for "sftp": one SSH string.
 	subsystemRequest = "\x00\x00\x00\x04sftp"

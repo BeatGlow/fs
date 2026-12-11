@@ -7,7 +7,7 @@ import (
 )
 
 // Errors returned by the decoders. They are wrapped with context; test with
-// errors.Is.
+// [errors.Is].
 var (
 	// errShort means the message ended before a field was complete.
 	errShort = errors.New("smb wire: short message")

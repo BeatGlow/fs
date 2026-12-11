@@ -2,13 +2,13 @@ package upnp
 
 import (
 	"hash/fnv"
-	"io/fs"
+	gofs "io/fs"
 	"maps"
 	"net/url"
 	"strconv"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/upnp/internal/didl"
 )
 
@@ -95,13 +95,14 @@ type Item struct {
 	Extra map[string][]string
 }
 
-// ItemOf returns the Item of a FileInfo from this package.
-func ItemOf(fi fs.FileInfo) (*Item, bool) {
+// ItemOf returns the [Item] of a FileInfo from this package.
+func ItemOf(fi gofs.FileInfo) (*Item, bool) {
 	it, ok := fi.Sys().(*Item)
 	return it, ok && it != nil
 }
 
-// fileInfo implements fs.FileInfo and pfs.IdentityInfo for one object.
+// fileInfo implements [io/fs.FileInfo] and
+// [github.com/BeatGlow/fs.IdentityInfo] for one object.
 type fileInfo struct {
 	name   string
 	base   string // name parts before uniqueness, see assignNames
@@ -117,7 +118,7 @@ type fileInfo struct {
 	mod    time.Time
 }
 
-var _ pfs.IdentityInfo = (*fileInfo)(nil)
+var _ fs.IdentityInfo = (*fileInfo)(nil)
 
 func (fi *fileInfo) Name() string { return fi.name }
 
@@ -129,14 +130,14 @@ func (fi *fileInfo) ModTime() time.Time { return fi.mod }
 func (fi *fileInfo) IsDir() bool        { return fi.obj.Container }
 
 // Mode returns ModeDir|0555 for containers and 0444 for items.
-func (fi *fileInfo) Mode() fs.FileMode {
+func (fi *fileInfo) Mode() gofs.FileMode {
 	if fi.obj.Container {
-		return fs.ModeDir | 0o555
+		return gofs.ModeDir | 0o555
 	}
 	return 0o444
 }
 
-// Sys returns a new *Item.
+// Sys returns a new [*Item].
 func (fi *fileInfo) Sys() any {
 	o := fi.obj
 	it := &Item{
@@ -213,7 +214,7 @@ func (fi *fileInfo) Version() string {
 	return "h:" + strconv.FormatUint(h.Sum64(), 16)
 }
 
-func (fi *fileInfo) String() string { return pfs.FormatFileInfo(fi) }
+func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
 
 // withSize returns a copy of fi with size n.
 func (fi *fileInfo) withSize(n int64) *fileInfo {
@@ -222,14 +223,14 @@ func (fi *fileInfo) withSize(n int64) *fileInfo {
 	return &c
 }
 
-// dirEntry adapts a fileInfo to fs.DirEntry.
+// dirEntry adapts a fileInfo to [io/fs.DirEntry].
 type dirEntry struct{ info *fileInfo }
 
-func (e dirEntry) Name() string               { return e.info.name }
-func (e dirEntry) IsDir() bool                { return e.info.IsDir() }
-func (e dirEntry) Type() fs.FileMode          { return e.info.Mode().Type() }
-func (e dirEntry) Info() (fs.FileInfo, error) { return e.info, nil }
-func (e dirEntry) String() string             { return pfs.FormatDirEntry(e) }
+func (e dirEntry) Name() string                 { return e.info.name }
+func (e dirEntry) IsDir() bool                  { return e.info.IsDir() }
+func (e dirEntry) Type() gofs.FileMode          { return e.info.Mode().Type() }
+func (e dirEntry) Info() (gofs.FileInfo, error) { return e.info, nil }
+func (e dirEntry) String() string               { return fs.FormatDirEntry(e) }
 
 // parseDate reads dc:date: an ISO 8601 date, optionally with a time.
 func parseDate(s string) time.Time {

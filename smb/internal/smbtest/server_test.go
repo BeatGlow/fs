@@ -45,6 +45,7 @@ type negReq struct {
 	dialects  []uint16
 	caps      uint32
 	contexts  []testContext
+
 	// ctxOffsetDelta is added to the computed NegotiateContextOffset.
 	ctxOffsetDelta int
 }

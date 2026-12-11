@@ -13,7 +13,7 @@ import (
 // reports what the server selected. serverName goes into the 3.1.1
 // NETNAME context; dialects limits the offer (nil offers all).
 //
-// It is the first step of every connection and, until Dial exists, the
+// It is the first step of every connection and, until [Dial] exists, the
 // only thing the live and integration checks can run.
 func probe(ctx context.Context, addr, serverName string, dialects []wire.Dialect) (*session.Negotiated, error) {
 	var d net.Dialer

@@ -22,10 +22,8 @@ import (
 )
 
 const (
-	// maxAttempts is how many answers one method may ask for.
-	maxAttempts = 3
-	// maxKeyFile is the largest private key file read.
-	maxKeyFile = 1 << 20
+	maxAttempts = 3       // how many answers one method may ask for.
+	maxKeyFile  = 1 << 20 // the largest private key file read.
 )
 
 // auth holds what the authentication callbacks share during one connect.
@@ -40,7 +38,7 @@ type auth struct {
 }
 
 // methods returns the authentication methods in order of preference. The
-// agent connection, if any, stays open until [auth.close].
+// agent connection, if any, stays open until auth.close.
 func (a *auth) methods(withInteractive bool) ([]ssh.AuthMethod, error) {
 	var ms []ssh.AuthMethod
 	m, err := a.agentMethod()

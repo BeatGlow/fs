@@ -12,13 +12,16 @@ import (
 type Config struct {
 	// Package is the Go package name of the generated file.
 	Package string
+
 	// Roots lists the type names to generate. Types reachable from a root
 	// are generated too and all others are skipped. Empty means all types.
 	// Constants are always generated.
 	Roots []string
+
 	// StripFieldPrefix drops a "prefix_" shared by all fields of a struct
 	// or union from the Go field names.
 	StripFieldPrefix bool
+
 	// Sources names the input files for the generated header comment.
 	Sources []string
 }

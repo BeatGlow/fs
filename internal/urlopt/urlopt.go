@@ -1,31 +1,3 @@
-// Package urlopt fills a protocol's Options struct from the query string of
-// a URL passed to fs.Open, using struct tags.
-//
-// A field takes part when it has a `url:"name"` tag; fields without a tag,
-// or tagged `url:"-"`, can only be set from Go code (dialers, loggers,
-// credential providers). For example:
-//
-//	type Options struct {
-//		// Versions lists the protocol versions to try, most preferred first.
-//		Versions []string `url:"vers"`
-//
-//		// CallTimeout bounds each protocol call.
-//		CallTimeout time.Duration `url:"timeout"`
-//	}
-//
-// Supported field types are string, bool, the signed and unsigned integer
-// types, float64, time.Duration, types implementing encoding.TextUnmarshaler,
-// and slices of these. Slice values are comma-separated, and a key may also
-// be repeated. A bool key given without a value ("?anonymous") means true.
-// Durations use time.ParseDuration syntax ("30s", "1m30s").
-//
-// A field holding a secret is tagged `url:"name,secret"`. Errors for such a
-// field never contain its value, and the underlying parse error is replaced
-// by a generic one in case it quotes the input. Encode still emits the field,
-// since it is the inverse of Decode; do not print its result.
-//
-// Decode rejects unknown keys and repeated keys for non-slice fields, so a
-// typo in a URL fails loudly instead of being ignored.
 package urlopt
 
 import (
@@ -62,6 +34,7 @@ func (e *Error) Unwrap() error { return e.Err }
 var (
 	// ErrUnknown reports a query parameter that no field accepts.
 	ErrUnknown = errors.New("unknown parameter")
+
 	// ErrRepeated reports a non-slice parameter given more than once.
 	ErrRepeated = errors.New("parameter given more than once")
 )
@@ -106,7 +79,7 @@ func tableOf(t reflect.Type) (*table, error) {
 	return actual.(*table), nil
 }
 
-// newError builds the *Error for key k. For a secret field the value and the
+// newError builds the [*Error] for key k. For a secret field the value and the
 // underlying message are dropped.
 func (f field) newError(v string, err error) *Error {
 	if f.secret {
@@ -209,7 +182,7 @@ func Keys(dst any) ([]string, error) {
 
 // Decode sets the fields of the struct dst points to from q. Fields whose
 // key is absent from q keep their current value, so callers can fill in
-// defaults first or apply defaults afterwards. Errors are *Error values.
+// defaults first or apply defaults afterwards. Errors are [*Error] values.
 func Decode(dst any, q url.Values) error {
 	v, err := structValue(dst)
 	if err != nil {
@@ -316,7 +289,7 @@ func set(v reflect.Value, s string) error {
 
 // Encode returns the query parameters for the non-zero tagged fields of the
 // struct src points to (or of src itself, if it is a struct value). It is
-// the inverse of Decode for the supported types, which makes it useful for
+// the inverse of [Decode] for the supported types, which makes it useful for
 // round-trip tests and for printing effective options.
 func Encode(src any) (url.Values, error) {
 	v := reflect.ValueOf(src)

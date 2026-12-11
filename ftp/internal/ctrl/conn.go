@@ -76,7 +76,7 @@ func (e *ReplyError) Error() string {
 	return fmt.Sprintf("ftp: %s: %d %q", e.Cmd, e.Code, clipString(e.Msg))
 }
 
-// Is makes a 421 reply match ErrBroken and a 530 reply match ErrAuth.
+// Is makes a 421 reply match [ErrBroken] and a 530 reply match [ErrAuth].
 func (e *ReplyError) Is(target error) bool {
 	if e.broken && target == ErrBroken {
 		return true
@@ -102,7 +102,7 @@ type Config struct {
 	// server lists it.
 	Host string
 
-	// Dialer connects TCP sockets. Nil uses a net.Dialer.
+	// Dialer connects TCP sockets. Nil uses a [net.Dialer].
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// DialTimeout bounds the TCP connect, the TLS handshake and the
@@ -116,7 +116,7 @@ type Config struct {
 	Mode TLSMode
 
 	// TLS is the base TLS configuration, cloned for each connection. It
-	// must be set for every Mode but TLSNone.
+	// must be set for every Mode but [TLSNone].
 	TLS *tls.Config
 
 	// MaxLines bounds the lines of one reply.
@@ -304,7 +304,7 @@ func (c *Conn) Protected() bool { return c.protected }
 // UTF8 reports whether OPTS UTF8 ON succeeded.
 func (c *Conn) UTF8() bool { return c.utf8 }
 
-// keepSessions is a session cache that ignores deletions. crypto/tls
+// keepSessions is a session cache that ignores deletions. [crypto/tls]
 // deletes the cached session when a handshake that offered it fails, and a
 // data connection's handshake fails whenever the server refuses the
 // transfer command before it answers the handshake (a missing file, an
@@ -565,7 +565,7 @@ func (c *Conn) disarm(stop func() bool) {
 	}
 }
 
-// ioErr disarms and turns an I/O error into one that matches ErrBroken,
+// ioErr disarms and turns an I/O error into one that matches [ErrBroken],
 // and ctx's error if ctx ended.
 func (c *Conn) ioErr(ctx context.Context, stop func() bool, err error) error {
 	c.disarm(stop)

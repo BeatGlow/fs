@@ -1,12 +1,3 @@
-// Package didl decodes DIDL-Lite, the XML format in which a ContentDirectory
-// service returns objects (ContentDirectory:4, clause 2.2 and Annex B).
-//
-// Decode is a streaming token loop: it hands each <container> and <item> to
-// a callback as soon as the element ends, so memory stays flat however many
-// objects a page holds. Only the properties a file system and a music
-// indexer need get their own fields; other properties of known namespaces go
-// to Extra, capped. Everything comes from the server and is untrusted:
-// property strings are cut at 4 KiB, and the caller bounds the bytes.
 package didl
 
 import (
@@ -32,14 +23,10 @@ const (
 
 // Limits.
 const (
-	// MaxProperty is the most bytes kept of one property value.
-	MaxProperty = 4096
-	// MaxExtra is the most keys kept in Object.Extra.
-	MaxExtra = 64
-	// MaxExtraValues is the most values kept per Extra key.
-	MaxExtraValues = 8
-	// MaxRes is the most res elements kept per object.
-	MaxRes = 32
+	MaxProperty    = 4096 // the most bytes kept of one property value.
+	MaxExtra       = 64   // the most keys kept in Object.Extra.
+	MaxExtraValues = 8    // the most values kept per Extra key.
+	MaxRes         = 32   // the most res elements kept per object.
 )
 
 // ErrNotDIDL reports a document whose root element is not DIDL-Lite.
@@ -128,7 +115,7 @@ type Res struct {
 // Limits bounds one document. Zero fields take the defaults.
 type Limits struct {
 	// MaxObjects is the most objects passed to the callback; more is an
-	// error matching xmlx.ErrLimit. Default 5000.
+	// error matching [xmlx.ErrLimit]. Default 5000.
 	MaxObjects int
 }
 

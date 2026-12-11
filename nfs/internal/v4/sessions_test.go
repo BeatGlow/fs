@@ -308,9 +308,11 @@ type proxy struct {
 	srv *fakeserver.Server
 
 	mu sync.Mutex
+
 	// replace may answer an operation itself. The operations before it are
 	// still sent upstream, so slot and state stay consistent.
 	replace func(op nfs4.NfsArgop4) (nfs4.NfsResop4, nfs4.Nfsstat4, bool)
+
 	// mutate may change the upstream reply.
 	mutate func(res *nfs4.COMPOUND4res)
 	seen   map[nfs4.NfsOpnum4]int
@@ -378,6 +380,7 @@ func TestReadPlusFallbacks(t *testing.T) {
 	tests := []struct {
 		name  string
 		reply func(nfs4.NfsArgop4) (nfs4.NfsResop4, nfs4.Nfsstat4, bool)
+
 		// plusAfterTwoReads is how often READ_PLUS is tried over two reads.
 		plusAfterTwoReads int
 		wantLog           string

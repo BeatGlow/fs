@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// clientState tracks where a Client is in the three-message exchange
+// clientState tracks where a [Client] is in the three-message exchange
 // (MS-NLMP section 1.3.1.1).
 type clientState int
 
@@ -25,7 +25,7 @@ const (
 // anonymousNegotiateFlags are the NegotiateFlags of an anonymous
 // NEGOTIATE_MESSAGE.
 //
-//   - RequestTarget, NegotiateNTLM, NegotiateAlwaysSign and NegotiateUnicode
+//   - RequestTarget, [NegotiateNTLM], [NegotiateAlwaysSign] and [NegotiateUnicode]
 //     are the flags section 3.1.5.1.1 says the client always sets.
 //   - NegotiateExtendedSessionSecurity is set because LM authentication is
 //     never used (section 3.1.5.1.1).
@@ -105,16 +105,16 @@ type Client struct {
 	// Client, possibly empty.
 	targetName []byte
 
-	// user and domain are set for an NTLMv2 Client. responseKeyNT is
-	// NTOWFv2 of the password, which itself is never stored; it is cleared
-	// once Continue has used it. password marks an NTLMv2 Client even after
+	// user and domain are set for an NTLMv2 Client. responseKeyNT is NTOWFv2 of
+	// the password, which itself is never stored; it is cleared once
+	// [Client.Continue] has used it. password marks an NTLMv2 Client even after
 	// that.
 	password      bool
 	user          string
 	domain        string
 	responseKeyNT []byte
 
-	// clock and rand are time.Now and crypto/rand.Reader. Tests replace
+	// clock and rand are [time.Now] and [crypto/rand.Reader]. Tests replace
 	// them to reproduce the MS-NLMP section 4.2.4 example.
 	clock func() time.Time
 	rand  io.Reader
@@ -140,7 +140,7 @@ type Client struct {
 	serverSeqNum     uint32
 }
 
-// NewAnonymous returns a Client that authenticates anonymously (MS-NLMP
+// NewAnonymous returns a [Client] that authenticates anonymously (MS-NLMP
 // section 3.2.5.1.2): an empty user name and NT response, a one-byte zero LM
 // response, and no session key or MIC. workstation is sent in the
 // AUTHENTICATE_MESSAGE and may be empty.
@@ -148,7 +148,7 @@ func NewAnonymous(workstation string) *Client {
 	return &Client{workstation: workstation, negotiateFlags: anonymousNegotiateFlags}
 }
 
-// NewClient returns a Client that logs in with NTLMv2 and extended session
+// NewClient returns a [Client] that logs in with NTLMv2 and extended session
 // security (MS-NLMP sections 3.1.5.1 and 3.3.2), sends a MIC over the three
 // messages and exchanges a random session key. workstation is sent in the
 // AUTHENTICATE_MESSAGE and may be empty.
@@ -163,7 +163,7 @@ func NewAnonymous(workstation string) *Client {
 // targetName is longer than 1024 UTF-16 code units.
 //
 // An empty User and Password is the anonymous special case of MS-NLMP
-// section 3.3.2, so NewClient then returns NewAnonymous(workstation). A
+// section 3.3.2, so NewClient then returns [NewAnonymous](workstation). A
 // guest login is a user name such as "guest" with an empty password.
 //
 // The password is reduced to its NTOWFv2 hash here and not kept.
@@ -213,7 +213,7 @@ func (c *Client) Start() ([]byte, error) {
 
 // Continue parses the server's CHALLENGE_MESSAGE and returns the
 // AUTHENTICATE_MESSAGE (MS-NLMP section 3.1.5.1.2). It may be called once,
-// after Start.
+// after [Client.Start].
 //
 // An NTLMv2 Client refuses, with ErrUnsupported, a server that does not
 // select extended session security and signing, or whose TargetInfo lacks

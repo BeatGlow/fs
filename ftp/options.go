@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/portrange"
@@ -69,7 +69,7 @@ type TLSMode int
 
 // TLS modes.
 const (
-	// TLSDefault is TLSPrefer for ftp:// and TLSImplicit for ftps://.
+	// TLSDefault is [TLSPrefer] for ftp:// URLs and [TLSImplicit] for ftps:// URLs.
 	TLSDefault TLSMode = iota
 
 	// TLSNone never uses TLS. It is also the opt-in to sending a password
@@ -87,7 +87,7 @@ const (
 	// verify, or TLS data connections that can't be made), and later logins
 	// skip TLS. Once an encrypted password login, or an anonymous one with
 	// a protected transfer, has worked, later connections must use TLS
-	// too (as in TLSExplicit), so a later strip is an error and not a
+	// too (as in [TLSExplicit]), so a later strip is an error and not a
 	// downgrade. For a mirror whose nodes differ, some offering TLS and some
 	// not, that means connections to a node without TLS fail once TLS has
 	// worked on another. [Options.RequireTLS] forbids the anonymous
@@ -97,7 +97,7 @@ const (
 	// TLSExplicit always sends AUTH TLS and fails if the server refuses.
 	TLSExplicit
 
-	// TLSRequired is TLSExplicit under another name.
+	// TLSRequired is [TLSExplicit] under another name.
 	TLSRequired
 
 	// TLSImplicit starts TLS with the first byte (implicit FTPS, port 990
@@ -130,7 +130,7 @@ func (m *TLSMode) UnmarshalText(b []byte) error {
 	return fmt.Errorf("unknown TLS mode %q (want none, prefer, explicit, required or implicit)", s)
 }
 
-// TLSVersion is a TLS protocol version such as tls.VersionTLS12. It reads
+// TLSVersion is a TLS protocol version such as [tls.VersionTLS12]. It reads
 // from the URL parameter tlsmax as "1.2" or "1.3".
 type TLSVersion uint16
 
@@ -266,7 +266,7 @@ type Options struct {
 	DisableUTF8 bool `url:"noutf8"`
 
 	// Dialer connects TCP sockets, control and data. Default: a
-	// net.Dialer. Go only.
+	// [net.Dialer]. Go only.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// DialTimeout bounds the TCP connect, TLS handshake, greeting and login
@@ -350,7 +350,7 @@ type Options struct {
 	password string
 
 	// creds comes from fs.WithCredentials.
-	creds pfs.CredentialsProvider
+	creds fs.CredentialsProvider
 
 	// implicit records an ftps:// URL.
 	implicit bool
@@ -370,7 +370,7 @@ type Options struct {
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
@@ -417,7 +417,7 @@ func WithPassive(disableEPSV bool, policy PassiveAddressPolicy, allowForeign boo
 }
 
 // WithActive sets Options.Active and Options.ActiveAddress (URL parameters
-// active and activeaddr). An invalid address makes Dial fail; "" announces
+// active and activeaddr). An invalid address makes [Dial] fail; "" announces
 // the control connection's local address.
 func WithActive(on bool, announce string) Option {
 	return func(o *Options) { o.Active, o.ActiveAddress = on, announce }
@@ -431,7 +431,7 @@ func WithPort(port uint16) Option {
 
 // WithPortRange adds the ports from start to end, both included, to
 // Options.Ports (URL parameter ports, as in ports=5000-6000). Each call
-// adds; the ports from the URL are kept. Port 0 makes Dial fail.
+// adds; the ports from the URL are kept. Port 0 makes [Dial] fail.
 func WithPortRange(start, end uint16) Option {
 	return func(o *Options) {
 		r, err := portrange.New(start, end)
@@ -536,8 +536,9 @@ func setDurations(args ...durationArg) {
 	}
 }
 
-// errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
-var errInvalidOption = fmt.Errorf("ftp: invalid option: %w", pfs.ErrInvalid)
+// errInvalidOption wraps option errors so [errors.Is](err, [io/fs.ErrInvalid])
+// holds.
+var errInvalidOption = fmt.Errorf("ftp: invalid option: %w", fs.ErrInvalid)
 
 // resolved returns a copy of o with every default applied and every value
 // checked. It is the only place where defaults are chosen.

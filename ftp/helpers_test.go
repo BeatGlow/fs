@@ -4,14 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"io/fs"
+	gofs "io/fs"
 	"math/rand/v2"
 	"net/url"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ctrl"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
@@ -35,14 +35,14 @@ func testTree() fstest.MapFS {
 		"empty":            {Mode: 0o644, ModTime: modTime},
 		"big.bin":          {Data: content(1, 3<<20+12345), Mode: 0o644, ModTime: modTime},
 		"medium.bin":       {Data: content(2, 40_000), Mode: 0o644, ModTime: modTime},
-		"music":            {Mode: fs.ModeDir | 0o755, ModTime: modTime},
+		"music":            {Mode: gofs.ModeDir | 0o755, ModTime: modTime},
 		"music/a.flac":     {Data: []byte("aaaa"), Mode: 0o644, ModTime: modTime},
 		"music/b c.flac":   {Data: []byte("bb"), Mode: 0o644, ModTime: modTime},
 		"music/-la":        {Data: []byte("dash"), Mode: 0o644, ModTime: modTime},
-		"music/sub":        {Mode: fs.ModeDir | 0o755, ModTime: modTime},
+		"music/sub":        {Mode: gofs.ModeDir | 0o755, ModTime: modTime},
 		"music/sub/c.mp3":  {Data: []byte("c"), Mode: 0o644, ModTime: modTime},
 		"üñí-ñame.txt":     {Data: []byte("unicode"), Mode: 0o644, ModTime: modTime},
-		"quote\"dir":       {Mode: fs.ModeDir | 0o755, ModTime: modTime},
+		"quote\"dir":       {Mode: gofs.ModeDir | 0o755, ModTime: modTime},
 		"quote\"dir/x.txt": {Data: []byte("x"), Mode: 0o644, ModTime: modTime},
 	}
 	for i := range 40 {
@@ -52,7 +52,7 @@ func testTree() fstest.MapFS {
 }
 
 // start serves root.
-func start(t testing.TB, root fs.FS, o *ftptest.Options) *ftptest.Server {
+func start(t testing.TB, root gofs.FS, o *ftptest.Options) *ftptest.Server {
 	t.Helper()
 	return ftptest.NewServer(t, root, o)
 }
@@ -64,12 +64,12 @@ func urlFor(srv *ftptest.Server, scheme, p, q string) string {
 }
 
 // dialTo connects anonymously to srv and registers Close with t.Cleanup.
-func dialTo(t testing.TB, srv *ftptest.Server, p string, opts ...pfs.OpenOption) *FS {
+func dialTo(t testing.TB, srv *ftptest.Server, p string, opts ...fs.OpenOption) *FS {
 	t.Helper()
 	return dialURL(t, urlFor(srv, "ftp", p, ""), opts...)
 }
 
-func dialURL(t testing.TB, u string, opts ...pfs.OpenOption) *FS {
+func dialURL(t testing.TB, u string, opts ...fs.OpenOption) *FS {
 	t.Helper()
 	f, err := Dial(context.Background(), u, opts...)
 	if err != nil {

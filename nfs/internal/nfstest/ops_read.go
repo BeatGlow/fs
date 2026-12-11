@@ -9,7 +9,7 @@ import (
 )
 
 // holeMin is the shortest run of zero bytes that READ_PLUS and SEEK treat as
-// a hole. The fs.FS has no notion of sparse files, so zeros stand in for it.
+// a hole. The [fs.FS] has no notion of sparse files, so zeros stand in for it.
 const holeMin = 512
 
 // readHeadroom is what a session's maxresponsesize must leave for the

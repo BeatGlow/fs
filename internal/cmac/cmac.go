@@ -18,7 +18,7 @@ const rb = 0x87
 // errBlockSize reports a block cipher whose block size is not 16 bytes.
 var errBlockSize = errors.New("cmac: block cipher must have 16-byte blocks")
 
-// digest is a CMAC hash.Hash. It keeps the last block written back until
+// digest is a CMAC [hash.Hash]. It keeps the last block written back until
 // more data arrives, because RFC 4493 section 2.4 treats the final block
 // differently from the others.
 type digest struct {
@@ -30,7 +30,7 @@ type digest struct {
 	n   int             // number of bytes in buf
 }
 
-// New returns a CMAC hash.Hash over the block cipher b (16-byte blocks
+// New returns a CMAC [hash.Hash] over the block cipher b (16-byte blocks
 // only). The key is the one b was created with.
 func New(b cipher.Block) (hash.Hash, error) {
 	if b.BlockSize() != blockSize {

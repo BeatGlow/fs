@@ -20,8 +20,10 @@ type attrCtx struct {
 	minor uint32
 	obj   object
 	fh    []byte
+
 	// mountedOn is the file ID reported by mounted_on_fileid.
 	mountedOn uint64
+
 	// fsid distinguishes the pseudo-fs from the export.
 	fsid nfs4.Fsid4
 }

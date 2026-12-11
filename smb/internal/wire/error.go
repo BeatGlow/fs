@@ -130,7 +130,7 @@ func DecodeUTF16(b []byte) (string, error) {
 }
 
 // containsUnpaired reports whether u holds an unpaired surrogate, which
-// utf16.Decode would silently turn into U+FFFD.
+// [utf16.Decode] would silently turn into U+FFFD.
 func containsUnpaired(u []uint16) bool {
 	for i := 0; i < len(u); i++ {
 		switch {

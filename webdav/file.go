@@ -44,7 +44,7 @@ type File struct {
 	bufOff int64
 }
 
-// newFile returns a File for name, a file or directory described by info.
+// newFile returns a [File] for name, a file or directory described by info.
 func (f *FS) newFile(name string, info *fileInfo) *File {
 	file := &File{c: f.c, fsys: f, name: name, info: info}
 	if info.dir {
@@ -59,7 +59,7 @@ func (f *FS) newFile(name string, info *fileInfo) *File {
 }
 
 // PreferredReadSize is the read size that suits the server; package
-// github.com/BeatGlow/fs uses it as the io.Copy buffer size.
+// [github.com/BeatGlow/fs] uses it as the [io.Copy] buffer size.
 func (f *File) PreferredReadSize() int {
 	ra := f.c.opts.ReadAheadBytes
 	if ra <= 0 {
@@ -80,7 +80,7 @@ func (f *File) Stat() (fs.FileInfo, error) {
 // serves small reads from that buffer.
 func (f *File) Read(p []byte) (int, error) { return f.ReadContext(nil, p) } //nolint:staticcheck // nil means no cancellation
 
-// ReadContext is like Read and honours ctx.
+// ReadContext is like [File.Read] and honours ctx.
 func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if f.info.dir {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: errIsDir}
@@ -132,12 +132,12 @@ func (f *File) ReadContext(ctx context.Context, p []byte) (int, error) {
 	return m, nil
 }
 
-// readBuffered serves a Read from the read-ahead buffer. A hit needs no
-// request, so it skips begin, whose context, AfterFunc registration and
-// closure cost about seven allocations per call, which is most of the cost of
-// a 32 KiB Read out of a 256 KiB buffer. It declines (ok false) whenever the
-// slow path has something to say: an empty p, a closed file or file system,
-// a finished ctx, or a miss.
+// readBuffered serves a [File.Read] from the read-ahead buffer. A hit needs no
+// request, so it skips begin, whose context, AfterFunc registration and closure
+// cost about seven allocations per call, which is most of the cost of a 32 KiB
+// [File.Read] out of a 256 KiB buffer. It declines (ok false) whenever the slow
+// path has something to say: an empty p, a closed file or file system, a
+// finished ctx, or a miss.
 func (f *File) readBuffered(ctx context.Context, p []byte) (n int, ok bool) {
 	if len(p) == 0 || f.closed.Load() || f.c.closed.Load() || (ctx != nil && ctx.Err() != nil) {
 		return 0, false
@@ -156,7 +156,7 @@ func (f *File) readBuffered(ctx context.Context, p []byte) (n int, ok bool) {
 // offset. At the end of the file it returns the bytes read and [io.EOF].
 func (f *File) ReadAt(p []byte, off int64) (int, error) { return f.ReadAtContext(nil, p, off) } //nolint:staticcheck // nil means no cancellation
 
-// ReadAtContext is like ReadAt and honours ctx.
+// ReadAtContext is like [File.ReadAt] and honours ctx.
 func (f *File) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
 	if f.info.dir {
 		return 0, &fs.PathError{Op: "read", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errIsDir)}
@@ -189,7 +189,7 @@ func (f *File) readAt(ctx context.Context, p []byte, off int64) (int, error) {
 	return total, nil
 }
 
-// fail wraps err for the caller; io.EOF passes through unchanged.
+// fail wraps err for the caller; [io.EOF] passes through unchanged.
 func (f *File) fail(op string, err error) error {
 	if err == nil || err == io.EOF { //nolint:errorlint // io.EOF is returned as is by contract
 		return err
@@ -207,14 +207,14 @@ func (f *File) begin(ctx context.Context, op string) (context.Context, context.C
 	return f.c.begin(ctx, op, f.name)
 }
 
-// Seek sets the offset for the next Read. [io.SeekEnd] is relative to the
-// size the server reported at Open; it fails when the server reported none.
+// Seek sets the offset for the next [File.Read]. [io.SeekEnd] is relative to
+// the size the server reported at Open; it fails when the server reported none.
 func (f *File) Seek(offset int64, whence int) (int64, error) {
 	return f.SeekContext(nil, offset, whence) //nolint:staticcheck // nil means no cancellation
 }
 
-// SeekContext is like Seek. It sends no request, so ctx only matters if it
-// is already done.
+// SeekContext is like [File.Seek]. It sends no request, so ctx only matters if
+// it is already done.
 func (f *File) SeekContext(ctx context.Context, offset int64, whence int) (int64, error) {
 	if f.info.dir {
 		return 0, &fs.PathError{Op: "seek", Path: f.name, Err: fmt.Errorf("%w: %w", fs.ErrInvalid, errIsDir)}

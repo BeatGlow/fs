@@ -16,7 +16,7 @@ var (
 	ErrTooLarge = errors.New("dav: response body too large")
 
 	// ErrTokenTooLarge means one XML token (typically a start tag with huge
-	// attribute lists) exceeded [Config.MaxToken]. It matches ErrTooLarge.
+	// attribute lists) exceeded [Config.MaxToken]. It matches [ErrTooLarge].
 	ErrTokenTooLarge = fmt.Errorf("%w: one XML token", ErrTooLarge)
 
 	// ErrTooManyResponses means the multistatus held more than
@@ -161,8 +161,8 @@ type Decoder struct {
 	scratch   []byte // text collects into it; reused, so a text value costs one allocation
 }
 
-// NewDecoder returns a Decoder reading a multistatus from r. The caller closes
-// r.
+// NewDecoder returns a [Decoder] reading a multistatus from r. The caller
+// closes r.
 func NewDecoder(r io.Reader, cfg Config) *Decoder {
 	cfg = cfg.resolved()
 	d := &Decoder{cfg: cfg, extra: make(map[PropName]bool, len(cfg.Extra))}
@@ -177,12 +177,12 @@ func NewDecoder(r io.Reader, cfg Config) *Decoder {
 	return d
 }
 
-// SyncToken returns the DAV:sync-token of the multistatus. It is complete
-// only after Next has returned io.EOF, because the token follows the
+// SyncToken returns the DAV:sync-token of the multistatus. It is complete only
+// after [Decoder.Next] has returned [io.EOF], because the token follows the
 // responses (RFC 6578 §3.5).
 func (d *Decoder) SyncToken() string { return d.syncToken }
 
-// Next returns the next response, or io.EOF after the last one. Errors are
+// Next returns the next response, or [io.EOF] after the last one. Errors are
 // sticky.
 func (d *Decoder) Next() (*Response, error) {
 	if d.err != nil {
@@ -278,7 +278,7 @@ const (
 	tokText
 )
 
-// tok is one structural token. It is a plain struct, not an xml.Token, so
+// tok is one structural token. It is a plain struct, not an [xml.Token], so
 // returning it does not box the value into an interface (one allocation per
 // token in the profile of a 1500-entry reply). text is valid until the next
 // call to token.
@@ -633,8 +633,8 @@ func ReadError(r io.Reader, cfg Config) ([]PropName, error) {
 	return d.conditions()
 }
 
-// limitReader fails with ErrTooLarge once more than left bytes are read, and
-// with ErrTokenTooLarge once more than maxTok bytes were read past mark, the
+// limitReader fails with [ErrTooLarge] once more than left bytes are read, and
+// with [ErrTokenTooLarge] once more than maxTok bytes were read past mark, the
 // input offset after the last token the decoder returned. The decoder reads
 // at most one buffer ahead, so the effective limit is maxTok plus a few KiB.
 type limitReader struct {

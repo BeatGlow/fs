@@ -270,12 +270,13 @@ func (m *AttrsReply) decode(d *Decoder) { m.ID = d.Uint32(); m.Attrs = d.Attrs()
 type NameEntry struct {
 	// Filename is the file name, or a path for REALPATH and READLINK.
 	Filename string
+
 	// Longname is the "ls -l" style line. Its format is unspecified.
 	Longname string
 	Attrs    Attrs
 }
 
-// minNameEntry is the smallest encoded NameEntry: two empty strings and an
+// minNameEntry is the smallest encoded [NameEntry]: two empty strings and an
 // ATTRS with no flags.
 const minNameEntry = 12
 

@@ -1,11 +1,3 @@
-// Package ssdp is the SSDP (UPnP) discovery backend. It sends M-SEARCH
-// requests from ephemeral ports, optionally listens for NOTIFY
-// announcements, fetches the device description from the announcing host
-// and reports UPnP media servers as registry announcements.
-//
-// Everything received is untrusted. The package never answers searches and
-// never publishes anything, and it fetches a LOCATION only when the URL's
-// host is the address the packet came from.
 package ssdp
 
 import (
@@ -19,7 +11,7 @@ import (
 	"github.com/BeatGlow/fs/internal/logx"
 )
 
-// Options configures a Backend. The zero value selects the defaults.
+// Options configures a [Backend]. The zero value selects the defaults.
 type Options struct {
 	// Targets are the search targets (ST) to look for, for example
 	// "urn:schemas-upnp-org:device:MediaServer:1". Default: MediaServer
@@ -80,7 +72,7 @@ type Options struct {
 	// redirects.
 	Client *httpx.Client
 
-	// Now replaces time.Now.
+	// Now replaces [time.Now].
 	Now func() time.Time
 
 	// Log receives debug messages. A nil Logger (the zero value) logs nothing.

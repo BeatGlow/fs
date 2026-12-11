@@ -40,8 +40,8 @@ func Interfaces() ([]Iface, error) {
 	return out, nil
 }
 
-// Select returns the interfaces that are up, not loopback and have every
-// flag in need (net.FlagMulticast or net.FlagBroadcast), restricted to names
+// Select returns the interfaces that are up, not loopback and have every flag
+// in need ([net.FlagMulticast] or [net.FlagBroadcast]), restricted to names
 // when names is not empty.
 func Select(all []Iface, names []string, need net.Flags) []Iface {
 	var out []Iface

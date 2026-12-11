@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Options configures a Server. Zero values select the defaults noted.
+// Options configures a [Server]. Zero values select the defaults noted.
 type Options struct {
 	// Dialects lists the dialects the server implements. It answers with
 	// the greatest one the client also offers. Default: 2.0.2, 2.1, 3.0,
@@ -31,7 +31,7 @@ type Options struct {
 	// Capabilities are the global capabilities the server has. Each
 	// response carries the subset that [MS-SMB2] 3.3.5.4 allows for the
 	// selected dialect and the client's own capabilities. Default:
-	// CapLargeMTU | CapEncryption (encryption is only announced for 3.0 and
+	// CapLargeMTU | [CapEncryption] (encryption is only announced for 3.0 and
 	// 3.0.2, and only to clients that set it).
 	Capabilities uint32
 
@@ -41,7 +41,7 @@ type Options struct {
 	// and 3.0.2 encryption is announced only if the list holds
 	// AES-128-CCM. Default: AES-128-GCM, AES-128-CCM, AES-256-GCM,
 	// AES-256-CCM. An empty non-nil list disables encryption. Values other
-	// than CipherAES128CCM, CipherAES128GCM, CipherAES256CCM and
+	// than [CipherAES128CCM], [CipherAES128GCM], [CipherAES256CCM] and
 	// CipherAES256GCM are rejected.
 	Ciphers []uint16
 
@@ -67,7 +67,7 @@ type Options struct {
 	SecurityBuffer []byte
 
 	// ServerGUID is the response's ServerGuid. Default: a fixed non-zero
-	// test value, DefaultServerGUID.
+	// test value, [DefaultServerGUID].
 	ServerGUID [16]byte
 
 	// Credits is the number of credits (message IDs) the server grants on
@@ -201,7 +201,7 @@ type Options struct {
 	// in order, so that tests can list shares that do not exist, hidden
 	// shares such as secret$, printers or odd names. Default: one
 	// STypeDiskTree entry with an empty remark per Shares key, sorted by
-	// name, then IPC$ as STypeIPC|STypeSpecial with the remark
+	// name, then IPC$ as [STypeIPC] | [STypeSpecial] with the remark
 	// "IPC Service". An empty non-nil list returns no shares.
 	ShareList []ShareInfo
 

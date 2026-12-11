@@ -52,7 +52,7 @@ var (
 	fakeOpens  = map[string]int{}
 	fakeClosed = map[string]int{}
 	fakeAddrs  = map[string]netip.Addr{} // fs.WithAddress seen by the last open of each URL
-	fakeCreds  atomic.Value              // pfs.CredentialsProvider seen by the last open
+	fakeCreds  atomic.Value              // fs.CredentialsProvider seen by the last open
 	fakeLog    atomic.Value              // *slog.Logger seen by the last open
 	fakeOpts   atomic.Value              // []string, the option names the last open received
 )

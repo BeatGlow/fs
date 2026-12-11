@@ -115,7 +115,7 @@ type CredentialsProvider interface {
 	Credentials(ctx context.Context, req CredentialRequest) (Credentials, error)
 }
 
-// CredentialsFunc adapts a function to CredentialsProvider.
+// CredentialsFunc adapts a function to [CredentialsProvider].
 type CredentialsFunc func(ctx context.Context, req CredentialRequest) (Credentials, error)
 
 // Credentials calls f(ctx, req).
@@ -123,12 +123,12 @@ func (f CredentialsFunc) Credentials(ctx context.Context, req CredentialRequest)
 	return f(ctx, req)
 }
 
-// ErrNoCredentials is returned by a CredentialsProvider that has nothing
+// ErrNoCredentials is returned by a [CredentialsProvider] that has nothing
 // to offer for a request.
 var ErrNoCredentials = errors.New("fs: no credentials")
 
 // StaticCredentials returns a provider that always answers c on the first
-// attempt and ErrNoCredentials afterwards, so a wrong password fails
+// attempt and [ErrNoCredentials] afterwards, so a wrong password fails
 // instead of looping.
 func StaticCredentials(c Credentials) CredentialsProvider {
 	return CredentialsFunc(func(_ context.Context, req CredentialRequest) (Credentials, error) {

@@ -17,6 +17,7 @@ type window struct {
 	mu    sync.Mutex
 	next  uint64
 	limit uint64
+
 	// wakeCh is closed and replaced when credits arrive or a request
 	// stops counting as in flight.
 	wakeCh chan struct{}

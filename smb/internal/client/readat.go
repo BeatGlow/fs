@@ -18,8 +18,8 @@ import (
 // of them in flight, so the round trip is paid once per window instead of
 // once per chunk.
 //
-// It follows io.ReaderAt: n < len(p) comes with a non-nil error, and
-// io.EOF says the file ended at off+n. A READ answered with fewer bytes
+// It follows [io.ReaderAt]: n < len(p) comes with a non-nil error, and
+// [io.EOF] says the file ended at off+n. A READ answered with fewer bytes
 // than asked marks the end of the file. When the server has granted too
 // few credits for a full chunk, the chunk is read 64 KiB at a time.
 func (c *Client) ReadAt(ctx context.Context, h *Handle, p []byte, off int64) (int, error) {

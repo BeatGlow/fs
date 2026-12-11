@@ -3,9 +3,9 @@ package sftp
 import (
 	"errors"
 	"fmt"
-	"io/fs"
+	gofs "io/fs"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/sftp/internal/client"
 	"github.com/BeatGlow/fs/sftp/internal/session"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
@@ -33,16 +33,16 @@ var (
 	// modification time) between Open and a read that needed a new server
 	// handle after a reconnect. It wraps [github.com/BeatGlow/fs.ErrChanged],
 	// which matches [io/fs.ErrInvalid].
-	ErrChanged = fmt.Errorf("sftp: %w", pfs.ErrChanged)
+	ErrChanged = fmt.Errorf("sftp: %w", fs.ErrChanged)
 
 	errIsDir  = errors.New("is a directory")
-	errNotDir = fmt.Errorf("not a directory: %w", fs.ErrNotExist)
+	errNotDir = fmt.Errorf("not a directory: %w", gofs.ErrNotExist)
 
-	errEscape  = fmt.Errorf("symbolic link leaves the root: %w", fs.ErrInvalid)
-	errLoop    = fmt.Errorf("too many symbolic links: %w", fs.ErrInvalid)
-	errBadLink = fmt.Errorf("invalid symbolic link: %w", fs.ErrInvalid)
-	errIrreg   = fmt.Errorf("not a regular file: %w", fs.ErrInvalid)
-	errTooBig  = fmt.Errorf("sftp: %w", pfs.ErrFileTooLarge)
+	errEscape  = fmt.Errorf("symbolic link leaves the root: %w", gofs.ErrInvalid)
+	errLoop    = fmt.Errorf("too many symbolic links: %w", gofs.ErrInvalid)
+	errBadLink = fmt.Errorf("invalid symbolic link: %w", gofs.ErrInvalid)
+	errIrreg   = fmt.Errorf("not a regular file: %w", gofs.ErrInvalid)
+	errTooBig  = fmt.Errorf("sftp: %w", fs.ErrFileTooLarge)
 )
 
 // Error is a failure the server reported in a STATUS reply. Every [FS] and
@@ -71,33 +71,33 @@ func (e *Error) Error() string {
 // [errors.ErrUnsupported] for OP_UNSUPPORTED.
 func (e *Error) Is(target error) bool {
 	switch target {
-	case fs.ErrNotExist:
+	case gofs.ErrNotExist:
 		return e.Code == CodeNoSuchFile
-	case fs.ErrPermission:
+	case gofs.ErrPermission:
 		return e.Code == CodePermissionDenied
-	case fs.ErrInvalid, errors.ErrUnsupported:
+	case gofs.ErrInvalid, errors.ErrUnsupported:
 		return e.Code == CodeOpUnsupported
 	}
 	return false
 }
 
 // pathError converts err, from the client, the session or this package, into
-// the error returned to callers: a *fs.PathError around an *Error for server
+// the error returned to callers: a *fs.PathError around an [*Error] for server
 // statuses.
 func (c *core) pathError(op, name string, err error) error {
 	if err == nil {
 		return nil
 	}
-	var pe *fs.PathError
+	var pe *gofs.PathError
 	if errors.As(err, &pe) {
 		return err
 	}
 	var se *client.StatusError
 	switch {
 	case c.closed.Load(), errors.Is(err, client.ErrClosed), errors.Is(err, session.ErrClosed):
-		err = fs.ErrClosed
+		err = gofs.ErrClosed
 	case errors.As(err, &se):
 		err = &Error{Op: se.Op, Code: uint32(se.Code), Message: se.Message}
 	}
-	return &fs.PathError{Op: op, Path: name, Err: err}
+	return &gofs.PathError{Op: op, Path: name, Err: err}
 }

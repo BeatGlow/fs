@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
+	gofs "io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -93,7 +93,7 @@ func TestReadFileOverLimitFails(t *testing.T) {
 	// The server reports no size, so the limit is what stops the read.
 	srv := start(t, bigTree(3<<20), &ftptest.Options{NoMLSD: true, NoSIZE: true, ListFormat: ftptest.ListGarbage})
 	f := dialTo(t, srv, "/", WithLimits(0, 0, 0, 1<<20))
-	if _, err := f.ReadFile("big"); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := f.ReadFile("big"); !errors.Is(err, gofs.ErrInvalid) {
 		t.Errorf("ReadFile of 3x maxreadfile: error = %v, want ErrInvalid", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestSmallFileThatGrew(t *testing.T) {
 	defer func() { _ = file.Close() }()
 	m.Set("big", &fstest.MapFile{Data: content(8, 5000), Mode: 0o644, ModTime: modTime}) // grows past SmallFile after Open
 	_, err = file.Read(make([]byte, 10))
-	if !errors.Is(err, pfs.ErrChanged) || errors.Is(err, ErrTooMany) {
-		t.Errorf("Read of a small file that grew: error = %v, want pfs.ErrChanged and not ErrTooMany", err)
+	if !errors.Is(err, fs.ErrChanged) || errors.Is(err, ErrTooMany) {
+		t.Errorf("Read of a small file that grew: error = %v, want fs.ErrChanged and not ErrTooMany", err)
 	}
 }

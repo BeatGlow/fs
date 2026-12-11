@@ -53,7 +53,7 @@ func openFile(ctx context.Context, u *url.URL, _ *OpenConfig) (FS, error) {
 }
 
 // openMemory handles memory:// (fresh empty FS) and memory://name (shared
-// named instance, created empty on first use unless set by RegisterMemory).
+// named instance, created empty on first use unless set by [RegisterMemory]).
 func openMemory(ctx context.Context, u *url.URL, _ *OpenConfig) (FS, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

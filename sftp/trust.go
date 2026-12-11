@@ -7,15 +7,15 @@ import (
 	"github.com/BeatGlow/fs/sftp/internal/session"
 )
 
-// AcceptNew is a [pfs.TrustProvider] that accepts the key of an unknown host
-// and declines a changed key, like OpenSSH with
+// AcceptNew is a [github.com/BeatGlow/fs.TrustProvider] that accepts the key of
+// an unknown host and declines a changed key, like OpenSSH with
 // StrictHostKeyChecking=accept-new. Use it as the ask of [KnownHosts].
 var AcceptNew fs.TrustProvider = fs.TrustFunc(func(_ context.Context, req fs.TrustRequest) (bool, error) {
 	return !req.Changed, nil
 })
 
-// KnownHosts returns a [pfs.ManagedTrustProvider] over the OpenSSH known_hosts
-// file at path; a leading "~/" means the home directory.
+// KnownHosts returns a [github.com/BeatGlow/fs.ManagedTrustProvider] over the
+// OpenSSH known_hosts file at path; a leading "~/" means the home directory.
 //
 // Trust accepts a key that the file lists for the host, without asking. For
 // an unknown host it calls ask with Changed false and, if ask accepts,

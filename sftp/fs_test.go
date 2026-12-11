@@ -94,7 +94,7 @@ func TestFileInfoAttributes(t *testing.T) {
 		t.Fatalf("FileID = %q", ii.FileID())
 	}
 	if id, ok := fs.FileID(fi); ok || id != "" {
-		t.Fatalf("pfs.FileID = %q, %v", id, ok)
+		t.Fatalf("fs.FileID = %q, %v", id, ok)
 	}
 	v := ii.Version()
 	if v == "" || fs.Version(fi) != v {
@@ -115,7 +115,7 @@ func TestFileInfoAttributes(t *testing.T) {
 		t.Fatalf("StatTyped nope = %v", err)
 	}
 	if ti, err := fs.StatTyped(f, "music"); err != nil || ti.FSType() != "sftp" || !ti.IsDir() {
-		t.Fatalf("pfs.StatTyped = %v, %v", ti, err)
+		t.Fatalf("fs.StatTyped = %v, %v", ti, err)
 	}
 }
 
@@ -384,7 +384,7 @@ func TestOpenFile(t *testing.T) {
 	}
 	pf, ok := file.(fs.File)
 	if !ok {
-		t.Fatalf("Open returned %T, not a pfs.File", file)
+		t.Fatalf("Open returned %T, not a fs.File", file)
 	}
 	fi, err := pf.Stat()
 	if err != nil || fi.Name() != "a.flac" || fi.Size() != 4 {

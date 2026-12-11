@@ -21,7 +21,7 @@ import (
 	"github.com/BeatGlow/fs/internal/logx"
 )
 
-// Conn is the packet socket the backend uses. *net.UDPConn implements it.
+// Conn is the packet socket the backend uses. [*net.UDPConn] implements it.
 type Conn interface {
 	ReadFromUDPAddrPort(b []byte) (n int, addr netip.AddrPort, err error)
 	WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error)
@@ -41,7 +41,7 @@ type Endpoint struct {
 	IfaceOf func(netip.Addr) string
 }
 
-// Backend is the SSDP discovery backend. It implements registry.Backend.
+// Backend is the SSDP discovery backend. It implements [registry.Backend].
 type Backend struct {
 	o      Options
 	client *httpx.Client
@@ -49,7 +49,7 @@ type Backend struct {
 
 var _ registry.Backend = (*Backend)(nil)
 
-// New returns a Backend for o.
+// New returns a [Backend] for o.
 func New(o Options) (*Backend, error) {
 	o, err := o.resolved()
 	if err != nil {
@@ -71,7 +71,7 @@ func New(o Options) (*Backend, error) {
 	return &Backend{o: o, client: c}, nil
 }
 
-// Source implements registry.Backend.
+// Source implements [registry.Backend].
 func (*Backend) Source() registry.Source { return registry.SSDP }
 
 type entry struct {
@@ -97,7 +97,7 @@ type run struct {
 	failedN map[string]int       // source -> entries of failed; at most maxFailedPerSource
 }
 
-// Run implements registry.Backend.
+// Run implements [registry.Backend].
 func (b *Backend) Run(ctx context.Context, emit func(registry.Announcement)) error {
 	open := b.o.Endpoints
 	if open == nil {

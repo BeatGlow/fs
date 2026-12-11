@@ -9,14 +9,14 @@ import (
 const MaxStub = 4 << 20
 
 // maxFragments bounds the fragments of one response. A server that sends
-// many tiny fragments stays under MaxStub but holds the call until its
+// many tiny fragments stays under [MaxStub] but holds the call until its
 // timeout; every fragment of a real answer carries a good share of the
 // negotiated fragment size.
 const maxFragments = 4096
 
 // Call runs operation opnum with the NDR-encoded input stub and returns
 // the output stub, reassembled from its response fragments (C706 section
-// 12.6.2). A fault PDU is returned as a *FaultError.
+// 12.6.2). A fault PDU is returned as a [*FaultError].
 //
 // The input must fit in one fragment: a named pipe carries only one
 // write per transceive, and the calls this module makes are small.

@@ -13,7 +13,7 @@ import (
 	"sync"
 )
 
-// pinStore is the file-backed ManagedTrustProvider of NewPinStore.
+// pinStore is the file-backed [ManagedTrustProvider] of [NewPinStore].
 type pinStore struct {
 	path string
 	ask  TrustProvider
@@ -21,7 +21,7 @@ type pinStore struct {
 	mu sync.Mutex // serializes access to the file
 }
 
-// NewPinStore returns a ManagedTrustProvider that keeps accepted server
+// NewPinStore returns a [ManagedTrustProvider] that keeps accepted server
 // fingerprints in the file at path, one "host fingerprint type" line per
 // entry. Blank lines and # comments are kept when the file is rewritten.
 //
@@ -81,7 +81,7 @@ func (s *pinStore) read() ([]pinLine, error) {
 	return lines, nil
 }
 
-// TrustEntries implements ManagedTrustProvider.
+// TrustEntries implements [ManagedTrustProvider].
 func (s *pinStore) TrustEntries(ctx context.Context) ([]TrustEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -101,7 +101,7 @@ func (s *pinStore) TrustEntries(ctx context.Context) ([]TrustEntry, error) {
 	return out, nil
 }
 
-// Trust implements TrustProvider.
+// Trust implements [TrustProvider].
 func (s *pinStore) Trust(ctx context.Context, req TrustRequest) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -175,7 +175,7 @@ func (s *pinStore) endsWithNewline(f *os.File, size int64) bool {
 	return b[0] == '\n'
 }
 
-// RemoveTrust implements ManagedTrustProvider. It rewrites the file through
+// RemoveTrust implements [ManagedTrustProvider]. It rewrites the file through
 // a temporary file and a rename, so a reader never sees a partial file.
 func (s *pinStore) RemoveTrust(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {

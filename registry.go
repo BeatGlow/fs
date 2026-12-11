@@ -14,7 +14,7 @@ import (
 // kind. cfg is never nil; it carries the options passed to Open.
 type Opener func(ctx context.Context, u *url.URL, cfg *OpenConfig) (FS, error)
 
-// ErrUnknownKind is returned by Open when no Opener is registered for the
+// ErrUnknownKind is returned by Open when no [Opener] is registered for the
 // URI scheme.
 var ErrUnknownKind = errors.New("fs: unknown file system kind")
 
@@ -55,7 +55,7 @@ func Kinds() []string {
 }
 
 // Open opens the file system identified by uri, for example
-// "file:///var/data" or "nfs://server/export/path", using the Opener
+// "file:///var/data" or "nfs://server/export/path", using the [Opener]
 // registered for the URI scheme. Query parameters configure the file
 // system (see each protocol's Options); opts supply what cannot appear in
 // a URL, such as credentials, and override query parameters: defaults

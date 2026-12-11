@@ -38,7 +38,7 @@ const (
 
 // Options configures [Dial]. A nil *Options and the zero value both select
 // the defaults. Fields with a url tag can also be set from the query string
-// of an http:// or https:// URL passed to fs.Open; the others only from Go
+// of an http:// or https:// URL passed to [fs.Open]; the others only from Go
 // code. A negative value is an error unless the field says otherwise.
 type Options struct {
 	// Format forces a listing format: "auto", "json", "xml" or "html".
@@ -66,18 +66,18 @@ type Options struct {
 	HTMLTimeZone string `url:"tz"`
 
 	// creds answers authentication challenges. It comes from
-	// fs.WithCredentials; nil means only the user name and password in the
+	// [fs.WithCredentials]; nil means only the user name and password in the
 	// URL, if any, are used.
 	creds fs.CredentialsProvider
 
 	// reqURL is the opened URL without its password, for credentials and
 	// trust requests; name is the advertised server name. roots and trust
-	// come from fs.WithRootCAs and the trust helpers.
+	// come from [fs.WithRootCAs] and the trust helpers.
 	reqURL *url.URL
 	name   string
 	roots  *x509.CertPool
 
-	// addr is the address from fs.WithAddress, or invalid.
+	// addr is the address from [fs.WithAddress], or invalid.
 	addr  netip.Addr
 	trust *httpx.Trust
 
@@ -95,20 +95,19 @@ type Options struct {
 	// later. Not settable from a URL.
 	TLSConfig *tls.Config
 
-	// InsecureSkipVerify turns off verification of the server's TLS
-	// certificate and host name, for servers with a self-signed certificate
-	// such as a home NAS. It is dangerous: anyone on the path can
-	// impersonate the server and read or change what you send and get,
-	// including credentials. Default false. When TLSConfig is set, a clone
-	// of it gets the flag; otherwise the client uses a new configuration
-	// with TLS 1.2 as the minimum. Ignored when Transport is set. A warning
-	// ("TLS certificate verification is disabled", with the redacted URL)
-	// goes to the logger of fs.WithLogger once per Dial, if there is one. Not settable from a URL, so a pasted
-	// link cannot turn it on.
+	// InsecureSkipVerify turns off verification of the server's TLS certificate
+	// and host name, for servers with a self-signed certificate such as a home
+	// NAS. It is dangerous: anyone on the path can impersonate the server and read
+	// or change what you send and get, including credentials. Default false. When
+	// TLSConfig is set, a clone of it gets the flag; otherwise the client uses a
+	// new configuration with TLS 1.2 as the minimum. Ignored when Transport is
+	// set. A warning ("TLS certificate verification is disabled", with the
+	// redacted URL) goes to the logger of [fs.WithLogger] once per [Dial], if
+	// there is one. Not settable from a URL, so a pasted link cannot turn it on.
 	InsecureSkipVerify bool
 
 	// Proxy chooses the proxy for a request. Nil means
-	// net/http.ProxyFromEnvironment. Not settable from a URL.
+	// [net/http.ProxyFromEnvironment]. Not settable from a URL.
 	Proxy func(*http.Request) (*url.URL, error)
 
 	// Transport replaces the transport the client would build, and with
@@ -116,7 +115,7 @@ type Options struct {
 	// settable from a URL.
 	Transport http.RoundTripper
 
-	// log is built from fs.WithLogger; the nil Logger logs nothing.
+	// log is built from [fs.WithLogger]; the nil Logger logs nothing.
 	log logx.Logger
 
 	// DialTimeout bounds establishing a connection. Default 10s. Query
@@ -165,20 +164,19 @@ type Options struct {
 
 	// MaxReadFile caps the size of a file that ReadFile accepts, in bytes.
 	// A larger file fails before any of it is read, with an error that
-	// matches fs.ErrInvalid; the cap also applies while reading, whatever
+	// matches [fs.ErrInvalid]; the cap also applies while reading, whatever
 	// size the server announced. Use Open and Read to stream bigger files.
 	// Default 256 MiB. Query parameter: maxreadfile.
 	MaxReadFile int64 `url:"maxreadfile"`
 
-	// StatMissing makes DirEntry.Info fetch what a listing left out. An
-	// entry that is a file without an exact size (Generic and rounded HTML
-	// listings, and any page without a size column) answers Info with one
-	// HEAD request, made on the first call and then cached.
-	// fs.EntryInfoContext(ctx, entry) does the same under a context. This costs one
-	// request per file that is inspected, so it suits walks that need sizes
-	// for few files. Default false: Info returns what the listing says, and
-	// Attr.SizeExact tells whether to trust the size. Query parameter:
-	// statmissing.
+	// StatMissing makes DirEntry.Info fetch what a listing left out. An entry that
+	// is a file without an exact size (Generic and rounded HTML listings, and any
+	// page without a size column) answers Info with one HEAD request, made on the
+	// first call and then cached. [fs.EntryInfoContext](ctx, entry) does the same
+	// under a context. This costs one request per file that is inspected, so it
+	// suits walks that need sizes for few files. Default false: Info returns what
+	// the listing says, and Attr.SizeExact tells whether to trust the size. Query
+	// parameter: statmissing.
 	StatMissing bool `url:"statmissing"`
 
 	// UserAgent is the User-Agent header. Default "github.com/BeatGlow/fs". Query
@@ -187,16 +185,16 @@ type Options struct {
 }
 
 // Option sets one or more fields of [Options]. Pass options to [Dial], or to
-// fs.Open next to a URL: they apply after the URL's query parameters, in the
-// order given, so the last one wins. An Option implements fs.OpenOption for
-// the kinds "http" and "https"; fs.Open rejects it for any other kind with
-// fs.ErrOptionKind.
+// [fs.Open] next to a URL: they apply after the URL's query parameters, in the
+// order given, so the last one wins. An Option implements [fs.OpenOption] for
+// the kinds "http" and "https"; [fs.Open] rejects it for any other kind with
+// [fs.ErrOptionKind].
 //
 // Credentials and the logger are not options of this package: pass
-// fs.WithCredentials and fs.WithLogger.
+// [fs.WithCredentials] and [fs.WithLogger].
 type Option func(*Options)
 
-// ApplyOpen implements fs.OpenOption.
+// ApplyOpen implements [fs.OpenOption].
 func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
@@ -213,7 +211,7 @@ func (o *Options) apply(opts []Option) {
 	}
 }
 
-// WithFormat sets Format, the listing format. URL parameter: format.
+// WithFormat sets [Format], the listing format. URL parameter: format.
 func WithFormat(f Format) Option { return func(o *Options) { o.Format = f } }
 
 // WithListingLimits sets MaxListingBytes and MaxEntries. A zero argument
@@ -322,7 +320,7 @@ func setIfNonZero(p *time.Duration, d time.Duration) {
 	}
 }
 
-// settings is Options with every default applied.
+// settings is [Options] with every default applied.
 type settings struct {
 	Options
 	loc *time.Location
@@ -332,7 +330,8 @@ func (s settings) limits() index.Limits {
 	return index.Limits{MaxBytes: s.MaxListingBytes, MaxEntries: s.MaxEntries}
 }
 
-// errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
+// errInvalidOption wraps option errors so [errors.Is](err, [fs.ErrInvalid])
+// holds.
 var errInvalidOption = fmt.Errorf("http: invalid option: %w", fs.ErrInvalid)
 
 // resolved validates o and returns it with defaults filled in. It does not

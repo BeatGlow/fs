@@ -178,7 +178,7 @@ func (c *Client) Open(ctx context.Context, p string) (Handle, error) {
 	return Handle(r.Handle), nil
 }
 
-// CloseHandle releases a handle from Open.
+// CloseHandle releases a handle from [Client.Open].
 func (c *Client) CloseHandle(ctx context.Context, h Handle) error {
 	return c.expectOK(ctx, "close", &wire.Close{Handle: string(h)})
 }
@@ -230,7 +230,7 @@ func (c *Client) Read(ctx context.Context, h Handle, off uint64, n int) ([]byte,
 // keeps sending empty pages gives [ErrNoProgress]; more than
 // [Config.MaxDirEntries] entries gives [ErrTooManyEntries]. Attrs can be
 // empty in an entry (some servers omit them); the caller decides whether to
-// LStat it.
+// [Client.LStat] it.
 func (c *Client) ReadDir(ctx context.Context, p string) ([]DirEntry, error) {
 	r, err := expect[*wire.HandleReply](ctx, c, "opendir", &wire.PathRequest{Kind: wire.TypeOpenDir, Path: p})
 	if err != nil {

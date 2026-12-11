@@ -27,17 +27,21 @@ const (
 	// maxRetries is how many times one operation runs again on a new
 	// connection after the old one died.
 	maxRetries = 3
+
 	// maxTimeouts is how many timeouts in a row tear the connection down.
 	maxTimeouts = 2
+
 	// lstatFanout bounds the LSTAT requests a listing sends at once when
 	// the server leaves attributes out of its READDIR replies.
 	lstatFanout = 32
+
 	// readFileChunk is the size of one ReadAt of ReadFile.
 	readFileChunk = 4 << 20
 
 	// readFilePrealloc caps the buffer ReadFile allocates before any data
 	// arrives, since the file size it is based on comes from the server.
 	readFilePrealloc = 16 << 20
+
 	// closeTimeout bounds the CLOSE of a handle.
 	closeTimeout = 5 * time.Second
 )
@@ -59,8 +63,8 @@ type core struct {
 
 // FS is a read-only view of a directory on an SFTP server. It implements
 // [io/fs.FS], [io/fs.ReadFileFS], [io/fs.ReadDirFS], [io/fs.StatFS] and
-// [io/fs.SubFS], and the github.com/BeatGlow/fs interfaces on top of them. All methods
-// are safe for concurrent use. Create one with [Dial].
+// [io/fs.SubFS], and the [github.com/BeatGlow/fs] interfaces on top of them.
+// All methods are safe for concurrent use. Create one with [Dial].
 //
 // Symbolic links are followed on the client, one LSTAT per path component,
 // and a link that leads out of the root of the view is an error that matches
@@ -82,7 +86,7 @@ var (
 	_ gofs.SubFS      = (*FS)(nil)
 )
 
-// dialOptions is Dial with the options collected and the address known.
+// dialOptions is [Dial] with the options collected and the address known.
 func dialOptions(ctx context.Context, opts Options, addr, dialAddr, rootPath string) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
@@ -251,7 +255,7 @@ func (f *FS) Stat(name string) (gofs.FileInfo, error) {
 	return f.StatContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// StatContext is like Stat and honours ctx.
+// StatContext is like [FS.Stat] and honours ctx.
 func (f *FS) StatContext(ctx context.Context, name string) (fs.FileInfo, error) {
 	fi, err := f.stat(ctx, name)
 	if err != nil {
@@ -280,12 +284,12 @@ func (f *FS) stat(ctx context.Context, name string) (*fileInfo, error) {
 	return newInfo(baseName(name), r.attrs), nil
 }
 
-// StatTyped is like Stat but also reports the file system type, "sftp".
+// StatTyped is like [FS.Stat] but also reports the file system type, "sftp".
 func (f *FS) StatTyped(name string) (fs.TypedFileInfo, error) {
 	return f.StatTypedContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// StatTypedContext is like StatTyped and honours ctx.
+// StatTypedContext is like [FS.StatTyped] and honours ctx.
 func (f *FS) StatTypedContext(ctx context.Context, name string) (fs.TypedFileInfo, error) {
 	fi, err := f.stat(ctx, name)
 	if err != nil {
@@ -299,11 +303,11 @@ func (f *FS) ReadDir(name string) ([]gofs.DirEntry, error) {
 	return f.ReadDirContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadDirContext is like ReadDir and honours ctx. The entries come from
+// ReadDirContext is like [FS.ReadDir] and honours ctx. The entries come from
 // READDIR replies, which carry the attributes of each entry, so a listing
 // needs no request per entry; a server that leaves the attributes out gets
 // one LSTAT per entry. An entry that is a symbolic link reports the link's
-// own type; use Stat to see its target. Names that are not valid UTF-8 are
+// own type; use [FS.Stat] to see its target. Names that are not valid UTF-8 are
 // left out.
 func (f *FS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
 	if err := check("readdir", name); err != nil {
@@ -406,7 +410,7 @@ func (f *FS) ReadFile(name string) ([]byte, error) {
 	return f.ReadFileContext(nil, name) //nolint:staticcheck // nil means no cancellation
 }
 
-// ReadFileContext is like ReadFile and honours ctx. It reads in pieces of
+// ReadFileContext is like [FS.ReadFile] and honours ctx. It reads in pieces of
 // 4 MiB, each with its own CallTimeout.
 func (f *FS) ReadFileContext(ctx context.Context, name string) ([]byte, error) {
 	file, err := f.open(ctx, "readfile", name)
@@ -484,7 +488,7 @@ func (f *FS) Open(name string) (gofs.File, error) {
 	return file, nil
 }
 
-// OpenContext is like Open and honours ctx. A regular file holds an open
+// OpenContext is like [FS.Open] and honours ctx. A regular file holds an open
 // slot (see [Options.MaxOpenFiles]) and a server handle until it is closed.
 func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 	file, err := f.open(ctx, "open", name)

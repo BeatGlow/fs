@@ -33,7 +33,7 @@ type Initiator struct {
 	gotMIC    bool
 }
 
-// NewInitiator returns an Initiator that offers m as its only mechanism.
+// NewInitiator returns an [Initiator] that offers m as its only mechanism.
 func NewInitiator(m Mechanism) *Initiator {
 	return &Initiator{mech: m}
 }
@@ -89,13 +89,14 @@ func (i *Initiator) Step(serverToken []byte) (out []byte, done bool, err error) 
 	return out, done, nil
 }
 
-// Finish ends a negotiation that the outer protocol reports as complete
-// when the server's last message carried no SPNEGO token, as an SMB
-// SESSION_SETUP response may (MS-SMB2 section 3.2.5.3.1). RFC 4178 section
-// 5 still applies: if the server asked for request-mic, the mechanism has a
-// key and no mechListMIC came, Finish fails with ErrMissingMIC. It also
-// fails before InitToken and after a failed Step. After Finish, or a Step
-// that returned done, the negotiation is over and Finish returns nil again.
+// Finish ends a negotiation that the outer protocol reports as complete when
+// the server's last message carried no SPNEGO token, as an SMB SESSION_SETUP
+// response may (MS-SMB2 section 3.2.5.3.1). RFC 4178 section 5 still applies:
+// if the server asked for request-mic, the mechanism has a key and no
+// mechListMIC came, Finish fails with [ErrMissingMIC]. It also fails before
+// [Initiator.InitToken] and after a failed [Initiator.Step]. After Finish, or a
+// [Initiator.Step] that returned done, the negotiation is over and Finish
+// returns nil again.
 func (i *Initiator) Finish() error {
 	switch {
 	case !i.started:

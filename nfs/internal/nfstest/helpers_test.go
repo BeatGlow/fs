@@ -139,9 +139,11 @@ type env struct {
 
 	// NFSv4.0
 	clientid uint64
+
 	// NFSv4.1+
 	sid     nfs4.Sessionid4
 	nextSeq uint32
+
 	// owner seqid counters per open-owner (4.0)
 	ownerSeq map[string]uint32
 	names    map[string]string // filehandle to last path component

@@ -228,6 +228,7 @@ func TestPendingAndCancel(t *testing.T) {
 	}
 	tests := []struct {
 		name string
+
 		// serve answers the request with id mid; it returns the AsyncId
 		// the CANCEL must carry, or -1 when no CANCEL is expected.
 		serve   func(srv pipeServer, mid uint64) int64

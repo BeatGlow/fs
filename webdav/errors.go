@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
+	gofs "io/fs"
 	"net/http"
 	"net/url"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 )
 
 // ErrChanged reports that a file changed on the server after it was opened.
 // It wraps [github.com/BeatGlow/fs.ErrChanged], which matches
 // [io/fs.ErrInvalid].
-var ErrChanged = fmt.Errorf("webdav: %w", pfs.ErrChanged)
+var ErrChanged = fmt.Errorf("webdav: %w", fs.ErrChanged)
 
 // Error is a failure reported by the server through an HTTP status. Every
 // [FS] and [File] method wraps it in a [*io/fs.PathError].
@@ -46,7 +46,7 @@ func (e *Error) Error() string {
 	return s
 }
 
-// Unwrap returns Err, or the io/fs sentinel that matches the status:
+// Unwrap returns Err, or the [io/fs] sentinel that matches the status:
 // [io/fs.ErrNotExist] for 404 and 410, [io/fs.ErrPermission] for 401 and
 // 403, [errors.ErrUnsupported] for 405 and 501. It returns nil for other
 // statuses.
@@ -56,9 +56,9 @@ func (e *Error) Unwrap() error {
 	}
 	switch e.Status {
 	case http.StatusNotFound, http.StatusGone:
-		return fs.ErrNotExist
+		return gofs.ErrNotExist
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fs.ErrPermission
+		return gofs.ErrPermission
 	case http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		return errors.ErrUnsupported
 	}
@@ -75,18 +75,18 @@ func (e changedError) Error() string {
 func (e changedError) Unwrap() []error { return []error{ErrChanged, e.detail} }
 
 // pathError converts err, from httpx or from this package, into the error
-// returned to callers: a *fs.PathError with op in io/fs style ("stat",
-// "read") around an *Error for server statuses.
+// returned to callers: a *fs.PathError with op in [io/fs] style ("stat",
+// "read") around an [*Error] for server statuses.
 func (c *core) pathError(op, name string, err error) error {
 	if err == nil {
 		return nil
 	}
-	var pe *fs.PathError
+	var pe *gofs.PathError
 	if errors.As(err, &pe) {
 		return err
 	}
 	if c.closed.Load() {
-		err = fs.ErrClosed
+		err = gofs.ErrClosed
 	}
 	var he *httpx.Error
 	switch {
@@ -97,7 +97,7 @@ func (c *core) pathError(op, name string, err error) error {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		// keep the context error visible to errors.Is
 	}
-	return &fs.PathError{Op: op, Path: name, Err: err}
+	return &gofs.PathError{Op: op, Path: name, Err: err}
 }
 
 // redactedPath returns the path of a redacted URL string, or the string

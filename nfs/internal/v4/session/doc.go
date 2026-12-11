@@ -1,5 +1,7 @@
-// Package session manages the client ID and session of an NFSv4.1 or 4.2
-// connection and sends compounds through it.
+// Package session implements NFS sessions.
+//
+// It manages the client ID and session of a connection and sends compounds
+// through it. Sessions exist in NFSv4.1 and 4.2.
 //
 // [Create] runs EXCHANGE_ID, CREATE_SESSION and RECLAIM_COMPLETE. After
 // that, [Session.Do] prepends SEQUENCE to every compound, using a slot of

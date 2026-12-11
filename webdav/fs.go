@@ -53,11 +53,12 @@ type FS struct {
 // with Depth 0 instead. ctx bounds only this probe. Call [FS.Close] to
 // release idle connections.
 //
-// Dial treats URL and options as [fs.Open] does: the query parameters are
-// the url tags of [Options], and opts apply after them in the order given.
-// opts mix this package's [Option] values with [fs.WithCredentials] and
-// [fs.WithLogger]; an option for another kind of file system fails with
-// [fs.ErrOptionKind].
+// Dial treats URL and options as [github.com/BeatGlow/fs.Open] does: the query
+// parameters are the url tags of [Options], and opts apply after them in the
+// order given. opts mix this package's [Option] values with
+// [github.com/BeatGlow/fs.WithCredentials] and
+// [github.com/BeatGlow/fs.WithLogger]; an option for another kind of file
+// system fails with [github.com/BeatGlow/fs.ErrOptionKind].
 func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -72,7 +73,7 @@ func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error
 	return openKind(ctx, u, cfg, "webdav")
 }
 
-// dialOptions is Dial with the options already collected.
+// dialOptions is [Dial] with the options already collected.
 func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {

@@ -47,7 +47,7 @@ func releaseEncoder(e *xdr.Encoder) {
 	}
 }
 
-// Config configures a [Client]. Prog, Vers and Cred are sent in every call.
+// Config configures a [Client]. Prog, Vers and [Cred] are sent in every call.
 type Config struct {
 	Prog, Vers uint32
 	Cred       Cred // the zero value is sent as AUTH_NONE
@@ -100,7 +100,7 @@ type Client struct {
 	readerDone chan struct{}
 }
 
-// NewClient returns a Client that speaks RPC program cfg.Prog version
+// NewClient returns a [Client] that speaks RPC program cfg.Prog version
 // cfg.Vers over conn and starts its reader goroutine. The client owns conn.
 func NewClient(conn net.Conn, cfg Config) *Client {
 	if cfg.MaxInFlight <= 0 {
@@ -243,7 +243,7 @@ func (c *Client) acquire(ctx context.Context, sem chan struct{}) error {
 // Errors: [*AcceptError] and [*RejectError] describe a call the server did
 // not execute. [ErrTrailingData] or an xdr error means the results did not
 // match res. If the client is dead the error wraps the cause from
-// [Client.Err], so errors.Is(err, [ErrClosed]) detects Close.
+// [Client.Err], so [errors.Is](err, [ErrClosed]) detects [Client.Close].
 func (c *Client) Call(ctx context.Context, proc uint32, args xdr.Marshaler, res xdr.Unmarshaler) error {
 	select {
 	case <-c.done:

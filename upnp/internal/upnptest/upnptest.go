@@ -1,8 +1,3 @@
-// Package upnptest is a fake UPnP MediaServer for tests: an httptest.Server
-// that serves a device description, a ContentDirectory control endpoint
-// (Browse, GetSystemUpdateID, GetSortCapabilities) and the media bytes, from
-// a tree of Nodes. Fields of Server switch on the server quirks the client
-// must survive.
 package upnptest
 
 import (
@@ -11,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	iofs "io/fs"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/http/httptest"
@@ -27,13 +22,13 @@ import (
 
 // Node is one object of the fake content directory.
 type Node struct {
-	// ID is the object ID. Empty IDs are filled in by New.
+	// ID is the object ID. Empty IDs are filled in by [New].
 	ID string
 
 	// Title is dc:title.
 	Title string
 
-	// Class is upnp:class; New fills in a default.
+	// Class is upnp:class; [New] fills in a default.
 	Class string
 
 	// Container makes the node a container.
@@ -100,28 +95,40 @@ type Server struct {
 
 	// IgnoreCount returns every child regardless of RequestedCount.
 	IgnoreCount bool
+
 	// ZeroTotal reports TotalMatches 0.
 	ZeroTotal bool
+
 	// RepeatPages answers every StartingIndex with the first page.
 	RepeatPages bool
+
 	// Fault200 answers Browse faults with HTTP 200.
 	Fault200 bool
+
 	// EmptyEnvelope answers Browse with an envelope without a response.
 	EmptyEnvelope bool
+
 	// NoRanges ignores Range headers on media and sends the whole body.
 	NoRanges bool
+
 	// BadContentRange sends a 206 whose Content-Range starts one byte late.
 	BadContentRange bool
+
 	// NoContentLength streams media without Content-Length or ranges.
 	NoContentLength bool
+
 	// RejectHead answers HEAD on media with 405.
 	RejectHead bool
+
 	// RejectFilter answers Browse with fault 402 unless Filter is "*".
 	RejectFilter bool
+
 	// SortCaps is the GetSortCapabilities answer.
 	SortCaps string
+
 	// RawResult, when set, is sent as the Browse Result verbatim.
 	RawResult string
+
 	// Delay is slept before every control response.
 	Delay time.Duration
 
@@ -195,12 +202,12 @@ func extOf(n *Node) string {
 	return ".bin"
 }
 
-// FromFS builds a Node tree from fsys: directories become containers,
+// FromFS builds a [Node] tree from fsys: directories become containers,
 // files items with their bytes as content.
-func FromFS(fsys iofs.FS) (*Node, error) {
+func FromFS(fsys fs.FS) (*Node, error) {
 	var build func(dir string, n *Node) error
 	build = func(dir string, n *Node) error {
-		ents, err := iofs.ReadDir(fsys, dir)
+		ents, err := fs.ReadDir(fsys, dir)
 		if err != nil {
 			return err
 		}
@@ -212,7 +219,7 @@ func FromFS(fsys iofs.FS) (*Node, error) {
 					return err
 				}
 			} else {
-				b, err := iofs.ReadFile(fsys, p)
+				b, err := fs.ReadFile(fsys, p)
 				if err != nil {
 					return err
 				}
@@ -231,7 +238,7 @@ func FromFS(fsys iofs.FS) (*Node, error) {
 // Lock locks the quirk fields and the tree.
 func (s *Server) Lock() { s.mu.Lock() }
 
-// Unlock unlocks what Lock locked.
+// Unlock unlocks what [Server.Lock] locked.
 func (s *Server) Unlock() { s.mu.Unlock() }
 
 // DescURL returns the absolute description URL.

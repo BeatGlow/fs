@@ -52,7 +52,7 @@ func (c *Conn) interim(r *Response) {
 // cancel sends an SMB2 CANCEL for the request with message id mid
 // (section 3.2.4.24). It takes no message id and gets no response. The
 // write runs in the background, so a caller whose context has ended
-// returns at once; Close waits for it.
+// returns at once; [Conn.Close] waits for it.
 func (c *Conn) cancel(mid, asyncID uint64, cl *call) {
 	h := wire.Header{
 		Command:   wire.CmdCancel,

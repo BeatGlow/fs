@@ -352,6 +352,7 @@ func TestShareEncryption(t *testing.T) {
 	tests := []struct {
 		name string
 		e    encSetup
+
 		// wantDenied: an unencrypted CREATE on the share fails.
 		wantDenied bool
 	}{

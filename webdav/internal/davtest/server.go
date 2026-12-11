@@ -296,7 +296,7 @@ type reply struct {
 	header http.Header
 	body   []byte
 
-	// content replies go through http.ServeContent.
+	// content replies go through [http.ServeContent].
 	content bool
 	data    []byte
 	mod     time.Time

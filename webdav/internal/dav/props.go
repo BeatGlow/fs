@@ -276,7 +276,7 @@ func ParseStatus(s string) (int, error) {
 }
 
 // nextField returns the first run of non-space characters of s and the text
-// after it. Space is what unicode.IsSpace says, as for strings.Fields.
+// after it. Space is what [unicode.IsSpace] says, as for [strings.Fields].
 func nextField(s string) (field, rest string) {
 	start := -1
 	for i, r := range s {

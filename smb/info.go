@@ -56,7 +56,8 @@ type Attr struct {
 	lastWrite, change wire.FileTime
 }
 
-// fileInfo implements fs.FileInfo, pfs.IdentityInfo and pfs.TypedFileInfo.
+// fileInfo implements [io/fs.FileInfo], [github.com/BeatGlow/fs.IdentityInfo]
+// and [github.com/BeatGlow/fs.TypedFileInfo].
 type fileInfo struct {
 	name string
 	mode gofs.FileMode
@@ -111,7 +112,7 @@ func (fi *fileInfo) ModTime() time.Time  { return fi.attr.LastWriteTime }
 func (fi *fileInfo) Mode() gofs.FileMode { return fi.mode }
 func (fi *fileInfo) IsDir() bool         { return fi.mode.IsDir() }
 
-// Sys returns a copy of the *Attr.
+// Sys returns a copy of the [*Attr].
 func (fi *fileInfo) Sys() any {
 	a := fi.attr
 	return &a
@@ -155,7 +156,7 @@ func (fi *fileInfo) FSType() string { return kind }
 
 func (fi *fileInfo) String() string { return fs.FormatFileInfo(fi) }
 
-// dirEntry adapts a fileInfo to fs.DirEntry.
+// dirEntry adapts a fileInfo to [io/fs.DirEntry].
 type dirEntry struct{ info *fileInfo }
 
 func (e dirEntry) Name() string                 { return e.info.name }

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// DefaultMaxSources is the number of sources a discovery backend's Limiter
+// DefaultMaxSources is the number of sources a discovery backend's [Limiter]
 // tracks.
 const DefaultMaxSources = 4096
 
@@ -30,7 +30,7 @@ type bucket struct {
 	last   time.Time
 }
 
-// NewLimiter returns a Limiter that lets each source send perSecond packets
+// NewLimiter returns a [Limiter] that lets each source send perSecond packets
 // a second, with a burst of the same size, and tracks at most maxSources
 // sources. A perSecond of zero or less allows everything.
 func NewLimiter(perSecond, maxSources int) *Limiter {

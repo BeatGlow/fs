@@ -8,7 +8,7 @@ import (
 )
 
 // readAhead prefetches the chunks that follow a sequential read pattern. It
-// is owned by one File: the prefetch goroutines run on a context that ends
+// is owned by one [File]: the prefetch goroutines run on a context that ends
 // when the file or the file system closes, and stop waits for them.
 //
 // The first read of a file never triggers prefetching, so a small read at

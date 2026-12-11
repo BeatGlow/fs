@@ -20,7 +20,7 @@ type Base struct {
 	path string // decoded, without trailing slash; "" for the root
 }
 
-// NewBase returns a Base for the request URL u, which must be an absolute
+// NewBase returns a [Base] for the request URL u, which must be an absolute
 // http or https URL with a clean path.
 func NewBase(u *url.URL) (*Base, error) {
 	if err := checkOrigin(u); err != nil {
@@ -66,7 +66,7 @@ func (b *Base) Resolve(href string) (Ref, error) {
 }
 
 // resolveFast handles the common href, an absolute path of plain bytes and
-// well-formed percent escapes, without url.Parse and ResolveReference. It
+// well-formed percent escapes, without [url.Parse] and ResolveReference. It
 // reports ok only for an href that resolveSlow accepts with the same result;
 // for anything else (a rejected href, an unusual byte, a reference with a
 // scheme, host, query or fragment, dot segments) it declines, and resolveSlow
@@ -131,7 +131,7 @@ func (b *Base) resolveFast(href string) (Ref, bool) {
 // plainPathByte reports whether c may appear unescaped in a path that
 // resolveFast accepts: unreserved and sub-delimiter characters, ':', '@' and
 // '/'. Everything else (space, controls, non-ASCII, '?', '#', '\\', '[') is
-// left to url.Parse.
+// left to [url.Parse].
 func plainPathByte(c byte) bool {
 	switch {
 	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':

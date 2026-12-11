@@ -362,6 +362,7 @@ func TestIntegrationEncryption(t *testing.T) {
 	tests := []struct {
 		name string
 		url  string
+
 		// tree: the share asks for encryption; session: every request is
 		// encrypted on 3.x; needs3: the dial fails on 2.x.
 		tree, session, needs3 bool

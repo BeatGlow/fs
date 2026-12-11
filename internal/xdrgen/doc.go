@@ -1,6 +1,9 @@
-// Package xdrgen parses RPC language (RPCL, RFC 4506 section 6 and RFC 5531
-// section 12) specifications and generates Go encoders and decoders on top
-// of package xdr.
+// Package xdrgen implements a Go code generator for RPC language
+// specifications.
+//
+// It parses RPCL (RFC 4506 section 6 and RFC 5531 section 12) and generates
+// encoders and decoders on top of package
+// [github.com/BeatGlow/fs/internal/xdr].
 //
 // # Name mapping
 //
@@ -27,7 +30,7 @@
 //     arm. Arms whose type is a struct or union are pointers, and the
 //     encoder checks that exactly the selected arm is set. Other arms are
 //     plain values. Decoding rejects a discriminant that matches no arm
-//     and no default with [xdr.ErrInvalid].
+//     and no default with [github.com/BeatGlow/fs/internal/xdr.ErrInvalid].
 //   - typedef: a defined type (not an alias) with its own methods.
 //   - opaque<N>: []byte; opaque[N]: [N]byte; string<N>: string.
 //   - T<N>: []T; T[N]: [N]T; *T: *T.
@@ -35,8 +38,8 @@
 //     int64, uint64, bool. The names int32_t, uint32_t, int64_t and
 //     uint64_t are accepted when the specification does not define them.
 //
-// Every generated type has MarshalXDR and UnmarshalXDR methods. Declared
-// maxima are enforced on both sides. A struct whose last field is an
-// optional pointer to itself (a linked list) is encoded and decoded
-// iteratively; other optional data is bounded by [xdr.Decoder.Enter].
+// Every generated type has MarshalXDR and UnmarshalXDR methods. Declared maxima
+// are enforced on both sides. A struct whose last field is an optional pointer
+// to itself (a linked list) is encoded and decoded iteratively; other optional
+// data is bounded by [github.com/BeatGlow/fs/internal/xdr.Decoder.Enter].
 package xdrgen

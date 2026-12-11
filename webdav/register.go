@@ -26,7 +26,7 @@ func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error) {
 	return f, nil
 }
 
-// openKind is the code path of the registry opener and of Dial. kind selects
+// openKind is the code path of the registry opener and of [Dial]. kind selects
 // the protocol options in cfg.
 func openKind(ctx context.Context, u *url.URL, cfg *fs.OpenConfig, kind string) (*FS, error) {
 	var o Options

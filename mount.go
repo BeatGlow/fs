@@ -88,7 +88,7 @@ var (
 // and a mount point always appears as a directory even if base holds a regular
 // file there.
 //
-// Mount panics if path does not satisfy [iofs.ValidPath] or if base or other
+// Mount panics if path does not satisfy [io/fs.ValidPath] or if base or other
 // is nil.
 func Mount(base FS, path string, other FS) FS {
 	if !fs.ValidPath(path) {
@@ -158,9 +158,9 @@ func joinName(dir, elem string) string {
 	return dir + "/" + elem
 }
 
-// fixErr rewrites the path of a *PathError to the name the caller used. Any
-// other error, including one that wraps a *PathError, is returned unchanged so
-// that outer error types and their methods survive.
+// fixErr rewrites the path of a [*PathError] to the name the caller used. Any
+// other error, including one that wraps a [*PathError], is returned unchanged
+// so that outer error types and their methods survive.
 func fixErr(err error, name string) error {
 	if pe, ok := err.(*PathError); ok { //nolint:errorlint // exact type on purpose, see above
 		return &PathError{Op: pe.Op, Path: name, Err: pe.Err}
@@ -175,7 +175,7 @@ func invalid(op, name string) error {
 // Open opens the named file.
 func (m *mountFS) Open(name string) (fs.File, error) { return openPlain(m, name) }
 
-// OpenContext is like Open but returns a File and passes ctx to the file
+// OpenContext is like Open but returns a [File] and passes ctx to the file
 // system that serves name.
 func (m *mountFS) OpenContext(ctx context.Context, name string) (File, error) {
 	if err := checkCtx(ctx, "open", name); err != nil {
@@ -229,7 +229,7 @@ func isDirFile(f File) bool {
 	return err == nil && info.IsDir()
 }
 
-// Stat returns the FileInfo for the named file.
+// Stat returns the [FileInfo] for the named file.
 func (m *mountFS) Stat(name string) (FileInfo, error) { return m.StatContext(noCtx, name) }
 
 // StatContext is like Stat but passes ctx to the file system that serves name.
@@ -402,7 +402,7 @@ func (m *mountFS) Sub(dir string) (fs.FS, error) {
 
 var errMountIsDir = errors.New("is a directory")
 
-// renamedInfo overrides the name of a FileInfo.
+// renamedInfo overrides the name of a [FileInfo].
 type renamedInfo struct {
 	FileInfo
 	name string
@@ -419,7 +419,7 @@ type renamedIdentityInfo struct {
 func (r renamedIdentityInfo) FileID() string  { return r.id.FileID() }
 func (r renamedIdentityInfo) Version() string { return r.id.Version() }
 
-// renameInfo returns info under a new name, preserving IdentityInfo.
+// renameInfo returns info under a new name, preserving [IdentityInfo].
 func renameInfo(info FileInfo, name string) FileInfo {
 	r := renamedInfo{FileInfo: info, name: name}
 	if id, ok := info.(IdentityInfo); ok {

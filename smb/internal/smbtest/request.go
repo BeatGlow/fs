@@ -1,6 +1,6 @@
 package smbtest
 
-// decodeRequest fills a Request log entry from a request message. It reads
+// decodeRequest fills a [Request] log entry from a request message. It reads
 // the fields independently of the command handlers and leaves a field zero
 // if the message is too short to carry it.
 func decodeRequest(h header, msg []byte) Request {

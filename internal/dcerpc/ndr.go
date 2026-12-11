@@ -69,7 +69,7 @@ type Decoder struct {
 	err error
 }
 
-// NewDecoder returns a Decoder over stub.
+// NewDecoder returns a [Decoder] over stub.
 func NewDecoder(stub []byte) *Decoder { return &Decoder{b: stub} }
 
 // Err returns the first decoding error, or nil.

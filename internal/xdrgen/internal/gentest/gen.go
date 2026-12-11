@@ -1,6 +1,3 @@
-// Package gentest holds generated code for the xdrgen snippets in
-// ../../testdata, so that tests can exercise the generated encoders and
-// decoders at run time.
 package gentest
 
 //go:generate go run github.com/BeatGlow/fs/internal/xdrgen/cmd/xdrgen -in ../../testdata/basic.x -pkg gentest -out zz_basic.go

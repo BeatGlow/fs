@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"time"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
@@ -42,7 +42,7 @@ const (
 type Options struct {
 	// Desc is the path of the device description on the host, for example
 	// "/rootDesc.xml". Empty tries a short list of common paths. Ignored
-	// when Dial is given an http:// description URL. Query parameter: desc.
+	// when [Dial] is given an http:// description URL. Query parameter: desc.
 	Desc string `url:"desc"`
 
 	// Root is the object ID mounted as the file system root. Default "0",
@@ -138,7 +138,7 @@ type Options struct {
 type Option func(*Options)
 
 // ApplyOpen implements fs.OpenOption.
-func (o Option) ApplyOpen(c *pfs.OpenConfig) {
+func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
 	}
@@ -310,5 +310,6 @@ func (o *Options) httpConfig() httpx.Config {
 	}
 }
 
-// errInvalidOption wraps option errors so errors.Is(err, fs.ErrInvalid) holds.
-var errInvalidOption = fmt.Errorf("upnp: invalid option: %w", pfs.ErrInvalid)
+// errInvalidOption wraps option errors so [errors.Is](err, [io/fs.ErrInvalid])
+// holds.
+var errInvalidOption = fmt.Errorf("upnp: invalid option: %w", fs.ErrInvalid)

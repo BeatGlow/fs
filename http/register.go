@@ -26,8 +26,8 @@ func openURL(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (fs.FS, error)
 	return f, nil
 }
 
-// open is the code path of the registry opener and of Dial. The query
-// parameters become Options, and the rest of the URL is the directory to
+// open is the code path of the registry opener and of [Dial]. The query
+// parameters become [Options], and the rest of the URL is the directory to
 // serve.
 func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error) {
 	kind := strings.ToLower(u.Scheme)

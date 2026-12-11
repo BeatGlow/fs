@@ -1,7 +1,10 @@
-// Package sftp is a read-only file system on an SFTP server. It speaks
-// protocol version 3 over an SSH connection made with golang.org/x/crypto/ssh,
-// and implements the github.com/BeatGlow/fs interfaces ([pfs.FS], [pfs.File],
-// [pfs.IdentityInfo]) on top of [io/fs].
+// Package sftp implements secure file transfers over SSH.
+//
+// It reads an SFTP server as a read-only file system, speaks SSH File Transfer
+// Protocol version 3 over an SSH connection made with
+// [golang.org/x/crypto/ssh], and implements the [github.com/BeatGlow/fs]
+// interfaces ([github.com/BeatGlow/fs.FS], [github.com/BeatGlow/fs.File],
+// [github.com/BeatGlow/fs.IdentityInfo]) on top of [io/fs].
 //
 // # Opening
 //
@@ -10,36 +13,39 @@
 //	fsys, err := fs.Open(ctx, "sftp://alice@files.example.net/music",
 //		fs.WithCredentials(provider))
 //
-// The URL is sftp://[user[:password]@]host[:port]/path. The path is the root
-// of the file system and is resolved on the server with REALPATH. See [Dial]
-// for the "~" form that names the login directory. Query parameters set the
+// The URL is sftp://[user[:password]@]host[:port]/path. The path is the root of
+// the file system and is resolved on the server with REALPATH. See [Dial] for
+// the "~" form that names the login directory. Query parameters set the
 // url-tagged fields of [Options]; [Option] values and the root options
-// fs.WithCredentials and fs.WithLogger come after them.
+// [github.com/BeatGlow/fs.WithCredentials] and
+// [github.com/BeatGlow/fs.WithLogger] come after them.
 //
 // # Host keys
 //
 // By default the host key is checked against ~/.ssh/known_hosts and an unknown
 // host is recorded on first use, as OpenSSH does with
-// StrictHostKeyChecking=accept-new; a changed key fails with a
-// [*HostKeyError] that carries the fingerprints and the known_hosts lines.
-// An application that passes a credentials helper with a trust provider
-// (fs.NewHelper with a Trust function) decides about unknown and changed
-// keys itself, and known_hosts stays the store. [HostKeyStrict] never asks,
-// [HostKeyAcceptNew] ignores the application, and [WithTrust] hands every
-// decision to a provider such as [KnownHosts], which also lists and removes
-// entries for a settings screen. Fingerprints pinned with fs.TrustFingerprints
-// are accepted first. Skipping the check is possible only from Go code
-// ([WithInsecureHostKey]), never from a URL.
+// StrictHostKeyChecking=accept-new; a changed key fails with a [*HostKeyError]
+// that carries the fingerprints and the known_hosts lines. An application that
+// passes a credentials helper with a trust provider
+// ([github.com/BeatGlow/fs.NewHelper] with a Trust function) decides about
+// unknown and changed keys itself, and known_hosts stays the store.
+// [HostKeyStrict] never asks, [HostKeyAcceptNew] ignores the application, and
+// [WithTrust] hands every decision to a provider such as [KnownHosts], which
+// also lists and removes entries for a settings screen. Fingerprints pinned
+// with [github.com/BeatGlow/fs.TrustFingerprints] are accepted first. Skipping
+// the check is possible only from Go code ([WithInsecureHostKey]), never from a
+// URL.
 //
 // # Authentication
 //
 // In order: keys of the ssh-agent at SSH_AUTH_SOCK, keys from the credentials
-// helper's KeyProvider, private key files ([WithKeyFiles]), the password,
-// then keyboard-interactive answered with the password. Passwords and key
-// passphrases come from the fs.CredentialsProvider when a method needs one;
-// a passphrase is asked with the realm "key:<fingerprint>" and carried in the
-// Password field. A password in the URL is the static fallback when the
-// provider has none. Secrets are never logged and never appear in errors.
+// helper's KeyProvider, private key files ([WithKeyFiles]), the password, then
+// keyboard-interactive answered with the password. Passwords and key
+// passphrases come from the [github.com/BeatGlow/fs.CredentialsProvider] when a
+// method needs one; a passphrase is asked with the realm "key:<fingerprint>"
+// and carried in the Password field. A password in the URL is the static
+// fallback when the provider has none. Secrets are never logged and never
+// appear in errors.
 //
 // # Files and listings
 //
@@ -49,9 +55,10 @@
 // LSTAT per entry.
 //
 // Protocol version 3 has no file identifier and no change number.
-// [pfs.FileID] returns false. [pfs.Version] is a token built from the size,
-// the modification time (whole seconds) and the permissions word; an edit
-// that keeps the size and happens within the same second goes unnoticed.
+// [github.com/BeatGlow/fs.FileID] returns false.
+// [github.com/BeatGlow/fs.Version] is a token built from the size, the
+// modification time (whole seconds) and the permissions word; an edit that
+// keeps the size and happens within the same second goes unnoticed.
 // FileInfo.Sys returns an [*Attr] with the numeric owner and the raw
 // attributes.
 //
@@ -60,26 +67,26 @@
 //
 // # Reading
 //
-// ReadAt splits the range into requests of up to [Options.ReadSize] bytes
-// and keeps up to [Options.MaxInFlight] of them outstanding, so the
-// round-trip time is paid once per window instead of once per request. Read
-// fetches a window of [Options.ReadAhead] bytes the same way and serves small
-// reads from it. [File.PreferredReadSize] tells fs.NewReader how big a buffer
-// to use with io.Copy.
+// ReadAt splits the range into requests of up to [Options.ReadSize] bytes and
+// keeps up to [Options.MaxInFlight] of them outstanding, so the round-trip time
+// is paid once per window instead of once per request. Read fetches a window of
+// [Options.ReadAhead] bytes the same way and serves small reads from it.
+// [File.PreferredReadSize] tells [github.com/BeatGlow/fs.NewReader] how big a
+// buffer to use with [io.Copy].
 //
 // # Failures
 //
-// All methods return [*io/fs.PathError]. Server failures wrap an [*Error]
-// that matches fs.ErrNotExist and fs.ErrPermission where it fits. When the
+// All methods return [*io/fs.PathError]. Server failures wrap an [*Error] that
+// matches [io/fs.ErrNotExist] and [io/fs.ErrPermission] where it fits. When the
 // connection dies, an operation dials again and repeats itself, within
 // [Options.RetryTimeout]; an open file notices the new connection and opens
-// itself again, failing with [ErrChanged] if the file is no longer the one
-// that was opened. Each round of requests is bounded by
-// [Options.CallTimeout], and [Options.KeepAlive] finds dead links early.
+// itself again, failing with [ErrChanged] if the file is no longer the one that
+// was opened. Each round of requests is bounded by [Options.CallTimeout], and
+// [Options.KeepAlive] finds dead links early.
 //
 // # Logging
 //
-// Nothing is logged unless the caller passes fs.WithLogger. Debug records
-// describe connects, reconnects and retries; a Warn record says that host key
-// verification is off.
+// Nothing is logged unless the caller passes
+// [github.com/BeatGlow/fs.WithLogger]. Debug records describe connects,
+// reconnects and retries; a Warn record says that host key verification is off.
 package sftp

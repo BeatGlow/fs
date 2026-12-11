@@ -23,10 +23,10 @@ import (
 // first seen and stays the same while the server is listed. Stat of such a
 // directory and listing the root need no connection; its FileInfo has mode
 // directory, ModTime the time the server was first seen, Sys returning a
-// *ServerInfo, and, as an fs.IdentityInfo, FileID kind+":"+ID and Version the
-// change counter. Every path below a directory is served by that Server,
+// *ServerInfo, and, as an [fs.IdentityInfo], FileID kind+":"+ID and Version the
+// change counter. Every path below a directory is served by that [Server],
 // which connects on the first use and keeps the connection, so
-// fs.WalkDir(nb, "music (nfs)/Albums") connects once.
+// [fs.WalkDir](nb, "music (nfs)/Albums") connects once.
 //
 // A server that disappears from the network leaves the root. Files already
 // open and the server's connection stay usable until the FS is closed.
@@ -47,12 +47,12 @@ var (
 )
 
 // Open starts a live browser and returns the neighbourhood. ctx bounds only
-// the start; browsing continues until Close. fs.WithLogger is inherited by
-// the servers; fs.WithCredentials reaches them only with
+// the start; browsing continues until Close. [fs.WithLogger] is inherited by
+// the servers; [fs.WithCredentials] reaches them only with
 // WithDiscoveredCredentials, and then every request carries the advertised
 // name and the announcing source. The
 // options of this package choose sources, kinds and limits, and
-// WithOpenOptions passes options on to each server's fs.Open.
+// WithOpenOptions passes options on to each server's [fs.Open].
 //
 // Open returns at once; servers appear in the root as they are found. A
 // source that cannot run (no usable interface, say) is logged through the
@@ -72,8 +72,8 @@ func Open(ctx context.Context, opts ...fs.OpenOption) (*FS, error) {
 func (*FS) Type() string { return "discover" }
 
 // Close stops browsing and closes every server opened through f. Later
-// operations fail with an error wrapping fs.ErrClosed. Closing twice is not an
-// error.
+// operations fail with an error wrapping [fs.ErrClosed]. Closing twice is not
+// an error.
 func (f *FS) Close() error {
 	f.once.Do(func() {
 		f.closed.Store(true)
@@ -282,7 +282,7 @@ type entryFile struct {
 func (e *entryFile) Stat() (fs.FileInfo, error) { return e.info, nil }
 
 // ReadDir lists the server's root directory; it makes entryFile an
-// fs.ReadDirFile.
+// [fs.ReadDirFile].
 func (e *entryFile) ReadDir(n int) ([]fs.DirEntry, error) {
 	return e.File.ReadDirContext(nil, n) //nolint:staticcheck // a nil context is valid in this module
 }

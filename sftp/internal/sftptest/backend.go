@@ -34,7 +34,8 @@ type Backend struct {
 	nextID uint64
 }
 
-// NewBackend returns a Backend serving root. A nil opts is the zero Options.
+// NewBackend returns a [Backend] serving root. A nil opts is the zero
+// [Options].
 func NewBackend(root fs.FS, opts *Options) *Backend {
 	b := &Backend{root: root}
 	if opts != nil {
@@ -308,7 +309,7 @@ func (s *session) dispatch(req wire.Message, id uint32, f Fault) wire.Message {
 	return &wire.StatusReply{Header: hdr, Code: wire.StatusOpUnsupported, Message: "unsupported", Lang: "en"}
 }
 
-// fsPath maps an SFTP path to an io/fs name. Relative paths are relative to
+// fsPath maps an SFTP path to an [io/fs] name. Relative paths are relative to
 // "/". ".." cannot climb above the root.
 func fsPath(p string) string {
 	p = strings.TrimPrefix(path.Clean("/"+p), "/")

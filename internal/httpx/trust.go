@@ -27,7 +27,7 @@ type Trust struct {
 	// Name is the advertised server name, or "".
 	Name string
 
-	// Pins are fingerprints (fs.Fingerprint form) of leaf certificates to
+	// Pins are fingerprints ([fs.Fingerprint] form) of leaf certificates to
 	// accept regardless of chain and name.
 	Pins []string
 
@@ -38,10 +38,10 @@ type Trust struct {
 	accepted map[string]bool // host and fingerprint accepted by Provider, for this client
 }
 
-// NewTrust returns the Trust for a file system opened with cfg at u, and the
+// NewTrust returns the [Trust] for a file system opened with cfg at u, and the
 // root pool to verify against (nil: system roots). The trust provider is the
-// credentials helper if it implements fs.TrustProvider; pins come from
-// fs.TrustFingerprints. It returns a nil *Trust when there is neither.
+// credentials helper if it implements [fs.TrustProvider]; pins come from
+// [fs.TrustFingerprints]. It returns a nil [*Trust] when there is neither.
 func NewTrust(cfg *fs.OpenConfig, u *url.URL, name string) (*Trust, *x509.CertPool) {
 	prov, _ := cfg.Credentials.(fs.TrustProvider)
 	pins := cfg.TrustedFingerprints()

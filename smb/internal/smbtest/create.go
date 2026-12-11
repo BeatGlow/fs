@@ -101,7 +101,7 @@ type fileMeta struct {
 	id     uint64
 }
 
-// meta describes the share entry at the io/fs name p without following a
+// meta describes the share entry at the [io/fs] name p without following a
 // final symbolic link.
 func (c *conn) meta(tr *tree, p string) (fileMeta, error) {
 	fi, err := fs.Lstat(tr.fsys, p)
@@ -129,7 +129,7 @@ func (c *conn) meta(tr *tree, p string) (fileMeta, error) {
 	return m, nil
 }
 
-// fileID derives a file's IndexNumber from its io/fs name: the 64-bit
+// fileID derives a file's IndexNumber from its [io/fs] name: the 64-bit
 // FNV-1a hash, never 0.
 func fileID(p string) uint64 {
 	if p == "." {
@@ -159,7 +159,7 @@ func (m fileMeta) allocation() uint64 {
 	return uint64((m.size + clusterSize - 1) &^ (clusterSize - 1)) //nolint:gosec // sizes are non-negative
 }
 
-// statusFor maps an io/fs error to an NTSTATUS.
+// statusFor maps an [io/fs] error to an NTSTATUS.
 func statusFor(err error, notFound uint32) uint32 {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

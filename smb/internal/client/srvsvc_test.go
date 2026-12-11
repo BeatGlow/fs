@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	gofs "io/fs"
+	"io/fs"
 	"net"
 	"slices"
 	"strings"
@@ -143,7 +143,7 @@ func FuzzShareEnumResponse(f *testing.F) {
 // ipcTree connects to IPC$ of a fake server with opts.
 func ipcTree(t *testing.T, opts smbtest.Options) *session.Tree {
 	t.Helper()
-	opts.Shares = map[string]gofs.FS{"music": fstest.MapFS{}, "share": fstest.MapFS{}}
+	opts.Shares = map[string]fs.FS{"music": fstest.MapFS{}, "share": fstest.MapFS{}}
 	if opts.Credits == 0 {
 		opts.Credits = 16
 	}

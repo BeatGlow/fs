@@ -8,7 +8,7 @@ import (
 	"net/netip"
 	"testing"
 
-	pfs "github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/ftp/internal/ftptest"
 )
 
@@ -44,9 +44,9 @@ func TestWithAddress(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			opts := []pfs.OpenOption{}
+			opts := []fs.OpenOption{}
 			if tc.addr.IsValid() {
-				opts = append(opts, pfs.WithAddress(tc.addr))
+				opts = append(opts, fs.WithAddress(tc.addr))
 			}
 			if c := tlsFor(srv); c != nil {
 				c.ServerName = tc.tlsName
@@ -100,9 +100,9 @@ func TestWithAddressDials(t *testing.T) {
 				}
 				return nil, errRefused
 			}
-			opts := []pfs.OpenOption{WithDialer(dial)}
+			opts := []fs.OpenOption{WithDialer(dial)}
 			if tc.addr.IsValid() {
-				opts = append(opts, pfs.WithAddress(tc.addr))
+				opts = append(opts, fs.WithAddress(tc.addr))
 			}
 			f, err := Dial(context.Background(), "ftp://ftp-test.invalid:2121/?retrytimeout=-1s", opts...)
 			if err == nil {

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	gofs "io/fs"
+	"io/fs"
 	"log/slog"
 	"net"
 	"sync/atomic"
@@ -90,7 +90,7 @@ func weakSession(s *session.Session) bool {
 // dialer, every redial goes to the IP address the first dial reached, so a
 // spoofed mDNS or DNS answer after a forced disconnect cannot redirect it
 // (ARP spoofing can). When the server's GUID or dialect differ from the
-// first link's, the redial fails with ErrServerChanged before any login if
+// first link's, the redial fails with [ErrServerChanged] before any login if
 // a signed session existed, and logs in anonymously only otherwise (see
 // login.reloginChanged). A relogin that gives an unsigned session fails
 // the same way.
@@ -194,7 +194,7 @@ func (c *core) install(k *link) error {
 	defer c.mu.Unlock()
 	if c.closed.Load() {
 		_ = k.conn.Close()
-		return gofs.ErrClosed
+		return fs.ErrClosed
 	}
 	c.gen++
 	k.gen = c.gen
@@ -210,7 +210,7 @@ func (c *core) live() (*link, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed.Load() {
-		return nil, gofs.ErrClosed
+		return nil, fs.ErrClosed
 	}
 	if c.cur != nil && !c.cur.dead() {
 		return c.cur, nil
@@ -229,7 +229,7 @@ func (c *core) link(ctx context.Context, deadline time.Time) (*link, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-c.done:
-		return nil, gofs.ErrClosed
+		return nil, fs.ErrClosed
 	}
 	defer func() { <-c.dialSem }()
 	if k, err := c.live(); k != nil || err != nil {
@@ -252,7 +252,7 @@ func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 	backoff := backoffStart
 	for attempt := 1; ; attempt++ {
 		if c.closed.Load() {
-			return nil, gofs.ErrClosed
+			return nil, fs.ErrClosed
 		}
 		k, err := c.dialLink(ctx, false)
 		if err == nil {
@@ -263,7 +263,7 @@ func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 			return k, nil
 		}
 		if c.closed.Load() {
-			return nil, gofs.ErrClosed
+			return nil, fs.ErrClosed
 		}
 		if cerr := ctx.Err(); cerr != nil {
 			// The caller or RetryTimeout gave up; that is the cause, not
@@ -285,7 +285,7 @@ func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 			return nil, fmt.Errorf("smb: reconnect: %w", ctx.Err())
 		case <-c.done:
 			t.Stop()
-			return nil, gofs.ErrClosed
+			return nil, fs.ErrClosed
 		}
 		backoff = min(backoff*2, backoffMax)
 	}
@@ -294,7 +294,7 @@ func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 // permanent reports whether a failed redial cannot succeed by retrying: the
 // login or the share was refused, or the server broke the protocol.
 func permanent(err error) bool {
-	return errors.Is(err, ErrAuth) || errors.Is(err, gofs.ErrNotExist) || errors.Is(err, ErrServerChanged) || errors.Is(err, errReloginLost) ||
+	return errors.Is(err, ErrAuth) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrServerChanged) || errors.Is(err, errReloginLost) ||
 		errors.Is(err, session.ErrProtocol) || errors.Is(err, session.ErrDowngrade)
 }
 

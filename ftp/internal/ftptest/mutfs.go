@@ -13,7 +13,7 @@ type MutFS struct {
 	m  fstest.MapFS
 }
 
-// NewMutFS returns a MutFS holding a copy of the entries of m.
+// NewMutFS returns a [MutFS] holding a copy of the entries of m.
 func NewMutFS(m fstest.MapFS) *MutFS {
 	c := make(fstest.MapFS, len(m))
 	for k, v := range m {

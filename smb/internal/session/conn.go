@@ -97,15 +97,15 @@ type Conn struct {
 	slots chan struct{}
 
 	// target is the number of unused message ids the client asks the
-	// server to keep available; set by Negotiate.
+	// server to keep available; set by [Conn.Negotiate].
 	target atomic.Uint32
 
 	// cleanups counts CANCEL writes and CLOSE requests for orphaned
-	// handles still running; Close waits for them.
+	// handles still running; [Conn.Close] waits for them.
 	cleanups sync.WaitGroup
 
 	// maxFrame is the largest transport frame the reader accepts, in
-	// bytes. Negotiate lowers it to what the client can ask for.
+	// bytes. [Conn.Negotiate] lowers it to what the client can ask for.
 	maxFrame atomic.Int64
 
 	// lastRecv is when the reader last received a verified response to a
@@ -393,7 +393,7 @@ func (c *Conn) settle(mid uint64, cl *call, res callResult) (abandoned bool) {
 // no caller will: the request was abandoned, or its compound failed before
 // the caller saw the response. A CLOSE later in the same compound does it
 // already. The CLOSE is posted in the background, bounded by closeTimeout;
-// Close waits for it.
+// [Conn.Close] waits for it.
 func (c *Conn) closeOrphan(cl *call, r *Response) {
 	if cl.cmd != wire.CmdCreate || cl.closes || r.Header.Command != wire.CmdCreate || r.Header.Status != wire.StatusSuccess {
 		return
@@ -447,7 +447,7 @@ type Request struct {
 	// CreditCharge of READ, IOCTL and QUERY_DIRECTORY requests (MS-SMB2
 	// section 3.1.5.2); 0 means at most 64 KiB. A response message
 	// larger than Size (at least 64 KiB) plus respOverhead fails the
-	// connection with ErrProtocol.
+	// connection with [ErrProtocol].
 	Size uint32
 
 	Body func(b []byte, base int) ([]byte, error)
@@ -513,7 +513,7 @@ func (c *Conn) MultiCredit() bool { return c.multiCredit.Load() }
 // response and the request message as sent (header to last byte, no
 // transport header), which the pre-authentication hash needs. A response
 // with an error status other than STATUS_MORE_PROCESSING_REQUIRED is
-// returned as a *StatusError together with the response.
+// returned as a [*StatusError] together with the response.
 func (c *Conn) roundTrip(ctx context.Context, req *Request) (*Response, []byte, error) {
 	resps, sent, err := c.send(ctx, []*Request{req}, false)
 	if err != nil {

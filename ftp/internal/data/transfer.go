@@ -59,7 +59,7 @@ var (
 
 // Config says how to make data connections.
 type Config struct {
-	// Dialer connects TCP sockets. Nil uses a net.Dialer.
+	// Dialer connects TCP sockets. Nil uses a [net.Dialer].
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// Timeout bounds opening one data connection (passive reply, connect,
@@ -127,9 +127,9 @@ type Transfer struct {
 	err     error
 	n       int64
 
-	// The watcher that ends a blocked read when the caller's ctx ends. It
-	// stays registered while Read gets the same ctx, so a transfer costs
-	// one registration, not one per read.
+	// The watcher that ends a blocked read when the caller's ctx ends. It stays
+	// registered while [Transfer.Read] gets the same ctx, so a transfer costs one
+	// registration, not one per read.
 	watching <-chan struct{} // Done channel of the watched ctx
 	stop     func() bool
 	fired    chan struct{} // closed when the watcher's function has run
@@ -409,7 +409,7 @@ func awaitGrace(ctx context.Context, cancel context.CancelFunc, d time.Duration)
 }
 
 // Read reads data. At the end of the data it reads the final reply and
-// returns io.EOF if the server reports success, or an error matching
+// returns [io.EOF] if the server reports success, or an error matching
 // ErrTruncated if not.
 func (t *Transfer) Read(ctx context.Context, p []byte) (int, error) {
 	if t.err != nil {
@@ -462,7 +462,7 @@ func (t *Transfer) Read(ctx context.Context, p []byte) (int, error) {
 }
 
 // watch makes the end of ctx unblock a read of the data connection. It
-// keeps the registration while ctx has the same Done channel.
+// keeps the registration while ctx has the same [Transfer.Done] channel.
 func (t *Transfer) watch(ctx context.Context) {
 	done := ctx.Done()
 	if done == t.watching {
@@ -567,7 +567,7 @@ func (t *Transfer) Close() bool {
 	return false
 }
 
-// addrOf returns the address of a TCP net.Addr, or the zero value.
+// addrOf returns the address of a TCP [net.Addr], or the zero value.
 func addrOf(a net.Addr) netip.AddrPort {
 	if ta, ok := a.(*net.TCPAddr); ok {
 		return ta.AddrPort()

@@ -60,9 +60,9 @@ func (r Reply) String() string { return fmt.Sprintf("%d %s", r.Code, r.Msg()) }
 // that starts with the same code followed by a space. Lines between may
 // hold anything, including other codes. Lines end in CRLF or a bare LF.
 //
-// br's buffer must be at least MaxLineLength bytes, so that a longer line
-// fails with ErrMalformed instead of being read in pieces. maxLines bounds
-// the lines of the reply; a value below 1 means DefaultMaxLines.
+// br's buffer must be at least [MaxLineLength] bytes, so that a longer line
+// fails with [ErrMalformed] instead of being read in pieces. maxLines bounds
+// the lines of the reply; a value below 1 means [DefaultMaxLines].
 func ReadReply(br *bufio.Reader, maxLines int) (Reply, error) {
 	if maxLines < 1 {
 		maxLines = DefaultMaxLines
@@ -122,7 +122,7 @@ func readMulti(br *bufio.Reader, maxLines, code int, first []byte) (Reply, error
 	return Reply{Code: code, Lines: lines}, nil
 }
 
-// ParseReply reads one reply from b, as ReadReply does. It is for tests
+// ParseReply reads one reply from b, as [ReadReply] does. It is for tests
 // and fuzzing.
 func ParseReply(b []byte, maxLines int) (Reply, error) {
 	return ReadReply(bufio.NewReaderSize(bytes.NewReader(b), MaxLineLength), maxLines)

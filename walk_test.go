@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	iofs "io/fs"
+	"io/fs"
 	"slices"
 	"testing"
 )
@@ -160,7 +160,7 @@ func TestWalkDirContextMatchesIOFS(t *testing.T) {
 			t.Parallel()
 			var got, std []string
 			err := WalkDirContext(context.Background(), tt.fsys, tt.root, walkLog(&got, tt.ret))
-			stdErr := iofs.WalkDir(tt.fsys, tt.root, walkLog(&std, tt.ret))
+			stdErr := fs.WalkDir(tt.fsys, tt.root, walkLog(&std, tt.ret))
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("WalkDirContext visited %q; want %q", got, tt.want)
 			}
@@ -186,7 +186,7 @@ func TestWalkDirIsWalkDirContext(t *testing.T) {
 			if err := WalkDir(fx.fsys, ".", walkLog(&got, all)); err != nil {
 				t.Fatalf("WalkDir error = %v", err)
 			}
-			if err := iofs.WalkDir(fx.fsys, ".", walkLog(&std, all)); err != nil {
+			if err := fs.WalkDir(fx.fsys, ".", walkLog(&std, all)); err != nil {
 				t.Fatalf("io/fs.WalkDir error = %v", err)
 			}
 			if !slices.Equal(got, std) || len(got) < 3 {

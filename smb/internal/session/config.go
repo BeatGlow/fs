@@ -19,7 +19,7 @@ type Config struct {
 	RequireSigning bool
 
 	// Encryption says when requests are encrypted beyond what the server
-	// demands. The zero value, EncryptAuto, encrypts every request of a
+	// demands. The zero value, [EncryptAuto], encrypts every request of a
 	// session that has keys.
 	Encryption EncryptionMode
 
@@ -43,16 +43,16 @@ type Config struct {
 	// is sent (MS-SMB2 section 3.2.6.1). An interim STATUS_PENDING
 	// response extends the limit to eight times CallTimeout, still counted
 	// from the send; further interim responses do not extend it again. A
-	// request that times out is cancelled and fails with ErrTimeout. Zero
+	// request that times out is cancelled and fails with [ErrTimeout]. Zero
 	// means no limit.
 	CallTimeout time.Duration
 
 	// MaxInFlight bounds the frames waiting for responses at once; a
-	// compound chain counts once. Default DefaultMaxInFlight.
+	// compound chain counts once. Default [DefaultMaxInFlight].
 	MaxInFlight int
 
 	// maxFrame is the largest transport frame accepted, in bytes.
-	// Default [DefaultMaxFrame]; at most 2^24-1.
+	// Default defaultMaxFrame; at most 2^24-1.
 	maxFrame int
 
 	// Logger receives Debug records.

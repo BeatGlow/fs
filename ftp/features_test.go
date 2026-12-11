@@ -28,10 +28,13 @@ func TestFeatureProbing(t *testing.T) {
 	tests := []struct {
 		name string
 		opts ftptest.Options
+
 		// at most this many of each command in the whole run
 		maxCount map[string]int
+
 		// at least one of each
 		used []string
+
 		// every TLS data connection resumed the control session
 		resumed bool
 	}{

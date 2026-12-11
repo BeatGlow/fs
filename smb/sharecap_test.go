@@ -3,7 +3,7 @@ package smb
 import (
 	"errors"
 	"fmt"
-	gofs "io/fs"
+	"io/fs"
 	"testing"
 	"testing/fstest"
 
@@ -16,7 +16,7 @@ import (
 func TestShareCap(t *testing.T) {
 	t.Parallel()
 	const n = maxShares + 6
-	shares := make(map[string]gofs.FS, n)
+	shares := make(map[string]fs.FS, n)
 	for i := range n {
 		shares[fmt.Sprintf("s%02d", i)] = fstest.MapFS{"f.txt": {Data: []byte("f")}}
 	}
@@ -45,7 +45,7 @@ func TestShareCap(t *testing.T) {
 	}
 
 	// With a file open on maxShares shares, no share can make room.
-	var files []gofs.File
+	var files []fs.File
 	for i := range maxShares {
 		file, err := f.Open(fmt.Sprintf("s%02d/f.txt", i))
 		if err != nil {

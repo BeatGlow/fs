@@ -27,7 +27,7 @@ var ErrServerChanged = errors.New("smb: the server changed since the first conne
 // reloginChanged logs in on conn after a reconnect to a server that is
 // not the one the FS first reached, for an FS that was never signed:
 // anonymously only, so that a spoofed server gets no NTLM response. A
-// refusal matches ErrServerChanged.
+// refusal matches [ErrServerChanged].
 func (l *login) reloginChanged(ctx context.Context, conn *session.Conn, share string) (*session.Session, *session.Tree, error) {
 	s, t, err := l.try(ctx, conn, ntlm.NewAnonymous(l.o.ClientName), true, false, share)
 	if err != nil {

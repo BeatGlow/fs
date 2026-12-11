@@ -89,7 +89,7 @@ type Crypter struct {
 	nonce uint64 // last nonce used; never repeats within the session
 }
 
-// NewCrypter returns a Crypter for session sessionID with cipher id.
+// NewCrypter returns a [Crypter] for session sessionID with cipher id.
 func NewCrypter(id uint16, sessionID uint64, enc, dec []byte) (*Crypter, error) {
 	seal, err := newAEAD(id, enc)
 	if err != nil {

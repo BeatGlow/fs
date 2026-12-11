@@ -16,7 +16,7 @@ import (
 // is paid once per window instead of once per chunk. A reply shorter than
 // asked is not an error: the missing tail of that chunk is requested again.
 //
-// It follows io.ReaderAt: n < len(p) comes with a non-nil error, and
+// It follows [io.ReaderAt]: n < len(p) comes with a non-nil error, and
 // [io.EOF] says the file ended at off+n. Bytes after the first gap are never
 // counted in n.
 func (c *Client) ReadAt(ctx context.Context, h Handle, p []byte, off int64) (int, error) {

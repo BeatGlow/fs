@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// maxXMLDepth is the deepest element nesting ParseXML accepts. nginx emits
+// maxXMLDepth is the deepest element nesting [ParseXML] accepts. nginx emits
 // list > file, so 4 leaves room for a wrapper and nothing more.
 const maxXMLDepth = 4
 

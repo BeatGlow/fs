@@ -21,7 +21,8 @@ const (
 	DefaultPort        = "2049"
 	DefaultDialTimeout = defaults.DialTimeout
 	DefaultCallTimeout = defaults.CallTimeout
-	// DefaultRetryTimeout is longer than defaults.RetryTimeout so that retries
+
+	// DefaultRetryTimeout is longer than [defaults.RetryTimeout] so that retries
 	// outlast a restarted server's grace period, which lasts one lease time.
 	DefaultRetryTimeout = 90 * time.Second
 	DefaultMaxOpenFiles = defaults.MaxOpenFiles
@@ -115,7 +116,7 @@ type Options struct {
 	// combined with Dialer. Default: false. Query parameter: privilegedport.
 	PrivilegedPort bool `url:"privilegedport"`
 
-	// Dialer connects to the server. Default: a net.Dialer. Not available
+	// Dialer connects to the server. Default: a [net.Dialer]. Not available
 	// from a URL.
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
@@ -264,13 +265,14 @@ func (o *Options) config(addr, export string) proto.Config {
 }
 
 // Option sets one or more fields of [Options]. Pass options to [Dial] or,
-// as [io/fs.OpenOption]-style values, to the file system registry's Open
-// together with an nfs:// URL. Precedence: defaults, then URL query
-// parameters, then options in the order given.
+// as [github.com/BeatGlow/fs.OpenOption] values, to
+// [github.com/BeatGlow/fs.Open] together with an nfs:// URL. Precedence:
+// defaults, then URL query parameters, then options in the order given.
 type Option func(*Options)
 
-// ApplyOpen implements [pfs.OpenOption]: it hands the option to the nfs
-// opener. Open fails with [pfs.ErrOptionKind] for a URL of another kind.
+// ApplyOpen implements [github.com/BeatGlow/fs.OpenOption]: it hands the option
+// to the nfs opener. Open fails with [github.com/BeatGlow/fs.ErrOptionKind] for
+// a URL of another kind.
 func (o Option) ApplyOpen(c *fs.OpenConfig) {
 	if o == nil {
 		return
