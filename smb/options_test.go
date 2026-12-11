@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -140,7 +141,7 @@ func TestResolved(t *testing.T) {
 	if r, err := (&Options{RetryTimeout: -1, KeepAlive: -1}).resolved(); err != nil || r.RetryTimeout != -1 || r.KeepAlive != -1 {
 		t.Errorf("off = %+v, %v", r, err)
 	}
-	if d, err := r.dialects(); err != nil || len(d) != 5 {
+	if d, err := r.dialects(); err != nil || !reflect.DeepEqual(d, []wire.Dialect{wire.Dialect300, wire.Dialect302, wire.Dialect311}) {
 		t.Errorf("default dialects = %v, %v", d, err)
 	}
 	if d, err := (&Options{Dialects: []string{"2.0.2", " 3.1.1"}}).dialects(); err != nil || !reflect.DeepEqual(d, []wire.Dialect{wire.Dialect202, wire.Dialect311}) {
@@ -216,4 +217,73 @@ func FuzzOpenURL(f *testing.F) {
 			t.Fatalf("error %q contains the password", err)
 		}
 	})
+}
+
+// TestDialectList checks the vers parameter and WithDialects: the default,
+// "all", unions, and the order in which the sources add up.
+func TestDialectList(t *testing.T) {
+	t.Parallel()
+	all := []wire.Dialect{wire.Dialect202, wire.Dialect210, wire.Dialect300, wire.Dialect302, wire.Dialect311}
+	def := []wire.Dialect{wire.Dialect300, wire.Dialect302, wire.Dialect311}
+	tests := []struct {
+		name    string
+		query   string
+		opts    []Option
+		want    []wire.Dialect
+		wantErr bool
+	}{
+		{name: "default", want: def},
+		{name: "all", query: "vers=all", want: all},
+		{name: "ALL", query: "vers=ALL", want: all},
+		{name: "all and a version", query: "vers=all,3.1.1", want: all},
+		{name: "version then all", query: "vers=3.1.1,All", want: all},
+		{name: "explicit 2.1 only", query: "vers=2.1", want: []wire.Dialect{wire.Dialect210}},
+		{name: "duplicates", query: "vers=3.0,3.0&vers=3.0", want: []wire.Dialect{wire.Dialect300}},
+		{name: "unknown", query: "vers=1.0", wantErr: true},
+		{name: "all is not a prefix match", query: "vers=al", wantErr: true},
+		{name: "option all", opts: []Option{WithDialects("all")}, want: all},
+		{name: "options accumulate", opts: []Option{WithDialects("2.1"), WithDialects("3.1.1")}, want: []wire.Dialect{wire.Dialect210, wire.Dialect311}},
+		{name: "URL plus option", query: "vers=3.1.1", opts: []Option{WithDialects("all")}, want: all},
+		{name: "option without arguments", opts: []Option{WithDialects()}, want: def},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var o Options
+			if tt.query != "" {
+				q, err := url.ParseQuery(tt.query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := urlopt.Decode(&o, q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, opt := range tt.opts {
+				opt(&o)
+			}
+			got, err := o.dialects()
+			if tt.wantErr {
+				if !errors.Is(err, fs.ErrInvalid) || !strings.Contains(err.Error(), "all, 2.0.2") {
+					t.Fatalf("dialects() = %v, %v, want an ErrInvalid that lists all", got, err)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Errorf("dialects() = %v, %v, want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestWithDialectsDoesNotAlias checks that appending never writes into the
+// caller's slice.
+func TestWithDialectsDoesNotAlias(t *testing.T) {
+	t.Parallel()
+	backing := []string{"3.0", "sentinel"}
+	o := Options{Dialects: backing[:1]}
+	WithDialects("2.1")(&o)
+	if backing[1] != "sentinel" {
+		t.Errorf("WithDialects wrote into the caller's backing array: %v", backing)
+	}
 }

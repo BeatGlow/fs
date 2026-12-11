@@ -150,7 +150,7 @@ func TestLiveGuestRead(t *testing.T) {
 			clean := url.URL{Scheme: "smb", Host: u.Host, Path: u.Path}
 			start := time.Now()
 			// Guest access is unsigned, which Dial refuses unless told otherwise.
-			f, err := Dial(ctx, clean.String(), WithAllowUnsigned())
+			f, err := Dial(ctx, clean.String(), WithAllowUnsigned(), WithDialects("all"))
 			if errors.Is(err, ErrAuth) || errors.Is(err, gofs.ErrNotExist) {
 				t.Skipf("%s: anonymous access refused: %v", addr, err)
 			}
@@ -198,7 +198,7 @@ func TestLiveUserRead(t *testing.T) {
 			// WithUser skips the anonymous attempt, so the user login runs
 			// even on shares that allow anonymous access.
 			asUser := WithUser(creds.Username, creds.Domain)
-			f, err := Dial(ctx, clean.String(), asUser, fs.WithCredentials(fs.StaticCredentials(creds)))
+			f, err := Dial(ctx, clean.String(), asUser, fs.WithCredentials(fs.StaticCredentials(creds)), WithDialects("all"))
 			if err != nil {
 				t.Fatalf("dial %s as %s: %v", addr, creds.Username, err)
 			}
@@ -223,7 +223,7 @@ func TestLiveUserRead(t *testing.T) {
 				}
 				return bad, nil
 			})
-			_, err = Dial(ctx, clean.String(), asUser, fs.WithCredentials(provider))
+			_, err = Dial(ctx, clean.String(), asUser, fs.WithCredentials(provider), WithDialects("all"))
 			t.Logf("%-28s wrong password: %v (%d credentials requests)", addr, err, asked.Load())
 			if !errors.Is(err, ErrAuth) || asked.Load() != 2 {
 				t.Errorf("%s: wrong password gave %v after %d requests, want ErrAuth after 2 (one answer, one give-up)", addr, err, asked.Load())
@@ -387,7 +387,7 @@ func liveListShares(t *testing.T, rawURL, label string, opts ...fs.OpenOption) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	start := time.Now()
-	f, err := Dial(ctx, rawURL, append(opts[:len(opts):len(opts)], WithAllowUnsigned())...)
+	f, err := Dial(ctx, rawURL, append(opts[:len(opts):len(opts)], WithAllowUnsigned(), WithDialects("all"))...)
 	if err != nil && len(opts) == 0 && errors.Is(err, ErrAuth) {
 		// Without credentials a server that refuses anonymous access is
 		// right to; report it, but it is no failure of the client.
@@ -444,7 +444,7 @@ func TestLiveLongRead(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), d+2*time.Minute)
 	defer cancel()
-	f, err := Dial(ctx, u.String(), append(opts[:len(opts):len(opts)], WithAllowUnsigned())...)
+	f, err := Dial(ctx, u.String(), append(opts[:len(opts):len(opts)], WithAllowUnsigned(), WithDialects("all"))...)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

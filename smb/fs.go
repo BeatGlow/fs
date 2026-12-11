@@ -52,6 +52,7 @@ type core struct {
 	urlShare     string // the URL's share; "" in host mode
 	dialer       func(ctx context.Context, network, addr string) (net.Conn, error)
 	signed       atomic.Bool // some link of this FS had a signed user session
+	smb2Warn     sync.Once   // guards the warning that the server offers only SMB 2.x
 	dialTimeout  time.Duration
 	retryTimeout time.Duration // <= 0: no reconnects
 	keepAliveIv  time.Duration // <= 0: no keepalive

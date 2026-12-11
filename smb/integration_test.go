@@ -32,6 +32,12 @@ import (
 //	SMB_TEST_MAX_DIALECT   the container's server max protocol as a dialect
 //	                       (2.0.2, 2.1, 3.0, 3.0.2 or 3.1.1); default 3.1.1
 
+// allDialects adds vers=all to opts: the client offers only SMB 3.x by
+// default, and the matrix of Samba servers includes SMB2_02 and SMB2_10.
+func allDialects(opts ...fs.OpenOption) []fs.OpenOption {
+	return append(slices.Clone(opts), WithDialects("all"))
+}
+
 func testAddr(t *testing.T) string {
 	t.Helper()
 	addr := os.Getenv("SMB_TEST_ADDR")
@@ -108,7 +114,7 @@ func dialPublic(t *testing.T) *FS {
 	skipGuestWhenEncrypted(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	f, err := Dial(ctx, "smb://"+testAddr(t)+"/public?unsigned=true")
+	f, err := Dial(ctx, "smb://"+testAddr(t)+"/public?unsigned=true", WithDialects("all"))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -185,12 +191,12 @@ func TestIntegrationGuestRead(t *testing.T) {
 
 func TestIntegrationPrivateRefusesAnonymous(t *testing.T) {
 	t.Parallel()
-	_, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private?unsigned=true")
+	_, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private?unsigned=true", WithDialects("all"))
 	if !errors.Is(err, ErrAuth) {
 		t.Errorf("Dial(private) = %v, want ErrAuth", err)
 	}
 	// By default the anonymous session itself is refused as unsigned.
-	_, err = Dial(t.Context(), "smb://"+testAddr(t)+"/public")
+	_, err = Dial(t.Context(), "smb://"+testAddr(t)+"/public", WithDialects("all"))
 	if want := unsignedRefusal(); !errors.Is(err, want) {
 		t.Errorf("Dial(public) = %v, want %v", err, want)
 	}
@@ -262,7 +268,7 @@ func TestIntegrationLogin(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			f, err := Dial(ctx, raw, opts...)
+			f, err := Dial(ctx, raw, allDialects(opts...)...)
 			if tt.creds != nil && !slices.Equal(tt.creds.attempts, tt.attempts) {
 				t.Errorf("attempts = %v, want %v", tt.creds.attempts, tt.attempts)
 			}
@@ -306,7 +312,7 @@ func TestIntegrationLogin(t *testing.T) {
 
 func TestIntegrationSignedTestFS(t *testing.T) {
 	t.Parallel()
-	f, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private", fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"})))
+	f, err := Dial(t.Context(), "smb://"+testAddr(t)+"/private", fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"})), WithDialects("all"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +383,7 @@ func TestIntegrationEncryption(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			f, err := Dial(ctx, "smb://"+addr+tt.url, alice)
+			f, err := Dial(ctx, "smb://"+addr+tt.url, alice, WithDialects("all"))
 			if !top.Is3() && tt.needs3 {
 				if err == nil {
 					_ = f.Close()
@@ -438,7 +444,7 @@ func TestIntegrationConcurrentReaders(t *testing.T) {
 			if tt.opts == nil {
 				skipGuestWhenEncrypted(t)
 			}
-			f, err := Dial(t.Context(), "smb://"+addr+tt.url, tt.opts...)
+			f, err := Dial(t.Context(), "smb://"+addr+tt.url, allDialects(tt.opts...)...)
 			if err != nil {
 				t.Fatalf("Dial: %v", err)
 			}
@@ -540,7 +546,7 @@ func TestIntegrationShares(t *testing.T) {
 			} else {
 				opts = append(opts, WithAllowUnsigned())
 			}
-			f, err := Dial(t.Context(), "smb://"+addr+"/"+tt.query, opts...)
+			f, err := Dial(t.Context(), "smb://"+addr+"/"+tt.query, allDialects(opts...)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -576,7 +582,7 @@ func TestIntegrationShares(t *testing.T) {
 		t.Parallel()
 		skipGuestWhenEncrypted(t)
 		creds := &countingCreds{c: alice}
-		f, err := Dial(t.Context(), "smb://"+addr+"/", fs.WithCredentials(creds), WithAllowUnsigned())
+		f, err := Dial(t.Context(), "smb://"+addr+"/", fs.WithCredentials(creds), WithAllowUnsigned(), WithDialects("all"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -606,7 +612,7 @@ func TestIntegrationRestartMidRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	creds := fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"}))
-	f, err := Dial(ctx, "smb://alice@"+addr+"/private?readahead=-1", creds)
+	f, err := Dial(ctx, "smb://alice@"+addr+"/private?readahead=-1", creds, WithDialects("all"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,7 +659,7 @@ func TestIntegrationFruit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	creds := fs.WithCredentials(fs.StaticCredentials(fs.Credentials{Username: "alice", Password: "alice"}))
-	f, err := Dial(ctx, "smb://alice@"+testAddr(t)+"/fruit", creds)
+	f, err := Dial(ctx, "smb://alice@"+testAddr(t)+"/fruit", creds, WithDialects("all"))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

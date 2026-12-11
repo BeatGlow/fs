@@ -91,6 +91,13 @@
 // again when there is one. ?encrypt=off ([EncryptOff]) encrypts only what
 // the server demands, a session or share it marks as encrypted.
 //
+// Because SMB 2.x cannot encrypt, the client offers only SMB 3.0, 3.0.2 and
+// 3.1.1 by default, and a server that implements nothing newer than 2.1 is
+// refused. ?vers=all ([WithDialects]) offers every dialect this release
+// implements, 2.x included, and so does listing a 2.x version. When a 2.x
+// dialect is negotiated, the client logs one warning per [FS], since signing
+// is then the only protection.
+//
 // # Reading
 //
 // One connection carries every request of an FS, up to
@@ -198,6 +205,11 @@
 // stream, NUL, wildcards) are refused too. Each of these fails with an
 // error matching [io/fs.ErrInvalid]. A link in the root path itself is
 // followed within the share, and the root moves to where it leads.
+//
+// # Not supported
+//
+// DFS referrals and Kerberos are not supported: a path that crosses a DFS
+// link fails with an error matching [errors.ErrUnsupported].
 //
 // The client is a clean-room implementation: see the SMB paragraph in
 // AGENTS.md for the references it may be written from.

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -119,7 +120,17 @@ func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 	defer stop()
 	n, err := conn.Negotiate(ctx)
 	if err != nil {
-		return nil, err
+		return nil, c.negotiateError(err)
+	}
+	// SMB 2.x is only offered when the caller asked for it. It has no
+	// encryption, so signing is all that protects the data. The warning is
+	// once per FS, not per link: a reconnect that negotiates a different
+	// dialect does not repeat it (a signed FS refuses such a server anyway).
+	if !n.Dialect.Is3() {
+		c.smb2Warn.Do(func() {
+			c.log.Warn(ctx, "server offers only SMB "+n.Dialect.String()+"; no encryption, signing is the only protection",
+				slog.String(logx.KeyVersion, n.Dialect.String()))
+		})
 	}
 	changed := !first && (n.ServerGUID != c.serverGUID || n.Dialect != c.dialect)
 	connectTo := c.urlShare
@@ -180,6 +191,21 @@ func (c *core) dialLink(ctx context.Context, first bool) (_ *link, err error) {
 		}
 	}
 	return k, nil
+}
+
+// negotiateError adds a hint to a refused NEGOTIATE when the offer had no
+// 2.x dialect: a server that implements only SMB 2.x answers
+// STATUS_NOT_SUPPORTED when none of the offered dialects matches (MS-SMB2
+// 3.3.5.4).
+func (c *core) negotiateError(err error) error {
+	var se *session.StatusError
+	if !errors.As(err, &se) || se.Status != wire.StatusNotSupported {
+		return err
+	}
+	if slices.ContainsFunc(c.sessCfg.Dialects, func(d wire.Dialect) bool { return !d.Is3() }) {
+		return err
+	}
+	return fmt.Errorf("smb: server offers no SMB 3 dialect; vers=all allows 2.x, which has no encryption: %w", err)
 }
 
 var (

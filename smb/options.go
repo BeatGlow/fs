@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,8 +96,12 @@ type Options struct {
 	Domain string `url:"domain"`
 
 	// Dialects lists the dialects to offer: any of 2.0.2, 2.1, 3.0, 3.0.2
-	// and 3.1.1. Default: all five. Query parameter: vers (comma-separated
-	// or repeated).
+	// and 3.1.1, or "all" for every dialect this release implements,
+	// including the 2.x ones, which cannot encrypt and make the client log a
+	// warning. "all" may be combined with versions; duplicates are ignored.
+	// Default: 3.0, 3.0.2 and 3.1.1. Once anything is listed the default is
+	// not added, so "2.1" offers only 2.1. Query parameter: vers
+	// (comma-separated or repeated).
 	Dialects []string `url:"vers"`
 
 	// RequireSigning also makes the client announce that it requires
@@ -242,9 +247,13 @@ func WithUser(user, domain string) Option {
 	}
 }
 
-// WithDialects sets Options.Dialects (URL parameter vers).
+// WithDialects appends dialects to Options.Dialects (URL parameter vers): the
+// URL's versions come first, then those of each call in the order given. It
+// accepts "all" for every dialect this release implements. Without arguments
+// it changes nothing, and the default of 3.0, 3.0.2 and 3.1.1 applies as long
+// as nothing else is listed.
 func WithDialects(dialects ...string) Option {
-	return func(o *Options) { o.Dialects = dialects }
+	return func(o *Options) { o.Dialects = append(slices.Clone(o.Dialects), dialects...) }
 }
 
 // WithRequireSigning sets Options.RequireSigning (URL parameter sign).
@@ -416,20 +425,29 @@ func (o *Options) resolved() (Options, error) {
 	return r, nil
 }
 
+// defaultDialects is what the client offers when Options.Dialects is empty.
+// SMB 2.x has no encryption, so it is opt-in (vers=all or a 2.x version).
+var defaultDialects = []wire.Dialect{wire.Dialect300, wire.Dialect302, wire.Dialect311}
+
 // dialects parses Options.Dialects.
 func (o *Options) dialects() ([]wire.Dialect, error) {
 	if len(o.Dialects) == 0 {
-		return session.AllDialects, nil
+		return defaultDialects, nil
 	}
 	var out []wire.Dialect
 	for _, s := range o.Dialects {
+		if strings.EqualFold(strings.TrimSpace(s), "all") {
+			out = append(out, session.AllDialects...)
+			continue
+		}
 		d, ok := parseDialect(s)
 		if !ok {
-			return nil, fmt.Errorf("%w: unknown dialect %q (want 2.0.2, 2.1, 3.0, 3.0.2 or 3.1.1)", errInvalidOption, s)
+			return nil, fmt.Errorf("%w: unknown dialect %q (want all, 2.0.2, 2.1, 3.0, 3.0.2 or 3.1.1)", errInvalidOption, s)
 		}
 		out = append(out, d)
 	}
-	return out, nil
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 func parseDialect(s string) (wire.Dialect, bool) {
