@@ -117,8 +117,13 @@ type File struct {
 	name  string
 	entry proto.Entry
 	info  *fileInfo
-	of    proto.OpenFile // regular files
-	dir   *dirState      // directories
+
+	// crossed is set for a directory that is the first of its file system
+	// below the pseudo-root; see [core.markEntry].
+	crossed bool
+
+	of  proto.OpenFile // regular files
+	dir *dirState      // directories
 
 	closed atomic.Bool
 	mu     sync.Mutex // guards pos and dir
@@ -142,7 +147,7 @@ func (f *File) err(op string, err error) error {
 	if f.isClosed() {
 		err = gofs.ErrClosed
 	}
-	return f.c.pathError(op, f.name, err)
+	return f.c.pathError(op, f.name, f.c.markEntry(err, f.crossed && f.dir != nil))
 }
 
 // Stat returns the file info as of Open.

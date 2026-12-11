@@ -79,6 +79,22 @@ func TestFaultDelayOp(t *testing.T) {
 	})
 }
 
+func TestFaultFailOp(t *testing.T) {
+	t.Parallel()
+	forMinors(t, func(t *testing.T, minor uint32) {
+		f := new(Faults)
+		e := newEnv(t, minor, testFS(), &Options{Faults: f})
+		f.FailOp(nfs4.OP_GETATTR, nfs4.NFS4ERR_PERM, 1)
+		r := e.do(opPutRoot(), opGetAttr(nfs4.FATTR4_TYPE), opGetFH())
+		if r.Status != nfs4.NFS4ERR_PERM || len(r.Ops) != 2 || statusOf(r.Ops[1]) != nfs4.NFS4ERR_PERM {
+			t.Errorf("statuses %v, compound %v", r.statuses(), r.Status)
+		}
+		if r := e.do(opPutRoot(), opGetAttr(nfs4.FATTR4_TYPE)); r.Status != nfs4.NFS4_OK {
+			t.Errorf("second try: %v", r.statuses())
+		}
+	})
+}
+
 func TestFaultGrace(t *testing.T) {
 	t.Parallel()
 	forMinors(t, func(t *testing.T, minor uint32) {

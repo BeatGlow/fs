@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BeatGlow/fs/internal/errx"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/nfs/internal/nfs4"
 )
@@ -31,7 +32,7 @@ var (
 	// is gone and the request may or may not have been executed. With
 	// [Config.Reconnect] set, the session replaces the connection and
 	// repeats the request on the same slot.
-	ErrConnLost = errors.New("session: connection lost")
+	ErrConnLost = errx.New("session: connection lost", errx.ErrConnLost)
 
 	// ErrProtocol reports a server reply that breaks the protocol.
 	ErrProtocol = errors.New("session: protocol violation")

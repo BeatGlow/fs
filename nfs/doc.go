@@ -122,6 +122,22 @@
 // a server that insists on privileged ports applies the same rule to
 // them; the option covers those connections too.
 //
+// Without the option, the client cannot tell that refusal from other
+// permission errors, but it can tell where it happened. A permission refusal
+// while entering an export comes back wrapping [ErrInsecurePort] as well as
+// [io/fs.ErrPermission]. That is [Dial] for a URL with an export (a LOOKUP on
+// the way in for NFSv4; MOUNT, or NFS3ERR_PERM on the export root, for
+// NFSv3). For a URL without an export, which opens the server's pseudo-root,
+// it is the first path call that crosses from the pseudo-root into an export:
+// NFS4ERR_PERM on the LOOKUP of the export (or on the GETFH, GETATTR, OPEN
+// or READDIR on the directory that was just entered), as a
+// [*io/fs.PathError] around the usual [*Error]. The client recognizes the
+// pseudo-root by its fsid: a directory with the same fsid as the root of the
+// file system is not inside an export yet. The port is a likely cause, not a
+// certain one, since a server that limits an export by client address
+// answers the same way. Retry with [WithPrivilegedPort] to find out. A
+// permission error from inside an export never wraps ErrInsecurePort.
+//
 // # Layering
 //
 // Package nfs holds paths, symlink resolution, limits and the [io/fs]

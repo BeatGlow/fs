@@ -239,6 +239,9 @@ func (c *cctx) exec(i int, op *nfs4.NfsArgop4) (nfs4.NfsResop4, nfs4.Nfsstat4) {
 	if c.s.faults.takeDelayOp(num) {
 		return c.fail(num, nfs4.NFS4ERR_DELAY)
 	}
+	if st, ok := c.s.faults.takeFailOp(num); ok {
+		return c.fail(num, st)
+	}
 	r, st := c.dispatch(op)
 	if st != nfs4.NFS4_OK {
 		c.s.opts.Logf("nfstest: %v -> %v", num, st)

@@ -188,6 +188,7 @@ func mountError(export string, err error) error {
 			Status:  uint32(me.Status), //nolint:gosec // statuses are small and non-negative
 			Name:    export,
 			Text:    me.Status.String(),
+			Entry:   true,
 		}
 	}
 	return rpcError("MNT", err)
