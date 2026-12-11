@@ -1,6 +1,12 @@
 package httpx
 
-import "testing"
+import (
+	"errors"
+	"net/http"
+	"os"
+	"os/exec"
+	"testing"
+)
 
 // RFC 7616 §3.9.1: Mufasa requests /dir/index.html.
 func TestDigestRFC7616Vectors(t *testing.T) {
@@ -124,5 +130,62 @@ func TestNewCnonce(t *testing.T) {
 	}
 	if b, _ := newCnonce(); a == b {
 		t.Error("cnonce repeated")
+	}
+}
+
+// TestDigestFIPSOnly checks that under GODEBUG=fips140=only, where MD5
+// panics, a Digest challenge with MD5 is passed over: a SHA-2 challenge next
+// to it is answered, and an MD5-only server fails as unsupported. The test
+// runs itself again in that mode.
+func TestDigestFIPSOnly(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HTTPX_FIPS_ONLY_CHILD") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDigestFIPSOnly$", "-test.v") //nolint:gosec // runs this test binary again
+		cmd.Env = append(os.Environ(), "GODEBUG=fips140=only", "HTTPX_FIPS_ONLY_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("fips140=only run: %v\n%s", err, out)
+		}
+		return
+	}
+	const (
+		md5    = `Digest realm="r", nonce="n", qop="auth"`
+		sha256 = `Digest realm="r", nonce="n", qop="auth", algorithm=SHA-256`
+		basic  = `Basic realm="r"`
+	)
+	tests := []struct {
+		name    string
+		offers  []string
+		scheme  string // "" when no scheme can be used
+		alg     string
+		wantErr error
+	}{
+		{"sha-256 next to md5", []string{md5, sha256}, "digest", "SHA-256", nil},
+		{"md5 only", []string{md5}, "", "", ErrAuthUnsupported},
+		{"md5 or basic", []string{md5, basic}, "basic", "", nil},
+	}
+	r, err := http.NewRequest(http.MethodGet, "https://h/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pl, err := newAuthState(&Auth{}).choose(r, parseChallenges(tt.offers))
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("choose = %+v, %v, want error %v", pl, err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if pl.scheme != tt.scheme {
+				t.Errorf("scheme = %q, want %q", pl.scheme, tt.scheme)
+			}
+			if tt.alg != "" {
+				if pl.digest.alg.name != tt.alg {
+					t.Errorf("algorithm = %q, want %q", pl.digest.alg.name, tt.alg)
+				}
+				_ = digestHeader(*pl.digest, "u", "p", "GET", "/", "c", 1)
+			}
+		})
 	}
 }

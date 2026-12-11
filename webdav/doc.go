@@ -43,9 +43,9 @@
 // A 401 challenge is answered with Bearer, Digest or Basic, in that order of
 // preference. Digest offers SHA-512/256, SHA-256 and MD5, and prefers them in
 // that order. MD5 is the algorithm of a challenge that names none, and a server
-// that offers only MD5 gets it. Go refuses MD5 under GODEBUG=fips140=only, so
-// in that mode Digest works only with a server that offers a SHA-2 algorithm;
-// otherwise use Basic or Bearer over https.
+// that offers only MD5 gets it. Under GODEBUG=fips140=only, where Go refuses
+// MD5, the client skips MD5 challenges: a server must offer a SHA-2 algorithm,
+// Basic or Bearer, or authentication fails as unsupported.
 //
 // # Versions
 //

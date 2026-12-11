@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"crypto/fips140"
 	"crypto/md5" //nolint:gosec // RFC 7616 requires MD5 for interoperability with existing servers.
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,16 +17,17 @@ type digestAlg struct {
 	name string // as sent in the algorithm field
 	hash func() hash.Hash
 	sess bool
+	md5  bool // not available when FIPS 140 is enforced
 }
 
 // digestAlgs lists the supported algorithms, most preferred first.
 var digestAlgs = []digestAlg{
-	{"SHA-512-256-sess", sha512.New512_256, true},
-	{"SHA-512-256", sha512.New512_256, false},
-	{"SHA-256-sess", sha256.New, true},
-	{"SHA-256", sha256.New, false},
-	{"MD5-sess", newMD5, true},
-	{"MD5", newMD5, false},
+	{"SHA-512-256-sess", sha512.New512_256, true, false},
+	{"SHA-512-256", sha512.New512_256, false, false},
+	{"SHA-256-sess", sha256.New, true, false},
+	{"SHA-256", sha256.New, false, false},
+	{"MD5-sess", newMD5, true, true},
+	{"MD5", newMD5, false, true},
 }
 
 // newMD5 is the only MD5 use in the module.
@@ -45,7 +47,8 @@ type digestChallenge struct {
 }
 
 // digestFromChallenge returns the usable Digest parameters of c, or false
-// when the algorithm or qop is not supported.
+// when the algorithm or qop is not supported. MD5 is not supported when FIPS
+// 140 is enforced (GODEBUG=fips140=only), where using it panics.
 func digestFromChallenge(c challenge) (digestChallenge, bool) {
 	d := digestChallenge{
 		realm:  c.params["realm"],
@@ -67,7 +70,7 @@ func digestFromChallenge(c challenge) (digestChallenge, bool) {
 			break
 		}
 	}
-	if !found {
+	if !found || d.alg.md5 && fips140.Enforced() {
 		return d, false
 	}
 	if q, ok := c.params["qop"]; ok {
