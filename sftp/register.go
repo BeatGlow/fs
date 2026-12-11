@@ -68,6 +68,7 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 	if o.agentSock == "" {
 		o.agentSock = os.Getenv("SSH_AUTH_SOCK")
 	}
+	o.appKnownHosts = appKnownHosts(cfg.ConfigDir())
 	var dialAddr string
 	if a := cfg.Address(); a.IsValid() {
 		dialAddr = net.JoinHostPort(a.String(), port)

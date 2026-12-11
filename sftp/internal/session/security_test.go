@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/adrg/xdg"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
@@ -305,27 +304,24 @@ func TestPinnedKeyDoesNotOverrideRevoked(t *testing.T) {
 	}
 }
 
-// useXDG points HOME and the XDG config directory at temporary directories.
-// Tests that call it cannot run in parallel.
-func useXDG(t *testing.T) (home, app string) {
+// useHome points HOME at a temporary directory and returns it with the path
+// of an application known_hosts file in another one, whose directory does
+// not exist yet. Tests that call it cannot run in parallel.
+func useHome(t *testing.T) (home, app string) {
 	t.Helper()
 	home = t.TempDir()
-	cfgHome := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", cfgHome)
-	xdg.Reload()
-	t.Cleanup(xdg.Reload)
-	return home, filepath.Join(cfgHome, "beatglow-fs", "ssh_known_hosts")
+	return home, filepath.Join(t.TempDir(), "beatglow-fs", AppKnownHostsFile)
 }
 
 func TestDefaultKnownHostsRecordsInAppFile(t *testing.T) {
 	srv := newServer(t, nil)
-	home, app := useXDG(t)
+	home, app := useHome(t)
 	cfg := baseConfig(srv)
 	cfg.Policy = HostKeyDefault
 
 	// Looking up a host that no file lists creates nothing.
-	cfg.Trust = NewKnownHosts(nil, nil)
+	cfg.Trust = NewDefaultKnownHosts(app, nil)
 	if _, err := Dial(context.Background(), cfg); !errors.Is(err, ErrHostKey) {
 		t.Fatalf("err = %v, want ErrHostKey", err)
 	}
@@ -335,7 +331,7 @@ func TestDefaultKnownHostsRecordsInAppFile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".ssh")); !os.IsNotExist(err) {
 		t.Fatalf("a declined lookup created ~/.ssh (%v)", err)
 	}
-	entries, err := NewKnownHosts(nil, nil).TrustEntries(context.Background())
+	entries, err := NewDefaultKnownHosts(app, nil).TrustEntries(context.Background())
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("TrustEntries = %v, %v", entries, err)
 	}
@@ -344,7 +340,7 @@ func TestDefaultKnownHostsRecordsInAppFile(t *testing.T) {
 	}
 
 	// Accepting records the key in the app file, with strict permissions.
-	cfg.Trust = NewKnownHosts(nil, acceptAll)
+	cfg.Trust = NewDefaultKnownHosts(app, acceptAll)
 	dial(t, cfg)
 	data, err := os.ReadFile(app)
 	if err != nil || !strings.HasPrefix(string(data), "|1|") {
@@ -359,13 +355,13 @@ func TestDefaultKnownHostsRecordsInAppFile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".ssh")); !os.IsNotExist(err) {
 		t.Fatalf("~/.ssh was created (%v)", err)
 	}
-	cfg.Trust = NewKnownHosts(nil, nil)
+	cfg.Trust = NewDefaultKnownHosts(app, nil)
 	dial(t, cfg) // strict now, and the key is on file
 }
 
 func TestDefaultKnownHostsReadsOpenSSHFile(t *testing.T) {
 	srv := newServer(t, nil)
-	home, app := useXDG(t)
+	home, app := useHome(t)
 	sshDir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -380,7 +376,7 @@ func TestDefaultKnownHostsReadsOpenSSHFile(t *testing.T) {
 	cfg.Policy = HostKeyDefault
 
 	// The file lists another key: a changed key, reported with its line.
-	cfg.Trust = NewKnownHosts(nil, nil)
+	cfg.Trust = NewDefaultKnownHosts(app, nil)
 	_, err := Dial(context.Background(), cfg)
 	var he *HostKeyError
 	if !errors.As(err, &he) || !he.Changed || !strings.HasPrefix(he.Lines[0], userFile+":1") {
@@ -390,7 +386,7 @@ func TestDefaultKnownHostsReadsOpenSSHFile(t *testing.T) {
 	// The user accepts it: the app file gets the key and ~/.ssh/known_hosts
 	// stays as it was.
 	var reason string
-	cfg.Trust = NewKnownHosts(nil, fs.TrustFunc(func(_ context.Context, r fs.TrustRequest) (bool, error) {
+	cfg.Trust = NewDefaultKnownHosts(app, fs.TrustFunc(func(_ context.Context, r fs.TrustRequest) (bool, error) {
 		reason = r.Reason
 		return true, nil
 	}))
@@ -408,11 +404,11 @@ func TestDefaultKnownHostsReadsOpenSSHFile(t *testing.T) {
 	// Both files are read and the new key is accepted without asking, though
 	// the old line is still there.
 	ask := fs.TrustFunc(func(context.Context, fs.TrustRequest) (bool, error) { t.Error("asked"); return false, nil })
-	cfg.Trust = NewKnownHosts(nil, ask)
+	cfg.Trust = NewDefaultKnownHosts(app, ask)
 	dial(t, cfg)
 
 	// The old key is no longer accepted: the app file decides for this host.
-	k := NewKnownHosts(nil, nil)
+	k := NewDefaultKnownHosts(app, nil)
 	ok, err := k.Trust(context.Background(), fs.TrustRequest{URL: &url.URL{Scheme: "sftp", Host: srv.Addr()}, Raw: old.PublicKey().Marshal()})
 	if ok || !errors.As(err, &he) || !he.Changed {
 		t.Fatalf("old key: ok=%v err=%v", ok, err)
@@ -421,9 +417,9 @@ func TestDefaultKnownHostsReadsOpenSSHFile(t *testing.T) {
 
 func TestDefaultKnownHostsMissingFilesAreSkipped(t *testing.T) {
 	srv := newServer(t, nil)
-	useXDG(t)
+	_, app := useHome(t)
 	userFile := filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts") // does not exist
-	k := NewKnownHosts(nil, nil)
+	k := NewDefaultKnownHosts(app, nil)
 	if got := k.HostKeyAlgorithms(srv.Addr()); got != nil {
 		t.Fatalf("algorithms = %v", got)
 	}
@@ -704,7 +700,7 @@ func TestAppFileIsAuthoritativeAnySpelling(t *testing.T) {
 		{"already normalised", func(k ssh.PublicKey) string { return knownhosts.Line([]string{"nas.local"}, k) + "\n" }, "sftp://u@nas.local", "nas.local:22"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			home, app := useXDG(t)
+			home, app := useHome(t)
 			old := newECDSAKey(t)
 			fresh, _ := newKey(t)
 			if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
@@ -719,7 +715,7 @@ func TestAppFileIsAuthoritativeAnySpelling(t *testing.T) {
 				t.Fatal(err)
 			}
 			var sawChanged bool
-			accept := NewKnownHosts(nil, fs.TrustFunc(func(_ context.Context, r fs.TrustRequest) (bool, error) {
+			accept := NewDefaultKnownHosts(app, fs.TrustFunc(func(_ context.Context, r fs.TrustRequest) (bool, error) {
 				sawChanged = r.Changed
 				return true, nil
 			}))
@@ -732,7 +728,7 @@ func TestAppFileIsAuthoritativeAnySpelling(t *testing.T) {
 			if _, err := os.Stat(app); err != nil {
 				t.Fatal(err)
 			}
-			strict := NewKnownHosts(nil, nil)
+			strict := NewDefaultKnownHosts(app, nil)
 			ok, err := strict.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: old.Marshal()})
 			var he *HostKeyError
 			if ok || !errors.As(err, &he) || !he.Changed {
@@ -753,7 +749,7 @@ func TestAppFileIsAuthoritativeAnySpelling(t *testing.T) {
 // the spelling an earlier version wrote, and ~/.ssh list the old key in the
 // normalised spelling.
 func TestAppFileIsAuthoritativeReverse(t *testing.T) {
-	home, app := useXDG(t)
+	home, app := useHome(t)
 	old := newECDSAKey(t)
 	fresh, _ := newKey(t)
 	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
@@ -769,7 +765,7 @@ func TestAppFileIsAuthoritativeReverse(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := &url.URL{Scheme: "sftp", Host: "NAS.local"}
-	strict := NewKnownHosts(nil, nil)
+	strict := NewDefaultKnownHosts(app, nil)
 	ok, err := strict.Trust(context.Background(), fs.TrustRequest{URL: u, Raw: old.Marshal()})
 	var he *HostKeyError
 	if ok || !errors.As(err, &he) || !he.Changed {
@@ -786,7 +782,7 @@ func TestAppFileIsAuthoritativeReverse(t *testing.T) {
 // TestRevokedInOpenSSHFileBeatsAppFile checks that @revoked is honoured from
 // ~/.ssh/known_hosts although the app file lists the key.
 func TestRevokedInOpenSSHFileBeatsAppFile(t *testing.T) {
-	home, app := useXDG(t)
+	home, app := useHome(t)
 	key, _ := newKey(t)
 	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)
@@ -801,7 +797,7 @@ func TestRevokedInOpenSSHFileBeatsAppFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := &url.URL{Scheme: "sftp", Host: "nas.local"}
-	ok, err := NewKnownHosts(nil, nil).Trust(context.Background(), fs.TrustRequest{URL: u, Raw: key.PublicKey().Marshal()})
+	ok, err := NewDefaultKnownHosts(app, nil).Trust(context.Background(), fs.TrustRequest{URL: u, Raw: key.PublicKey().Marshal()})
 	var he *HostKeyError
 	if ok || !errors.As(err, &he) || !he.Revoked {
 		t.Fatalf("ok=%v err=%v, want a revoked *HostKeyError", ok, err)

@@ -26,23 +26,26 @@
 // unknown host is recorded on first use, as OpenSSH does with
 // StrictHostKeyChecking=accept-new; a changed key fails with a
 // [*HostKeyError] that carries the fingerprints and the known_hosts lines.
+// New keys are recorded in ssh_known_hosts in
+// [github.com/BeatGlow/fs.ConfigDir] (or the directory of
+// [github.com/BeatGlow/fs.WithConfigDir]), or in the file that
+// $SSH_KNOWN_HOSTS_FILE names; ~/.ssh/known_hosts is read but never written.
 // An application that passes a credentials helper with a trust provider
-// (fs.NewHelper with a Trust function) decides about unknown and changed
-// keys itself, and known_hosts stays the store. [HostKeyStrict] never asks,
-// [HostKeyAcceptNew] ignores the application, and [WithTrust] hands every
-// decision to a provider such as [KnownHosts], which also lists and removes
-// entries for a settings screen. Fingerprints pinned with fs.TrustFingerprints
-// are accepted first. A file system pins the key accepted on the first
-// connect: a reconnect that sees a different key fails with [ErrHostKey]
-// without asking the trust provider or sending credentials. When the
-// known_hosts files decide, a key they mark @revoked is refused, also when
-// it was pinned or recorded earlier and on reconnect. The URL parameter
-// hostkey takes only "default" or "strict", and no URL parameter names
-// known_hosts or key files ([WithKnownHosts] and [WithKeyFiles] are Go
-// only). Recording keys without
-// asking ([WithHostKeyPolicy] with [HostKeyAcceptNew]) and skipping the
-// check ([WithInsecureHostKey]) are possible only from Go code, never from
-// a URL.
+// ([github.com/BeatGlow/fs.NewHelper] with a Trust function) decides about
+// unknown and changed keys itself, and known_hosts stays the store.
+// [HostKeyStrict] never asks, [HostKeyAcceptNew] ignores the application, and
+// [WithTrust] hands every decision to a provider such as [KnownHosts], which
+// also lists and removes entries for a settings screen. Fingerprints pinned
+// with [github.com/BeatGlow/fs.TrustFingerprints] are accepted first. A file
+// system pins the key accepted on the first connect: a reconnect that sees a
+// different key fails with [ErrHostKey] without asking the trust provider or
+// sending credentials. When the known_hosts files decide, a key they mark
+// @revoked is refused, also when it was pinned or recorded earlier and on
+// reconnect. The URL parameter hostkey takes only "default" or "strict", and
+// no URL parameter names known_hosts or key files ([WithKnownHosts] and
+// [WithKeyFiles] are Go only). Recording keys without asking
+// ([WithHostKeyPolicy] with [HostKeyAcceptNew]) and skipping the check
+// ([WithInsecureHostKey]) are possible only from Go code, never from a URL.
 //
 // # Authentication
 //

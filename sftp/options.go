@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -147,17 +149,23 @@ type Options struct {
 	HostKeyPolicy HostKeyPolicy `url:"hostkey"`
 
 	// KnownHosts lists the known_hosts files that decide about host keys.
-	// When empty, the default applies: $XDG_CONFIG_HOME/beatglow-fs/ssh_known_hosts
-	// is read first and receives new and changed keys, and ~/.ssh/known_hosts
-	// is read but never created or written. A missing file is skipped. When
-	// the list is set from Go (WithKnownHosts), the first file is created if
-	// missing and receives new and changed keys, and the others are only
-	// read; a key listed in one of the others stays accepted after the user
-	// accepts a changed key, so remove it there to revoke it. A host is looked up as the URL spells it, in ASCII lowercase,
-	// and with or without one trailing dot, so a plain entry matches when
-	// written in one of those forms and a hashed entry when hashed from
-	// one. New entries are recorded lowercased without the dot. Go only: it
-	// has no URL parameter.
+	// When empty, the default list applies. Its first file receives new and
+	// changed keys: $SSH_KNOWN_HOSTS_FILE ([EnvKnownHostsFile]) when that
+	// is set, otherwise ssh_known_hosts in fs.ConfigDir (or in the directory
+	// of fs.WithConfigDir). It is created only when a key is recorded, and
+	// for the hosts it lists it alone decides. ~/.ssh/known_hosts follows;
+	// it is read but never created or written. A missing file is skipped.
+	// When the list is set from Go (WithKnownHosts), the environment and the
+	// config directory play no part: the first file is created if missing
+	// and receives new and changed keys, and the others are only read; a
+	// key listed in one of the others stays accepted after the user accepts
+	// a changed key, so remove it there to revoke it.
+	//
+	// A host is looked up as the URL spells it, in ASCII lowercase, and with
+	// or without one trailing dot, so a plain entry matches when written in
+	// one of those forms and a hashed entry when hashed from one. New
+	// entries are recorded lowercased without the dot. Go only: it has no
+	// URL parameter.
 	KnownHosts []string
 
 	// HostKeyCallback replaces the host key policy, the known_hosts files
@@ -234,6 +242,11 @@ type Options struct {
 
 	// agentSock is the agent socket; [Dial] fills it from SSH_AUTH_SOCK.
 	agentSock string
+
+	// appKnownHosts is the file of the default known_hosts list that
+	// receives keys: $SSH_KNOWN_HOSTS_FILE, or ssh_known_hosts in the
+	// config directory. Dial fills it; "" means none.
+	appKnownHosts string
 
 	// creds comes from fs.WithCredentials.
 	creds fs.CredentialsProvider
@@ -496,7 +509,28 @@ func (o *Options) trustProvider() fs.TrustProvider {
 			ask = tp
 		}
 	}
+	if len(o.KnownHosts) == 0 {
+		return session.NewDefaultKnownHosts(o.appKnownHosts, ask)
+	}
 	return session.NewKnownHosts(o.KnownHosts, ask)
+}
+
+// EnvKnownHostsFile names the environment variable that replaces the
+// application's known_hosts file of the default list, which otherwise is
+// ssh_known_hosts in fs.ConfigDir (or the directory of fs.WithConfigDir).
+const EnvKnownHostsFile = "SSH_KNOWN_HOSTS_FILE"
+
+// appKnownHosts returns the application's known_hosts file for the default
+// list: $SSH_KNOWN_HOSTS_FILE when it is set, otherwise ssh_known_hosts in
+// configDir, or "" when there is neither.
+func appKnownHosts(configDir string) string {
+	if p := os.Getenv(EnvKnownHostsFile); p != "" {
+		return p
+	}
+	if configDir == "" {
+		return ""
+	}
+	return filepath.Join(configDir, session.AppKnownHostsFile)
 }
 
 var errNoHost = errors.New("sftp: URL has no host")

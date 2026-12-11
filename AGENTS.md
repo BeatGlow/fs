@@ -115,7 +115,7 @@ follows the same conventions:
   (`fs.WithCredentials`, `fs.WithLogger`) mix freely. Protocol packages don't duplicate the `fs` options.
 - All of a package's options live in its `options.go`: the `Options` struct, the `Option` type,
   every `With*` function, defaults (`resolved()`) and option validation. The root `fs` package
-  keeps `OpenConfig`, `OpenOption`, `WithCredentials` and `WithLogger` in `options.go`.
+  keeps `OpenConfig`, `OpenOption`, `WithCredentials`, `WithLogger`, `ConfigDir` and `WithConfigDir` in `options.go`.
 
 ## Logging
 
@@ -137,7 +137,7 @@ follows the same conventions:
   `internal/xdrgen`, `internal/sunrpc`).
 - NFS-specific code that is not public API goes in `nfs/internal/*`.
 - The public API of `github.com/BeatGlow/fs/nfs` stays small: `Dial`, `Options`, `FS`, `File`, `Error`.
-- Dependencies are limited to the standard library and `golang.org/x/...` (enforced by `depguard`). Prefer the standard library. One exception: `github.com/adrg/xdg`, which the maintainer chose to locate the XDG config directory for the SFTP client's own `ssh_known_hosts` file. It is pure Go and `sftp/internal/session` is its only user.
+- Dependencies are limited to the standard library and `golang.org/x/...` (enforced by `depguard`). Prefer the standard library. One exception: `github.com/adrg/xdg`, which the maintainer chose to locate the XDG config directory. It is pure Go, and the root `fs` package is its only user: it sets `fs.ConfigDir`, the base directory for files the library keeps for the user (the SFTP client's `ssh_known_hosts`). Protocol packages take that directory from `OpenConfig.ConfigDir()`, which `fs.WithConfigDir` overrides, and never import `xdg` themselves.
 
 ## Skills
 

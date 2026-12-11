@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/adrg/xdg"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
@@ -68,23 +67,73 @@ func TestDefaultTrustOnFirstUse(t *testing.T) {
 	}
 }
 
-func TestDefaultKnownHostsInHome(t *testing.T) {
-	srv := start(t, testTree(), nil) // not parallel: the environment changes
-	home, cfg := t.TempDir(), t.TempDir()
+// appFileOf returns the application known_hosts file in dir.
+func appFileOf(dir string) string { return filepath.Join(dir, "ssh_known_hosts") }
+
+func TestDefaultKnownHostsLocation(t *testing.T) {
+	// Not parallel: the environment and fs.ConfigDir change.
+	srv := start(t, testTree(), nil)
+	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", cfg)
-	xdg.Reload()
-	t.Cleanup(xdg.Reload)
-	f, err := dialNoHostOpts(srv)
-	if err != nil {
-		t.Fatal(err)
+	varDir := filepath.Join(t.TempDir(), "var")
+	old := fs.ConfigDir
+	fs.ConfigDir = varDir
+	t.Cleanup(func() { fs.ConfigDir = old })
+
+	optDir := filepath.Join(t.TempDir(), "opt")
+	envFile := filepath.Join(t.TempDir(), "env", "known_hosts")
+	explicit := filepath.Join(t.TempDir(), "explicit")
+	tests := []struct {
+		name string
+		env  string
+		opts []fs.OpenOption
+		want string
+	}{
+		{name: "fs.ConfigDir", want: appFileOf(varDir)},
+		{name: "WithConfigDir", opts: []fs.OpenOption{fs.WithConfigDir(optDir)}, want: appFileOf(optDir)},
+		{name: "WithConfigDir empty restores ConfigDir", opts: []fs.OpenOption{fs.WithConfigDir(optDir), fs.WithConfigDir("")}, want: appFileOf(varDir)},
+		{name: "environment beats the config dir", env: envFile, opts: []fs.OpenOption{fs.WithConfigDir(optDir)}, want: envFile},
+		{name: "WithKnownHosts beats the environment", env: envFile, opts: []fs.OpenOption{WithKnownHosts(explicit)}, want: explicit},
 	}
-	_ = f.Close()
-	if data, err := os.ReadFile(filepath.Join(cfg, "beatglow-fs", "ssh_known_hosts")); err != nil || len(data) == 0 {
-		t.Fatalf("ssh_known_hosts = %q, %v", data, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(EnvKnownHostsFile, tt.env)
+			for _, p := range []string{appFileOf(varDir), appFileOf(optDir), envFile, explicit} {
+				_ = os.Remove(p)
+			}
+			f, err := dialNoHostOpts(srv, tt.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = f.Close()
+			for _, p := range []string{appFileOf(varDir), appFileOf(optDir), envFile, explicit} {
+				data, err := os.ReadFile(p)
+				switch {
+				case p == tt.want && (err != nil || len(data) == 0):
+					t.Errorf("%s = %q, %v; want the recorded key", p, data, err)
+				case p != tt.want && !errors.Is(err, gofs.ErrNotExist):
+					t.Errorf("%s was written (%v)", p, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(home, ".ssh", "known_hosts")); !errors.Is(err, gofs.ErrNotExist) {
+				t.Fatalf("~/.ssh/known_hosts was created: %v", err)
+			}
+		})
 	}
-	if _, err := os.Stat(filepath.Join(home, ".ssh", "known_hosts")); !errors.Is(err, gofs.ErrNotExist) {
-		t.Fatalf("~/.ssh/known_hosts was created: %v", err)
+}
+
+func TestDefaultKnownHostsWithoutConfigDir(t *testing.T) {
+	// Not parallel: the environment and fs.ConfigDir change.
+	srv := start(t, testTree(), nil)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(EnvKnownHostsFile, "")
+	old := fs.ConfigDir
+	fs.ConfigDir = ""
+	t.Cleanup(func() { fs.ConfigDir = old })
+	// Nowhere to record the key: trust on first use cannot keep it, so the
+	// connection fails rather than accepting a key it would forget.
+	if _, err := dialNoHostOpts(srv); err == nil || !strings.Contains(err.Error(), "no config directory") {
+		t.Fatalf("err = %v, want a missing config directory", err)
 	}
 }
 

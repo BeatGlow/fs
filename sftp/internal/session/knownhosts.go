@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/adrg/xdg"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
@@ -29,16 +28,9 @@ import (
 // reads it and never writes to it.
 const OpenSSHKnownHosts = "~/.ssh/known_hosts"
 
-// appKnownHostsDir and appKnownHostsFile name the file below the user's
-// XDG config directory that receives new and changed keys by default.
-const (
-	appKnownHostsDir  = "beatglow-fs"
-	appKnownHostsFile = "ssh_known_hosts"
-)
-
-// DefaultKnownHosts describes the default known_hosts list for documentation:
-// the first file receives new and changed keys, the second is read only.
-const DefaultKnownHosts = "$XDG_CONFIG_HOME/beatglow-fs/ssh_known_hosts, then ~/.ssh/known_hosts (read only)"
+// AppKnownHostsFile is the name of the application's known_hosts file in the
+// library's config directory ([fs.ConfigDir] or [fs.WithConfigDir]).
+const AppKnownHostsFile = "ssh_known_hosts"
 
 // khMu serializes the file operations of known_hosts in the process. It is
 // never held while the application's trust prompt runs, so a prompt that
@@ -93,26 +85,29 @@ var _ fs.ManagedTrustProvider = (*KnownHosts)(nil)
 
 // NewKnownHosts returns a [KnownHosts] over files. The first file is the one
 // that is created, appended to and rewritten; the others are only read. An
-// empty list means [DefaultKnownHosts]: the application's own file, which
-// receives new and changed keys, then ~/.ssh/known_hosts, which is read and
-// never written. In the default list a missing file is skipped, and the
-// application's file is created only when a key is recorded. A nil ask
-// declines every key that the files do not list.
+// empty list is the default list of [NewDefaultKnownHosts] without an
+// application file, which can read ~/.ssh/known_hosts but records nothing.
+// A nil ask declines every key that the files do not list.
 func NewKnownHosts(files []string, ask fs.TrustProvider) *KnownHosts {
 	if len(files) == 0 {
-		return &KnownHosts{files: []string{"", OpenSSHKnownHosts}, ask: ask, def: true}
+		return NewDefaultKnownHosts("", ask)
 	}
 	return &KnownHosts{files: slices.Clone(files), ask: ask}
 }
 
-// appPath returns the application's known_hosts file below the XDG config
-// directory. It does not create anything.
-func appPath() (string, error) {
-	if xdg.ConfigHome == "" {
-		return "", errors.New("sftp: known_hosts: no config directory")
-	}
-	return filepath.Join(xdg.ConfigHome, appKnownHostsDir, appKnownHostsFile), nil
+// NewDefaultKnownHosts returns the default list: app, the application's own
+// file, which receives new and changed keys, then ~/.ssh/known_hosts, which
+// is read and never written. A missing file is skipped, and app is created
+// only when a key is recorded. An empty app means there is no config
+// directory: recording a key then fails. A nil ask declines every key that
+// the files do not list.
+func NewDefaultKnownHosts(app string, ask fs.TrustProvider) *KnownHosts {
+	return &KnownHosts{files: []string{app, OpenSSHKnownHosts}, ask: ask, def: true}
 }
+
+// errNoConfigDir is returned when the default list has to record a key but
+// no config directory is known.
+var errNoConfigDir = errors.New("sftp: known_hosts: no config directory to record host keys in")
 
 func expandHome(p string) (string, error) {
 	if p != "~" && !strings.HasPrefix(p, "~/") {
@@ -131,8 +126,9 @@ func (k *KnownHosts) paths() ([]string, error) {
 	for i, f := range k.files {
 		var p string
 		var err error
-		if k.def && i == 0 {
-			p, err = appPath()
+		if k.def && i == 0 && f == "" {
+			// No application file: nothing matches it and recording fails.
+			p = ""
 		} else {
 			p, err = expandHome(f)
 		}
@@ -153,6 +149,9 @@ func (k *KnownHosts) readable(files []string) []string {
 	}
 	var out []string
 	for _, f := range files {
+		if f == "" {
+			continue
+		}
 		if _, err := os.Stat(f); err == nil {
 			out = append(out, f)
 		}
@@ -564,6 +563,10 @@ func parseLines(data []byte) []line {
 }
 
 func readLines(path string) ([]line, error) {
+	if path == "" {
+		// The default list without a config directory has no file.
+		return nil, os.ErrNotExist
+	}
 	data, err := os.ReadFile(path) //nolint:gosec // the path is the caller's configuration
 	if err != nil {
 		return nil, err
@@ -612,6 +615,9 @@ func keyLine(addr string, key ssh.PublicKey) string {
 }
 
 func ensureFile(name string) error {
+	if name == "" {
+		return errNoConfigDir
+	}
 	if _, err := os.Stat(name); err == nil {
 		return nil
 	}

@@ -45,7 +45,7 @@ linters:
             - $gostd
             - github.com/BeatGlow/fs
             - golang.org/x
-            # The XDG config directory of the SSH known_hosts file (sftp).
+            # Locates the XDG config directory for fs.ConfigDir (root package only).
             - github.com/adrg/xdg
 
   exclusions:
