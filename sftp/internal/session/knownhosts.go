@@ -194,6 +194,7 @@ func (k *KnownHosts) verify(files []string, addr string, key ssh.PublicKey) erro
 // Revoked reports whether a file marks key as revoked for addr. It is false
 // when the files cannot be read.
 func (k *KnownHosts) Revoked(addr string, key ssh.PublicKey) bool {
+	addr = normAddr(addr)
 	files, err := k.paths()
 	if err != nil {
 		return false
@@ -234,7 +235,22 @@ func hostAddr(u *url.URL) (string, error) {
 	if port == "" {
 		port = "22"
 	}
-	return net.JoinHostPort(u.Hostname(), port), nil
+	return net.JoinHostPort(normHost(u.Hostname()), port), nil
+}
+
+// normHost lowercases a host name and drops one trailing dot, so NAS.local,
+// nas.local. and nas.local are one host.
+func normHost(h string) string {
+	return strings.TrimSuffix(strings.ToLower(h), ".")
+}
+
+// normAddr applies normHost to the host of a host:port address.
+func normAddr(addr string) string {
+	h, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return normHost(addr)
+	}
+	return net.JoinHostPort(normHost(h), port)
 }
 
 var probeRemote = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 22}
@@ -301,6 +317,11 @@ func (k *KnownHosts) Trust(ctx context.Context, req fs.TrustRequest) (bool, erro
 	if cur == nil {
 		return true, nil
 	}
+	if cur.Changed && (!he.Changed || !slices.Equal(cur.Known, he.Known)) {
+		// The answer was for another situation than the one on file now.
+		// Never turn consent to a new host into consent to replace a key.
+		return false, cur
+	}
 	he = cur
 	if he.Revoked {
 		return false, he
@@ -329,6 +350,7 @@ func (k *KnownHosts) lookup(files []string, addr string, key ssh.PublicKey) (*Ho
 
 // check is lookup for a caller that holds khMu.
 func (k *KnownHosts) check(files []string, addr string, key ssh.PublicKey) (*HostKeyError, error) {
+	addr = normAddr(addr)
 	if !k.def {
 		if err := ensureFile(files[0]); err != nil {
 			return nil, fmt.Errorf("sftp: known_hosts: %w", err)
@@ -349,6 +371,7 @@ func (k *KnownHosts) check(files []string, addr string, key ssh.PublicKey) (*Hos
 // files list for addr, or nil when they list none. The caller offers them
 // so that a host with an RSA entry is not shown an ed25519 key first.
 func (k *KnownHosts) HostKeyAlgorithms(addr string) []string {
+	addr = normAddr(addr)
 	files, err := k.paths()
 	if err != nil {
 		return nil
@@ -452,7 +475,7 @@ func render(lines []line) []byte {
 // exactly. Wildcard and negated patterns never match, so rewriting a file
 // leaves them alone.
 func matchHost(pattern, addr string) bool {
-	norm := knownhosts.Normalize(addr)
+	norm := knownhosts.Normalize(normAddr(addr))
 	if strings.HasPrefix(pattern, "|1|") {
 		parts := strings.Split(pattern, "|")
 		if len(parts) != 4 {
@@ -471,7 +494,7 @@ func matchHost(pattern, addr string) bool {
 }
 
 func keyLine(addr string, key ssh.PublicKey) string {
-	h := knownhosts.HashHostname(knownhosts.Normalize(addr))
+	h := knownhosts.HashHostname(knownhosts.Normalize(normAddr(addr)))
 	return h + " " + strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(key)), "\n")
 }
 

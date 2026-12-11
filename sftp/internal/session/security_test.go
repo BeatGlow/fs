@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -501,5 +502,169 @@ func TestKnownHostsOnePromptPerHost(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(p); strings.Count(string(data), "\n") != 1 {
 		t.Fatalf("known_hosts = %q, want one line", data)
+	}
+}
+
+// TestStalledTransportDoesNotHangClose stops the server from reading after
+// the login, so the SSH transport write blocks. Closing must still return.
+func TestStalledTransportDoesNotHangClose(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t, nil)
+	cfg := baseConfig(srv)
+	var stalled atomic.Bool
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	cfg.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		up, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		a, b := net.Pipe()
+		go func() { _, _ = io.Copy(b, up) }()
+		go func() {
+			buf := make([]byte, 4096)
+			for {
+				if stalled.Load() {
+					// Stop reading: writes into the pipe block.
+					<-release
+					return
+				}
+				n, err := b.Read(buf)
+				if err != nil {
+					return
+				}
+				if _, err := up.Write(buf[:n]); err != nil {
+					return
+				}
+			}
+		}()
+		return a, nil
+	}
+	s := dial(t, cfg)
+	c, err := s.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled.Store(true)
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		for range 50 {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			_, err = c.Client.Stat(ctx, "/")
+			cancel()
+			if err != nil {
+				break
+			}
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Stat succeeded against a stalled transport")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("Stat still blocked long after a 200ms context")
+	}
+	within(t, "Session.Close", func() { _ = s.Close() })
+}
+
+func TestReconnectRefusesPinnedKeyMarkedRevoked(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t, nil)
+	p := filepath.Join(t.TempDir(), "kh")
+	line := knownhosts.Line([]string{srv.Addr()}, srv.HostKey())
+	if err := os.WriteFile(p, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := trustCfg(srv, []string{p}, nil)
+	cfg.RetryTimeout = time.Minute
+	s := dial(t, cfg)
+	c1, _ := s.Conn(context.Background())
+	if err := os.WriteFile(p, []byte("@revoked "+line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.DropConnections()
+	<-c1.Client.Done()
+	_, err := s.Conn(context.Background())
+	var he *HostKeyError
+	if !errors.As(err, &he) || !he.Revoked {
+		t.Fatalf("err = %v, want a revoked *HostKeyError", err)
+	}
+}
+
+func TestKnownHostsNeverUpgradesConsent(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t, nil)
+	other, _ := newKey(t)
+	p := filepath.Join(t.TempDir(), "kh")
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherLine := knownhosts.Line([]string{srv.Addr()}, other.PublicKey()) + "\n"
+	ask := fs.TrustFunc(func(_ context.Context, req fs.TrustRequest) (bool, error) {
+		// Another process lists a different key for the host during the prompt.
+		if err := os.WriteFile(p, []byte(otherLine), 0o600); err != nil {
+			t.Error(err)
+		}
+		return !req.Changed, nil // accepts a new host, never a changed key
+	})
+	_, err := Dial(context.Background(), trustCfg(srv, []string{p}, ask))
+	var he *HostKeyError
+	if !errors.As(err, &he) || !he.Changed {
+		t.Fatalf("err = %v, want a changed *HostKeyError", err)
+	}
+	if data, _ := os.ReadFile(p); string(data) != otherLine {
+		t.Fatalf("known_hosts = %q, the listed key was replaced without consent", data)
+	}
+}
+
+func TestKnownHostsHostNameAliases(t *testing.T) {
+	t.Parallel()
+	listed, _ := newKey(t)
+	offered, _ := newKey(t)
+	p := filepath.Join(t.TempDir(), "kh")
+	if err := os.WriteFile(p, []byte(knownhosts.Line([]string{"nas.local"}, listed.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"nas.local", "NAS.local", "nas.local.", "Nas.Local", "NAS.LOCAL."} {
+		t.Run(host, func(t *testing.T) {
+			t.Parallel()
+			k := NewKnownHosts([]string{p}, nil)
+			ok, err := k.Trust(context.Background(), fs.TrustRequest{
+				URL: &url.URL{Scheme: "sftp", Host: host}, Raw: offered.PublicKey().Marshal(),
+			})
+			var he *HostKeyError
+			if ok || !errors.As(err, &he) || !he.Changed {
+				t.Fatalf("ok=%v err=%v, want a changed *HostKeyError", ok, err)
+			}
+			ok, err = k.Trust(context.Background(), fs.TrustRequest{
+				URL: &url.URL{Scheme: "sftp", Host: host}, Raw: listed.PublicKey().Marshal(),
+			})
+			if !ok || err != nil {
+				t.Fatalf("listed key: ok=%v err=%v", ok, err)
+			}
+		})
+	}
+}
+
+func TestKnownHostsRecordsNormalizedHost(t *testing.T) {
+	t.Parallel()
+	key, _ := newKey(t)
+	p := filepath.Join(t.TempDir(), "kh")
+	k := NewKnownHosts([]string{p}, acceptAll)
+	req := func(host string) fs.TrustRequest {
+		return fs.TrustRequest{URL: &url.URL{Scheme: "sftp", Host: host}, Raw: key.PublicKey().Marshal()}
+	}
+	if ok, err := k.Trust(context.Background(), req("NAS.local.")); !ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	strict := NewKnownHosts([]string{p}, nil)
+	if ok, err := strict.Trust(context.Background(), req("nas.local")); !ok || err != nil {
+		t.Fatalf("recorded under an alias, not found by the plain name: ok=%v err=%v", ok, err)
+	}
+	if data, _ := os.ReadFile(p); strings.Count(string(data), "\n") != 1 {
+		t.Fatalf("known_hosts = %q", data)
 	}
 }

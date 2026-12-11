@@ -28,6 +28,23 @@ func (c *Config) requestURL() *url.URL {
 	return fs.RequestURL(u)
 }
 
+// revoked reports whether the trust provider knows key as revoked for this
+// server. It is false when the host key policy does not use a provider or
+// the provider cannot tell.
+func (c *Config) revoked(key ssh.PublicKey) bool {
+	if c.HostKeyCallback != nil || c.Policy == HostKeyInsecure {
+		return false
+	}
+	r, ok := c.Trust.(interface {
+		Revoked(addr string, key ssh.PublicKey) bool
+	})
+	if !ok {
+		return false
+	}
+	addr, err := hostAddr(c.requestURL())
+	return err == nil && r.Revoked(addr, key)
+}
+
 // hostKey returns the callback to check host keys with and the host key
 // algorithms to offer (nil for the library's default).
 //
@@ -57,12 +74,8 @@ func (c *Config) hostKey(ctx context.Context) (ssh.HostKeyCallback, []string, er
 	cb := func(hostname string, _ net.Addr, key ssh.PublicKey) error {
 		fp := ssh.FingerprintSHA256(key)
 		if slices.Contains(pins, fp) {
-			if r, ok := c.Trust.(interface {
-				Revoked(addr string, key ssh.PublicKey) bool
-			}); ok {
-				if addr, err := hostAddr(u); err == nil && r.Revoked(addr, key) {
-					return &HostKeyError{Host: hostname, KeyType: key.Type(), Fingerprint: fp, Revoked: true}
-				}
+			if c.revoked(key) {
+				return &HostKeyError{Host: hostname, KeyType: key.Type(), Fingerprint: fp, Revoked: true}
 			}
 			return nil
 		}

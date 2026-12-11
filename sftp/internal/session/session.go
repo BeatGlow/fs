@@ -66,10 +66,21 @@ type chanConn struct {
 	sc *ssh.Client
 }
 
+// Close closes the SSH connection first. Closing the channel first would
+// wait for the transport's write lock, which a server that has stopped
+// reading holds forever.
 func (c chanConn) Close() error {
-	err := c.Channel.Close()
-	if cerr := c.sc.Close(); err == nil || errors.Is(err, io.EOF) {
+	// Closing the connection ends the channel, so both reporting that the
+	// connection is already closed is not a failure.
+	benign := func(err error) bool {
+		return err == nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed)
+	}
+	err := c.sc.Close()
+	if cerr := c.Channel.Close(); benign(err) && !benign(cerr) {
 		err = cerr
+	}
+	if benign(err) {
+		return nil
 	}
 	return err
 }
@@ -312,6 +323,9 @@ func (s *Session) connectOnce(ctx context.Context, interactive bool) (*Conn, err
 				// A reconnect accepts the key of the first connection and
 				// nothing else, and asks no one.
 				if bytes.Equal(want, key.Marshal()) {
+					if cfg.revoked(key) {
+						return &HostKeyError{Host: hostname, KeyType: key.Type(), Fingerprint: ssh.FingerprintSHA256(key), Revoked: true}
+					}
 					return nil
 				}
 				return pinnedErr(hostname, want, key)
