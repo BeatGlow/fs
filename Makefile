@@ -586,6 +586,11 @@ integration-all: integration-up webdav-up http-up sftp-up smb-up ftp-up
 	SMB_TEST_ADDR=127.0.0.1:14450 SMB_TEST_CONTAINER=fs-samba \
 	go test -tags integration -count=1 ./... || exit_code=$$?; \
 	$(MAKE) integration-down webdav-down http-down sftp-down smb-down ftp-down; \
+	echo "== Samba accepting only SMB 3.1.1"; \
+	$(MAKE) smb-min-up SMB_MIN_PROTOCOL=SMB3_11 SMB_MAX_PROTOCOL=SMB3_11 >/dev/null || exit_code=1; \
+	SMB_TEST_ADDR=127.0.0.1:14451 SMB_TEST_MIN_DIALECT=3.1.1 SMB_TEST_MAX_DIALECT=3.1.1 \
+		go test -tags integration -count=1 -run '^TestIntegrationMinProtocol' ./smb/ || exit_code=1; \
+	$(MAKE) smb-min-down; \
 	exit $$exit_code
 
 # End-to-end test of package discover inside a Docker network (multicast does

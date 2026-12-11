@@ -80,6 +80,14 @@ func refusedNegotiate(err error) bool {
 	return errors.As(err, &se) && se.Command == wire.CmdNegotiate && se.Status == wire.StatusNotSupported
 }
 
+// dialRefused reports whether err is how [Dial] returns a refused NEGOTIATE:
+// an [*Error] for the command that matches [errors.ErrUnsupported].
+func dialRefused(err error) bool {
+	var se *Error
+	return errors.As(err, &se) && se.Op == wire.CmdNegotiate.String() &&
+		se.Status == uint32(wire.StatusNotSupported) && errors.Is(err, errors.ErrUnsupported)
+}
+
 // TestIntegrationMinProtocolNegotiate sends each offer to a server with a
 // raised min protocol: it selects the highest dialect of the window, and an
 // offer outside it is refused, never left hanging.
@@ -126,7 +134,7 @@ func TestIntegrationMinProtocolDial(t *testing.T) {
 				defer func() { _ = f.Close() }()
 			}
 			if !ok {
-				if err == nil || !refusedNegotiate(err) {
+				if err == nil || !dialRefused(err) {
 					t.Fatalf("Dial with offer %v to a server of %v..%v = %v; want STATUS_NOT_SUPPORTED", tt.dialects, lo, hi, err)
 				}
 				return

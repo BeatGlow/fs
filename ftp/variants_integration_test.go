@@ -333,12 +333,12 @@ func TestIntegrationRestartMidRead(t *testing.T) {
 	}
 }
 
-// TestIntegrationManyReaders reads big.bin from 50 goroutines at
+// TestIntegrationManyReadersConnLimit reads big.bin from 50 goroutines at
 // MaxConns=4 against a server that allows 4 sessions per address
 // (max_per_ip=4). Every checksum must match, the client must never hold
 // more than 4 control connections, and the server must never have had to
 // refuse one: a refusal (421) would shrink the pool below 4.
-func TestIntegrationManyReaders(t *testing.T) {
+func TestIntegrationManyReadersConnLimit(t *testing.T) {
 	addr, e := variantEnv(t, "FTP_TEST_VSFTPD_RESTART")
 	const readers, conns = 50, 4
 	dl := &dialLog{control: addr}
