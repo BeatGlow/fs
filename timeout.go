@@ -174,3 +174,12 @@ func (f *timeoutFile) ReadDirContext(ctx context.Context, n int) ([]DirEntry, er
 type timeoutDir struct{ timeoutFile }
 
 func (d *timeoutDir) ReadDir(n int) ([]DirEntry, error) { return d.ReadDirContext(noCtx, n) }
+
+// Ping pings the wrapped file system, with the deadline when ctx is nil. It
+// returns an error matching [errors.ErrUnsupported] when that is not a
+// [Pinger].
+func (t *timeoutFS) Ping(ctx context.Context) error {
+	ctx, cancel := withDeadline(ctx, t.d)
+	defer cancel()
+	return Ping(ctx, t.f)
+}

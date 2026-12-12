@@ -46,6 +46,11 @@ type OpenConfig struct {
 	// with internal/logx.
 	Logger *slog.Logger
 
+	// StateFunc is called when the state of the file system's connection
+	// changes. It is nil when no [WithStateFunc] option was given. Protocol
+	// packages call it through internal/statex, never directly.
+	StateFunc func(State, error)
+
 	protocol []protocolOption
 
 	roots     *x509.CertPool
@@ -113,6 +118,31 @@ func WithLogger(l *slog.Logger) OpenOption {
 		}
 		c.Logger = l
 	})
+}
+
+// WithStateFunc makes the file system call f each time the state of its
+// connection changes: [StateConnecting] and then [StateConnected] at open,
+// [StateReconnecting] while it redials, [StateAuthRequired],
+// [StateTrustRequired] or [StateUnreachable] when it fails, and
+// [StateClosed] after Close. err is the error behind the change, or nil. An
+// open that fails reports the state its error implies and then StateClosed,
+// so every sequence ends with StateClosed.
+// HTTP, WebDAV and UPnP keep no connection, so their state follows the last
+// request or [Ping].
+//
+// The calls follow these rules:
+//   - A change to the state already reported is dropped, even with another
+//     error.
+//   - Calls are made one at a time, in order, on a goroutine of their own
+//     and never with a lock held, so f may call back into the file system.
+//     A slow f does not slow the file system.
+//   - If f falls behind, the oldest changes not yet delivered are dropped,
+//     so the latest state always arrives.
+//   - [StateClosed] is the last call, made exactly once.
+//   - Without WithStateFunc, or with a nil f, nothing is tracked and the
+//     file system does no extra work.
+func WithStateFunc(f func(State, error)) OpenOption {
+	return openOptionFunc(func(c *OpenConfig) { c.StateFunc = f })
 }
 
 // ErrOptionKind is returned by Open when a protocol option is given for a
