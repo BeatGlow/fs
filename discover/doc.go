@@ -35,4 +35,39 @@
 // Servers of a kind that no package has registered with [fs.Register] are
 // listed, report Supported false, and fail every file operation with an error
 // wrapping [errors.ErrUnsupported].
+//
+// # Events
+//
+// [Events] reports each server that appears, changes or leaves. A server
+// leaves in one of two ways: its source says goodbye, or the time to live of
+// everything that announced it runs out. Each announcement carries a lifetime
+// (a source that has none gets a fixed one), which is clamped to
+// [WithTTLLimits], default 0 to 2h, and renewed whenever the source hears the
+// server again. A server with observations from several sources leaves when
+// the last of them does; until then the others keep it, and an update event
+// reports the change in [ServerInfo.Sources]. The table drops an observation at
+// the instant its lifetime ends, so the delay after the last sign of life is
+// that lifetime, not a polling interval.
+//
+//   - mDNS: a record with TTL 0 is a goodbye. The backend keeps it for one
+//     second (RFC 6762 section 10.1) and then reports the server gone, so the
+//     removal comes about one second after the packet. Without a goodbye the
+//     server lives for the shorter of its PTR and SRV TTL, capped at 2h
+//     before [WithTTLLimits]. The backend asks again at 80, 85, 90 and 95
+//     percent of the TTL, so a server that is still there stays.
+//   - SSDP: ssdp:byebye removes the server at once. Otherwise the CACHE-CONTROL
+//     max-age applies, 30 minutes if absent, held within 1 second to 24 hours.
+//   - WS-Discovery: Bye removes the server at once, but only when sent from the
+//     host that announced it. The protocol carries no lifetime, so each
+//     sighting lives 10 minutes. A probe round runs every
+//     [WithScanInterval], default 30s, and renews it.
+//   - NetBIOS: there is no goodbye. Each answer lives 10 minutes, renewed by
+//     the probe round every [WithScanInterval]. A host that answers under a
+//     new name reports the old one gone at once.
+//
+// Whatever the source, [WithTTLLimits] has the last word: MaxTTL (default 2h)
+// shortens any lifetime above it, and MinTTL lengthens any below it, goodbyes
+// excepted. A backend that cannot bind its listening port (see the note on
+// Windows above) never hears goodbyes, so its servers leave by lifetime
+// alone. A removed [Server] stays usable until [Server.Close].
 package discover
