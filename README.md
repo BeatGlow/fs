@@ -320,6 +320,55 @@ server lost track or cannot name the change: list the directory again.
 | UPnP | Yes | Polls `SystemUpdateID` | One rescan when the ID changes, for the whole content directory | 30s (`?watchinterval=`) |
 | NFS, SFTP, FTP, HTTP | No | | | The caller polls |
 
+### Caching metadata
+
+`fs.Cached` wraps a file system and keeps the results of `Stat` and `ReadDir`
+for a fixed time, so a second scan of a library does not ask the server again:
+
+```go
+cache := fs.NewMemoryCache(100_000)
+fsys = fs.Cached(fsys, cache, 10*time.Minute, fs.WithCacheURL(u))
+```
+
+Only metadata is cached: names, sizes, modes and modification times, for single
+files and for directory listings. File contents are never cached, and `Open`,
+`ReadFile`, `Type` and `Close` go straight to the wrapped file system. Errors
+are not cached either, so a missing file is looked up again on every call. A
+value served from the cache has no `Sys` data and is not an `IdentityInfo`.
+
+The TTL is the only freshness rule. Within it, a file that was added, removed or
+changed on the server is not noticed. A library scanner that rescans a tree
+inside the TTL sees the old tree, and new files stay invisible until the
+entries expire. Pick a TTL no longer than you can live with, or call
+`fs.InvalidateCached(fsys, "Album")` when you know a path changed. Without a
+cache, or with a TTL of zero, `Cached` returns the file system unchanged.
+
+Give each server its own key with `fs.WithCacheKey` or `fs.WithCacheURL`.
+`WithCacheURL` drops the password and keeps the user name and the query. Without
+either option the wrapper gets a random key, so nothing is shared with another
+wrapper and nothing survives a restart.
+
+`fs.NewMemoryCache(maxEntries)` is a least-recently-used cache in the process. A
+listing counts as one entry plus one per directory entry. `fs.NewDiskCache(dir,
+maxBytes)` keeps the entries in files, so they survive a restart. An empty `dir`
+means `fs.DefaultCacheDir()`, which is `beatglow-fs/metadata` under the user's
+cache directory (`$XDG_CACHE_HOME`, `~/Library/Caches` on macOS,
+`%LOCALAPPDATA%` on Windows). The directory is created with mode 0700 and the
+files get mode 0600. The cache stays below `maxBytes` by removing the least
+recently used files.
+
+The disk cache treats its directory as untrusted. Each file carries a version
+and a checksum, and a file that is truncated, damaged, from another version or
+too large is ignored and removed. The checksum catches damage; it does not
+authenticate, so keep the directory private to the user.
+
+Several processes can share one directory. The last writer of an entry wins,
+and a process reads what another wrote when it asks for that key. Each process
+enforces the size limit from its own view of the directory, so the total can
+exceed `maxBytes` by what the others add until one of them restarts. Processes
+do not tell each other about changes: `InvalidateCached` removes the files, but
+a memory cache in another process keeps its entry until the TTL runs out.
+
 ### Finding servers
 
 Discovery uses mDNS, SSDP, WS-Discovery and NetBIOS. It sends queries and
