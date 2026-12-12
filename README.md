@@ -253,6 +253,10 @@ milliseconds):
 | HTTP | 278, 1.0, 1.3 | 2.6, 82, 469 | 0.70, 546, 590 | 1 ms | 80 ms |
 | WebDAV | 51, 5.1, 7.4 | 2.5, 92, 285 | 0.69, 549, 593 | 7 ms | 84 ms |
 
+The machine was shared with other work and ran at a load average of about 8
+during this run. The results matched two earlier runs to within a few percent,
+but they are not quiet-machine figures.
+
 A 24-bit/192 kHz FLAC stream needs about 0.6 MB/s. On `wifi` every protocol
 streams at four times that or more, and a reconnect returned data within 0.6 s.
 On `poor-wifi` the link itself (1 MiB/s) leaves little headroom, and single reads
