@@ -102,7 +102,13 @@
 // All methods return [*io/fs.PathError]. Server replies are wrapped in an
 // [*Error], which matches [io/fs.ErrNotExist], [io/fs.ErrPermission] and
 // [errors.ErrUnsupported] where the reply code says so. 550 serves for both a
-// missing file and a forbidden one; the reply text decides. Listings, stats and
+// missing file and a forbidden one; the reply text decides. [ErrAuth] matches
+// [github.com/BeatGlow/fs.ErrAuth]; a failed TLS handshake caused by the
+// server's certificate also matches [github.com/BeatGlow/fs.ErrUntrusted], and
+// a lost control connection is classed as unreachable by
+// [github.com/BeatGlow/fs.Classify]. A credentials helper that implements
+// [github.com/BeatGlow/fs.CredentialObserver] hears whether the server accepted
+// or refused each password it gave. Listings, stats and
 // the start of a read run again on a fresh connection after a lost connection
 // or a transient reply (421, 425, 426, 450, 451), within
 // [Options.RetryTimeout]. Every command is bounded by [Options.CallTimeout] and

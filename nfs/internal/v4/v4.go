@@ -224,7 +224,14 @@ func (c *Client) mount(ctx context.Context) error {
 		if oe != nil && oe.Status == nfs4.NFS4ERR_WRONGSEC {
 			return c.wrongSec(ctx, names, oe.Index)
 		}
-		return c.statusError(err, name)
+		serr := c.statusError(err, name)
+		// Index 0 is PUTROOTFH and the LOOKUPs follow it. A permission
+		// refusal on one of them is the step into the export.
+		var se *proto.StatusError
+		if errors.As(serr, &se) && oe != nil && oe.Index >= 1 && oe.Index <= len(names) && se.Status == proto.StatusPerm {
+			se.Entry = true
+		}
+		return serr
 	}
 	fh, err := res.GetFH(fhIdx)
 	if err != nil {

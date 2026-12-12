@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 
+	"github.com/BeatGlow/fs/internal/errx"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
 )
 
@@ -56,6 +57,9 @@ func (e *StatusError) Error() string {
 
 // Is makes [errors.Is](err, [fs.ErrNotExist]), [fs.ErrPermission],
 // [fs.ErrInvalid] (for OP_UNSUPPORTED) and [io.EOF] work on the matching codes.
+// The codes NO_CONNECTION and CONNECTION_LOST also match the internal
+// connection-lost marker, which [github.com/BeatGlow/fs.Classify] reports as
+// unreachable.
 func (e *StatusError) Is(target error) bool {
 	switch target {
 	case fs.ErrNotExist:
@@ -66,6 +70,8 @@ func (e *StatusError) Is(target error) bool {
 		return e.Code == wire.StatusOpUnsupported
 	case io.EOF:
 		return e.Code == wire.StatusEOF
+	case errx.ErrConnLost:
+		return e.Retryable()
 	}
 	return false
 }

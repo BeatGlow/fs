@@ -163,6 +163,14 @@ type StatusError struct {
 	Status  uint32
 	Name    string // path component involved, if any
 
+	// Entry is set on a refusal that came while entering the export: a
+	// LOOKUP on the way to the export root (NFSv4), or the MOUNT call or the
+	// first calls on the root handle (NFSv3). A server that checks the
+	// client's source port answers these steps with a permission status, but
+	// so does a server that checks the client's address, so Entry marks a
+	// possible cause, not a certain one.
+	Entry bool
+
 	// Text is the symbolic status name when the backend knows it.
 	Text string
 }

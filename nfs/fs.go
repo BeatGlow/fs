@@ -62,6 +62,13 @@ type core struct {
 
 	rootFSID [2]uint64 // file system ID of the export root
 
+	// pseudoRoot is set when the file system was opened at the root of an
+	// NFSv4 server (export "/"). That root is the server's pseudo-fs or an
+	// export of its own, and either way the first export below it is
+	// entered through a LOOKUP whose permission check can depend on the
+	// client's source port.
+	pseudoRoot bool
+
 	ctx    context.Context //nolint:containedctx // cancelled by Close to stop in-flight calls
 	cancel context.CancelFunc
 	closed atomic.Bool
@@ -157,7 +164,11 @@ func dialOptions(ctx context.Context, addr, export string, opts *Options) (*FS, 
 			return newFS(b, o, export)
 		}
 		if !errors.Is(err, proto.ErrVersionUnsupported) {
-			return nil, fmt.Errorf("nfs: dial %s%s: %w", hostport, export, err)
+			err = fmt.Errorf("nfs: dial %s%s: %w", hostport, export, err)
+			if entryRefused(&o, err) {
+				err = &insecurePortError{err}
+			}
+			return nil, err
 		}
 		unsupported = append(unsupported, err)
 	}
@@ -190,7 +201,7 @@ func newFS(b proto.Backend, o Options, export string) (*FS, error) {
 		return nil, fmt.Errorf("nfs: root: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &core{b: b, opts: o, rootFSID: root.Attr.FSID, export: export, ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles),
+	c := &core{b: b, opts: o, rootFSID: root.Attr.FSID, export: export, pseudoRoot: export == "/" && b.Version() != "3", ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles),
 		dirLimits: dirLimits{entries: maxDirEntries, pages: maxDirPages}}
 	return &FS{c: c, root: root}, nil
 }
@@ -253,6 +264,31 @@ func (c *core) release() { <-c.slots }
 type resolved struct {
 	entry proto.Entry
 	rel   []string // export-relative path of entry, symlinks expanded
+
+	// crossed is set when entry is the first directory of another file
+	// system below the pseudo-root; see [core.markEntry].
+	crossed bool
+}
+
+// inPseudoRoot reports whether dir is on the file system of the root of a
+// file system opened at a server's root. The attributes of the root are all
+// the client knows about the pseudo-fs: its fsid. A directory with that fsid
+// is still in the pseudo-fs (or in the export at "/"), so a permission
+// refusal on the way to its child is a refusal to enter another export.
+func (c *core) inPseudoRoot(dir proto.Entry) bool {
+	return c.pseudoRoot && dir.Attr.FSID == c.rootFSID
+}
+
+// markEntry marks err, a permission refusal from an operation on a directory
+// below the pseudo-root, as the step into an export when crossed says that
+// the directory is the first one of its file system. pathError then adds
+// [ErrInsecurePort] unless [Options.PrivilegedPort] is set.
+func (c *core) markEntry(err error, crossed bool) error {
+	var se *proto.StatusError
+	if crossed && errors.As(err, &se) && se.Is(gofs.ErrPermission) {
+		se.Entry = true
+	}
+	return err
 }
 
 // resolve walks name from the root of the view, following symlinks.
@@ -285,6 +321,15 @@ func (f *FS) resolve(ctx context.Context, name string) (resolved, error) {
 			return resolved{}, errLongWalk
 		}
 		ents, err := f.c.b.LookupPath(ctx, stack[len(stack)-1].Handle, todo[:n])
+		if err != nil {
+			// The names looked up so far are in ents, so the one that failed
+			// is a child of the last of them, or of the top of the stack.
+			parent := stack[len(stack)-1]
+			if len(ents) > 0 {
+				parent = ents[len(ents)-1]
+			}
+			err = f.c.markEntry(err, f.c.inPseudoRoot(parent))
+		}
 		link := slices.IndexFunc(ents, func(e proto.Entry) bool { return e.Attr.Type == proto.TypeSymlink })
 		if link < 0 {
 			if err != nil {
@@ -320,7 +365,8 @@ func (f *FS) resolve(ctx context.Context, name string) (resolved, error) {
 	for _, e := range stack[1:] {
 		rel = append(rel, e.Name)
 	}
-	return resolved{entry: stack[len(stack)-1], rel: rel}, nil
+	crossed := len(stack) >= 2 && f.c.inPseudoRoot(stack[len(stack)-2]) && stack[len(stack)-1].Attr.FSID != f.c.rootFSID
+	return resolved{entry: stack[len(stack)-1], rel: rel, crossed: crossed}, nil
 }
 
 // expandTarget turns a symlink target into path elements. For an absolute
@@ -442,7 +488,7 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 			return nil, f.c.pathError("open", name, err)
 		}
 	}
-	file := &File{c: f.c, name: name, entry: e, info: f.c.newInfo(baseName(name), e.Attr)}
+	file := &File{c: f.c, name: name, entry: e, crossed: r.crossed, info: f.c.newInfo(baseName(name), e.Attr)}
 	switch e.Attr.Type {
 	case proto.TypeDir:
 		file.dir = &dirState{}
@@ -454,7 +500,7 @@ func (f *FS) OpenContext(ctx context.Context, name string) (fs.File, error) {
 		of, err := f.c.b.Open(ctx, e.Handle)
 		if err != nil {
 			f.c.release()
-			return nil, f.c.pathError("open", name, err)
+			return nil, f.c.pathError("open", name, f.c.markEntry(err, r.crossed))
 		}
 		file.of = of
 		file.ra.init(f.c, of, e.Attr.Size)

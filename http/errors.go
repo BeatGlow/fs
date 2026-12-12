@@ -27,6 +27,6 @@ var (
 )
 
 // Error is an unexpected HTTP status. It is the type behind most failures
-// from the server; [errors.Is] maps 404 and 410 to [fs.ErrNotExist] and 401 and
-// 403 to [fs.ErrPermission].
+// from the server; [errors.Is] maps 404 and 410 to [fs.ErrNotExist], 403 to
+// [fs.ErrPermission], and 401 to both [fs.ErrAuth] and [fs.ErrPermission].
 type Error = httpx.Error

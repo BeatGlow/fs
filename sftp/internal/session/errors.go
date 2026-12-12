@@ -4,17 +4,22 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/errx"
 )
 
 var (
 	// ErrClosed is returned after [Session.Close].
 	ErrClosed = errors.New("sftp session: closed")
 
-	// ErrHostKey is matched by every [*HostKeyError].
-	ErrHostKey = errors.New("sftp: host key rejected")
+	// ErrHostKey is matched by every [*HostKeyError]. It also matches
+	// [fs.ErrUntrusted].
+	ErrHostKey = errx.New("sftp: host key rejected", fs.ErrUntrusted)
 
-	// ErrAuth means the server did not accept any authentication method.
-	ErrAuth = errors.New("sftp: authentication failed")
+	// ErrAuth means the server did not accept any authentication method. It
+	// also matches [fs.ErrAuth].
+	ErrAuth = errx.New("sftp: authentication failed", fs.ErrAuth)
 )
 
 // HostKeyError reports a host key that the policy did not accept.

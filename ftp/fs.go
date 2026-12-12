@@ -440,15 +440,24 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	// credentials provider is not asked of a server that logs in on USER,
 	// and never for an anonymous login.
 	asked := false
+	var answered *fs.CredentialRequest // set when the provider gave this login's password
 	passFn := func(context.Context) (string, error) { return o.AnonymousPassword, nil }
 	if !c.anon {
 		passFn = func(ctx context.Context) (string, error) {
 			asked = true
-			return c.password(ctx, attempt)
+			pw, req, err := c.password(ctx, attempt)
+			answered = req
+			return pw, err
 		}
 	}
 	if err := cc.LoginFunc(dctx, c.user, passFn); err != nil {
+		if answered != nil && refusedLogin(err) {
+			c.credentialResult(ctx, *answered, false)
+		}
 		return fail(err)
+	}
+	if answered != nil {
+		c.credentialResult(ctx, *answered, true)
 	}
 	if asked {
 		c.credMu.Lock()
@@ -474,17 +483,36 @@ func (c *core) login(ctx context.Context, attempt int) (*conn, error) {
 	return cn, nil
 }
 
+// refusedLogin reports whether err is the server turning down the password
+// it was sent: a 530 that is not a connection limit. The missing ACCT
+// support, a lost connection and a 421 say nothing about the password.
+func refusedLogin(err error) bool {
+	var re *ctrl.ReplyError
+	return errors.Is(err, ErrAuth) && errors.As(err, &re) && !isLimit(err)
+}
+
+// credentialResult tells the credentials provider, if it is a
+// [fs.CredentialObserver], whether the server accepted its answer to req.
+func (c *core) credentialResult(ctx context.Context, req fs.CredentialRequest, accepted bool) {
+	if obs, ok := c.opts.creds.(fs.CredentialObserver); ok {
+		obs.CredentialResult(ctx, req, accepted)
+	}
+}
+
 // password returns the password for the login, asking the credentials
-// provider once and caching the answer for the life of the FS.
-func (c *core) password(ctx context.Context, attempt int) (string, error) {
+// provider once and caching the answer for the life of the FS. The request
+// is non-nil only when the provider just answered it: a cached password, a
+// static one from the URL and a declined request give nil, since the
+// observer hears about each provider answer once.
+func (c *core) password(ctx context.Context, attempt int) (string, *fs.CredentialRequest, error) {
 	c.credMu.Lock()
 	defer c.credMu.Unlock()
 	if c.passOK || (attempt == 0 && c.pass != "") {
-		return c.pass, nil
+		return c.pass, nil, nil
 	}
 	if c.opts.creds == nil {
 		c.pass = c.opts.password
-		return c.pass, nil
+		return c.pass, nil, nil
 	}
 	if attempt == 0 {
 		attempt = 1
@@ -494,16 +522,17 @@ func (c *core) password(ctx context.Context, attempt int) (string, error) {
 		scheme = "ftps"
 	}
 	u := &url.URL{Scheme: scheme, Host: c.addr, User: url.User(c.user)}
-	cr, err := c.opts.creds.Credentials(ctx, fs.CredentialRequest{URL: fs.RequestURL(u), Attempt: attempt})
+	req := fs.CredentialRequest{URL: fs.RequestURL(u), Attempt: attempt}
+	cr, err := c.opts.creds.Credentials(ctx, req)
 	switch {
 	case errors.Is(err, fs.ErrNoCredentials) && attempt == 1 && c.opts.password != "":
 		c.pass = c.opts.password
-		return c.pass, nil
+		return c.pass, nil, nil
 	case err != nil:
-		return "", fmt.Errorf("%w: %w", ErrAuth, err)
+		return "", nil, fmt.Errorf("%w: %w", ErrAuth, err)
 	}
 	c.pass = cr.Password
-	return c.pass, nil
+	return c.pass, &req, nil
 }
 
 // noop tests an idle connection.

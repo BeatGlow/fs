@@ -2,9 +2,10 @@ package smb
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
+	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/errx"
 	"github.com/BeatGlow/fs/internal/ntlm"
 	"github.com/BeatGlow/fs/smb/internal/session"
 )
@@ -21,8 +22,9 @@ import (
 // served anonymously after a reconnect: once any session of the FS was
 // signed, every later one must be, and a changed server is refused
 // before any login is sent. Only an FS that was always unsigned
-// ([Options].AllowUnsigned) logs in anonymously to a changed server.
-var ErrServerChanged = errors.New("smb: the server changed since the first connection")
+// ([Options].AllowUnsigned) logs in anonymously to a changed server. It
+// also matches [github.com/BeatGlow/fs.ErrServerChanged].
+var ErrServerChanged = errx.New("smb: the server changed since the first connection", fs.ErrServerChanged)
 
 // reloginChanged logs in on conn after a reconnect to a server that is
 // not the one the FS first reached, for an FS that was never signed:

@@ -65,6 +65,13 @@ func (e *Error) Unwrap() error {
 	return nil
 }
 
+// Is reports a 401 without an underlying cause as
+// [github.com/BeatGlow/fs.ErrAuth], next to the [io/fs.ErrPermission] that
+// Unwrap gives it.
+func (e *Error) Is(target error) bool {
+	return target == fs.ErrAuth && e.Err == nil && e.Status == http.StatusUnauthorized
+}
+
 // changedError carries the detail of a validator mismatch and matches
 // ErrChanged.
 type changedError struct{ detail error }

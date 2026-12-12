@@ -21,6 +21,7 @@ type Faults struct {
 
 	delayCompounds int // remaining compounds to answer with NFS4ERR_DELAY
 	delayOps       map[nfs4.NfsOpnum4]int
+	failOps        map[nfs4.NfsOpnum4]opFail
 	graceUntil     time.Time
 	dropAfter      int // replies left before the connection is dropped; <0 means off
 	dropArmed      bool
@@ -43,6 +44,12 @@ type Faults struct {
 // procFail is a status to answer the next n calls of a procedure with.
 type procFail struct {
 	status int32
+	n      int
+}
+
+// opFail is a status to answer the next n executions of an operation with.
+type opFail struct {
+	status nfs4.Nfsstat4
 	n      int
 }
 
@@ -70,6 +77,19 @@ func (f *Faults) DelayOp(op nfs4.NfsOpnum4, n int) {
 		f.delayOps = make(map[nfs4.NfsOpnum4]int)
 	}
 	f.delayOps[op] = n
+}
+
+// FailOp makes the next n executions of op fail with status. The compound
+// stops at the failing operation as usual. It plays a server that refuses
+// one step, such as NFS4ERR_PERM on a LOOKUP into the export. A zero n
+// clears it.
+func (f *Faults) FailOp(op nfs4.NfsOpnum4, status nfs4.Nfsstat4, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failOps == nil {
+		f.failOps = make(map[nfs4.NfsOpnum4]opFail)
+	}
+	f.failOps[op] = opFail{status: status, n: n}
 }
 
 // Grace puts the server into its grace period for d, counted from now on the
@@ -304,6 +324,18 @@ func (f *Faults) takeDelayOp(op nfs4.NfsOpnum4) bool {
 		return true
 	}
 	return false
+}
+
+func (f *Faults) takeFailOp(op nfs4.NfsOpnum4) (nfs4.Nfsstat4, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	of := f.failOps[op]
+	if of.n <= 0 {
+		return 0, false
+	}
+	of.n--
+	f.failOps[op] = of
+	return of.status, true
 }
 
 func (f *Faults) takeMinorMismatch(v uint32) bool {

@@ -52,13 +52,15 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%s %s: %d %s", e.Method, e.URL, e.Status, http.StatusText(e.Status))
 }
 
-// Is maps 404 and 410 to [fs.ErrNotExist] and 401 and 403 to
-// [fs.ErrPermission].
+// Is maps 404 and 410 to [fs.ErrNotExist], 403 to [fs.ErrPermission] and
+// 401 to both [fs.ErrAuth] and [fs.ErrPermission].
 func (e *Error) Is(target error) bool {
 	switch e.Status {
 	case http.StatusNotFound, http.StatusGone:
 		return target == fs.ErrNotExist
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusUnauthorized:
+		return target == fs.ErrPermission || target == fs.ErrAuth
+	case http.StatusForbidden:
 		return target == fs.ErrPermission
 	}
 	return false

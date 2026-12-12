@@ -85,8 +85,9 @@ creds := fs.NewHelper(fs.Helper{
 fsys, err := fs.Open(ctx, "sftp://alice@nas.local/music", fs.WithCredentials(creds))
 ```
 
-`fs.Helper` can also supply SSH private keys (`Keys`) and decide on unknown host
-keys and certificates (`Trust`). `fs.WithLogger(logger)` turns on debug logging
+`fs.Helper` can also supply SSH private keys (`Keys`), decide on unknown host
+keys and certificates (`Trust`), and hear whether the server took each answer
+(`Result`), so a keychain saves a password only after it worked. `fs.WithLogger(logger)` turns on debug logging
 through `log/slog`; without it nothing is logged.
 
 An SMB URL without a user logs in anonymously (or as guest) first and asks the
@@ -266,6 +267,25 @@ server does not come back, a `Read` gives up after about the protocol's `RetryTi
 
 FTP and UPnP have no such benchmark, because their replies carry the server's
 own address and a simulated link cannot sit in front of them.
+
+### Errors
+
+Errors from every protocol share a few classes. `errors.Is` works with
+`fs.ErrAuth` (login refused), `fs.ErrUntrusted` (host key or certificate not
+trusted) and `fs.ErrServerChanged`, next to the `io/fs` errors. `fs.Classify(err)`
+sorts any error into one class (auth, permission, not-found, unreachable,
+timeout, trust, unsupported, server-changed or other), so an application can
+pick between asking for a password, a trust prompt and a retry without
+knowing the protocol:
+
+```go
+switch fs.Classify(err) {
+case fs.ClassAuth:
+	// ask for other credentials
+case fs.ClassUnreachable, fs.ClassTimeout:
+	// retry later
+}
+```
 
 ### Finding servers
 

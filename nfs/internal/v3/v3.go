@@ -108,6 +108,21 @@ func Dial(ctx context.Context, cfg proto.Config, vers string) (proto.Backend, er
 	return c, nil
 }
 
+// entryError marks NFS3ERR_PERM from a call on the export root as a refusal
+// at the entry step (see [proto.StatusError]). It leaves NFS3ERR_ACCES
+// alone: that is the status of a failed mode or ACL check, which is what an
+// ordinary permission problem on the root looks like, so it would make the
+// source-port hint wrong more often than right. MOUNT refusals are marked
+// in [mountError], both PERM and ACCES, because there ACCES is also what a
+// server answers when it rejects the client, and the port is one reason.
+func entryError(err error) error {
+	var se *proto.StatusError
+	if errors.As(err, &se) && se.Status == proto.StatusPerm {
+		se.Entry = true
+	}
+	return err
+}
+
 // attach reads the transfer sizes and the attributes of the export root.
 func (c *Client) attach(ctx context.Context, rootFH []byte) error {
 	var info *nfs3.FSINFO3resok
@@ -116,7 +131,7 @@ func (c *Client) attach(ctx context.Context, rootFH []byte) error {
 		return err
 	})
 	if err != nil {
-		return c.opError("FSINFO", "", err)
+		return entryError(c.opError("FSINFO", "", err))
 	}
 	c.setLimits(uint32(info.Rtmax), uint32(info.Rtpref))
 	var fa *nfs3.Fattr3
@@ -125,7 +140,7 @@ func (c *Client) attach(ctx context.Context, rootFH []byte) error {
 		return err
 	})
 	if err != nil {
-		return c.opError("GETATTR", "", err)
+		return entryError(c.opError("GETATTR", "", err))
 	}
 	attr := toAttr(fa)
 	if attr.Type != proto.TypeDir {

@@ -8,6 +8,40 @@ import (
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
 
+// ErrInsecurePort is wrapped by an error when the server refuses the step
+// into an export with a permission status and [Options.PrivilegedPort] is
+// off. The step is the walk to the export in [Dial], or, for a file system
+// opened at a server's pseudo-root (export "/"), the first path call that
+// crosses from the pseudo-root into an export. The error matches
+// [io/fs.ErrPermission] and whatever the refusal matched before, such as the
+// [*Error] in a [*io/fs.PathError].
+//
+// A server that requires a privileged source port answers this way, but so
+// does one that restricts the export by client address, so the port is a
+// likely cause and not a certain one. To check, retry with
+// [WithPrivilegedPort] (URL parameter privilegedport). On Linux that needs
+// root or CAP_NET_BIND_SERVICE; macOS lets any user bind such ports. A
+// permission error from inside an export never wraps ErrInsecurePort.
+var ErrInsecurePort = fmt.Errorf("nfs: permission denied entering the export; the server may require a privileged source port (privilegedport=true): %w", fs.ErrPermission)
+
+// insecurePortError is a dial error that also matches [ErrInsecurePort].
+// Its text is the original error with a hint added.
+type insecurePortError struct{ err error }
+
+func (e *insecurePortError) Error() string {
+	return e.err.Error() + "; the server may require a privileged source port (privilegedport=true)"
+}
+
+func (e *insecurePortError) Unwrap() []error { return []error{e.err, ErrInsecurePort} }
+
+// entryRefused reports whether err is a permission refusal at the step into
+// the export that a missing privileged source port could have caused, and
+// opts, the resolved options, leave that port off.
+func entryRefused(opts *Options, err error) bool {
+	var se *proto.StatusError
+	return !opts.PrivilegedPort && errors.As(err, &se) && se.Entry && errors.Is(se, fs.ErrPermission)
+}
+
 // Error is a failure reported by the NFS server. It is wrapped in a
 // [*io/fs.PathError] by every [FS] and [File] method.
 type Error struct {
@@ -59,7 +93,11 @@ func (c *core) pathError(op, path string, err error) error {
 	}
 	var se *proto.StatusError
 	if errors.As(err, &se) {
+		refused := entryRefused(&c.opts, se)
 		err = &Error{Op: se.Op, Path: se.Name, Version: se.Version, Status: se.Status, text: se.Text}
+		if refused {
+			err = &insecurePortError{err}
+		}
 	}
 	return &fs.PathError{Op: op, Path: path, Err: err}
 }

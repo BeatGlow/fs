@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/errx"
 	"github.com/BeatGlow/fs/internal/logx"
 )
 
@@ -37,14 +40,14 @@ const (
 var (
 	// ErrBroken matches errors after which the connection can't be used:
 	// I/O failures, a 421 reply, a reply out of step with the commands.
-	ErrBroken = errors.New("ftp: control connection lost")
+	ErrBroken = errx.New("ftp: control connection lost", errx.ErrConnLost)
 
 	// ErrInvalidArg matches command arguments with a CR, LF or NUL, which
 	// would let a name inject a command.
 	ErrInvalidArg = errors.New("ftp: argument contains CR, LF or NUL")
 
 	// ErrAuth matches a refused login.
-	ErrAuth = errors.New("ftp: login refused")
+	ErrAuth = errx.New("ftp: login refused", fs.ErrAuth)
 
 	// ErrNoTLS matches a server that refused AUTH TLS or PROT P when TLS
 	// was required.
@@ -76,15 +79,16 @@ func (e *ReplyError) Error() string {
 	return fmt.Sprintf("ftp: %s: %d %q", e.Cmd, e.Code, clipString(e.Msg))
 }
 
-// Is makes a 421 reply match [ErrBroken] and a 530 reply match [ErrAuth].
+// Is makes a 421 reply match [ErrBroken] and a 530 reply match [ErrAuth],
+// and each also its shared class in package fs.
 func (e *ReplyError) Is(target error) bool {
-	if e.broken && target == ErrBroken {
+	if e.broken && (target == ErrBroken || target == errx.ErrConnLost) {
 		return true
 	}
 	switch target {
-	case ErrBroken:
+	case ErrBroken, errx.ErrConnLost:
 		return e.Code == 421
-	case ErrAuth:
+	case ErrAuth, fs.ErrAuth:
 		return e.Code == 530
 	}
 	return false
@@ -271,11 +275,32 @@ func (c *Conn) handshake(ctx context.Context) error {
 	defer cancel()
 	if err := tc.HandshakeContext(hctx); err != nil {
 		c.broken = true
+		if untrustedCert(err) {
+			err = errx.Wrap(err, fs.ErrUntrusted)
+		}
 		return fmt.Errorf("%w: %w", ErrHandshake, err)
 	}
 	c.nc = tc
 	c.br = bufio.NewReaderSize(tc, MaxLineLength)
 	return nil
+}
+
+// untrustedCert reports whether a handshake failed because the server's
+// certificate was not accepted: verification by crypto/tls, or the same
+// x509 errors from the trust provider and pins check. A reset connection or
+// a protocol mismatch is not one.
+func untrustedCert(err error) bool {
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[x509.HostnameError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[x509.CertificateInvalidError](err)
+	return ok
 }
 
 // Feat sends FEAT and stores the result. A server without FEAT has no

@@ -32,9 +32,10 @@ type auth struct {
 	ctx context.Context //nolint:containedctx // lives for one connect; the ssh callbacks take no context
 
 	mu       sync.Mutex
-	attempts int      // password answers asked for
-	skipped  []string // keys and agents that could not be used
-	agent    net.Conn // closed by close
+	attempts int                   // password answers asked for
+	pending  *fs.CredentialRequest // provider answer sent, no verdict yet
+	skipped  []string              // keys and agents that could not be used
+	agent    net.Conn              // closed by close
 }
 
 // methods returns the authentication methods in order of preference. The
@@ -111,8 +112,32 @@ func (a *auth) request(realm string, attempt int) fs.CredentialRequest {
 	return fs.CredentialRequest{URL: fs.RequestURL(u), Realm: realm, Attempt: attempt}
 }
 
+// report tells the credentials provider, when it is a [fs.CredentialObserver],
+// whether the server accepted the answer it gave for req.
+func (a *auth) report(req fs.CredentialRequest, accepted bool) {
+	if o, ok := a.cfg.Creds.(fs.CredentialObserver); ok {
+		o.CredentialResult(a.ctx, req, accepted)
+	}
+}
+
+// settle gives the verdict on the provider's password that was sent last, if
+// there is one. The ssh callbacks learn the outcome of an attempt only
+// indirectly: the next password request means the server rejected the last
+// one, and a finished handshake means it accepted it.
+func (a *auth) settle(accepted bool) {
+	a.mu.Lock()
+	req := a.pending
+	a.pending = nil
+	a.mu.Unlock()
+	if req != nil {
+		a.report(*req, accepted)
+	}
+}
+
 // password returns the password for the next attempt.
 func (a *auth) password() (string, error) {
+	// The server asks again, so it rejected the last answer.
+	a.settle(false)
 	a.mu.Lock()
 	a.attempts++
 	attempt := a.attempts
@@ -121,7 +146,8 @@ func (a *auth) password() (string, error) {
 		return "", fmt.Errorf("%w: too many password attempts", ErrAuth)
 	}
 	if a.cfg.Creds != nil {
-		cr, err := a.cfg.Creds.Credentials(a.ctx, a.request("", attempt))
+		req := a.request("", attempt)
+		cr, err := a.cfg.Creds.Credentials(a.ctx, req)
 		if errors.Is(err, fs.ErrNoCredentials) && attempt == 1 && a.cfg.Password != "" {
 			// A helper that only supplies keys or trust still lets the
 			// password of the URL through.
@@ -130,6 +156,9 @@ func (a *auth) password() (string, error) {
 		if err != nil {
 			return "", credErr(err)
 		}
+		a.mu.Lock()
+		a.pending = &req
+		a.mu.Unlock()
 		return cr.Password, nil
 	}
 	if attempt > 1 {
@@ -151,6 +180,9 @@ func credErr(err error) error {
 // code) gets empty answers, so the password does not go into a prompt that
 // asks for something else.
 func (a *auth) interactive(_, _ string, questions []string, echos []bool) ([]string, error) {
+	// Keyboard-interactive runs only after the password method gave up, so
+	// the last password answer was rejected.
+	a.settle(false)
 	if len(questions) == 0 {
 		return nil, nil
 	}
@@ -255,17 +287,20 @@ func (a *auth) parseKey(pem []byte, label string) (ssh.Signer, error) {
 		realm = "key:" + ssh.FingerprintSHA256(missing.PublicKey)
 	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		cr, err := a.cfg.Creds.Credentials(a.ctx, a.request(realm, attempt))
+		req := a.request(realm, attempt)
+		cr, err := a.cfg.Creds.Credentials(a.ctx, req)
 		if err != nil {
 			return nil, credErr(err)
 		}
 		s, err := ssh.ParsePrivateKeyWithPassphrase(pem, []byte(cr.Password))
 		if err == nil {
+			a.report(req, true)
 			return s, nil
 		}
 		if !errors.Is(err, x509.IncorrectPasswordError) && !strings.Contains(err.Error(), "decryption password incorrect") {
 			return nil, err
 		}
+		a.report(req, false)
 	}
 	return nil, errors.New("wrong passphrase")
 }

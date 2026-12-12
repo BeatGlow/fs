@@ -2,6 +2,7 @@ package fs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -105,6 +106,25 @@ var (
 	// ErrFileTooLarge reports a ReadFile of a file larger than the
 	// protocol's MaxReadFile option.
 	ErrFileTooLarge = fmt.Errorf("file exceeds MaxReadFile: %w", fs.ErrInvalid)
+)
+
+// Error classes shared by the protocol packages. Each package keeps its own
+// error text and wraps these, so [errors.Is] and [Classify] work the same
+// whatever the protocol. They wrap no [io/fs] error of their own; a package
+// error that also matched [ErrPermission] before still does.
+var (
+	// ErrAuth reports that the server refused the login: wrong or missing
+	// credentials, or a session type the client won't accept.
+	ErrAuth = errors.New("authentication failed")
+
+	// ErrUntrusted reports that the server's host key or certificate was
+	// rejected or could not be trusted.
+	ErrUntrusted = errors.New("server identity not trusted")
+
+	// ErrServerChanged reports that the server is no longer the one the
+	// file system first connected to (another machine, or one that now
+	// offers weaker security). Open the file system again to accept it.
+	ErrServerChanged = errors.New("server changed since the first connection")
 )
 
 // Re-exported [io/fs] file mode bits.

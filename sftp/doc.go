@@ -74,6 +74,14 @@
 // fallback when the provider has none. Secrets are never logged and never
 // appear in errors.
 //
+// A provider that also implements
+// [github.com/BeatGlow/fs.CredentialObserver] is told once for each password
+// or passphrase it supplied whether it worked: a password counts as rejected
+// when the server asks again or refuses every method, and as accepted when
+// the login succeeds; a passphrase counts as accepted when it decrypts the
+// key. A password from the URL, a lost connection and a provider error are
+// not reported.
+//
 // # Files and listings
 //
 // Directory listings use READDIR, which returns the attributes of every
@@ -102,6 +110,11 @@
 // buffer to use with [io.Copy].
 //
 // # Failures
+//
+// [ErrAuth] matches [github.com/BeatGlow/fs.ErrAuth] and [ErrHostKey]
+// matches [github.com/BeatGlow/fs.ErrUntrusted], so
+// [github.com/BeatGlow/fs.Classify] reports a refused login as an
+// authentication failure and a rejected host key as a trust failure.
 //
 // All methods return [*io/fs.PathError]. Server failures wrap an [*Error] that
 // matches [io/fs.ErrNotExist] and [io/fs.ErrPermission] where it fits. When the

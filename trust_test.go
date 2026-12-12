@@ -128,19 +128,25 @@ func TestNewHelperAdvertisesOnlyWhatItServes(t *testing.T) {
 	creds := func(context.Context, CredentialRequest) (Credentials, error) { return Credentials{Username: "u"}, nil }
 	keys := func(context.Context, *url.URL) ([]Key, error) { return []Key{{PEM: []byte("k")}}, nil }
 	trust := func(context.Context, TrustRequest) (bool, error) { return true, nil }
+	result := func(context.Context, CredentialRequest, bool) {}
 	tests := []struct {
 		name         string
 		h            Helper
 		wantKeys     bool
 		wantTrust    bool
+		wantResult   bool
 		wantUsername string
 	}{
-		{"credentials only", Helper{Credentials: creds}, false, false, "u"},
-		{"keys", Helper{Credentials: creds, Keys: keys}, true, false, "u"},
-		{"trust", Helper{Credentials: creds, Trust: trust}, false, true, "u"},
-		{"all", Helper{Credentials: creds, Keys: keys, Trust: trust}, true, true, "u"},
-		{"no credentials func", Helper{Trust: trust}, false, true, ""},
-		{"empty", Helper{}, false, false, ""},
+		{"credentials only", Helper{Credentials: creds}, false, false, false, "u"},
+		{"keys", Helper{Credentials: creds, Keys: keys}, true, false, false, "u"},
+		{"trust", Helper{Credentials: creds, Trust: trust}, false, true, false, "u"},
+		{"result", Helper{Credentials: creds, Result: result}, false, false, true, "u"},
+		{"keys and trust", Helper{Credentials: creds, Keys: keys, Trust: trust}, true, true, false, "u"},
+		{"keys and result", Helper{Credentials: creds, Keys: keys, Result: result}, true, false, true, "u"},
+		{"trust and result", Helper{Credentials: creds, Trust: trust, Result: result}, false, true, true, "u"},
+		{"all", Helper{Credentials: creds, Keys: keys, Trust: trust, Result: result}, true, true, true, "u"},
+		{"no credentials func", Helper{Trust: trust}, false, true, false, ""},
+		{"empty", Helper{}, false, false, false, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,8 +154,10 @@ func TestNewHelperAdvertisesOnlyWhatItServes(t *testing.T) {
 			p := NewHelper(tt.h)
 			_, isKeys := p.(KeyProvider)
 			_, isTrust := p.(TrustProvider)
-			if isKeys != tt.wantKeys || isTrust != tt.wantTrust {
-				t.Errorf("KeyProvider = %v, TrustProvider = %v, want %v, %v", isKeys, isTrust, tt.wantKeys, tt.wantTrust)
+			_, isResult := p.(CredentialObserver)
+			if isKeys != tt.wantKeys || isTrust != tt.wantTrust || isResult != tt.wantResult {
+				t.Errorf("KeyProvider = %v, TrustProvider = %v, CredentialObserver = %v, want %v, %v, %v",
+					isKeys, isTrust, isResult, tt.wantKeys, tt.wantTrust, tt.wantResult)
 			}
 			c, err := p.Credentials(context.Background(), CredentialRequest{Attempt: 1})
 			if tt.wantUsername == "" {
@@ -252,4 +260,24 @@ func testCAPEM(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func TestNewHelperResultCallsClosure(t *testing.T) {
+	t.Parallel()
+	var got []bool
+	p := NewHelper(Helper{Result: func(_ context.Context, req CredentialRequest, accepted bool) {
+		if req.Attempt != 2 {
+			t.Errorf("Attempt = %d, want 2", req.Attempt)
+		}
+		got = append(got, accepted)
+	}})
+	o, ok := p.(CredentialObserver)
+	if !ok {
+		t.Fatal("NewHelper with Result is not a CredentialObserver")
+	}
+	o.CredentialResult(context.Background(), CredentialRequest{Attempt: 2}, false)
+	o.CredentialResult(context.Background(), CredentialRequest{Attempt: 2}, true)
+	if len(got) != 2 || got[0] || !got[1] {
+		t.Errorf("results = %v, want [false true]", got)
+	}
 }
