@@ -13,6 +13,7 @@ import (
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
@@ -95,6 +96,7 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 		opt(&o)
 	}
 	o.creds = cfg.Credentials
+	o.state = statex.FromConfig(cfg)
 	addr := net.JoinHostPort(host, port)
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "ftp", logx.KeyHost, addr)
 	dialAddr := addr

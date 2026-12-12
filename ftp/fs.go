@@ -26,6 +26,7 @@ import (
 	"github.com/BeatGlow/fs/ftp/internal/pool"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 )
 
 const (
@@ -71,7 +72,8 @@ type core struct {
 	tls      *tls.Config
 	data     data.Config
 	pool     *pool.Pool[*conn]
-	slots    chan struct{} // one token per open regular File (MaxOpenFiles)
+	state    *statex.Reporter // nil when the application passed no fs.WithStateFunc
+	slots    chan struct{}    // one token per open regular File (MaxOpenFiles)
 
 	ctx    context.Context //nolint:containedctx // cancelled by Close to stop calls in flight
 	cancel context.CancelFunc
@@ -268,10 +270,37 @@ var (
 	_ gofs.ReadDirFS  = (*FS)(nil)
 	_ gofs.StatFS     = (*FS)(nil)
 	_ gofs.SubFS      = (*FS)(nil)
+	_ fs.Pinger       = (*FS)(nil)
 )
 
-// dialOptions is [Dial] with the options collected.
+// failState returns the state that a failed dial or redial with err leaves
+// the FS in. An error that fits no class, and one that only shows the server
+// answered, still means the FS is not usable, so both give
+// [fs.StateUnreachable].
+func failState(err error) fs.State {
+	if s, ok := statex.StateOf(err); ok && s != fs.StateConnected {
+		return s
+	}
+	return fs.StateUnreachable
+}
+
+// dialOptions is [Dial] with the options collected. It reports the state to
+// opts.state: connecting, then connected, or the state the failure implies
+// followed by closed.
 func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPath string, rootCAs tlsRoots) (*FS, error) {
+	r := opts.state
+	r.Set(fs.StateConnecting, nil)
+	f, err := dialFS(ctx, opts, addr, dialAddr, host, rootPath, rootCAs)
+	if err != nil {
+		r.Set(failState(err), err)
+		r.Close()
+		return nil, err
+	}
+	r.Set(fs.StateConnected, nil)
+	return f, nil
+}
+
+func dialFS(ctx context.Context, opts Options, addr, dialAddr, host, rootPath string, rootCAs tlsRoots) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
 		return nil, err
@@ -334,6 +363,9 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPa
 		c.shutdown()
 		return nil, err
 	}
+	// Set only now: a failed dial shuts the core down without closing the
+	// reporter, which dialOptions still needs for the failure state.
+	c.state = o.state
 	c.log.Debug(ctx, "ftp ready", slog.String(logx.KeyPath, root))
 	return &FS{c: c, root: root}, nil
 }
@@ -642,7 +674,37 @@ func (c *core) shutdown() {
 			f.dropStream(true)
 		}
 		c.pool.Close()
+		c.state.Close()
 	})
+}
+
+// Ping sends one NOOP on a control connection and waits for the reply. A
+// NOOP shows that the control connection and the server's command loop
+// answer, and moves no data. It goes through the same path as any other
+// call: a connection from the pool, or a new login when none is free, and a
+// lost connection is replaced first (see [Options.RetryTimeout]). The result
+// updates the state reported to [github.com/BeatGlow/fs.WithStateFunc]. The
+// whole call, reconnecting included, takes no longer than
+// [Options.CallTimeout] (the timeout parameter, default 30s) or ctx,
+// whichever ends first. A nil ctx means no cancellation beyond the timeout.
+// On a closed FS the error matches [io/fs.ErrClosed]. Other errors are a
+// [*io/fs.PathError] with operation "ping" and path ".".
+func (f *FS) Ping(ctx context.Context) error {
+	c := f.c
+	ctx, done, err := c.begin(ctx, "ping", ".")
+	if err != nil {
+		return err
+	}
+	defer done()
+	callCtx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+	defer cancel()
+	err = c.call(callCtx, func(ctx context.Context, cn *conn) error {
+		return noop(ctx, cn, c.opts.CallTimeout)
+	})
+	// The caller's ctx, not callCtx: running out of CallTimeout says the
+	// server did not answer, and Observe must see that.
+	c.state.Observe(ctx, err)
+	return c.pathError("ping", ".", err)
 }
 
 // Type returns "ftp".
@@ -727,11 +789,23 @@ func addDuration(a, b time.Duration) time.Duration {
 // pass (a lost connection, a transient reply), call runs it again on
 // another connection, up to maxRetries times and RetryTimeout in all, so fn
 // must be safe to repeat.
+//
+// A control connection that was lost (see [ctrl.ErrBroken]) is the one
+// event call reports to the state function: reconnecting when the next
+// attempt starts, connected again once it holds a working connection, and
+// the state the failure implies when the attempts end without one. A call
+// that ends because ctx is done or the FS closed says nothing, and neither
+// does an extra connection that the pool opens for concurrency.
 func (c *core) call(ctx context.Context, fn func(ctx context.Context, cn *conn) error) error {
 	start := time.Now()
+	reconnecting := false
 	for attempt := 1; ; attempt++ {
 		cn, err := c.get(ctx)
 		if err == nil {
+			if reconnecting {
+				c.state.Set(fs.StateConnected, nil)
+				reconnecting = false
+			}
 			err = fn(ctx, cn)
 			c.pool.Put(cn)
 			if err == nil {
@@ -739,7 +813,14 @@ func (c *core) call(ctx context.Context, fn func(ctx context.Context, cn *conn) 
 			}
 		}
 		if !c.retry(ctx, err, attempt, start) {
+			if (reconnecting || errors.Is(err, ctrl.ErrBroken)) && ctx.Err() == nil && !c.closed.Load() {
+				c.state.Set(failState(err), err)
+			}
 			return err
+		}
+		if !reconnecting && errors.Is(err, ctrl.ErrBroken) {
+			reconnecting = true
+			c.state.Set(fs.StateReconnecting, err)
 		}
 	}
 }

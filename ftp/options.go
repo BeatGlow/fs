@@ -14,6 +14,7 @@ import (
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
 	"github.com/BeatGlow/fs/internal/portrange"
+	"github.com/BeatGlow/fs/internal/statex"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -365,6 +366,10 @@ type Options struct {
 
 	// implicit records an ftps:// URL.
 	implicit bool
+
+	// state reports connection state changes to the function of
+	// fs.WithStateFunc; nil when there is none.
+	state *statex.Reporter
 
 	// activeAddr is ActiveAddress, parsed.
 	activeAddr netip.Addr

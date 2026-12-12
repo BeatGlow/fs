@@ -136,6 +136,15 @@
 // I/O after a mismatch gives [ErrTruncated]. A file of unknown size is not
 // checked.
 //
+// # State
+//
+// [github.com/BeatGlow/fs.WithStateFunc] reports the connection state:
+// connecting and connected while opening, reconnecting and connected again
+// when a lost control connection is replaced, and unreachable, auth-required
+// or trust-required when opening or replacing it fails. The pool opening
+// another connection for concurrent calls reports nothing. [FS.Ping] sends
+// one NOOP to check the connection, and closed ends the sequence.
+//
 // # Logging
 //
 // Nothing is logged unless the caller passes
