@@ -155,6 +155,114 @@ When a context ends, calls in flight are interrupted and return an error that
 wraps `ctx.Err()`. The file system stays usable. `fs.WithTimeout(fsys, d)` gives
 every call made without a context a deadline of its own.
 
+### Streaming and reconnects
+
+Sequential reads go through a read-ahead buffer where the protocol has one, and
+every client picks up again after a dropped connection, though at different
+points. Set the buffer with `?readahead=` in the URL or the package's
+`WithReadAhead`; a negative value turns it off.
+
+| Protocol | Read-ahead (default, maximum) | Prefetch | Connection drops mid-read | File changed |
+| --- | --- | --- | --- | --- |
+| SMB | 1 MiB, 64 MiB | On demand | The same `Read` redials and reopens the file by path | `smb.ErrChanged` |
+| NFS | 2 chunks of `rsize` (1 MiB by default), 64 chunks | Background | The RPC repeats on a new connection | v4 `nfs.ErrStateLost` if open state cannot be recovered |
+| SFTP | 1 MiB, 64 MiB | On demand | The same `Read` redials, resolves the path again and reopens | `sftp.ErrChanged` |
+| FTP | none | One open `RETR` transfer | The `Read` fails with the bytes received; the next `Read` restarts with `REST` | `fs.ErrChanged` |
+| HTTP, WebDAV | 256 KiB, 64 MiB | On demand | A cut body is retried once, inside the same `Read` | `fs.ErrChanged` |
+| UPnP | none | One open GET body | The `Read` fails with the bytes received; the next `Read` sends a new `Range` request | `fs.ErrChanged` only if the size differs |
+
+On demand means the buffer is filled when a `Read` misses it, and the `Read`
+waits for the fill. Only NFS prefetches in the background. It starts with the
+second sequential read, and a seek drops the queue. `smb.ErrChanged` and
+`sftp.ErrChanged` wrap `fs.ErrChanged`, so `errors.Is(err, fs.ErrChanged)`
+matches every error in the last column except `nfs.ErrStateLost`, which wraps
+`fs.ErrClosed`. After that error, open the file again.
+
+How long a `Read` can block depends on the protocol. Each limit below is an
+option with a URL parameter, documented in its package.
+
+- SMB: dial 15s, `CallTimeout` 30s per response, and two timeouts in a row drop
+  the connection. A reconnect redials with a backoff of 100ms to 2s, at most 3
+  retries, within `RetryTimeout` (1m). If the file's ID, size or times differ
+  after the reopen, the `Read` returns `smb.ErrChanged`. If the time runs out it
+  returns `smb.ErrConnLost`. A negative `RetryTimeout` turns reconnecting off. An
+  ECHO keepalive goes out after 30s without traffic.
+- NFS: dial 10s, `CallTimeout` 30s per RPC attempt, `RetryTimeout` 90s. NFSv3
+  repeats the RPC on a new connection, up to 4 reconnects, and its handles are
+  stateless, so there is nothing to reopen. NFSv4.1 rebinds the session and
+  replays. NFSv4 reopens lost open state when the change attribute is the same.
+  Otherwise the `Read` returns `nfs.ErrStateLost`.
+- SFTP: `CallTimeout` 30s covers one whole windowed read. A timeout there is not
+  retried, and two in a row drop the connection. A reconnect uses the same
+  backoff and `RetryTimeout` as SMB. A different size or modification time after
+  the reopen gives `sftp.ErrChanged`. A `keepalive@openssh.com` request goes out
+  every 30s whatever the traffic.
+- FTP: `DataTimeout` 15s bounds each data read, with a floor of 4 KiB/s. Files up
+  to `?smallfile=` (1 MiB) are read whole. `?skip=` (256 KiB) also applies, and
+  `?streamidle=` (10s) closes a transfer that nobody reads from. A drop fails
+  the current `Read`, which returns the bytes already received. The next `Read`
+  checks the file with `MLST` before it restarts, and retries within
+  `RetryTimeout`.
+- HTTP and WebDAV: ranged GETs of up to 8 MiB fill the buffer. The retry of a cut
+  body happens only when the server sent an `ETag` or `Last-Modified`. A second
+  failure is returned. Errors before the response headers, and 429, 502, 503 and
+  504 replies, are retried within `RetryTimeout` (1m). A different validator or
+  length gives `fs.ErrChanged`. The response header timeout and `StallTimeout`
+  (fewer than 64 KiB in 30s of read time) are both 30s.
+- UPnP: dial 5s, `CallTimeout` 15s, `StallTimeout` 30s. The server sends no
+  validator, so only a different total size is noticed.
+
+A context deadline cuts any of these waits short. Pass one to `ReadContext`, or
+bind it with `fs.NewReader`, and a `Read` that cannot finish in time returns an
+error wrapping `context.DeadlineExceeded` while the file system stays usable.
+A player can give each refill of its audio buffer a deadline shorter than the
+audio it has queued, so it learns about a stall before the buffer runs dry
+rather than after a 30s timeout:
+
+```go
+rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+n, err := f.ReadContext(rctx, buf)
+cancel()
+```
+
+The smb, nfs, sftp, http and webdav packages each have two stream benchmarks,
+which run over simulated links from `internal/netsim`. `lan` has a 0.5 ms round
+trip. `wifi` has a 20 ms round trip, 5 MiB/s, and loses about one segment in a
+hundred, each loss costing a 200 ms retransmission wait. `poor-wifi` has a 20 ms
+round trip, 1 MiB/s, and loses one segment in twenty-five, at 300 ms each.
+`BenchmarkStreamLink` streams an 8 MiB file in 16 KiB reads and reports MB/s,
+`p99-ms` and `max-ms`, the 99th percentile and the longest `Read`.
+`BenchmarkStreamCut` cuts the connection after 1 MiB, on `lan` and `wifi`, and
+reports `reconnect-ms`, how long the next `Read` took to return data. On NFS,
+chunks that the background prefetch already holds can hide part of that stall.
+Run one package at a time:
+
+```sh
+go test -run '^$' -bench Stream ./smb/
+```
+
+Results on an 8-core Apple Silicon Mac over loopback, 3 runs each, with the
+fake servers from each package's tests (MB/s, then p99 and longest `Read` in
+milliseconds):
+
+| Protocol | `lan` | `wifi` | `poor-wifi` | Reconnect on `lan` | Reconnect on `wifi` |
+| --- | --- | --- | --- | --- | --- |
+| SMB | 582, 1.3, 2.7 | 3.5, 248, 452 | 0.91, 1064, 1362 | 8 ms | 394 ms |
+| NFS | 334, 1.5, 12 | 4.1, 224, 447 | 0.97, 1034, 2409 | 3 ms | 72 ms |
+| SFTP | 463, 1.9, 2.7 | 3.4, 249, 414 | 0.88, 1069, 1672 | 11 ms | 507 ms |
+| HTTP | 278, 1.0, 1.3 | 2.6, 82, 469 | 0.70, 546, 590 | 1 ms | 80 ms |
+| WebDAV | 51, 5.1, 7.4 | 2.5, 92, 285 | 0.69, 549, 593 | 7 ms | 84 ms |
+
+A 24-bit/192 kHz FLAC stream needs about 0.6 MB/s. On `wifi` every protocol
+streams at four times that or more, and a reconnect returned data within 0.6 s.
+On `poor-wifi` the link itself (1 MiB/s) leaves little headroom, and single reads
+waited up to 2.4 s, so a player there needs a few seconds of buffer. When the
+server does not come back, a `Read` gives up after about the protocol's `RetryTimeout`
+(1m, or 90s for NFS), or sooner when its context ends.
+
+FTP and UPnP have no such benchmark, because their replies carry the server's
+own address and a simulated link cannot sit in front of them.
+
 ### Finding servers
 
 Discovery uses mDNS, SSDP, WS-Discovery and NetBIOS. It sends queries and
