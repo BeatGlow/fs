@@ -31,7 +31,8 @@ func ExampleWithStateFunc() {
 		return
 	}
 	if c, ok := fsys.(io.Closer); ok {
-		defer c.Close() // the state function hears StateClosed last
+		// The state function hears StateClosed last.
+		defer func() { _ = c.Close() }()
 	}
 
 	// Check the source now and then while nothing else is using it.
