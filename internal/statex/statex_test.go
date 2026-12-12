@@ -213,6 +213,7 @@ func TestStateOf(t *testing.T) {
 		{nil, fs.StateConnected, true},
 		{fs.ErrAuth, fs.StateAuthRequired, true},
 		{fs.ErrUntrusted, fs.StateTrustRequired, true},
+		{fmt.Errorf("x: %w", fs.ErrNoCredentials), fs.StateAuthRequired, true},
 		{fs.ErrServerChanged, fs.StateUnreachable, true},
 		{context.DeadlineExceeded, fs.StateUnreachable, true},
 		{syscall.ECONNRESET, fs.StateUnreachable, true},

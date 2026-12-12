@@ -45,6 +45,7 @@ func TestClassify(t *testing.T) {
 		{"x509 invalid", x509.CertificateInvalidError{Reason: x509.Expired}, ClassTrust},
 		{"trust over reset", fmt.Errorf("%w: %w", ErrUntrusted, opErr(syscall.ECONNRESET)), ClassTrust},
 		{"auth", ErrAuth, ClassAuth},
+		{"no credentials", fmt.Errorf("smb: no credentials for nas: %w", ErrNoCredentials), ClassAuth},
 		{"auth over permission", fmt.Errorf("%w: %w", ErrAuth, ErrPermission), ClassAuth},
 		{"unsupported", fmt.Errorf("no SMB3 encryption: %w", errors.ErrUnsupported), ClassUnsupported},
 		{"permission", ErrPermission, ClassPermission},
