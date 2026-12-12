@@ -18,6 +18,7 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/sftp/internal/client"
 	"github.com/BeatGlow/fs/sftp/internal/session"
 	"github.com/BeatGlow/fs/sftp/internal/wire"
@@ -52,6 +53,10 @@ type core struct {
 	log  logx.Logger
 	sess *session.Session
 
+	// state reports connection state changes; nil when the application
+	// passed no fs.WithStateFunc.
+	state *statex.Reporter
+
 	ctx    context.Context //nolint:containedctx // cancelled by Close to stop in-flight calls
 	cancel context.CancelFunc
 	closed atomic.Bool
@@ -84,10 +89,55 @@ var (
 	_ gofs.ReadDirFS  = (*FS)(nil)
 	_ gofs.StatFS     = (*FS)(nil)
 	_ gofs.SubFS      = (*FS)(nil)
+	_ fs.Pinger       = (*FS)(nil)
 )
 
+// failState returns the state that a failed dial or redial with err leaves
+// the FS in. An error that fits no class, and one that only shows the server
+// answered (a missing root, say), still means the FS is not usable, so both
+// give [fs.StateUnreachable].
+func failState(err error) fs.State {
+	if s, ok := statex.StateOf(err); ok && s != fs.StateConnected {
+		return s
+	}
+	return fs.StateUnreachable
+}
+
+// onConn returns the session hook that turns redial events into state
+// changes on r.
+func onConn(r *statex.Reporter) func(session.ConnEvent, error) {
+	if r == nil {
+		return nil
+	}
+	return func(ev session.ConnEvent, err error) {
+		switch ev {
+		case session.ConnReconnecting:
+			r.Set(fs.StateReconnecting, err)
+		case session.ConnReconnected:
+			r.Set(fs.StateConnected, nil)
+		case session.ConnGaveUp:
+			r.Set(failState(err), err)
+		}
+	}
+}
+
 // dialOptions is [Dial] with the options collected and the address known.
+// It reports the state to opts.state: connecting, then connected, or the
+// state the failure implies followed by closed.
 func dialOptions(ctx context.Context, opts Options, addr, dialAddr, rootPath string) (*FS, error) {
+	r := opts.state
+	r.Set(fs.StateConnecting, nil)
+	f, err := dialFS(ctx, opts, addr, dialAddr, rootPath)
+	if err != nil {
+		r.Set(failState(err), err)
+		r.Close()
+		return nil, err
+	}
+	r.Set(fs.StateConnected, nil)
+	return f, nil
+}
+
+func dialFS(ctx context.Context, opts Options, addr, dialAddr, rootPath string) (*FS, error) {
 	o, err := opts.resolved()
 	if err != nil {
 		return nil, err
@@ -102,6 +152,7 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, rootPath str
 	}
 	scfg := o.sessionConfig(addr, addr)
 	scfg.DialAddr = dialAddr
+	scfg.OnConn = onConn(o.state)
 	sess, err := session.Dial(ctx, scfg)
 	if err != nil {
 		return nil, err
@@ -141,6 +192,9 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, rootPath str
 		return nil, fmt.Errorf("sftp: root %q: %w", rootPath, perr.Err)
 	}
 	f.root = abs
+	// Set only now: a failed dial shuts the core down without closing the
+	// reporter, which dialOptions still needs for the failure state.
+	c.state = o.state
 	c.log.Debug(ctx, "sftp ready", slog.String(logx.KeyPath, abs))
 	return f, nil
 }
@@ -150,7 +204,40 @@ func (c *core) shutdown() {
 		c.closed.Store(true)
 		c.cancel()
 		_ = c.sess.Close()
+		c.state.Close()
 	})
+}
+
+// Ping sends one SFTP STAT of the root of the view and waits for the answer.
+// A STAT shows that the SSH connection and the SFTP subsystem both answer,
+// which a keepalive request on the SSH connection alone would not. It goes
+// through the same path as any other call, so a lost connection is dialed
+// again first (see [Options.RetryTimeout]) and the result updates the state
+// reported to [github.com/BeatGlow/fs.WithStateFunc]. The whole call,
+// reconnecting included, takes no longer than [Options.CallTimeout] (the
+// timeout parameter, default 30s) or ctx, whichever ends first. A nil ctx
+// means no cancellation beyond the timeout. On a closed FS the error matches
+// [io/fs.ErrClosed].
+func (f *FS) Ping(ctx context.Context) error {
+	c := f.c
+	ctx, done, err := c.begin(ctx, "ping", ".")
+	if err != nil {
+		return err
+	}
+	defer done()
+	callCtx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
+	defer cancel()
+	err = c.call(callCtx, func(ctx context.Context, cn *session.Conn) error {
+		_, err := cn.Client.Stat(ctx, f.root)
+		return err
+	})
+	if err != nil {
+		err = c.pathError("ping", ".", err)
+	}
+	// The caller's ctx, not callCtx: running out of CallTimeout says the
+	// server did not answer, and Observe must see that.
+	c.state.Observe(ctx, err)
+	return err
 }
 
 // Type returns "sftp".

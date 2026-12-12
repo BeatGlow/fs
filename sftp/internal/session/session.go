@@ -203,7 +203,39 @@ func (s *Session) Close() error {
 	return err
 }
 
+// notify tells Config.OnConn about ev.
+func (s *Session) notify(ev ConnEvent, err error) {
+	if s.cfg.OnConn != nil {
+		s.cfg.OnConn(ev, err)
+	}
+}
+
+// redial replaces the dead connection and reports the outcome to
+// Config.OnConn. It says nothing when ctx ended or the session was closed:
+// those say nothing about the server.
 func (s *Session) redial(ctx context.Context) (*Conn, error) {
+	if s.cfg.RetryTimeout > 0 {
+		s.mu.Lock()
+		cur := s.cur
+		s.mu.Unlock()
+		var cause error
+		if cur != nil {
+			cause = cur.Client.Err()
+		}
+		s.notify(ConnReconnecting, cause)
+	}
+	c, err := s.redialLoop(ctx)
+	switch {
+	case err == nil:
+		s.notify(ConnReconnected, nil)
+	case errors.Is(err, ErrClosed) || ctx.Err() != nil:
+	default:
+		s.notify(ConnGaveUp, err)
+	}
+	return c, err
+}
+
+func (s *Session) redialLoop(ctx context.Context) (*Conn, error) {
 	if s.cfg.RetryTimeout <= 0 {
 		s.mu.Lock()
 		cur := s.cur

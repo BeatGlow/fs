@@ -124,6 +124,14 @@
 // was opened. Each round of requests is bounded by [Options.CallTimeout], and
 // [Options.KeepAlive] finds dead links early.
 //
+// # State
+//
+// [github.com/BeatGlow/fs.WithStateFunc] reports the connection state: connecting
+// and connected while opening, reconnecting and connected again when a lost
+// connection is redialed, and unreachable, auth-required or trust-required when
+// opening or redialing fails. [FS.Ping] makes one round trip to check the
+// connection, and closed ends the sequence.
+//
 // # Logging
 //
 // Nothing is logged unless the caller passes
