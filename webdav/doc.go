@@ -95,6 +95,19 @@
 // The precedence is the defaults, then the URL query, then the With options in
 // the order given.
 //
+// # State
+//
+// With [github.com/BeatGlow/fs.WithStateFunc] the function hears the state of
+// the server as the last request saw it. This package keeps no connection, so
+// there is no reconnecting state. Opening reports connecting, then connected
+// (or the state the failure implies, then closed). After that every request
+// reports its final outcome once, retries and redirects included: any HTTP
+// answer is connected, except a 401 that authentication could not resolve
+// (auth-required); an untrusted certificate is trust-required; a failure to
+// reach the server, a timeout and a body cut off for good are unreachable.
+// A request the caller cancelled reports nothing. [FS.Ping] sends an OPTIONS request for the collection. Close reports closed
+// once.
+//
 // # Logging
 //
 // Without [github.com/BeatGlow/fs.WithLogger] nothing is logged. With it, the

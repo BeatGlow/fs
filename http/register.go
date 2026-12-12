@@ -9,6 +9,7 @@ import (
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
@@ -48,6 +49,7 @@ func open(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error) {
 	o.reqURL.RawQuery = ""
 	o.trust, o.roots = httpx.NewTrust(cfg, o.reqURL, "")
 	o.addr = cfg.Address()
+	o.state = statex.FromConfig(cfg)
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, "http", logx.KeyHost, u.Host)
 	base := *u
 	base.RawQuery = ""

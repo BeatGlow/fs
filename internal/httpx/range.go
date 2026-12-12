@@ -116,6 +116,9 @@ func (r *RangeReader) ReadAtContext(ctx context.Context, p []byte, off int64) (i
 			}
 		}
 		if err != nil {
+			if ce != nil {
+				r.c.observeCut(ctx, err)
+			}
 			return total, err
 		}
 		retrying = false

@@ -16,7 +16,10 @@ import (
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 )
+
+var _ fs.Pinger = (*FS)(nil)
 
 // core is the state shared by an FS and its views.
 type core struct {
@@ -30,6 +33,7 @@ type core struct {
 	once   sync.Once
 	closed atomic.Bool
 	slots  *httpx.Slots // MaxOpenFiles
+	state  *statex.Reporter
 
 	syncMu      sync.Mutex
 	syncSupport map[string]bool // collection URL -> advertises sync-collection
@@ -93,13 +97,18 @@ func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error)
 			o.creds = fs.StaticCredentials(fs.Credentials{Username: u.User.Username(), Password: pw})
 		}
 	}
+	// The file system reports connecting, then connected, or the state the
+	// failure implies followed by closed.
+	o.state.Set(fs.StateConnecting, nil)
 	cfg := o.httpConfig()
 	cfg.Origin = base // wire URL: webdav and webdavs are http and https here
 	client, err := httpx.New(cfg)
 	if err != nil {
+		o.state.Set(fs.StateUnreachable, err)
+		o.state.Close()
 		return nil, fmt.Errorf("webdav: %w", err)
 	}
-	c := &core{client: client, opts: o, base: base, log: o.log, slots: httpx.NewSlots(o.MaxOpenFiles)}
+	c := &core{client: client, opts: o, base: base, log: o.log, slots: httpx.NewSlots(o.MaxOpenFiles), state: o.state}
 	if o.InsecureSkipVerify {
 		httpx.WarnInsecureTLS(ctx, c.log, base)
 	}
@@ -108,9 +117,14 @@ func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error)
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	if err := c.probe(ctx); err != nil {
+		o.state.Set(httpx.FailState(err), err)
 		c.shutdown()
 		return nil, err
 	}
+	// Only now do later requests report their own outcome, so the requests
+	// of the probe are judged by the probe as a whole.
+	client.SetState(o.state)
+	o.state.Set(fs.StateConnected, nil)
 	return &FS{c: c}, nil
 }
 
@@ -230,19 +244,45 @@ func (c *core) shutdown() {
 		c.closed.Store(true)
 		c.cancel()
 		c.client.CloseIdleConnections()
+		c.state.Close()
 	})
 }
 
 // Type returns "webdav".
 func (f *FS) Type() string { return "webdav" }
 
-// Close releases idle connections and cancels requests in flight. Later
-// calls on the FS, its views and its open files fail with
-// [io/fs.ErrClosed]. It is safe to call more than once. Closing a view
-// made by [FS.Sub] does nothing.
+// Close releases idle connections, cancels requests in flight and reports
+// [fs.StateClosed] to the function of [fs.WithStateFunc], once. Later calls
+// on the FS, its views and its open files fail with [io/fs.ErrClosed]. It is
+// safe to call more than once. Closing a view made by [FS.Sub] does nothing.
 func (f *FS) Close() error {
 	if !f.sub {
 		f.c.shutdown()
+	}
+	return nil
+}
+
+// Ping sends one OPTIONS request for the collection of this view and
+// discards the answer. OPTIONS is what [Dial] probes with, it carries no
+// body, and a server answers it without touching its storage, which makes
+// it the cheapest request that shows the server is there. It goes through
+// the same path as any other request, so credentials, redirects and
+// certificate trust apply. Any HTTP status, a 405 or 501 included, shows
+// the server answers and gives a nil error; a 401 that the credentials
+// provider could not resolve is an error that matches [fs.ErrAuth]. The
+// whole call takes no longer than [Options.ResponseHeaderTimeout] (default
+// 30s) or ctx, whichever ends first; a nil ctx means no cancellation beyond
+// the timeout. On a closed FS the error matches [fs.ErrClosed]. Other
+// errors are a [*fs.PathError] with operation "ping" and path ".". The
+// outcome updates the state reported to [fs.WithStateFunc].
+func (f *FS) Ping(ctx context.Context) error {
+	ctx, cancel, err := f.c.begin(ctx, "ping", ".")
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	if err := f.c.client.Ping(ctx, http.MethodOptions, f.urlFor(".", true), f.c.opts.ResponseHeaderTimeout); err != nil {
+		return &fs.PathError{Op: "ping", Path: ".", Err: err}
 	}
 	return nil
 }
