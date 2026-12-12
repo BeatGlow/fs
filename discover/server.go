@@ -42,6 +42,9 @@ type ServerInfo struct {
 	Host string
 
 	// Addrs are the known addresses with their ports, most preferred first.
+	// They are what the server advertised and are not checked: a record can
+	// name an address outside the local network, or one that belongs to
+	// another host.
 	Addrs []netip.AddrPort
 
 	// Port is the port used in the URL, 0 if unknown.
