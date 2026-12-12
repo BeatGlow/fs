@@ -507,6 +507,44 @@ func TestIntegrationV3Listing(t *testing.T) {
 	}
 }
 
+// TestIntegrationV3Root dials the server with NFSv3 and no export path. The
+// root lists the server's exports, whether the server grants MNT of "/" (and
+// shows its own pseudo file system) or the client builds one from the export
+// list, and the export's files read through it.
+func TestIntegrationV3Root(t *testing.T) {
+	addr, export := server(t)
+	top, _, _ := strings.Cut(strings.Trim(export, "/"), "/")
+	for _, path := range []string{"", "/"} {
+		t.Run("path "+path, func(t *testing.T) {
+			fsys, err := nfs.Dial(t.Context(), serverURL(addr, path), versionOptions(t, "3")...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fsys.Close() //nolint:errcheck // test
+			ents, err := fsys.ReadDir(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, e := range ents {
+				if e.Name() == top {
+					found = true
+					if !e.IsDir() {
+						t.Errorf("%q is not a directory", top)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("root lists %d entries, none is %q", len(ents), top)
+			}
+			name := strings.Trim(export, "/") + "/hello.txt"
+			if got, err := fsys.ReadFile(name); err != nil || string(got) != "hello, world\n" {
+				t.Errorf("ReadFile(%q) = %q, %v", name, got, err)
+			}
+		})
+	}
+}
+
 func TestIntegrationVersion(t *testing.T) {
 	for _, v := range versions {
 		t.Run(v, func(t *testing.T) {

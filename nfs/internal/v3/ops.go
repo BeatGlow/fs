@@ -79,18 +79,35 @@ func checkHandle(h proto.Handle) error {
 // LookupPath implements [proto.Backend]. NFSv3 has no compound request, so it
 // sends one LOOKUP per name, and a GETATTR for an object whose LOOKUP reply
 // carried no attributes.
+//
+// Below the pseudo root of a server that lists its exports, names are
+// resolved against the synthetic tree until one names an export, which is
+// mounted on first use.
 func (c *Client) LookupPath(ctx context.Context, dir proto.Handle, names []string) ([]proto.Entry, error) {
-	if err := checkHandle(dir); err != nil {
-		return nil, err
+	pn := c.pseudoNode(dir)
+	if pn == nil {
+		if err := checkHandle(dir); err != nil {
+			return nil, err
+		}
 	}
 	for _, n := range names {
 		if err := nfs3.ValidName(n); err != nil {
 			return nil, fmt.Errorf("v3: %w: %w", fs.ErrInvalid, err)
 		}
 	}
+	dir, pn, err := c.target(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]proto.Entry, 0, len(names))
 	for _, name := range names {
-		e, err := c.lookup(ctx, dir, name)
+		var e proto.Entry
+		var err error
+		if pn != nil {
+			e, pn, err = c.lookupPseudo(ctx, pn, name)
+		} else {
+			e, err = c.lookup(ctx, dir, name)
+		}
 		if err != nil {
 			return out, err
 		}
@@ -122,11 +139,18 @@ func (c *Client) lookup(ctx context.Context, dir proto.Handle, name string) (pro
 
 // GetAttr implements [proto.Backend].
 func (c *Client) GetAttr(ctx context.Context, h proto.Handle) (proto.Attr, error) {
+	h, n, err := c.target(ctx, h)
+	if err != nil {
+		return proto.Attr{}, err
+	}
+	if n != nil {
+		return c.pseudo.attr(n), nil
+	}
 	if err := checkHandle(h); err != nil {
 		return proto.Attr{}, err
 	}
 	var fa *nfs3.Fattr3
-	err := c.do(ctx, func(ctx context.Context, rpc *sunrpc.Client) (err error) {
+	err = c.do(ctx, func(ctx context.Context, rpc *sunrpc.Client) (err error) {
 		fa, err = nfs3.Getattr(ctx, rpc, h)
 		return err
 	})
@@ -138,11 +162,18 @@ func (c *Client) GetAttr(ctx context.Context, h proto.Handle) (proto.Attr, error
 
 // ReadLink implements [proto.Backend].
 func (c *Client) ReadLink(ctx context.Context, h proto.Handle) (string, error) {
+	h, n, err := c.target(ctx, h)
+	if err != nil {
+		return "", err
+	}
+	if n != nil {
+		return "", pseudoError("READLINK", proto.StatusInval, "NFS3ERR_INVAL")
+	}
 	if err := checkHandle(h); err != nil {
 		return "", err
 	}
 	var target string
-	err := c.do(ctx, func(ctx context.Context, rpc *sunrpc.Client) (err error) {
+	err = c.do(ctx, func(ctx context.Context, rpc *sunrpc.Client) (err error) {
 		target, err = nfs3.Readlink(ctx, rpc, h)
 		return err
 	})
@@ -156,15 +187,22 @@ func (c *Client) ReadLink(ctx context.Context, h proto.Handle) (string, error) {
 // the server may return less. The data may share memory with the reply, which
 // nothing else uses.
 func (c *Client) Read(ctx context.Context, h proto.Handle, off uint64, n uint32) ([]byte, bool, error) {
+	h, pn, err := c.target(ctx, h)
+	if err != nil {
+		return nil, false, err
+	}
+	if pn != nil {
+		return nil, false, pseudoError("READ", proto.StatusIsDir, "NFS3ERR_ISDIR")
+	}
 	if err := checkHandle(h); err != nil {
 		return nil, false, err
 	}
-	n = min(n, c.maxRead)
+	n = min(n, c.maxRead.Load())
 	if n == 0 {
 		return nil, false, nil
 	}
 	var res *nfs3.ReadResult
-	err := c.do(ctx, func(ctx context.Context, rpc *sunrpc.Client) (err error) {
+	err = c.do(ctx, func(ctx context.Context, rpc *sunrpc.Client) (err error) {
 		res, err = nfs3.Read(ctx, rpc, h, off, n)
 		return err
 	})
@@ -174,7 +212,8 @@ func (c *Client) Read(ctx context.Context, h proto.Handle, off uint64, n uint32)
 	return res.Data, res.EOF, nil
 }
 
-// ReadDir implements [proto.Backend]. It uses READDIRPLUS, so entries carry
+// ReadDir implements [proto.Backend]. In the pseudo root it lists the names
+// of the synthetic tree in one page. Otherwise it uses READDIRPLUS, so entries carry
 // attributes and handles when the server sends them. A server that answers
 // NFS3ERR_NOTSUPP gets READDIR for the rest of the client's life; those
 // entries have no attributes and no handle.
@@ -186,10 +225,17 @@ func (c *Client) Read(ctx context.Context, h proto.Handle, off uint64, n uint32)
 // uses for a verifier it no longer accepts, is returned as a
 // [*proto.StatusError] with status [proto.StatusBadCookie].
 func (c *Client) ReadDir(ctx context.Context, dir proto.Handle, cookie uint64, verf [8]byte, maxBytes uint32) ([]proto.DirEntry, [8]byte, bool, error) {
+	dir, n, err := c.target(ctx, dir)
+	if err != nil {
+		return nil, verf, false, err
+	}
+	if n != nil {
+		return c.pseudo.readDir(n, cookie), [8]byte{}, true, nil
+	}
 	if err := checkHandle(dir); err != nil {
 		return nil, verf, false, err
 	}
-	maxBytes = min(max(maxBytes, 1024), c.maxDir)
+	maxBytes = min(max(maxBytes, 1024), c.maxDir.Load())
 	for range maxSkippedPages {
 		ents, last, next, eof, err := c.readDirPage(ctx, dir, cookie, verf, maxBytes)
 		if err != nil {
@@ -283,7 +329,14 @@ type statelessFile struct {
 
 // Open implements [proto.Backend]. NFSv3 has no open: the file is a handle
 // that reads go to directly, and it holds nothing on the server.
-func (c *Client) Open(_ context.Context, h proto.Handle) (proto.OpenFile, error) {
+func (c *Client) Open(ctx context.Context, h proto.Handle) (proto.OpenFile, error) {
+	h, n, err := c.target(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	if n != nil {
+		return nil, pseudoError("OPEN", proto.StatusIsDir, "NFS3ERR_ISDIR")
+	}
 	if err := checkHandle(h); err != nil {
 		return nil, err
 	}
@@ -298,7 +351,7 @@ func (f *statelessFile) ReadAt(ctx context.Context, p []byte, off int64) (int, b
 	if off < 0 {
 		return 0, false, fmt.Errorf("v3: negative offset: %w", fs.ErrInvalid)
 	}
-	rsize := int(f.c.maxRead)
+	rsize := int(f.c.maxRead.Load())
 	if len(p) <= rsize {
 		return f.readFull(ctx, p, off)
 	}
@@ -355,7 +408,7 @@ func (f *statelessFile) ReadAt(ctx context.Context, p []byte, off int64) (int, b
 func (f *statelessFile) readFull(ctx context.Context, p []byte, off int64) (int, bool, error) {
 	n := 0
 	for n < len(p) {
-		want := uint32(min(len(p)-n, int(f.c.maxRead)))                   //nolint:gosec // bounded by maxRead
+		want := uint32(min(len(p)-n, int(f.c.maxRead.Load())))            //nolint:gosec // bounded by maxRead
 		data, eof, err := f.c.Read(ctx, f.h, uint64(off)+uint64(n), want) //nolint:gosec // off >= 0
 		if err != nil {
 			return n, false, err

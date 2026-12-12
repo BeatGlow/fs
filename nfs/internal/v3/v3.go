@@ -49,9 +49,16 @@ type Client struct {
 	// mountPort is the port of the MOUNT service. Close sends UMNT there.
 	mountPort uint16
 
-	root    proto.Entry
-	maxRead uint32
-	maxDir  uint32 // largest READDIR or READDIRPLUS reply
+	root proto.Entry
+
+	// pseudo is the synthetic root that lists the server's exports, or nil
+	// when cfg.Export was mounted directly. See pseudo.go.
+	pseudo *pseudoTree
+
+	// maxRead and maxDir are set once at Dial, and again each time a
+	// pseudo export is mounted, so they are atomic.
+	maxRead atomic.Uint32
+	maxDir  atomic.Uint32 // largest READDIR or READDIRPLUS reply
 
 	// noPlus is set when the server answered NFS3ERR_NOTSUPP to
 	// READDIRPLUS. Listings use READDIR from then on.
@@ -88,16 +95,28 @@ func Dial(ctx context.Context, cfg proto.Config, vers string) (proto.Backend, er
 			return nil, err
 		}
 	}
-	rootFH, err := mount(ctx, cfg, port)
+	rootFH, err := mount(ctx, cfg, port, cfg.Export)
+	var tree *pseudoTree
 	if err != nil {
-		return nil, err
+		if tree = pseudoRoot(ctx, cfg, port, err); tree == nil {
+			return nil, err
+		}
 	}
 	tp, err := newTransport(ctx, cfg)
 	if err != nil {
-		umount(context.WithoutCancel(ctx), cfg, port)
+		if tree == nil {
+			umount(context.WithoutCancel(ctx), cfg, port, cfg.Export)
+		}
 		return nil, err
 	}
-	c := &Client{cfg: cfg, tp: tp, mountPort: port}
+	c := &Client{cfg: cfg, tp: tp, mountPort: port, pseudo: tree}
+	if tree != nil {
+		// Without a handle there is no FSINFO yet: use the defaults until
+		// the first export is mounted.
+		c.setLimits(0, 0)
+		c.root = tree.root()
+		return c, nil
+	}
 	if err := c.attach(ctx, rootFH); err != nil {
 		// The context may be the reason for the failure; tear down on our own.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), max(cfg.CallTimeout, time.Second))
@@ -159,7 +178,7 @@ func (c *Client) setLimits(rtmax, rtpref uint32) {
 		record = sunrpc.DefaultMaxRecordSize
 	}
 	budget := uint32(max(record, 2*headroom) - headroom) //nolint:gosec // record is a uint32 value
-	c.maxDir = budget
+	c.maxDir.Store(budget)
 	m := uint64(defaultMaxRead)
 	switch {
 	case rtmax > 0:
@@ -171,14 +190,14 @@ func (c *Client) setLimits(rtmax, rtpref uint32) {
 	if c.cfg.MaxReadSize > 0 {
 		m = min(m, uint64(c.cfg.MaxReadSize))
 	}
-	c.maxRead = uint32(max(m, 1)) //nolint:gosec // m <= budget
+	c.maxRead.Store(uint32(max(m, 1))) //nolint:gosec // m <= budget
 }
 
 // Version implements [proto.Backend].
 func (c *Client) Version() string { return version }
 
 // MaxRead implements [proto.Backend].
-func (c *Client) MaxRead() uint32 { return c.maxRead }
+func (c *Client) MaxRead() uint32 { return c.maxRead.Load() }
 
 // inFlight is how many READs one ReadAt may have outstanding.
 func (c *Client) inFlight() int {
@@ -202,10 +221,10 @@ func (c *Client) Ping(ctx context.Context) error {
 func (c *Client) Root(context.Context) (proto.Entry, error) { return c.root, nil }
 
 // Close implements [proto.Backend]. It fails the calls in flight, closes the
-// NFS connection and tells the MOUNT service with UMNT that the export is no
-// longer in use. The UMNT is best effort: it runs on a new connection under
-// the call timeout and ctx, and its failure is not reported. Close is safe
-// to call more than once.
+// NFS connection and tells the MOUNT service with UMNT that the export, or
+// each export the pseudo root mounted, is no longer in use. The UMNT is best
+// effort: it runs on a new connection under the call timeout and ctx, and
+// its failure is not reported. Close is safe to call more than once.
 func (c *Client) Close(ctx context.Context) error {
 	c.closeOnce.Do(func() {
 		if ctx == nil {
@@ -213,7 +232,13 @@ func (c *Client) Close(ctx context.Context) error {
 		}
 		c.closed.Store(true)
 		c.tp.close()
-		umount(ctx, c.cfg, c.mountPort)
+		if c.pseudo == nil {
+			umount(ctx, c.cfg, c.mountPort, c.cfg.Export)
+			return
+		}
+		for _, p := range c.pseudo.mounted() {
+			umount(ctx, c.cfg, c.mountPort, p)
+		}
 	})
 	return nil
 }
