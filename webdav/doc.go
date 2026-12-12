@@ -3,6 +3,9 @@
 // The client is read-only and implements the file system interfaces of
 // [github.com/BeatGlow/fs].
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // [Dial] connects to a collection on a WebDAV server and returns an [*FS] that
 // serves names relative to it. The package registers the kinds "webdav" (HTTP)
 // and "webdavs" (HTTPS), so after importing it

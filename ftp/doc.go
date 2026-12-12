@@ -5,6 +5,9 @@
 // [github.com/BeatGlow/fs.File], [github.com/BeatGlow/fs.IdentityInfo]) on top
 // of [io/fs], and registers the kinds "ftp" and "ftps".
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // # Opening
 //
 // Import the package for its side effect and open a URL, or call [Dial]:

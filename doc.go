@@ -1,5 +1,8 @@
 // Package fs provides a file system interface and read-only network clients.
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // The interface extends [io/fs.FS] with a Type method that names the kind of
 // file system, and with context-aware variants of every operation. The clients
 // live in the protocol packages, which implement it. Every file system is

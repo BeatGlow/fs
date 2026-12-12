@@ -7,7 +7,7 @@
 
 [Overview](#overview) | [Install](#install) | [Quick start](#quick-start) |
 [Core concepts](#core-concepts) | [Protocols](#protocol-support) |
-[Packages](#packages) | [Development](#development) | [License](#license)
+[Server roots](#server-roots) | [Packages](#packages) | [Development](#development) | [License](#license)
 
 ---
 
@@ -339,6 +339,21 @@ the options given to discover. Everything discovery hears is untrusted. It shape
 the URL and display name of a server, and never becomes a credential or a trust
 decision.
 
+`discover.Events` reports each server as it is added, updated (name, addresses
+or TXT attributes changed) and removed. A server is removed after a goodbye or
+when its lifetime runs out without a refresh. The lifetime is clamped to
+`discover.WithTTLLimits` (default 0 to 2h), and the table drops a server the
+moment it expires, with no polling delay on top:
+
+| Source | Goodbye | Without a goodbye |
+| --- | --- | --- |
+| mDNS | TTL 0 record: removed 1s later (RFC 6762 grace) | The shorter of the PTR and SRV TTL |
+| SSDP | `ssdp:byebye`: removed at once | `CACHE-CONTROL: max-age`, 30m if absent, held to 1s–24h |
+| WS-Discovery | `Bye` from the announcing host: removed at once | 10m after the last probe reply or `Hello` |
+| NetBIOS | None | 10m after the last answer |
+
+A server that several sources announce is removed when the last one lets it go.
+
 ## Protocol support
 
 | Protocol | URL | Variants | Login | References |
@@ -353,6 +368,21 @@ decision.
 
 `file://` and `memory://` are built into `fs`. Each package's documentation
 covers signing, encryption, TLS and the other options.
+
+## Server roots
+
+What `scheme://host/` lists, and how a path in the URL is read:
+
+| Protocol | `scheme://host/` lists | A path in the URL | One share or export |
+| --- | --- | --- | --- |
+| NFS 4 | The server's pseudo-root, with the exports as directories | The export to mount; a path inside the pseudo-root also works | `nfs://host/export`, or `?export=/export` with the URL path as a directory inside it |
+| NFS 3 | The server's exports (MOUNT EXPORT) as a pseudo tree, like the NFSv4 pseudo-root | A path naming an export mounts that export | `nfs://host/export`, or `?export=/export` |
+| SMB | The server's disk shares as directories; admin (`$`), IPC and printer shares are hidden, and `?hidden=true` shows the `$` shares | The first element is the share, the rest is the path in it | `smb://host/share/path` |
+| SFTP | The server's `/` | Absolute; `/~` and `/~/x` are the login directory and `x` in it, and a URL with no path is the login directory | The path is the root |
+| FTP | The server's `/` | Absolute; `/~` and `/~/x` as for SFTP, and a URL with no path is the login directory | The path is the root |
+| WebDAV | The collection at `/` | The collection to serve | No shares; the path is the root |
+| HTTP | The listing page at `/` | The directory listing to serve | No shares; the path is the root |
+| UPnP | The ContentDirectory root container (object ID `0`) | Container titles below the root; `?root=<id>` mounts another container | `upnp://host:port/Music?desc=/rootDesc.xml` |
 
 ## Packages
 

@@ -4,6 +4,9 @@
 // parsing the listing the server produces. Any other URL is a file, read with
 // GET and Range requests.
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // No standard defines a listing. The package understands nginx
 // (autoindex_format json, xml and html), Apache mod_autoindex, lighttpd
 // mod_dirlisting (HTML and ?json), Caddy's file_server browse (JSON and

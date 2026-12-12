@@ -6,6 +6,9 @@
 // interfaces ([github.com/BeatGlow/fs.FS], [github.com/BeatGlow/fs.File],
 // [github.com/BeatGlow/fs.IdentityInfo]) on top of [io/fs].
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // # Opening
 //
 // Import the package for its side effect and open a URL, or call [Dial]:

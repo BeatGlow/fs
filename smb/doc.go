@@ -5,6 +5,9 @@
 //
 //	smb://[[DOMAIN;]user[:password]@]host[:port][/share[/path]][?param=value...]
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // [Dial] and [io/fs] operations work as for the other file systems of this
 // module: listings carry full file information, a stat costs one round
 // trip at any depth, and symbolic links are followed as long as they stay

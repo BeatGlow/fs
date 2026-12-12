@@ -4,6 +4,9 @@
 // boxes, as read-only file systems that implement the file system interfaces of
 // [github.com/BeatGlow/fs].
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // [Dial] fetches the device description, finds the ContentDirectory service
 // and returns an [*FS] over it. The package registers the kind "upnp", so
 // after importing it
