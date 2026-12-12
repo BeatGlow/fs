@@ -72,6 +72,16 @@ func (r *stateRecorder) settled(t *testing.T, want ...fs.State) {
 	}
 }
 
+// exactly fails unless the states so far are exactly want. It does not wait:
+// use it after a call that returns only once the states are delivered, such
+// as Close or a failed Dial.
+func (r *stateRecorder) exactly(t *testing.T, want ...fs.State) {
+	t.Helper()
+	if got := r.snapshot(); !slices.Equal(got, want) {
+		t.Fatalf("states = %v, want exactly %v", got, want)
+	}
+}
+
 func TestStateOpenAndClose(t *testing.T) {
 	t.Parallel()
 	srv := start(t, testTree(), nil)
@@ -90,7 +100,18 @@ func TestStateOpenAndClose(t *testing.T) {
 	rec.settled(t, fs.StateConnecting, fs.StateConnected)
 	_ = f.Close()
 	_ = f.Close()
-	rec.settled(t, fs.StateConnecting, fs.StateConnected, fs.StateClosed)
+	rec.exactly(t, fs.StateConnecting, fs.StateConnected, fs.StateClosed)
+}
+
+// TestStateCloseDeliversEverything reads the states right after Close, with
+// no wait: Close returns only once StateClosed has been delivered.
+func TestStateCloseDeliversEverything(t *testing.T) {
+	t.Parallel()
+	srv := start(t, testTree(), nil)
+	rec := newStateRecorder()
+	f := dialTo(t, srv, "/", rec.option())
+	_ = f.Close()
+	rec.exactly(t, fs.StateConnecting, fs.StateConnected, fs.StateClosed)
 }
 
 func TestStateFailedOpen(t *testing.T) {
@@ -127,7 +148,7 @@ func TestStateFailedOpen(t *testing.T) {
 			if tt.is != nil && !errors.Is(err, tt.is) {
 				t.Fatalf("err = %v, want %v", err, tt.is)
 			}
-			rec.settled(t, fs.StateConnecting, tt.want, fs.StateClosed)
+			rec.exactly(t, fs.StateConnecting, tt.want, fs.StateClosed)
 		})
 	}
 }

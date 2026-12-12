@@ -44,7 +44,7 @@ func TestStateOpenAndClose(t *testing.T) {
 	rec.Settled(t, fs.StateConnecting, fs.StateConnected)
 	_ = f.Close()
 	_ = f.Close()
-	rec.Settled(t, fs.StateConnecting, fs.StateConnected, fs.StateClosed)
+	rec.Exactly(t, fs.StateConnecting, fs.StateConnected, fs.StateClosed)
 }
 
 func TestStateFailedOpen(t *testing.T) {
@@ -94,7 +94,7 @@ func TestStateFailedOpen(t *testing.T) {
 			if got := fs.Classify(err); got != tt.class {
 				t.Fatalf("class of %v = %v, want %v", err, got, tt.class)
 			}
-			rec.Settled(t, fs.StateConnecting, tt.want, fs.StateClosed)
+			rec.Exactly(t, fs.StateConnecting, tt.want, fs.StateClosed)
 		})
 	}
 }
@@ -237,4 +237,19 @@ func TestStateNoLeak(t *testing.T) {
 			t.Errorf("states = %v", got)
 		}
 	})
+}
+
+// TestStateCloseDeliversEverything reads the states right after Close, with
+// no wait: Close returns only once StateClosed has been delivered.
+func TestStateCloseDeliversEverything(t *testing.T) {
+	t.Parallel()
+	srv := idxtest.New(tree(), idxtest.Options{})
+	t.Cleanup(srv.Close)
+	rec := statetest.NewRecorder()
+	f, err := http.Dial(t.Context(), srv.URL+"/", rec.Option())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	rec.Exactly(t, fs.StateConnecting, fs.StateConnected, fs.StateClosed)
 }

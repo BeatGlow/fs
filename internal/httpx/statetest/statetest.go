@@ -76,6 +76,16 @@ func (r *Recorder) Settled(t *testing.T, want ...fs.State) {
 	}
 }
 
+// Exactly fails the test unless the states reported so far are exactly want.
+// It does not wait: use it after a call that returns only once the states
+// are delivered, such as Close or a failed Dial.
+func (r *Recorder) Exactly(t *testing.T, want ...fs.State) {
+	t.Helper()
+	if got := r.Snapshot(); !slices.Equal(got, want) {
+		t.Fatalf("states = %v, want exactly %v", got, want)
+	}
+}
+
 // Flaky is a [http.RoundTripper] that fails on demand. The zero value passes
 // requests to [http.DefaultTransport].
 type Flaky struct {

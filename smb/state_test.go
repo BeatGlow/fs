@@ -61,6 +61,35 @@ func checkStates(t *testing.T, r *stateRecorder, want string) {
 	}
 }
 
+// checkStatesNow is checkStates without the wait for delivery: Close and a
+// failed Dial return only once the states are delivered.
+func checkStatesNow(t *testing.T, r *stateRecorder, want string) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	names := make([]string, len(r.states))
+	for i, s := range r.states {
+		names[i] = s.String()
+	}
+	if got := strings.Join(names, ","); got != want {
+		t.Errorf("states = %s, want exactly %s", got, want)
+	}
+}
+
+// TestStateCloseDeliversEverything reads the states right after Close, with
+// no wait for delivery in between.
+func TestStateCloseDeliversEverything(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var r stateRecorder
+		f, _ := dialPipe(t, smbtest.Options{}, testTree(), "", r.option())
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		checkStatesNow(t, &r, "connecting,connected,closed")
+	})
+}
+
 func TestStateOpenClose(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -125,7 +154,7 @@ func TestStateOpenFails(t *testing.T) {
 				if err := tt.do(t, &r); err == nil {
 					t.Fatal("Dial succeeded")
 				}
-				checkStates(t, &r, tt.want)
+				checkStatesNow(t, &r, tt.want)
 			})
 		})
 	}

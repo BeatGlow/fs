@@ -45,6 +45,26 @@ func (r *stateRecorder) expect(t *testing.T, want ...fs.State) {
 	}
 }
 
+// exactly fails unless the states delivered so far are exactly want. It does
+// not wait: use it after a call that returns only once the states are
+// delivered, such as Close or a failed dial.
+func (r *stateRecorder) exactly(t *testing.T, want ...fs.State) {
+	t.Helper()
+	var got []fs.State
+	for {
+		select {
+		case s := <-r.ch:
+			got = append(got, s)
+			continue
+		default:
+		}
+		break
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("states = %v, want exactly %v", got, want)
+	}
+}
+
 // quiet fails when another state arrives within a short time.
 func (r *stateRecorder) quiet(t *testing.T) {
 	t.Helper()
@@ -101,6 +121,26 @@ func TestStateOpenAndClose(t *testing.T) {
 	}
 }
 
+// TestStateCloseDeliversEverything reads the states right after Close, with
+// no wait: Close returns only once StateClosed has been delivered.
+func TestStateCloseDeliversEverything(t *testing.T) {
+	t.Parallel()
+	for _, v := range stateVersions {
+		t.Run(v, func(t *testing.T) {
+			t.Parallel()
+			rec := newStateRecorder()
+			srv := stateServer(t, nil)
+			o := stateOptions(srv, v, rec)
+			f, err := dialOptions(t.Context(), srv.Addr(), "/export", &o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = f.Close()
+			rec.exactly(t, fs.StateConnecting, fs.StateConnected, fs.StateClosed)
+		})
+	}
+}
+
 func TestStateOpenFails(t *testing.T) {
 	t.Parallel()
 	closedAddr := func(t *testing.T) string {
@@ -121,8 +161,7 @@ func TestStateOpenFails(t *testing.T) {
 			if _, err := dialOptions(t.Context(), closedAddr(t), "/export", &o); err == nil {
 				t.Fatal("dial succeeded")
 			}
-			rec.expect(t, fs.StateConnecting, fs.StateUnreachable, fs.StateClosed)
-			rec.quiet(t)
+			rec.exactly(t, fs.StateConnecting, fs.StateUnreachable, fs.StateClosed)
 		})
 	}
 	t.Run("missing export is unreachable, not connected", func(t *testing.T) {
@@ -136,7 +175,7 @@ func TestStateOpenFails(t *testing.T) {
 		if !errors.Is(err, gofs.ErrNotExist) {
 			t.Fatalf("err = %v, want not-exist", err)
 		}
-		rec.expect(t, fs.StateConnecting, fs.StateUnreachable, fs.StateClosed)
+		rec.exactly(t, fs.StateConnecting, fs.StateUnreachable, fs.StateClosed)
 	})
 }
 
