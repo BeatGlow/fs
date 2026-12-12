@@ -192,10 +192,7 @@ func (c *Client) inFlight() int {
 // path as every other call: under the call timeout, replacing a broken
 // connection first.
 func (c *Client) Ping(ctx context.Context) error {
-	err := c.do(ctx, func(ctx context.Context, rpc *sunrpc.Client) error {
-		return nfs3.Null(ctx, rpc)
-	})
-	if err != nil {
+	if err := c.do(ctx, nfs3.Null); err != nil {
 		return c.opError("NULL", "", err)
 	}
 	return nil
