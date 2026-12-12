@@ -87,15 +87,6 @@ func TestMountTableRouting(t *testing.T) {
 			want:   map[string]string{"top": "t", "m/f": "f"},
 		},
 		{
-			name: "attaching the same path again keeps the later source",
-			attach: []mount{
-				{"m", map[string]string{"f": "old", "gone": "x"}},
-				{"m", map[string]string{"f": "new"}},
-			},
-			want:    map[string]string{"m/f": "new"},
-			missing: []string{"m/gone"},
-		},
-		{
 			name: "longest match wins for nested mounts",
 			attach: []mount{
 				{"music", map[string]string{"a": "A", "live/x": "outer"}},
@@ -151,15 +142,6 @@ func TestMountTableRouting(t *testing.T) {
 			want:    map[string]string{"other": "o"},
 			missing: []string{"b/readme.txt"},
 		},
-		{
-			name: "mount at the root replaces the base",
-			base: map[string]string{"old": "o"},
-			attach: []mount{
-				{".", map[string]string{"n": "n"}},
-			},
-			want:    map[string]string{"n": "n"},
-			missing: []string{"old"},
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -198,16 +180,60 @@ func TestMountTableRouting(t *testing.T) {
 func TestMountTableDetachReturnsAttachedSource(t *testing.T) {
 	t.Parallel()
 	tbl := NewMountTable(memFiles(nil))
-	first, second := memFiles(map[string]string{"f": "1"}), memFiles(map[string]string{"f": "2"})
-	mustAttach(t, tbl, "m", first)
-	mustAttach(t, tbl, "m", second)
+	src := memFiles(map[string]string{"f": "1"})
+	mustAttach(t, tbl, "m", src)
 
 	got, err := tbl.Detach("m")
 	if err != nil {
 		t.Fatalf("Detach(m) = %v; want nil", err)
 	}
-	if got != FS(second) {
-		t.Errorf("Detach(m) returned %v; want the later attached source", got)
+	if got != FS(src) {
+		t.Errorf("Detach(m) returned %v; want the attached source", got)
+	}
+}
+
+func TestMountTableAttachRefusals(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		path string
+		want error // nil: the path attaches
+	}{
+		{"new path", "n", nil},
+		{"nested new path", "a/b", nil},
+		{"root", ".", ErrInvalid},
+		{"already mounted", "m", ErrExist},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tbl := NewMountTable(memFiles(map[string]string{"keep": "k"}))
+			first := memFiles(map[string]string{"f": "first"})
+			mustAttach(t, tbl, "m", first)
+
+			err := tbl.Attach(tc.path, memFiles(map[string]string{"f": "second"}))
+			var pe *PathError
+			switch {
+			case tc.want == nil && err != nil:
+				t.Fatalf("Attach(%q) = %v; want nil", tc.path, err)
+			case tc.want != nil && (!errors.Is(err, tc.want) || !errors.As(err, &pe) || pe.Op != "attach" || pe.Path != tc.path):
+				t.Fatalf("Attach(%q) error = %#v; want *PathError{Op: attach} wrapping %v", tc.path, err, tc.want)
+			}
+			// A refused Attach leaves the table, and the old mount, as it was.
+			want := "first"
+			if tc.want == nil {
+				want = "second"
+			}
+			if tc.path == "." {
+				if got := entryNames(t, tbl, "."); !slices.Equal(got, []string{"keep", "m"}) {
+					t.Errorf("root after refused Attach = %v; want [keep m]", got)
+				}
+				return
+			}
+			if got, err := fs.ReadFile(tbl, tc.path+"/f"); err != nil || string(got) != want {
+				t.Errorf("ReadFile(%s/f) = %q, %v; want %q", tc.path, got, err, want)
+			}
+		})
 	}
 }
 
@@ -379,6 +405,8 @@ func TestMountTableMatchesMountChain(t *testing.T) {
 	tbl := NewMountTable(base)
 	var chain FS = base
 	for _, s := range steps {
+		// Mount replaces a path that is mounted; the table needs a Detach.
+		_, _ = tbl.Detach(s.path)
 		mustAttach(t, tbl, s.path, s.src)
 		chain = Mount(chain, s.path, s.src)
 	}

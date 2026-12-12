@@ -66,24 +66,27 @@ func NewMountTable(base FS) *MountTable {
 	return t
 }
 
-// Attach mounts f at path, replacing any file system already mounted there.
-// Names equal to path or below it are then served by f, as with [Mount].
-// Attaching at "." replaces the root.
+// Attach mounts f at path. Names equal to path or below it are then served by
+// f, as with [Mount]. Lookups that start after Attach returns see the new
+// mount; open files and directories are not affected.
 //
-// Attach does not close the file system it replaces. A caller that needs it
-// back, for example to close it, calls [MountTable.Detach] first. Lookups that
-// start after Attach returns see the new mount; open files and directories are
-// not affected.
+// The root cannot be mounted: the table's base serves ".". To replace a mount,
+// call [MountTable.Detach] first, which also hands the old file system back so
+// the caller can close it.
 //
 // Attach returns a [*PathError] wrapping [ErrInvalid] if path does not satisfy
-// [io/fs.ValidPath] or f is nil. It does not panic.
+// [io/fs.ValidPath], is ".", or f is nil, and one wrapping [ErrExist] if a file
+// system is already mounted at path. It does not panic.
 func (t *MountTable) Attach(path string, f FS) error {
-	if !fs.ValidPath(path) || f == nil {
+	if !fs.ValidPath(path) || path == "." || f == nil {
 		return &PathError{Op: "attach", Path: path, Err: ErrInvalid}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	cur := t.snap.Load()
+	if _, _, mounted := withoutMount(cur.mounts, path); mounted {
+		return &PathError{Op: "attach", Path: path, Err: ErrExist}
+	}
 	t.snap.Store(newMountFS(cur.typ, cur.base, withMount(cur.mounts, mountPoint{path: path, fs: f})))
 	return nil
 }
