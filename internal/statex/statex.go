@@ -38,6 +38,8 @@ type Reporter struct {
 	queue   []change
 	running bool // a delivery goroutine is active
 	closed  bool
+
+	done chan struct{} // closed once StateClosed has been delivered
 }
 
 // New returns a Reporter that calls f, or nil when f is nil.
@@ -45,7 +47,7 @@ func New(f func(fs.State, error)) *Reporter {
 	if f == nil {
 		return nil
 	}
-	return &Reporter{f: f, last: none}
+	return &Reporter{f: f, last: none, done: make(chan struct{})}
 }
 
 // FromConfig returns a Reporter for cfg.StateFunc, or nil when cfg or its
@@ -103,20 +105,24 @@ func (r *Reporter) Fail(err error) {
 	r.Set(s, err)
 }
 
-// Close reports [fs.StateClosed]. It is delivered after every change queued
-// before it, exactly once however often Close is called, and nothing is
-// delivered after it.
+// Close reports [fs.StateClosed] and returns once it, and every change
+// queued before it, has been delivered. StateClosed is delivered exactly once
+// however often Close is called, and nothing is delivered after it. A second
+// Close, from any goroutine, also waits for the delivery and returns at once
+// when it is done.
+//
+// Close must not be called from the callback: it would wait for itself.
 func (r *Reporter) Close() {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return
+	if !r.closed {
+		r.closed = true
+		r.enqueue(change{state: fs.StateClosed})
 	}
-	r.closed = true
-	r.enqueue(change{state: fs.StateClosed})
+	r.mu.Unlock()
+	<-r.done
 }
 
 // enqueue adds c, dropping the oldest waiting change when the queue is full,
@@ -147,6 +153,9 @@ func (r *Reporter) deliver() {
 		r.queue = r.queue[1:]
 		r.mu.Unlock()
 		r.f(c.state, c.err)
+		if c.state == fs.StateClosed {
+			close(r.done)
+		}
 	}
 }
 

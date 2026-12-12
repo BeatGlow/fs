@@ -124,9 +124,10 @@ func WithLogger(l *slog.Logger) OpenOption {
 // connection changes: [StateConnecting] and then [StateConnected] at open,
 // [StateReconnecting] while it redials, [StateAuthRequired],
 // [StateTrustRequired] or [StateUnreachable] when it fails, and
-// [StateClosed] after Close. err is the error behind the change, or nil. An
-// open that fails reports the state its error implies and then StateClosed,
-// so every sequence ends with StateClosed.
+// [StateClosed] after Close. err is the error behind the change, or nil. When
+// Open fails, f hears the state the error implies and then StateClosed, before
+// Open returns, so every sequence ends with StateClosed. A failure that maps
+// to no state is reported as [StateUnreachable].
 // HTTP, WebDAV and UPnP keep no connection, so their state follows the last
 // request or [Ping].
 //
@@ -138,7 +139,12 @@ func WithLogger(l *slog.Logger) OpenOption {
 //     A slow f does not slow the file system.
 //   - If f falls behind, the oldest changes not yet delivered are dropped,
 //     so the latest state always arrives.
-//   - [StateClosed] is the last call, made exactly once.
+//   - [StateClosed] is the last call, made exactly once. Close on the file
+//     system returns only after it, and every change queued before it, has
+//     been delivered, so f has seen the whole sequence when Close returns.
+//   - f must not call Close on the file system it watches: Close waits for
+//     the delivery that f is in the middle of, so the call would never
+//     return. Close it from another goroutine instead.
 //   - Without WithStateFunc, or with a nil f, nothing is tracked and the
 //     file system does no extra work.
 func WithStateFunc(f func(State, error)) OpenOption {

@@ -129,9 +129,16 @@ func TestReporterDropsOldest(t *testing.T) {
 		for i := range 3 * queueLen {
 			r.Set(cycle[i%2], nil)
 		}
-		r.Close()
-		close(release)
+		closed := make(chan struct{})
+		go func() { r.Close(); close(closed) }()
 		synctest.Wait()
+		select {
+		case <-closed:
+			t.Fatal("Close returned while the callback was still blocked")
+		default:
+		}
+		close(release)
+		<-closed
 		got := rec.states()
 		if len(got) != queueLen+1 {
 			t.Fatalf("delivered %d states, want %d: %v", len(got), queueLen+1, got)
@@ -161,12 +168,67 @@ func TestReporterCallbackCanCallBack(t *testing.T) {
 		r.Set(fs.StateConnecting, nil)
 		synctest.Wait()
 		r.Close()
-		synctest.Wait()
 		want := []fs.State{fs.StateConnecting, fs.StateConnected, fs.StateClosed}
 		if got := rec.states(); !slices.Equal(got, want) {
 			t.Errorf("states = %v, want %v", got, want)
 		}
 	})
+}
+
+// TestCloseWaitsForDelivery checks that Close returns only after StateClosed
+// reached the callback, for the first and for later calls, including one that
+// races the first.
+func TestCloseWaitsForDelivery(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		sets []fs.State
+	}{
+		{"empty queue", nil},
+		{"queued changes", []fs.State{fs.StateConnecting, fs.StateConnected}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var rec recorder
+				release := make(chan struct{})
+				r := New(func(s fs.State, err error) {
+					<-release
+					rec.f(s, err)
+				})
+				for _, s := range tt.sets {
+					r.Set(s, nil)
+				}
+				var returned [2]bool
+				var mu sync.Mutex
+				for i := range returned {
+					go func() {
+						r.Close()
+						mu.Lock()
+						returned[i] = true
+						mu.Unlock()
+					}()
+				}
+				synctest.Wait()
+				mu.Lock()
+				if returned[0] || returned[1] {
+					t.Errorf("Close returned before the callback finished: %v", returned)
+				}
+				mu.Unlock()
+				close(release)
+				synctest.Wait()
+				want := append(slices.Clone(tt.sets), fs.StateClosed)
+				if got := rec.states(); !slices.Equal(got, want) {
+					t.Errorf("states = %v, want %v", got, want)
+				}
+				if !returned[0] || !returned[1] {
+					t.Errorf("Close calls returned = %v, want both", returned)
+				}
+				r.Close() // done already: returns at once
+			})
+		})
+	}
 }
 
 func TestObserve(t *testing.T) {

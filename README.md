@@ -292,8 +292,11 @@ case fs.ClassUnreachable, fs.ClassTimeout:
 `fs.WithStateFunc(f)` calls `f(state, err)` when a file system's connection
 changes: `connecting` and `connected` at open, `reconnecting` while it redials,
 `auth-required`, `trust-required` or `unreachable` when it fails, and `closed`
-last, exactly once. The calls run one at a time on a goroutine of their own, so
-a slow handler never holds up a read. Repeats are dropped, and if the handler
+last, exactly once. `Close` returns after `closed` has been delivered, and an
+`Open` that fails delivers the failure state and then `closed` before it
+returns. The calls run one at a time on a goroutine of their own, so a slow
+handler never holds up a read, but it must not call `Close` on its own file
+system, which waits for the handler. Repeats are dropped, and if the handler
 falls behind the oldest changes go first. HTTP, WebDAV and UPnP keep no
 connection, so their state follows the last request.
 
