@@ -302,6 +302,21 @@ an FTP NOOP, an HTTP HEAD) and updates the state with the result, which suits a
 source that sits idle between songs. A file system without a ping returns an
 error matching `errors.ErrUnsupported`.
 
+### Watching for changes
+
+`fs.Watch(ctx, fsys, dir)` returns a sequence of `fs.Change` values (created,
+removed, renamed, modified or rescan), with paths relative to the root of the
+file system. A file system that cannot watch gives one error that matches
+`errors.ErrUnsupported`, and the caller polls with `ReadDir`. A rescan means the
+server lost track or cannot name the change: list the directory again.
+
+| Protocol | Watch | How | Reports | Default interval |
+| --- | --- | --- | --- | --- |
+| SMB | Yes | Native `CHANGE_NOTIFY` | Created, removed, renamed, modified, and a rescan after a reconnect | Pushed by the server |
+| WebDAV | Yes | Polls `sync-collection` (RFC 6578), if the server has it | Created, modified and removed members of one directory; a rename is a removal plus a creation; a rescan when the sync token expires | 10s (`?watchinterval=`) |
+| UPnP | Yes | Polls `SystemUpdateID` | One rescan when the ID changes, for the whole content directory | 30s (`?watchinterval=`) |
+| NFS, SFTP, FTP, HTTP | No | | | The caller polls |
+
 ### Finding servers
 
 Discovery uses mDNS, SSDP, WS-Discovery and NetBIOS. It sends queries and

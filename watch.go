@@ -79,6 +79,10 @@ type Watcher interface {
 // [ChangeRescan] means changes may have been missed, for example across a
 // reconnect, and the caller lists dir again.
 //
+// How deep the watch reaches depends on the protocol, and each package
+// documents it: smb reports the whole tree below dir, webdav only the members
+// of dir itself, and upnp reports a rescan for any change on the server.
+//
 // If f cannot watch, the sequence yields one error that matches
 // [errors.ErrUnsupported], and the caller falls back to polling.
 func Watch(ctx context.Context, f FS, dir string) iter.Seq2[Change, error] {

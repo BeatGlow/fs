@@ -46,6 +46,14 @@
 // have to change the parent's token, so a full incremental scan makes one
 // call per directory.
 //
+// # Watching
+//
+// [FS.Watch] implements [github.com/BeatGlow/fs.Watcher] by polling
+// [FS.Changes] every Options.WatchInterval (default 10s). It reports created,
+// modified and removed members of one directory. A rename shows up as a
+// removal plus a creation, and a lost sync token as a rescan. A server
+// without sync-collection gives an error that matches [errors.ErrUnsupported].
+//
 // # Authentication
 //
 // A 401 challenge is answered with Bearer, Digest or Basic, in that order of

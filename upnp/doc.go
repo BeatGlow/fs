@@ -118,6 +118,15 @@
 //
 // No DLNA request headers (transferMode.dlna.org) are sent.
 //
+// # Watching
+//
+// [FS.Watch] implements [github.com/BeatGlow/fs.Watcher] by polling
+// [FS.SystemUpdateID] every Options.WatchInterval (default 30s). UPnP cannot
+// say what changed, so a new value gives one [github.com/BeatGlow/fs.ChangeRescan] for the watched
+// directory, and the caller lists it again. The watch is for the whole content
+// directory, wherever dir is, and some servers bump the ID for changes that do
+// not affect what they list.
+//
 // # Security
 //
 // Everything the server sends is untrusted. XML is parsed with token loops
