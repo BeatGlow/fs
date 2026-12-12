@@ -10,6 +10,8 @@ type Status uint32
 const (
 	StatusSuccess                Status = 0x00000000
 	StatusPending                Status = 0x00000103
+	StatusNotifyCleanup          Status = 0x0000010B
+	StatusNotifyEnumDir          Status = 0x0000010C
 	StatusBufferOverflow         Status = 0x80000005
 	StatusNoMoreFiles            Status = 0x80000006
 	StatusStoppedOnSymlink       Status = 0x8000002D
@@ -61,6 +63,8 @@ const (
 var statusNames = map[Status]string{
 	StatusSuccess:                "STATUS_SUCCESS",
 	StatusPending:                "STATUS_PENDING",
+	StatusNotifyCleanup:          "STATUS_NOTIFY_CLEANUP",
+	StatusNotifyEnumDir:          "STATUS_NOTIFY_ENUM_DIR",
 	StatusBufferOverflow:         "STATUS_BUFFER_OVERFLOW",
 	StatusNoMoreFiles:            "STATUS_NO_MORE_FILES",
 	StatusStoppedOnSymlink:       "STATUS_STOPPED_ON_SYMLINK",

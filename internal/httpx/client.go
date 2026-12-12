@@ -17,8 +17,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 )
 
 // Defaults shared by the http and webdav packages, which export them as
@@ -151,6 +153,7 @@ type Client struct {
 	crossOrigin  bool
 	checkTarget  func(from, to *url.URL) error
 	userAgent    string
+	state        atomic.Pointer[statex.Reporter]
 }
 
 // New returns a [Client] for cfg.
@@ -289,12 +292,90 @@ func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, err
 	rctx, cancel := context.WithCancel(ctx)
 	resp, err := c.run(rctx, req, hasBody)
 	<-c.sem
+	c.observe(ctx, resp, err)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 	resp.Body = &stallBody{rc: resp.Body, cancel: cancel, d: c.stall}
 	return resp, nil
+}
+
+// SetState makes the client report the outcome of every call to [Client.Do]
+// to r, as [statex.Reporter.Observe] maps it: an answer of any status is
+// [fs.StateConnected], except a 401 that is returned to the caller, which is
+// [fs.StateAuthRequired]; a failure to reach the server, a timeout, a
+// refused login and an untrusted certificate give the matching state. A call
+// reports once, with its final outcome: the retries, redirects and
+// authentication rounds inside one Do are not reported separately. A call
+// whose context ended reports nothing. SetState(nil) stops reporting. It is
+// safe for concurrent use.
+//
+// The owner of the file system sets it once the open has succeeded, so the
+// requests of the open are judged by the open itself.
+func (c *Client) SetState(r *statex.Reporter) { c.state.Store(r) }
+
+// observe reports the outcome of one Do. resp is nil when err is not.
+func (c *Client) observe(ctx context.Context, resp *http.Response, err error) {
+	r := c.state.Load()
+	if r == nil {
+		return
+	}
+	switch {
+	case err != nil:
+		r.Observe(ctx, err)
+	case resp.StatusCode == http.StatusUnauthorized:
+		r.Observe(ctx, StatusError(resp))
+	default:
+		r.Observe(ctx, nil)
+	}
+}
+
+// observeCut reports a response body that failed after its headers arrived.
+// The server answered the request but stopped delivering, which Do could not
+// see, so the connection counts as unreachable unless ctx has ended.
+func (c *Client) observeCut(ctx context.Context, err error) {
+	r := c.state.Load()
+	if r == nil || ctx != nil && ctx.Err() != nil {
+		return
+	}
+	r.Set(fs.StateUnreachable, err)
+}
+
+// Ping sends one request with method to u, discards the body and returns
+// the outcome. It goes through [Client.Do], so credentials, redirects and
+// trust apply. The whole call, retries included, is bounded by timeout (when
+// positive) and ctx. Any HTTP status counts as the server answering and
+// returns nil, except a 401 that authentication did not resolve, which
+// returns an error that matches [fs.ErrAuth]. A timeout is reported to the
+// state reporter as unreachable, though the call's own context has ended by
+// then. ctx may be nil.
+func (c *Client) Ping(ctx context.Context, method string, u *url.URL, timeout time.Duration) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cctx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		cctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	resp, err := c.Do(cctx, &http.Request{Method: method, URL: u, Host: u.Host, Header: http.Header{}})
+	if err == nil {
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode == http.StatusUnauthorized {
+			err = StatusError(resp)
+		}
+	}
+	if err != nil {
+		// Do skips a call whose context ended, and ours may have ended
+		// because the server did not answer in time. Observe judges the
+		// outcome against the caller's context instead.
+		if r := c.state.Load(); r != nil {
+			r.Observe(ctx, err)
+		}
+	}
+	return err
 }
 
 func (c *Client) run(ctx context.Context, req *http.Request, hasBody bool) (*http.Response, error) {

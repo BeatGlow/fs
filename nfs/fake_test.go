@@ -283,3 +283,5 @@ func (s *staleDir) ReadDir(ctx context.Context, d proto.Handle, c uint64, v [8]b
 	}
 	return s.fakeBackend.ReadDir(ctx, d, c, v, m)
 }
+
+func (f *fakeBackend) Ping(context.Context) error { return nil }

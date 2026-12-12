@@ -6,6 +6,9 @@
 // interfaces ([github.com/BeatGlow/fs.FS], [github.com/BeatGlow/fs.File],
 // [github.com/BeatGlow/fs.IdentityInfo]) on top of [io/fs].
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // # Opening
 //
 // Import the package for its side effect and open a URL, or call [Dial]:
@@ -123,6 +126,14 @@
 // itself again, failing with [ErrChanged] if the file is no longer the one that
 // was opened. Each round of requests is bounded by [Options.CallTimeout], and
 // [Options.KeepAlive] finds dead links early.
+//
+// # State
+//
+// [github.com/BeatGlow/fs.WithStateFunc] reports the connection state: connecting
+// and connected while opening, reconnecting and connected again when a lost
+// connection is redialed, and unreachable, auth-required or trust-required when
+// opening or redialing fails. [FS.Ping] makes one round trip to check the
+// connection, and closed ends the sequence.
 //
 // # Logging
 //

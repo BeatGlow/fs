@@ -15,6 +15,7 @@ import (
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -118,6 +119,10 @@ type Options struct {
 
 	// log is built from [fs.WithLogger]; the nil Logger logs nothing.
 	log logx.Logger
+
+	// state reports connection state changes to the function of
+	// fs.WithStateFunc; nil when there is none.
+	state *statex.Reporter
 
 	// DialTimeout bounds establishing a connection. Default 10s. Query
 	// parameter: dialtimeout.

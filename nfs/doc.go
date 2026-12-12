@@ -45,6 +45,10 @@
 // nfs://host/projects/x?export=/srv/data the path /projects/x is a
 // directory inside /srv/data.
 //
+// On NFSv3 a URL with no export path (nfs://host/) lists the server's
+// exports, as an NFSv4 server shows its pseudo-root. See "Server roots" in
+// the README at https://github.com/BeatGlow/fs#server-roots.
+//
 // # Versions
 //
 // The vers parameter (or [WithVersions]) lists the protocol versions to try,
@@ -67,6 +71,18 @@
 // a firewall or a port mapping that publish only a fixed MOUNT port. The
 // NFS service itself is the port of the URL, 2049 by default. Security
 // flavors are AUTH_NONE and AUTH_SYS, as for NFSv4.
+//
+// For the URL path "/", NFSv3 first asks MOUNT for "/". When the server
+// refuses, the client reads the export list and serves a read-only
+// directory tree built from the export paths: the root lists the first
+// component of each export, so an export /srv/data shows as "srv", which
+// lists "data". An export is mounted on first use and released by
+// [FS.Close]. Entries of the tree report mode 0555 and a file system ID no
+// server uses. Export paths that are not absolute and clean are skipped. An
+// export nested under another export is left out, because the outer one
+// shows its own contents; reach it with its own URL path or the export
+// parameter. A server that grants MOUNT of "/" shows its own tree, as
+// before. See https://github.com/BeatGlow/fs#server-roots.
 //
 // NFSv3 has no change attribute, so the version of a file info and the
 // detection of a file that changed after it was opened use the ctime
@@ -137,6 +153,20 @@
 // certain one, since a server that limits an export by client address
 // answers the same way. Retry with [WithPrivilegedPort] to find out. A
 // permission error from inside an export never wraps ErrInsecurePort.
+//
+// # Connection state
+//
+// With [github.com/BeatGlow/fs.WithStateFunc] the file system reports its
+// connection: connecting and connected at [Dial], reconnecting while the
+// transport redials after a lost connection, connected again when the
+// server answers, unreachable when the retry budget ([Options.RetryTimeout])
+// runs out, and closed after [FS.Close]. A redial that ends because the
+// caller's context ended reports nothing more. A failed [Dial] reports
+// unreachable and closed. NFS has no login prompt or host key, so auth-required
+// and trust-required are not used: the RPC layer does not map AUTH_ERROR to
+// [github.com/BeatGlow/fs.ErrAuth]. Lost server state (a revoked open or an
+// expired client ID) is a file error, not a connection state. [FS.Ping]
+// sends the NULL procedure and updates the state.
 //
 // # Layering
 //

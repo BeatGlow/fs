@@ -20,9 +20,10 @@ type pendingReq struct {
 
 // pendable reports whether requests of this command may go asynchronous.
 // NEGOTIATE never reaches handleFrame; SESSION_SETUP must stay synchronous
-// for the preauthentication hash, and CANCEL gets no response at all.
+// for the preauthentication hash, CANCEL gets no response at all and
+// CHANGE_NOTIFY always pends (see notify.go).
 func pendable(cmd uint16) bool {
-	return cmd != CommandSessionSetup && cmd != CommandCancel
+	return cmd != CommandSessionSetup && cmd != CommandCancel && cmd != CommandChangeNotify
 }
 
 // pendHook returns Options.Pend's verdict on r, or 0 without a hook.

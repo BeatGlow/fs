@@ -112,8 +112,30 @@ func (t *transport) reconnect(ctx context.Context) error {
 	if !dead(old) {
 		return nil // another caller reconnected while this one waited
 	}
+	cause := old.Err()
 	_ = old.Close()
-	deadline := time.Now().Add(t.cfg.RetryTimeout)
+	t.notify(proto.ConnReconnecting, cause)
+	err := t.redial(ctx, time.Now().Add(t.cfg.RetryTimeout))
+	switch {
+	case err == nil:
+		t.notify(proto.ConnRestored, nil)
+	case ctx.Err() == nil && t.life.Err() == nil:
+		// The retry budget ran out: not the caller's context, not Close.
+		t.notify(proto.ConnGaveUp, err)
+	}
+	return err
+}
+
+// notify tells cfg.OnConn about ev, if it is set.
+func (t *transport) notify(ev proto.ConnEvent, err error) {
+	if t.cfg.OnConn != nil {
+		t.cfg.OnConn(ev, err)
+	}
+}
+
+// redial dials with backoff until it has a working connection, deadline
+// passes or ctx ends.
+func (t *transport) redial(ctx context.Context, deadline time.Time) error {
 	backoff := initialBackoff
 	for {
 		rpc, err := t.dial(ctx)

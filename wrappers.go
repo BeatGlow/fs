@@ -221,3 +221,8 @@ func FormatFileInfo(info FileInfo) string { return fs.FormatFileInfo(info) }
 
 // FormatDirEntry returns a formatted version of dir for human readability.
 func FormatDirEntry(dir DirEntry) string { return fs.FormatDirEntry(dir) }
+
+// Ping pings the parent file system: a view shares its connection. It
+// returns an error matching [errors.ErrUnsupported] when the parent is not a
+// [Pinger].
+func (s *subFS) Ping(ctx context.Context) error { return Ping(ctx, s.parent) }

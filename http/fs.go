@@ -19,6 +19,7 @@ import (
 	"github.com/BeatGlow/fs/http/internal/index"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 )
 
 // FS is a read-only file system over a web server's directory listing. It is
@@ -44,6 +45,7 @@ type root struct {
 	closed atomic.Bool
 	done   chan struct{} // closed with the FS, to wake Open calls waiting for a slot
 	slots  *httpx.Slots  // MaxOpenFiles
+	state  *statex.Reporter
 }
 
 var (
@@ -53,6 +55,7 @@ var (
 	_ fs.StatFS      = (*FS)(nil)
 	_ fs.SubFS       = (*FS)(nil)
 	_ fs.TypedStatFS = (*FS)(nil)
+	_ fs.Pinger      = (*FS)(nil)
 )
 
 // Dial opens the directory at rawURL, an http or https URL, the way [fs.Open]
@@ -84,6 +87,9 @@ func Dial(ctx context.Context, rawURL string, opts ...fs.OpenOption) (*FS, error
 }
 
 // dial opens baseURL with fully decoded options.
+//
+// It reports the state to o.state: connecting, then connected, or the state
+// the failure implies followed by closed.
 func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
@@ -104,6 +110,22 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	if err != nil {
 		return nil, err
 	}
+	set.state.Set(fs.StateConnecting, nil)
+	f, err := dialRoot(ctx, u, set)
+	if err != nil {
+		set.state.Fail(err)
+		set.state.Close()
+		return nil, err
+	}
+	// Only now do later requests report their own outcome, so the requests
+	// of the open are judged by the open as a whole.
+	f.c.SetState(set.state)
+	set.state.Set(fs.StateConnected, nil)
+	return f, nil
+}
+
+// dialRoot is dial after the options are checked.
+func dialRoot(ctx context.Context, u *url.URL, set settings) (*FS, error) {
 	probe := *u
 	probe.User, probe.Fragment = nil, ""
 	if probe.Path == "" {
@@ -119,7 +141,7 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	if err != nil {
 		return nil, fmt.Errorf("http: %w", err)
 	}
-	r := &root{c: c, set: set, log: set.log, done: make(chan struct{}), slots: httpx.NewSlots(set.MaxOpenFiles)}
+	r := &root{c: c, set: set, log: set.log, done: make(chan struct{}), slots: httpx.NewSlots(set.MaxOpenFiles), state: set.state}
 	l, err := r.fetchListing(ctx, &probe)
 	if err != nil {
 		r.c.CloseIdleConnections()
@@ -143,12 +165,36 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 // Type returns "http".
 func (f *FS) Type() string { return "http" }
 
-// Close releases idle connections. It does nothing on views from [FS.Sub].
-// Later calls on the FS and its files fail with [fs.ErrClosed].
+// Close releases idle connections and reports [fs.StateClosed] to the
+// function of [fs.WithStateFunc], once. It does nothing on views from
+// [FS.Sub]. Later calls on the FS and its files fail with [fs.ErrClosed].
 func (f *FS) Close() error {
 	if f.owner && f.closed.CompareAndSwap(false, true) {
 		close(f.done)
 		f.c.CloseIdleConnections()
+		f.state.Close()
+	}
+	return nil
+}
+
+// Ping sends one HEAD request for the served directory's URL and discards
+// the answer. HEAD moves no body and every web server handles it, which
+// makes it the cheapest request that proves the server answers. It goes
+// through the same path as any other request, so credentials, redirects and
+// certificate trust apply. Any HTTP status, a 404 or 405 included, shows the
+// server answers and gives a nil error; a 401 that the credentials provider
+// could not resolve is an error that matches [fs.ErrAuth]. The whole call
+// takes no longer than [Options.ResponseHeaderTimeout] (default 30s) or ctx,
+// whichever ends first; a nil ctx means no cancellation beyond the timeout.
+// On a closed FS the error matches [fs.ErrClosed]. Other errors are a
+// [*fs.PathError] with operation "ping" and path ".". The outcome updates
+// the state reported to [fs.WithStateFunc].
+func (f *FS) Ping(ctx context.Context) error {
+	if err := f.begin(ctx, "ping", "."); err != nil {
+		return err
+	}
+	if err := f.c.Ping(ctx, http.MethodHead, f.urlFor(".", true), f.set.ResponseHeaderTimeout); err != nil {
+		return pathErr("ping", ".", err)
 	}
 	return nil
 }

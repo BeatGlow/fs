@@ -140,7 +140,32 @@ type Config struct {
 
 	// Logger receives Debug and Warn records.
 	Logger logx.Logger
+
+	// OnConn, when not nil, is told how each redial goes: [ConnReconnecting]
+	// when one starts, [ConnReconnected] when it succeeds and [ConnGaveUp]
+	// when it fails. A redial that the caller's context or [Session.Close]
+	// ended is not reported. OnConn runs on the goroutine that redials and
+	// must not block.
+	OnConn func(ev ConnEvent, err error)
 }
+
+// ConnEvent is one step of a redial, as reported to [Config.OnConn].
+type ConnEvent int
+
+// Redial events.
+const (
+	// ConnReconnecting means a redial starts. The error is why the old
+	// connection ended, and may be nil.
+	ConnReconnecting ConnEvent = iota
+
+	// ConnReconnected means the redial succeeded.
+	ConnReconnected
+
+	// ConnGaveUp means the redial failed: its time ran out, the failure was
+	// permanent (a refused login or host key), or reconnecting is disabled.
+	// The error is the reason.
+	ConnGaveUp
+)
 
 func (c *Config) dialTimeout() time.Duration {
 	if c.DialTimeout > 0 {

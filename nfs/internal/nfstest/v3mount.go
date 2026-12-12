@@ -2,7 +2,9 @@ package nfstest
 
 import (
 	"io/fs"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/BeatGlow/fs/internal/xdr"
@@ -51,7 +53,7 @@ func (s *Server) execMount(proc uint32, args []byte) (m xdr.Marshaler, garbage b
 		if len(args) != 0 {
 			return nil, true
 		}
-		return nfs3.ExportRes([]nfs3.Export{{Dir: s.exportPath()}}), false
+		return nfs3.ExportRes(s.exportList()), false
 	case nfs3.MOUNTPROC3_DUMP:
 		if len(args) != 0 {
 			return nil, true
@@ -68,8 +70,19 @@ func (s *Server) exportPath() string {
 	return "/" + strings.Join(s.ns.comps, "/")
 }
 
+// exportList returns what EXPORT lists: the main export, then the paths of
+// Options.Exports in sorted order.
+func (s *Server) exportList() []nfs3.Export {
+	list := []nfs3.Export{{Dir: s.exportPath()}}
+	for _, p := range slices.Sorted(maps.Keys(s.opts.Exports)) {
+		list = append(list, nfs3.Export{Dir: p})
+	}
+	return list
+}
+
 // mnt answers MNT: the root handle of the export, or of a directory below
-// it, with the configured authentication flavors.
+// it, with the configured authentication flavors. The paths of
+// Options.Exports map to the directory they name.
 func (s *Server) mnt(a *nfs3.Dirpath) xdr.Marshaler {
 	refuse := func(st nfs3.Mountstat3) xdr.Marshaler { return &nfs3.Mountres3{FhsStatus: st} }
 	p := path.Clean(string(*a))
@@ -78,7 +91,10 @@ func (s *Server) mnt(a *nfs3.Dirpath) xdr.Marshaler {
 	}
 	exp := s.exportPath()
 	var rel string
+	extra, isExtra := s.opts.Exports[p]
 	switch {
+	case isExtra:
+		rel = path.Clean(extra)
 	case p == exp:
 		rel = "."
 	case exp == "/":

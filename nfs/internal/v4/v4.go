@@ -308,6 +308,58 @@ func (c *Client) MaxRead() uint32 { return c.maxRead }
 // Lease returns the server's lease time.
 func (c *Client) Lease() time.Duration { return c.lease }
 
+// Ping implements [proto.Backend]. It calls NFSPROC4_NULL on the current
+// connection under the call timeout. When the connection is lost it replaces
+// it, as any other call does. On 4.1 and later the replacement goes through
+// the session, which binds the new connection to it; a NULL sent on a
+// connection that the session did not bind would leave the next request to
+// fail with NFS4ERR_CONN_NOT_BOUND_TO_SESSION and replace the session, so
+// there the repeat is a SEQUENCE-only compound.
+func (c *Client) Ping(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c.closed.Load() {
+		return errClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.touch()
+	err := c.withTimeout(ctx, c.tp.null)
+	if err == nil {
+		return nil
+	}
+	if c.closed.Load() {
+		return errClosed
+	}
+	if !errors.Is(err, session.ErrConnLost) || ctx.Err() != nil {
+		return c.rpcError("NULL", err)
+	}
+	if c.sess != nil {
+		res, derr := c.do(ctx, new(nfs4.Compound))
+		if derr != nil {
+			return derr
+		}
+		if serr := res.Err(); serr != nil {
+			return c.statusError(serr, "")
+		}
+		return nil
+	}
+	for range maxReconnects {
+		if rerr := c.tp.reconnect(ctx); rerr != nil {
+			return c.rpcError("NULL", rerr)
+		}
+		if err = c.withTimeout(ctx, c.tp.null); err == nil {
+			return nil
+		}
+		if !errors.Is(err, session.ErrConnLost) || ctx.Err() != nil {
+			break
+		}
+	}
+	return c.rpcError("NULL", err)
+}
+
 // Root implements [proto.Backend].
 func (c *Client) Root(context.Context) (proto.Entry, error) { return c.root, nil }
 

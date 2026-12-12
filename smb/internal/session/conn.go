@@ -76,6 +76,10 @@ type call struct {
 	// interimCredited is set once an interim response has granted
 	// credits for this request.
 	interimCredited bool
+
+	// longPoll is set for a request that may stay pending for as long as
+	// the server likes (see Request.LongPoll).
+	longPoll bool
 }
 
 type callResult struct {
@@ -452,6 +456,15 @@ type Request struct {
 	// connection with [ErrProtocol].
 	Size uint32
 
+	// LongPoll marks a request the server completes when something
+	// happens, such as CHANGE_NOTIFY, and that must be sent alone. It has
+	// to be answered or acknowledged with an interim response within
+	// Config.CallTimeout; after that, only the caller's context or the
+	// end of the connection stops the wait, and the request does not hold
+	// one of the MaxInFlight slots or keep the connection from counting as
+	// idle.
+	LongPoll bool
+
 	Body func(b []byte, base int) ([]byte, error)
 }
 
@@ -553,16 +566,51 @@ func (c *Conn) Post(ctx context.Context, reqs ...*Request) error {
 // send writes reqs in one transport frame, compounded when there is more
 // than one, and waits for all responses unless detach is set.
 func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Response, [][]byte, error) {
+	fl, err := c.start(ctx, reqs, detach)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer fl.release()
+	if detach {
+		return nil, nil, nil
+	}
+	resps, err := c.wait(ctx, fl.calls, fl.mids)
+	if err != nil {
+		return nil, nil, err
+	}
+	return resps, fl.sent, nil
+}
+
+// flight is a frame that has been written and awaits its responses.
+type flight struct {
+	calls []*call
+	mids  []uint64
+
+	// sent holds the request messages as written.
+	sent [][]byte
+
+	// release gives back the in-flight slot the frame holds, if any.
+	release func()
+}
+
+// start writes reqs in one transport frame and returns the calls to wait
+// for. The frame holds one of the MaxInFlight slots until the caller
+// calls release, unless it is a detached or long-poll request, which holds
+// none once start returns.
+func (c *Conn) start(ctx context.Context, reqs []*Request, detach bool) (*flight, error) {
 	if len(reqs) == 0 {
-		return nil, nil, errors.New("smb session: empty request list")
+		return nil, errors.New("smb session: empty request list")
 	}
 	for _, r := range reqs {
 		if err := checkCommand(r.Command); err != nil {
-			return nil, nil, err
+			return nil, err
+		}
+		if r.LongPoll && len(reqs) != 1 {
+			return nil, errors.New("smb session: a long-poll request must be sent alone")
 		}
 	}
 	if err := c.deadErr(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	charges := make([]uint16, len(reqs))
 	ids := make([]uint64, len(reqs))
@@ -572,7 +620,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 		total += ids[i]
 	}
 	if total > maxCredits {
-		return nil, nil, fmt.Errorf("%w: a frame needing %d message ids", ErrNoCredits, total)
+		return nil, fmt.Errorf("%w: a frame needing %d message ids", ErrNoCredits, total)
 	}
 	need := 0
 	for _, r := range reqs {
@@ -580,22 +628,27 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 	}
 	if limit := c.maxFrame.Load(); int64(need) > limit {
 		// The reader would refuse the answer.
-		return nil, nil, fmt.Errorf("smb session: responses of up to %d bytes in one frame, limit %d", need, limit)
+		return nil, fmt.Errorf("smb session: responses of up to %d bytes in one frame, limit %d", need, limit)
 	}
 	select {
 	case c.slots <- struct{}{}:
 	case <-ctx.Done():
-		return nil, nil, ctx.Err()
+		return nil, ctx.Err()
 	case <-c.done:
-		return nil, nil, c.Err()
+		return nil, c.Err()
 	}
-	defer func() { <-c.slots }()
+	held := true
+	defer func() {
+		if held {
+			<-c.slots
+		}
+	}()
 	first, err := c.win.acquire(ctx, c.done, total, c.idle)
 	if err != nil {
 		if errors.Is(err, ErrClosed) {
 			err = c.Err()
 		}
-		return nil, nil, err
+		return nil, err
 	}
 	// Each request asks for the ids it uses; the first also asks to
 	// refill the window to the target (section 3.2.4.1.2).
@@ -634,14 +687,14 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 		}
 		b = wire.AppendHeader(b, &h)
 		if b, err = r.Body(b, starts[i]); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if err := checkMessage(r, b[starts[i]:]); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if err := finishFrame(b); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	sent := make([][]byte, len(reqs))
 	for i := range reqs {
@@ -655,7 +708,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 	cr, err := c.crypterFor(reqs)
 	if err != nil {
 		c.mu.Unlock()
-		return nil, nil, err
+		return nil, err
 	}
 	signers := make([]*signer, len(reqs))
 	for i, r := range reqs {
@@ -669,7 +722,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 			// section 3.1.4.1), so it is computed after NextCommand is set.
 			if err := sg.sign(sent[i], false); err != nil {
 				c.mu.Unlock()
-				return nil, nil, err
+				return nil, err
 			}
 		}
 	}
@@ -681,7 +734,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 	if c.err != nil {
 		err := c.err
 		c.mu.Unlock()
-		return nil, nil, err
+		return nil, err
 	}
 	closed := false
 	for i := len(reqs) - 1; i >= 0; i-- {
@@ -690,7 +743,7 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 			cmd: r.Command, sessionID: r.SessionID, treeID: r.TreeID, encrypted: cr != nil,
 			ch: make(chan callResult, 1), interim: interim, abandoned: detach,
 			maxResp: respLimit(r.Size), closes: closed, detached: detach,
-			ids: ids[i], asked: asked[i], signer: signers[i],
+			ids: ids[i], asked: asked[i], signer: signers[i], longPoll: r.LongPoll,
 		}
 		closed = closed || r.Command == wire.CmdClose
 		if detach && c.cfg.CallTimeout > 0 {
@@ -711,23 +764,22 @@ func (c *Conn) send(ctx context.Context, reqs []*Request, detach bool) ([]*Respo
 			for i, cl := range calls {
 				c.forget(mids[i], cl)
 			}
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if err := c.write(ctx, b); err != nil {
 		for i, cl := range calls {
 			c.forget(mids[i], cl)
 		}
-		return nil, nil, err
+		return nil, err
 	}
-	if detach {
-		return nil, nil, nil
+	fl := &flight{calls: calls, mids: mids, sent: sent, release: func() {}}
+	if !detach && !reqs[0].LongPoll {
+		// The caller waits for the answers and gives the slot back.
+		held = false
+		fl.release = func() { <-c.slots }
 	}
-	resps, err := c.wait(ctx, calls, mids)
-	if err != nil {
-		return nil, nil, err
-	}
-	return resps, sent, nil
+	return fl, nil
 }
 
 // pendingFactor stretches CallTimeout for a request the server has
@@ -760,7 +812,12 @@ func (c *Conn) wait(ctx context.Context, calls []*call, mids []uint64) ([]*Respo
 				}
 				resps[i] = r.resp
 			case <-cl.interim:
-				if timer != nil && !extended {
+				if cl.longPoll && expired != nil {
+					// The server has taken the request and will answer
+					// when it has something to say.
+					timer.Stop()
+					expired = nil
+				} else if timer != nil && !extended {
 					extended = true
 					timer.Reset(pendingFactor * c.cfg.CallTimeout)
 				}
@@ -811,6 +868,10 @@ func (c *Conn) idle() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, cl := range c.pending {
+		if cl.longPoll {
+			// It waits for an event, not for credits.
+			continue
+		}
 		if !cl.abandoned || (cl.detached && (cl.expires.IsZero() || now.Before(cl.expires))) {
 			return false
 		}

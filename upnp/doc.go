@@ -4,6 +4,9 @@
 // boxes, as read-only file systems that implement the file system interfaces of
 // [github.com/BeatGlow/fs].
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // [Dial] fetches the device description, finds the ContentDirectory service
 // and returns an [*FS] over it. The package registers the kind "upnp", so
 // after importing it
@@ -118,6 +121,15 @@
 //
 // No DLNA request headers (transferMode.dlna.org) are sent.
 //
+// # Watching
+//
+// [FS.Watch] implements [github.com/BeatGlow/fs.Watcher] by polling
+// [FS.SystemUpdateID] every Options.WatchInterval (default 30s). UPnP cannot
+// say what changed, so a new value gives one [github.com/BeatGlow/fs.ChangeRescan] for the watched
+// directory, and the caller lists it again. The watch is for the whole content
+// directory, wherever dir is, and some servers bump the ID for changes that do
+// not affect what they list.
+//
 // # Security
 //
 // Everything the server sends is untrusted. XML is parsed with token loops
@@ -144,6 +156,19 @@
 // a bare UDN (upnp://<uuid>/) is refused with an error matching
 // [errors.ErrUnsupported] and a hint; use package discover, whose upnp results
 // open with this package.
+//
+// # State
+//
+// With [github.com/BeatGlow/fs.WithStateFunc] the function hears the state of
+// the server as the last request saw it. This package keeps no connection, so
+// there is no reconnecting state. Opening reports connecting, then connected
+// (or the state the failure implies, then closed). After that every request
+// reports its final outcome once, retries and redirects included: any HTTP
+// answer is connected, except a 401 that authentication could not resolve
+// (auth-required); an untrusted certificate is trust-required; a failure to
+// reach the server, a timeout and a body cut off for good are unreachable.
+// A request the caller cancelled reports nothing. [FS.Ping] fetches the device description. Close reports closed
+// once.
 //
 // # Options and logging
 //

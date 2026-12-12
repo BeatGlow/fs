@@ -106,6 +106,18 @@ func (t *table) snapshot() ([]*Server, <-chan struct{}) {
 	return slices.Clone(t.servers), t.changed
 }
 
+// snapshotInfo is snapshot with each server's info, read under one lock so
+// that the infos match the servers listed. The infos are copies.
+func (t *table) snapshotInfo() ([]*Server, []ServerInfo, <-chan struct{}) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	infos := make([]ServerInfo, len(t.servers))
+	for i, s := range t.servers {
+		infos[i] = s.info.clone()
+	}
+	return slices.Clone(t.servers), infos, t.changed
+}
+
 // sorted returns the current servers ordered by neighbourhood name.
 func (t *table) sorted() []*Server {
 	t.mu.RLock()

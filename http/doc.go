@@ -4,6 +4,9 @@
 // parsing the listing the server produces. Any other URL is a file, read with
 // GET and Range requests.
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // No standard defines a listing. The package understands nginx
 // (autoindex_format json, xml and html), Apache mod_autoindex, lighttpd
 // mod_dirlisting (HTML and ?json), Caddy's file_server browse (JSON and
@@ -26,6 +29,19 @@
 // ([fs.WithCredentials], for [Dial] and [fs.Open] alike), which is called only
 // when the server asks for a login. [fs.WithLogger] turns logging on: without
 // it nothing is logged.
+//
+// # State
+//
+// With [github.com/BeatGlow/fs.WithStateFunc] the function hears the state of
+// the server as the last request saw it. This package keeps no connection, so
+// there is no reconnecting state. Opening reports connecting, then connected
+// (or the state the failure implies, then closed). After that every request
+// reports its final outcome once, retries and redirects included: any HTTP
+// answer is connected, except a 401 that authentication could not resolve
+// (auth-required); an untrusted certificate is trust-required; a failure to
+// reach the server, a timeout and a body cut off for good are unreachable.
+// A request the caller cancelled reports nothing. [FS.Ping] sends a HEAD request for the served directory. Close reports closed
+// once.
 //
 // # What a listing does not say
 //

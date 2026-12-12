@@ -18,6 +18,7 @@ import (
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/upnp/internal/cds"
 	"github.com/BeatGlow/fs/upnp/internal/desc"
 	"github.com/BeatGlow/fs/upnp/internal/didl"
@@ -49,6 +50,7 @@ type core struct {
 
 	cache *listingCache
 	slots *httpx.Slots // MaxOpenFiles
+	state *statex.Reporter
 }
 
 // FS is a read-only view of a UPnP ContentDirectory. It is safe for
@@ -71,6 +73,7 @@ var (
 	_ fs.ReadFileFS  = (*FS)(nil)
 	_ fs.SubFS       = (*FS)(nil)
 	_ fs.TypedStatFS = (*FS)(nil)
+	_ fs.Pinger      = (*FS)(nil)
 )
 
 // Dial connects to a MediaServer and returns its content directory as a
@@ -144,34 +147,50 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 	if container != "" && !gofs.ValidPath(container) {
 		return nil, fmt.Errorf("upnp: bad container path %q: %w", container, fs.ErrInvalid)
 	}
+	// The file system reports connecting, then connected, or the state the
+	// failure implies followed by closed.
+	o.state.Set(fs.StateConnecting, nil)
 	client, err := httpx.New(o.httpConfig())
 	if err != nil {
+		o.state.Set(fs.StateUnreachable, err)
+		o.state.Close()
 		return nil, fmt.Errorf("upnp: %w", err)
 	}
-	c := &core{client: client, opts: o, log: o.log, cache: newListingCache(o.MaxChildren, o.MaxListingSize), slots: httpx.NewSlots(o.MaxOpenFiles)}
+	c := &core{client: client, opts: o, log: o.log, cache: newListingCache(o.MaxChildren, o.MaxListingSize), slots: httpx.NewSlots(o.MaxOpenFiles), state: o.state}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.filterAll.Store(o.FilterAll)
 	if o.AllowCrossHost {
 		c.log.Warn(ctx, "cross-host URLs from the server are allowed", slog.String(logx.KeyURL, logx.URL(u)))
 	}
 	if err := c.connect(ctx, candidates); err != nil {
-		c.shutdown()
+		c.failOpen(err)
 		return nil, err
 	}
 	f := &FS{c: c, rootID: o.Root}
 	if container != "" {
 		info, err := f.resolve(ctx, container)
 		if err != nil {
-			c.shutdown()
+			c.failOpen(err)
 			return nil, fmt.Errorf("upnp: container %q: %w", container, wrapErr(err))
 		}
 		if !info.IsDir() {
-			c.shutdown()
+			c.failOpen(fs.ErrInvalid)
 			return nil, fmt.Errorf("upnp: %q is not a container: %w", container, fs.ErrInvalid)
 		}
 		f.rootID = info.obj.ID
 	}
+	// Only now do later requests report their own outcome, so the requests
+	// of the open are judged by the open as a whole.
+	client.SetState(o.state)
+	o.state.Set(fs.StateConnected, nil)
 	return f, nil
+}
+
+// failOpen reports the state that the failed open with err leaves behind,
+// then closes the half-built core, which reports closed.
+func (c *core) failOpen(err error) {
+	c.state.Fail(err)
+	c.shutdown()
 }
 
 // setPath sets the path and query of u from p, as "/path?query" in a URL.
@@ -369,18 +388,45 @@ func (c *core) shutdown() {
 		c.closed.Store(true)
 		c.cancel()
 		c.client.CloseIdleConnections()
+		c.state.Close()
 	})
 }
 
 // Type returns "upnp".
 func (f *FS) Type() string { return "upnp" }
 
-// Close cancels requests in flight and releases idle connections. Later
-// calls on the FS, its views and its files fail with [io/fs.ErrClosed].
-// Closing a view made by [FS.Sub] does nothing.
+// Close cancels requests in flight, releases idle connections and reports
+// [fs.StateClosed] to the function of [fs.WithStateFunc], once. Later calls
+// on the FS, its views and its files fail with [io/fs.ErrClosed]. Closing a
+// view made by [FS.Sub] does nothing.
 func (f *FS) Close() error {
 	if !f.sub {
 		f.c.shutdown()
+	}
+	return nil
+}
+
+// Ping fetches the device description with one GET and discards the body.
+// Every UPnP device has to serve its description, it is small, and it needs
+// no SOAP call or content directory query, so it shows that the HTTP server
+// answers at the cost of a single round trip. HEAD would be cheaper but
+// embedded servers handle it less reliably. The request goes through the
+// same path as any other, so redirects and the host policy apply. Any HTTP
+// status shows the server answers and gives a nil error; a 401 is an error
+// that matches [fs.ErrAuth]. The whole call takes no longer than
+// [Options.CallTimeout] (default 15s) or ctx, whichever ends first; a nil
+// ctx means no cancellation beyond the timeout. On a closed FS the error
+// matches [fs.ErrClosed]. Other errors are a [*fs.PathError] with operation
+// "ping" and path ".". The outcome updates the state reported to
+// [fs.WithStateFunc].
+func (f *FS) Ping(ctx context.Context) error {
+	ctx, cancel, err := f.c.begin(ctx, "ping", ".")
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	if err := f.c.client.Ping(ctx, http.MethodGet, f.c.desc, f.c.opts.CallTimeout); err != nil {
+		return &fs.PathError{Op: "ping", Path: ".", Err: err}
 	}
 	return nil
 }

@@ -7,7 +7,7 @@
 
 [Overview](#overview) | [Install](#install) | [Quick start](#quick-start) |
 [Core concepts](#core-concepts) | [Protocols](#protocol-support) |
-[Packages](#packages) | [Development](#development) | [License](#license)
+[Server roots](#server-roots) | [Packages](#packages) | [Development](#development) | [License](#license)
 
 ---
 
@@ -287,6 +287,88 @@ case fs.ClassUnreachable, fs.ClassTimeout:
 }
 ```
 
+### Connection state and health checks
+
+`fs.WithStateFunc(f)` calls `f(state, err)` when a file system's connection
+changes: `connecting` and `connected` at open, `reconnecting` while it redials,
+`auth-required`, `trust-required` or `unreachable` when it fails, and `closed`
+last, exactly once. `Close` returns after `closed` has been delivered, and an
+`Open` that fails delivers the failure state and then `closed` before it
+returns. The calls run one at a time on a goroutine of their own, so a slow
+handler never holds up a read, but it must not call `Close` on its own file
+system, which waits for the handler. Repeats are dropped, and if the handler
+falls behind the oldest changes go first. HTTP, WebDAV and UPnP keep no
+connection, so their state follows the last request.
+
+`fs.Ping(ctx, fsys)` makes one cheap round trip (an SMB ECHO, an NFS NULL call,
+an FTP NOOP, an HTTP HEAD) and updates the state with the result, which suits a
+source that sits idle between songs. A file system without a ping returns an
+error matching `errors.ErrUnsupported`.
+
+### Watching for changes
+
+`fs.Watch(ctx, fsys, dir)` returns a sequence of `fs.Change` values (created,
+removed, renamed, modified or rescan), with paths relative to the root of the
+file system. A file system that cannot watch gives one error that matches
+`errors.ErrUnsupported`, and the caller polls with `ReadDir`. A rescan means the
+server lost track or cannot name the change: list the directory again.
+
+| Protocol | Watch | How | Reports | Default interval |
+| --- | --- | --- | --- | --- |
+| SMB | Yes | Native `CHANGE_NOTIFY` | Created, removed, renamed, modified, and a rescan after a reconnect | Pushed by the server |
+| WebDAV | Yes | Polls `sync-collection` (RFC 6578), if the server has it | Created, modified and removed members of one directory; a rename is a removal plus a creation; a rescan when the sync token expires | 10s (`?watchinterval=`) |
+| UPnP | Yes | Polls `SystemUpdateID` | One rescan when the ID changes, for the whole content directory | 30s (`?watchinterval=`) |
+| NFS, SFTP, FTP, HTTP | No | | | The caller polls |
+
+### Caching metadata
+
+`fs.Cached` wraps a file system and keeps the results of `Stat` and `ReadDir`
+for a fixed time, so a second scan of a library does not ask the server again:
+
+```go
+cache := fs.NewMemoryCache(100_000)
+fsys = fs.Cached(fsys, cache, 10*time.Minute, fs.WithCacheURL(u))
+```
+
+Only metadata is cached: names, sizes, modes and modification times, for single
+files and for directory listings. File contents are never cached, and `Open`,
+`ReadFile`, `Type` and `Close` go straight to the wrapped file system. Errors
+are not cached either, so a missing file is looked up again on every call. A
+value served from the cache has no `Sys` data and is not an `IdentityInfo`.
+
+The TTL is the only freshness rule. Within it, a file that was added, removed or
+changed on the server is not noticed. A library scanner that rescans a tree
+inside the TTL sees the old tree, and new files stay invisible until the
+entries expire. Pick a TTL no longer than you can live with, or call
+`fs.InvalidateCached(fsys, "Album")` when you know a path changed. Without a
+cache, or with a TTL of zero, `Cached` returns the file system unchanged.
+
+Give each server its own key with `fs.WithCacheKey` or `fs.WithCacheURL`.
+`WithCacheURL` drops the password and keeps the user name and the query. Without
+either option the wrapper gets a random key, so nothing is shared with another
+wrapper and nothing survives a restart.
+
+`fs.NewMemoryCache(maxEntries)` is a least-recently-used cache in the process. A
+listing counts as one entry plus one per directory entry. `fs.NewDiskCache(dir,
+maxBytes)` keeps the entries in files, so they survive a restart. An empty `dir`
+means `fs.DefaultCacheDir()`, which is `beatglow-fs/metadata` under the user's
+cache directory (`$XDG_CACHE_HOME`, `~/Library/Caches` on macOS,
+`%LOCALAPPDATA%` on Windows). The directory is created with mode 0700 and the
+files get mode 0600. The cache stays below `maxBytes` by removing the least
+recently used files.
+
+The disk cache treats its directory as untrusted. Each file carries a version
+and a checksum, and a file that is truncated, damaged, from another version or
+too large is ignored and removed. The checksum catches damage; it does not
+authenticate, so keep the directory private to the user.
+
+Several processes can share one directory. The last writer of an entry wins,
+and a process reads what another wrote when it asks for that key. Each process
+enforces the size limit from its own view of the directory, so the total can
+exceed `maxBytes` by what the others add until one of them restarts. Processes
+do not tell each other about changes: `InvalidateCached` removes the files, but
+a memory cache in another process keeps its entry until the TTL runs out.
+
 ### Finding servers
 
 Discovery uses mDNS, SSDP, WS-Discovery and NetBIOS. It sends queries and
@@ -309,6 +391,21 @@ the options given to discover. Everything discovery hears is untrusted. It shape
 the URL and display name of a server, and never becomes a credential or a trust
 decision.
 
+`discover.Events` reports each server as it is added, updated (name, addresses
+or TXT attributes changed) and removed. A server is removed after a goodbye or
+when its lifetime runs out without a refresh. The lifetime is clamped to
+`discover.WithTTLLimits` (default 0 to 2h), and the table drops a server the
+moment it expires, with no polling delay on top:
+
+| Source | Goodbye | Without a goodbye |
+| --- | --- | --- |
+| mDNS | TTL 0 record: removed 1s later (RFC 6762 grace) | The shorter of the PTR and SRV TTL |
+| SSDP | `ssdp:byebye`: removed at once | `CACHE-CONTROL: max-age`, 30m if absent, held to 1s–24h |
+| WS-Discovery | `Bye` from the announcing host: removed at once | 10m after the last probe reply or `Hello` |
+| NetBIOS | None | 10m after the last answer |
+
+A server that several sources announce is removed when the last one lets it go.
+
 ## Protocol support
 
 | Protocol | URL | Variants | Login | References |
@@ -323,6 +420,21 @@ decision.
 
 `file://` and `memory://` are built into `fs`. Each package's documentation
 covers signing, encryption, TLS and the other options.
+
+## Server roots
+
+What `scheme://host/` lists, and how a path in the URL is read:
+
+| Protocol | `scheme://host/` lists | A path in the URL | One share or export |
+| --- | --- | --- | --- |
+| NFS 4 | The server's pseudo-root, with the exports as directories | The export to mount; a path inside the pseudo-root also works | `nfs://host/export`, or `?export=/export` with the URL path as a directory inside it |
+| NFS 3 | The server's exports (MOUNT EXPORT) as a pseudo tree, like the NFSv4 pseudo-root | A path naming an export mounts that export | `nfs://host/export`, or `?export=/export` |
+| SMB | The server's disk shares as directories; admin (`$`), IPC and printer shares are hidden, and `?hidden=true` shows the `$` shares | The first element is the share, the rest is the path in it | `smb://host/share/path` |
+| SFTP | The server's `/` | Absolute; `/~` and `/~/x` are the login directory and `x` in it, and a URL with no path is the login directory | The path is the root |
+| FTP | The server's `/` | Absolute; `/~` and `/~/x` as for SFTP, and a URL with no path is the login directory | The path is the root |
+| WebDAV | The collection at `/` | The collection to serve | No shares; the path is the root |
+| HTTP | The listing page at `/` | The directory listing to serve | No shares; the path is the root |
+| UPnP | The ContentDirectory root container (object ID `0`) | Container titles below the root; `?root=<id>` mounts another container | `upnp://host:port/Music?desc=/rootDesc.xml` |
 
 ## Packages
 

@@ -12,6 +12,7 @@ import (
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/internal/sunrpc"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 )
@@ -128,6 +129,9 @@ type Options struct {
 
 	// log is built from the fs.WithLogger option; the nil Logger logs nothing.
 	log logx.Logger
+
+	// state reports connection state changes; nil without fs.WithStateFunc.
+	state *statex.Reporter
 
 	// dialBackend replaces the backend dialer in tests.
 	dialBackend backendDialer
@@ -275,6 +279,7 @@ func (o *Options) config(addr, export string) proto.Config {
 		PortmapAddr:   o.portmapAddr,
 		Dialer:        o.Dialer,
 		Logger:        o.log,
+		OnConn:        connHook(o.state),
 	}
 }
 

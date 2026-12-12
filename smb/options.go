@@ -12,6 +12,7 @@ import (
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/wire"
 )
@@ -218,6 +219,10 @@ type Options struct {
 	// log is built from [github.com/BeatGlow/fs.WithLogger]; the nil Logger logs
 	// nothing.
 	log logx.Logger
+
+	// state reports connection state changes; it comes from
+	// [github.com/BeatGlow/fs.WithStateFunc] and is nil without it.
+	state *statex.Reporter
 }
 
 // Option sets one or more fields of [Options]. Pass options to [Dial] or to

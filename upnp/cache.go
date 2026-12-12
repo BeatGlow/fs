@@ -72,6 +72,16 @@ func (c *listingCache) touch(id string, t time.Time) {
 	}
 }
 
+// expire marks every cached listing as not fresh, so the next lookup asks the
+// server whether its SystemUpdateID moved before it reuses one.
+func (c *listingCache) expire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, l := range c.m {
+		l.fetched = time.Time{}
+	}
+}
+
 // do fetches the listing of id with fetch, unless a fetch of id is already
 // running, in which case it waits for that one. The fetch runs under a child
 // of base, the FS lifetime, so one caller giving up does not fail the

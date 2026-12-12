@@ -162,6 +162,9 @@ type reqCtx struct {
 	// asyncID is Request.AsyncId: non-zero once the request has had an
 	// interim response, so that its final response is an async one.
 	asyncID uint64
+
+	// alone is set when the request is the only one of its frame.
+	alone bool
 }
 
 // result is the outcome of one request. A nil body makes an ERROR response
@@ -175,6 +178,10 @@ type result struct {
 
 	sign    *signer  // sign the response with this signer even if the request was not signed
 	preauth *session // hash the response into this session's preauthentication hash
+
+	// notify is set by an accepted CHANGE_NOTIFY request: the open it
+	// watches. The request goes async instead of getting a response.
+	notify *open
 }
 
 func fail(status uint32) result { return result{status: status} }
@@ -398,7 +405,7 @@ func (c *conn) handleFrame(msg []byte, frame int, tsess *session) (resp []byte, 
 		}
 
 		ctx := &reqCtx{msg: p, h: h, body: p[headerSize:], chain: ch, sessionID: h.sessionID, treeID: h.treeID}
-		ctx.related, ctx.encrypted = isRelated, tsess != nil
+		ctx.related, ctx.encrypted, ctx.alone = isRelated, tsess != nil, len(parts) == 1
 		if ctx.related {
 			ctx.sessionID, ctx.treeID = ch.sessionID, ch.treeID
 		}
@@ -426,6 +433,13 @@ func (c *conn) handleFrame(msg []byte, frame int, tsess *session) (resp []byte, 
 			res = c.dispatch(ctx)
 		default:
 			res = c.dispatch(ctx)
+		}
+		if res.notify != nil {
+			// 3.3.5.19: nothing to report yet; answer with an interim
+			// response and wait for a change.
+			interim, ienc := c.pend(ctx, -1, verified, tsess)
+			c.s.addNotify(&notifyWait{c: c, asyncID: ctx.asyncID, o: res.notify})
+			return interim, ienc, true
 		}
 		if res.hangup {
 			return nil, nil, false
@@ -646,9 +660,11 @@ func (c *conn) dispatch(ctx *reqCtx) result {
 		return c.queryDirectory(ctx, sess)
 	case CommandQueryInfo:
 		return c.queryInfo(ctx, sess)
+	case CommandChangeNotify:
+		return c.changeNotify(ctx, sess)
 	case CommandWrite, CommandSetInfo:
 		return fail(StatusAccessDenied) // the server is read-only
-	default: // FLUSH, LOCK, CHANGE_NOTIFY, OPLOCK_BREAK
+	default: // FLUSH, LOCK, OPLOCK_BREAK
 		return fail(StatusNotSupported)
 	}
 }

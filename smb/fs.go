@@ -16,6 +16,7 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/smb/internal/client"
 	"github.com/BeatGlow/fs/smb/internal/session"
 	"github.com/BeatGlow/fs/smb/internal/wire"
@@ -48,6 +49,7 @@ type core struct {
 	dialect      wire.Dialect // with serverGUID, the first link's server
 	sessCfg      session.Config
 	log          logx.Logger
+	state        *statex.Reporter // nil without fs.WithStateFunc
 	addr         string
 	urlShare     string // the URL's share; "" in host mode
 	dialer       func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -96,14 +98,20 @@ var (
 	_ fs.FS          = (*FS)(nil)
 	_ fs.TypedStatFS = (*FS)(nil)
 	_ gofs.SubFS     = (*FS)(nil)
+	_ fs.Pinger      = (*FS)(nil)
 )
 
 // dial connects to addr, logs in and connects to share. An empty share
 // opens the server in host mode: the root lists the shares. It does not
 // retry: a wrong address, password or share fails at once.
 func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (*FS, error) {
+	// Connecting comes first, so a failure before the first dial still
+	// ends with a closed state.
+	o.state.Set(fs.StateConnecting, nil)
 	dialects, err := o.dialects()
 	if err != nil {
+		o.state.Fail(err)
+		o.state.Close()
 		return nil, err
 	}
 	dialer := o.Dialer
@@ -112,7 +120,7 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 		dialer = d.DialContext
 	}
 	c := &core{
-		l: l, log: o.log, addr: addr, urlShare: share, dialer: dialer, pin: o.Dialer == nil,
+		l: l, log: o.log, state: o.state, addr: addr, urlShare: share, dialer: dialer, pin: o.Dialer == nil,
 		sessCfg: session.Config{
 			ServerName:     l.host,
 			Logger:         o.log,
@@ -139,9 +147,15 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 	defer cancel()
 	k, err := c.dialLink(ctx, true)
 	if err != nil {
+		c.closeCancel()
+		c.state.Fail(err)
+		c.state.Close()
 		return nil, err
 	}
 	if err := c.install(k); err != nil {
+		c.closeCancel()
+		c.state.Fail(err)
+		c.state.Close()
 		return nil, err
 	}
 	f := &FS{c: c, root: root}
@@ -150,9 +164,11 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 		err = &gofs.PathError{Op: "open", Path: root, Err: errNotDir}
 	}
 	if err != nil {
+		c.state.Fail(err)
 		_ = f.Close()
 		return nil, err
 	}
+	c.state.Set(fs.StateConnected, nil)
 	return f, nil
 }
 
@@ -216,6 +232,7 @@ func (f *FS) Close() error {
 			}
 		}
 		c.wg.Wait()
+		c.state.Close()
 	})
 	return c.errC
 }

@@ -65,6 +65,11 @@ const (
 	// queryInfoBuffer is the output buffer for the fixed-size info
 	// classes the client asks for.
 	queryInfoBuffer = 1024
+
+	// notifyBuffer is the largest CHANGE_NOTIFY output buffer the client
+	// asks for. It holds the names of hundreds of changes, and the server
+	// reports a rescan when more happen between two requests.
+	notifyBuffer = 64 << 10
 )
 
 // Access masks and share mode for the opens the client makes: read-only,
@@ -136,14 +141,15 @@ type Config struct {
 
 // Client runs file operations on one tree.
 type Client struct {
-	tree     *session.Tree
-	log      logx.Logger
-	serial   uint32
-	dirBuf   uint32
-	chunk    int
-	pipeline int
-	maxEnts  int
-	maxBytes int
+	tree      *session.Tree
+	log       logx.Logger
+	serial    uint32
+	dirBuf    uint32
+	chunk     int
+	pipeline  int
+	maxEnts   int
+	maxBytes  int
+	notifyBuf uint32
 }
 
 // New returns a [Client] on tree. The server's limits lower the sizes in
@@ -167,6 +173,7 @@ func New(ctx context.Context, tree *session.Tree, cfg Config) (*Client, error) {
 		cfg.MaxListBytes = DefaultMaxListBytes
 	}
 	conn := tree.Session().Conn()
+	notifyBuf := uint32(notifyBuffer)
 	if !conn.MultiCredit() {
 		cfg.ReadSize = min(cfg.ReadSize, singleCredit)
 		cfg.DirBuffer = min(cfg.DirBuffer, singleCredit)
@@ -174,8 +181,9 @@ func New(ctx context.Context, tree *session.Tree, cfg Config) (*Client, error) {
 	if n := conn.Negotiated(); n != nil {
 		cfg.ReadSize = min(cfg.ReadSize, n.MaxReadSize)
 		cfg.DirBuffer = min(cfg.DirBuffer, n.MaxTransactSize)
+		notifyBuf = min(notifyBuf, n.MaxTransactSize)
 	}
-	c := &Client{tree: tree, log: cfg.Log, dirBuf: cfg.DirBuffer, chunk: int(cfg.ReadSize), pipeline: cfg.Pipeline, maxEnts: cfg.MaxEntries, maxBytes: cfg.MaxListBytes}
+	c := &Client{tree: tree, log: cfg.Log, dirBuf: cfg.DirBuffer, chunk: int(cfg.ReadSize), pipeline: cfg.Pipeline, maxEnts: cfg.MaxEntries, maxBytes: cfg.MaxListBytes, notifyBuf: notifyBuf}
 	resps, err := tree.Compound(ctx,
 		c.createReq("", statAccess, wire.OptDirectoryFile),
 		c.queryInfoReq(wire.InfoFilesystem, wire.ClassFileFsVolumeInformation, wire.RelatedFileID),

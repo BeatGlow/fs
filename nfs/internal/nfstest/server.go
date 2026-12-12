@@ -90,6 +90,13 @@ type Options struct {
 	// Default {AUTH_SYS}, that is {1}. It has no effect without V3.
 	MountFlavors []int32
 
+	// Exports adds MOUNT exports next to Export: each key is an absolute
+	// export path and each value the directory of the root [fs.FS] it
+	// serves, "." or "" for the root itself. EXPORT lists them after Export
+	// and MNT grants them, with the handle of that directory. Default none.
+	// It has no effect without V3.
+	Exports map[string]string
+
 	// NoMountV3 makes the portmapper answer 0 for MOUNT version 3, as if the
 	// mount daemon were not registered. MNT itself still works for a client
 	// that knows the port. Default false. It has no effect without V3.

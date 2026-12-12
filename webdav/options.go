@@ -16,6 +16,7 @@ import (
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -36,7 +37,11 @@ const (
 	DefaultMaxReadFile           = defaults.MaxReadFile
 	DefaultMaxOpenFiles          = defaults.MaxOpenFiles
 	DefaultUserAgent             = defaults.UserAgent
+	DefaultWatchInterval         = 10 * time.Second // a poll is one small REPORT
 )
+
+// minWatchInterval is the smallest accepted WatchInterval.
+const minWatchInterval = time.Second
 
 // Options configures [Dial]. A nil *Options and the zero value both select
 // the defaults. Fields with a url tag can also be set from the query string
@@ -181,12 +186,21 @@ type Options struct {
 	// false. Query parameter: nosync.
 	DisableSync bool `url:"nosync"`
 
+	// WatchInterval is the time between the polls of [FS.Watch], from 1s.
+	// Each poll is one sync-collection request. Default: 10s. Query
+	// parameter: watchinterval.
+	WatchInterval time.Duration `url:"watchinterval"`
+
 	// UserAgent is the User-Agent header. Default "github.com/BeatGlow/fs".
 	// Query parameter: useragent.
 	UserAgent string `url:"useragent"`
 
 	// log is built from fs.WithLogger; the nil Logger logs nothing.
 	log logx.Logger
+
+	// state reports connection state changes to the function of
+	// fs.WithStateFunc; nil when there is none.
+	state *statex.Reporter
 }
 
 // Option sets one or more fields of [Options]. Pass options to [Dial] or to
@@ -342,6 +356,12 @@ func WithNoSync() Option {
 	return func(o *Options) { o.DisableSync = true }
 }
 
+// WithWatchInterval sets Options.WatchInterval (URL parameter
+// watchinterval).
+func WithWatchInterval(d time.Duration) Option {
+	return func(o *Options) { o.WatchInterval = d }
+}
+
 // resolved returns a copy of o with every default applied and every value
 // checked. It is the only place where defaults are chosen.
 func (o *Options) resolved() (Options, error) {
@@ -407,6 +427,12 @@ func (o *Options) resolved() (Options, error) {
 		if *n.v == 0 {
 			*n.v = n.def
 		}
+	}
+	if r.WatchInterval == 0 {
+		r.WatchInterval = DefaultWatchInterval
+	}
+	if r.WatchInterval < minWatchInterval {
+		return r, fmt.Errorf("%w: WatchInterval %v is below %v", errInvalidOption, r.WatchInterval, minWatchInterval)
 	}
 	if r.ReadAheadBytes == 0 {
 		r.ReadAheadBytes = DefaultReadAheadBytes

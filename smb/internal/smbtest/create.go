@@ -463,6 +463,7 @@ func (c *conn) closeFile(ctx *reqCtx, sess *session) result {
 		return fail(StatusAccessDenied) // 3.3.5.10 verifies the tree as 3.3.5.2.11 does
 	}
 	delete(sess.opens, o.volatile)
+	c.cleanupNotifies(o)
 
 	b := make([]byte, 60)
 	le.PutUint16(b[0:], 60)

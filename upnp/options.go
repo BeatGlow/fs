@@ -10,6 +10,7 @@ import (
 	"github.com/BeatGlow/fs/internal/defaults"
 	"github.com/BeatGlow/fs/internal/httpx"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 )
 
 // Defaults applied by [Dial] to zero [Options] fields.
@@ -29,6 +30,7 @@ const (
 	DefaultListingTTL      = 30 * time.Second
 	DefaultListTimeout     = 5 * time.Minute // a listing is many calls; this ends a server that never stops paging
 	DefaultMaxReadFile     = defaults.MaxReadFile
+	DefaultWatchInterval   = 30 * time.Second // one small SOAP call per poll, on a LAN device that may be weak
 	DefaultUserAgent       = defaults.UserAgent + " UPnP/1.1"
 )
 
@@ -40,6 +42,9 @@ const (
 	maxMaxConns        = 64
 	maxMaxOpenFiles    = 1 << 16
 )
+
+// minWatchInterval is the smallest accepted WatchInterval.
+const minWatchInterval = time.Second
 
 // Options configures [Dial]. The zero value selects the defaults. Fields with
 // a url tag can also be set from the query string of a upnp:// URL passed to
@@ -132,6 +137,10 @@ type Options struct {
 	// 256 MiB. Query parameter: maxreadfile.
 	MaxReadFile int64 `url:"maxreadfile"`
 
+	// WatchInterval is the time between the SystemUpdateID polls of
+	// [FS.Watch], from 1s. Default 30s. Query parameter: watchinterval.
+	WatchInterval time.Duration `url:"watchinterval"`
+
 	// FilterAll sends Browse Filter "*" instead of the list of properties
 	// the package uses, for servers that reject long filters. Without it
 	// the client still falls back to "*" once if the server rejects the
@@ -161,6 +170,10 @@ type Options struct {
 
 	// log is built from fs.WithLogger; the nil Logger logs nothing.
 	log logx.Logger
+
+	// state reports connection state changes to the function of
+	// fs.WithStateFunc; nil when there is none.
+	state *statex.Reporter
 }
 
 // Option sets one or more fields of [Options]. Pass options to [Dial] or to
@@ -248,6 +261,10 @@ func WithListingTTL(d time.Duration) Option { return func(o *Options) { o.Listin
 // WithMaxReadFile sets Options.MaxReadFile (URL parameter maxreadfile).
 func WithMaxReadFile(n int64) Option { return func(o *Options) { o.MaxReadFile = n } }
 
+// WithWatchInterval sets Options.WatchInterval (URL parameter
+// watchinterval).
+func WithWatchInterval(d time.Duration) Option { return func(o *Options) { o.WatchInterval = d } }
+
 // WithFilterAll sets Options.FilterAll to true (URL parameter filterall).
 func WithFilterAll() Option { return func(o *Options) { o.FilterAll = true } }
 
@@ -290,6 +307,12 @@ func (o *Options) resolved() (Options, error) {
 	}
 	if r.ListingTTL == 0 {
 		r.ListingTTL = DefaultListingTTL
+	}
+	if r.WatchInterval == 0 {
+		r.WatchInterval = DefaultWatchInterval
+	}
+	if r.WatchInterval < minWatchInterval {
+		return r, fmt.Errorf("%w: WatchInterval %v is below %v", errInvalidOption, r.WatchInterval, minWatchInterval)
 	}
 	for _, n := range []struct {
 		name     string

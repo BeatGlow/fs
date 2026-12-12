@@ -47,6 +47,12 @@ func decodeRequest(h header, msg []byte) Request {
 		if b, ok := span(msg, int(le.Uint16(body[24:])), int(le.Uint16(body[26:]))); ok {
 			r.Pattern = fromUTF16le(b)
 		}
+	case CommandChangeNotify:
+		if has(32) {
+			r.NotifyFlags = le.Uint16(body[2:])
+			r.Length = le.Uint32(body[4:])
+			r.CompletionFilter = le.Uint32(body[24:])
+		}
 	case CommandRead:
 		if has(16) {
 			r.Length = le.Uint32(body[4:])

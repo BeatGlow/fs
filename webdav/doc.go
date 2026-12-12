@@ -3,6 +3,9 @@
 // The client is read-only and implements the file system interfaces of
 // [github.com/BeatGlow/fs].
 //
+// The root behaviour of every protocol is summarised in the README's Server
+// roots section (https://github.com/BeatGlow/fs#server-roots).
+//
 // [Dial] connects to a collection on a WebDAV server and returns an [*FS] that
 // serves names relative to it. The package registers the kinds "webdav" (HTTP)
 // and "webdavs" (HTTPS), so after importing it
@@ -45,6 +48,14 @@
 // Tokens belong to one collection, and a change deeper in the tree does not
 // have to change the parent's token, so a full incremental scan makes one
 // call per directory.
+//
+// # Watching
+//
+// [FS.Watch] implements [github.com/BeatGlow/fs.Watcher] by polling
+// [FS.Changes] every Options.WatchInterval (default 10s). It reports created,
+// modified and removed members of one directory. A rename shows up as a
+// removal plus a creation, and a lost sync token as a rescan. A server
+// without sync-collection gives an error that matches [errors.ErrUnsupported].
 //
 // # Authentication
 //
@@ -94,6 +105,19 @@
 // [github.com/BeatGlow/fs.WithLogger], which this package does not duplicate.
 // The precedence is the defaults, then the URL query, then the With options in
 // the order given.
+//
+// # State
+//
+// With [github.com/BeatGlow/fs.WithStateFunc] the function hears the state of
+// the server as the last request saw it. This package keeps no connection, so
+// there is no reconnecting state. Opening reports connecting, then connected
+// (or the state the failure implies, then closed). After that every request
+// reports its final outcome once, retries and redirects included: any HTTP
+// answer is connected, except a 401 that authentication could not resolve
+// (auth-required); an untrusted certificate is trust-required; a failure to
+// reach the server, a timeout and a body cut off for good are unreachable.
+// A request the caller cancelled reports nothing. [FS.Ping] sends an OPTIONS request for the collection. Close reports closed
+// once.
 //
 // # Logging
 //

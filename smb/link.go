@@ -273,8 +273,22 @@ func (c *core) redial(ctx context.Context, deadline time.Time) (*link, error) {
 	cause := c.cur.conn.Err()
 	c.mu.Unlock()
 	if c.retryTimeout <= 0 {
-		return nil, fmt.Errorf("%w and reconnecting is disabled: %w", ErrConnLost, cause)
+		err := fmt.Errorf("%w and reconnecting is disabled: %w", ErrConnLost, cause)
+		c.reportGaveUp(context.Background(), err)
+		return nil, err
 	}
+	c.state.Set(stateReconnecting, cause)
+	k, err := c.redialLoop(ctx, deadline)
+	if err == nil {
+		c.state.Set(stateConnected, nil)
+	} else {
+		c.reportGaveUp(ctx, err)
+	}
+	return k, err
+}
+
+// redialLoop dials until a new link is up; see [core.redial].
+func (c *core) redialLoop(ctx context.Context, deadline time.Time) (*link, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	backoff := backoffStart

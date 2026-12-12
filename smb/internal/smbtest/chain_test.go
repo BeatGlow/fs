@@ -243,7 +243,6 @@ func TestUnsupportedCommands(t *testing.T) {
 		{CommandSetInfo, StatusAccessDenied},
 		{CommandFlush, StatusNotSupported},
 		{CommandLock, StatusNotSupported},
-		{CommandChangeNotify, StatusNotSupported},
 		{CommandOplockBreak, StatusNotSupported},
 	} {
 		body := make([]byte, 48)

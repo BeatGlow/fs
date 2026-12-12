@@ -24,7 +24,8 @@ const (
 	// [context.Canceled] and a nil error.
 	ClassOther Class = iota
 
-	// ClassAuth means the server refused the login ([ErrAuth]).
+	// ClassAuth means the server refused the login ([ErrAuth]), or there
+	// were no credentials to offer ([ErrNoCredentials]).
 	ClassAuth
 
 	// ClassPermission means the server refused access to a file or share
@@ -87,8 +88,10 @@ func (c Class) String() string {
 //  3. [ErrUntrusted] and the certificate errors of [crypto/tls] and
 //     [crypto/x509]: [ClassTrust]. Trust comes before unreachable because a
 //     rejected certificate also ends the connection.
-//  4. [ErrAuth]: [ClassAuth]. Auth comes before permission because a
-//     refused login also matches [ErrPermission] in some protocols.
+//  4. [ErrAuth] and [ErrNoCredentials]: [ClassAuth]. A source with no
+//     stored password, or a provider that gave up, needs credentials just as
+//     a refused login does. Auth comes before permission because a refused
+//     login also matches [ErrPermission] in some protocols.
 //  5. [errors.ErrUnsupported]: [ClassUnsupported].
 //  6. [ErrPermission]: [ClassPermission].
 //  7. [ErrNotExist]: [ClassNotFound].
@@ -108,7 +111,7 @@ func Classify(err error) Class {
 		return ClassServerChanged
 	case isTrust(err):
 		return ClassTrust
-	case errors.Is(err, ErrAuth):
+	case errors.Is(err, ErrAuth), errors.Is(err, ErrNoCredentials):
 		return ClassAuth
 	case errors.Is(err, errors.ErrUnsupported):
 		return ClassUnsupported
