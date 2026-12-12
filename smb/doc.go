@@ -208,6 +208,34 @@
 // and so does a server that keeps answering with pages that hold no usable
 // entry.
 //
+// # Watching
+//
+// [FS.Watch] reports changes below a directory with SMB2 CHANGE_NOTIFY on
+// the whole subtree, and the [FS] a [FS.Sub] returns does too (see
+// [github.com/BeatGlow/fs.Watch]). The server tells of names being
+// created, removed, renamed, and of files whose size, last write time or
+// creation time changed. A rename inside the watched tree is one
+// [github.com/BeatGlow/fs.ChangeRenamed]. A name that moves out of the
+// tree counts as removed, and one that moves in as created. Names the
+// client cannot use (a colon, "..", an absolute form) are dropped.
+// Attribute changes are not requested.
+//
+// When more changes happen between two requests than the server's buffer
+// holds, it names none of them, and the watch yields
+// [github.com/BeatGlow/fs.ChangeRescan] for the watched directory. The
+// next request goes out before the changes of the last response are
+// yielded. After a lost connection the watch dials again, opens the
+// directory and sends a new request, then yields a rescan, because changes
+// in between were missed. If that fails, the watch yields the error and
+// ends.
+//
+// A watch holds one open-file slot ([Options].MaxOpenFiles) and one server
+// handle. The pending request does not time out, since the server answers
+// when something changes; the keepalive finds a dead server. When the
+// context ends or the caller leaves the loop, the client sends SMB2
+// CANCEL for the request and closes the handle. A server without
+// CHANGE_NOTIFY gives an error matching [errors.ErrUnsupported].
+//
 // # Symbolic links
 //
 // The server reports a symbolic link in a path, and the client follows it

@@ -243,7 +243,7 @@ func TestAllowList(t *testing.T) {
 	for cmd := range wire.Command(0x14) {
 		err := checkCommand(cmd)
 		denied := cmd == wire.CmdWrite || cmd == wire.CmdFlush || cmd == wire.CmdLock ||
-			cmd == wire.CmdSetInfo || cmd == wire.CmdChangeNotify || cmd == wire.CmdOplockBreak ||
+			cmd == wire.CmdSetInfo || cmd == wire.CmdOplockBreak ||
 			cmd == wire.CmdServerToClient
 		if denied != errors.Is(err, errNotAllowed) {
 			t.Errorf("checkCommand(%v) = %v", cmd, err)

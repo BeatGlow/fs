@@ -49,6 +49,12 @@
 //     3.3.5.16): [Options.Pend] picks requests that get an interim
 //     STATUS_PENDING response and a delayed final one, or none until a
 //     CANCEL answers them with STATUS_CANCELLED.
+//   - CHANGE_NOTIFY ([MS-SMB2] 2.2.35, 3.3.5.19) on directory opens: the
+//     server answers with an interim response and completes the request
+//     when a test calls [Server.CompleteNotify] with the changes to
+//     report, when a CANCEL names it, or with STATUS_NOTIFY_CLEANUP when
+//     the handle is closed. [Server.PendingNotifies] counts the waiting
+//     requests. The server watches no files itself.
 //   - Share enumeration as Windows and Samba serve it. Every server has an
 //     IPC$ share (ShareType PIPE) whose only pipe is srvsvc; other pipe
 //     names fail with STATUS_OBJECT_NAME_NOT_FOUND. The pipe takes
@@ -65,7 +71,7 @@
 //     little-endian PDUs without authentication are accepted.
 //
 // WRITE and SET_INFO fail with STATUS_ACCESS_DENIED on disk shares;
-// FLUSH, LOCK, CHANGE_NOTIFY, OPLOCK_BREAK and other IOCTLs fail with
+// FLUSH, LOCK, OPLOCK_BREAK and other IOCTLs fail with
 // STATUS_NOT_SUPPORTED.
 //
 // File metadata comes from the [io/fs.FS]: all four timestamps are the

@@ -461,8 +461,14 @@ type Request struct {
 	// Offset is the READ Offset.
 	Offset uint64
 
-	// Length is the READ Length.
+	// Length is the READ Length or the CHANGE_NOTIFY OutputBufferLength.
 	Length uint32
+
+	// NotifyFlags is the CHANGE_NOTIFY Flags field.
+	NotifyFlags uint16
+
+	// CompletionFilter is the CHANGE_NOTIFY CompletionFilter.
+	CompletionFilter uint32
 
 	// CtlCode is the IOCTL CtlCode.
 	CtlCode uint32
@@ -500,6 +506,9 @@ type Server struct {
 	nconns  int
 	log     []Request
 	nextIDs uint64 // session and persistent file IDs, unique across connections
+
+	notifyMu sync.Mutex // guards notifies; taken after a conn's mu, never before
+	notifies []*notifyWait
 }
 
 // NewServer starts a server listening on 127.0.0.1 on a free port. Close

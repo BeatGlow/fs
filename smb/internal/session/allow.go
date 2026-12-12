@@ -9,8 +9,8 @@ import (
 )
 
 // allowedCommands is the read-only allow-list: every request the session
-// sends is checked against it. WRITE, FLUSH, LOCK, SET_INFO, CHANGE_NOTIFY
-// and OPLOCK_BREAK are missing on purpose.
+// sends is checked against it. WRITE, FLUSH, LOCK, SET_INFO and
+// OPLOCK_BREAK are missing on purpose. CHANGE_NOTIFY only reports.
 var allowedCommands = map[wire.Command]bool{
 	wire.CmdNegotiate:      true,
 	wire.CmdSessionSetup:   true,
@@ -25,6 +25,7 @@ var allowedCommands = map[wire.Command]bool{
 	wire.CmdEcho:           true,
 	wire.CmdQueryDirectory: true,
 	wire.CmdQueryInfo:      true,
+	wire.CmdChangeNotify:   true,
 }
 
 var le = binary.LittleEndian
