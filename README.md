@@ -267,6 +267,7 @@ server does not come back, a `Read` gives up after about the protocol's `RetryTi
 
 FTP and UPnP have no such benchmark, because their replies carry the server's
 own address and a simulated link cannot sit in front of them.
+
 ### Errors
 
 Errors from every protocol share a few classes. `errors.Is` works with
