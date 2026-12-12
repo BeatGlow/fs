@@ -10,6 +10,7 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
@@ -58,6 +59,7 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig) (*FS, error
 	// Credentials and the logger come from the fs options, after the Option
 	// values, which cannot touch them.
 	o.creds = cfg.Credentials
+	o.state = statex.FromConfig(cfg)
 	addr := net.JoinHostPort(host, port)
 	o.log = logx.New(cfg.Logger).With(logx.KeyKind, kind, logx.KeyHost, addr)
 	if o.hasPassword && o.creds == nil {

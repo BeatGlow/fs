@@ -189,6 +189,11 @@
 // noticed before the next read waits on it. Any response from the server
 // counts, so a long read sends no ECHO.
 //
+// With [github.com/BeatGlow/fs.WithStateFunc] the FS reports when it is
+// connecting, connected, reconnecting, unreachable or closed, and when a
+// login or reconnect needs other credentials. [FS.Ping] sends one ECHO to
+// check the server, reconnecting first if the connection is gone.
+//
 // The client asks for no durable handles, so an open [File] loses its
 // server handle with the connection. Its next read opens the file again
 // by path and compares the file id, size, last write time and change
