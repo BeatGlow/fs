@@ -287,6 +287,21 @@ case fs.ClassUnreachable, fs.ClassTimeout:
 }
 ```
 
+### Connection state and health checks
+
+`fs.WithStateFunc(f)` calls `f(state, err)` when a file system's connection
+changes: `connecting` and `connected` at open, `reconnecting` while it redials,
+`auth-required`, `trust-required` or `unreachable` when it fails, and `closed`
+last, exactly once. The calls run one at a time on a goroutine of their own, so
+a slow handler never holds up a read. Repeats are dropped, and if the handler
+falls behind the oldest changes go first. HTTP, WebDAV and UPnP keep no
+connection, so their state follows the last request.
+
+`fs.Ping(ctx, fsys)` makes one cheap round trip (an SMB ECHO, an NFS NULL call,
+an FTP NOOP, an HTTP HEAD) and updates the state with the result, which suits a
+source that sits idle between songs. A file system without a ping returns an
+error matching `errors.ErrUnsupported`.
+
 ### Finding servers
 
 Discovery uses mDNS, SSDP, WS-Discovery and NetBIOS. It sends queries and
