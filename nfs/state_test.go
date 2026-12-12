@@ -285,26 +285,3 @@ func TestStateNoGoroutineAfterClose(t *testing.T) {
 		}
 	}
 }
-
-func TestFailState(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		err  error
-		want fs.State
-	}{
-		{"not found", gofs.ErrNotExist, fs.StateUnreachable},
-		{"unclassified", errors.New("boom"), fs.StateUnreachable},
-		{"auth", fs.ErrAuth, fs.StateAuthRequired},
-		{"untrusted", fs.ErrUntrusted, fs.StateTrustRequired},
-		{"server changed", fs.ErrServerChanged, fs.StateUnreachable},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := failState(tt.err); got != tt.want {
-				t.Errorf("failState(%v) = %v, want %v", tt.err, got, tt.want)
-			}
-		})
-	}
-}

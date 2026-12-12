@@ -117,7 +117,7 @@ func dialOptions(ctx context.Context, baseURL string, opts Options) (*FS, error)
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	if err := c.probe(ctx); err != nil {
-		o.state.Set(httpx.FailState(err), err)
+		o.state.Fail(err)
 		c.shutdown()
 		return nil, err
 	}

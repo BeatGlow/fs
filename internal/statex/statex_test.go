@@ -233,3 +233,36 @@ func TestStateOf(t *testing.T) {
 		})
 	}
 }
+
+func TestFail(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		err  error
+		want []fs.State
+	}{
+		{"nil", nil, nil},
+		{"auth", fs.ErrAuth, []fs.State{fs.StateAuthRequired}},
+		{"untrusted", fs.ErrUntrusted, []fs.State{fs.StateTrustRequired}},
+		{"server changed", fs.ErrServerChanged, []fs.State{fs.StateUnreachable}},
+		{"refused", syscall.ECONNREFUSED, []fs.State{fs.StateUnreachable}},
+		{"not found", fs.ErrNotExist, []fs.State{fs.StateUnreachable}},
+		{"unclassified", errors.New("boom"), []fs.State{fs.StateUnreachable}},
+		{"canceled", fmt.Errorf("dial: %w", context.Canceled), nil},
+		{"closed", fs.ErrClosed, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var rec recorder
+				r := New(rec.f)
+				r.Fail(tt.err)
+				synctest.Wait()
+				if got := rec.states(); !slices.Equal(got, tt.want) {
+					t.Errorf("states = %v, want %v", got, tt.want)
+				}
+			})
+		})
+	}
+}

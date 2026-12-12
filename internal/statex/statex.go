@@ -86,6 +86,23 @@ func (r *Reporter) Observe(ctx context.Context, err error) {
 	}
 }
 
+// Fail reports the state that a failed open or reconnect with err leaves
+// the file system in. Unlike [Reporter.Observe], an error that only shows
+// the server answered (a missing share or export) or that fits no class
+// gives [fs.StateUnreachable], since the file system is not usable. A
+// cancelled call or a closed file system reports nothing: they say nothing
+// about the server.
+func (r *Reporter) Fail(err error) {
+	if r == nil || err == nil || errors.Is(err, context.Canceled) || errors.Is(err, fs.ErrClosed) {
+		return
+	}
+	s, ok := StateOf(err)
+	if !ok || s == fs.StateConnected {
+		s = fs.StateUnreachable
+	}
+	r.Set(s, err)
+}
+
 // Close reports [fs.StateClosed]. It is delivered after every change queued
 // before it, exactly once however often Close is called, and nothing is
 // delivered after it.

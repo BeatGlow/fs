@@ -110,7 +110,7 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 	o.state.Set(fs.StateConnecting, nil)
 	dialects, err := o.dialects()
 	if err != nil {
-		o.state.Set(failState(err), err)
+		o.state.Fail(err)
 		o.state.Close()
 		return nil, err
 	}
@@ -148,13 +148,13 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 	k, err := c.dialLink(ctx, true)
 	if err != nil {
 		c.closeCancel()
-		c.state.Set(failState(err), err)
+		c.state.Fail(err)
 		c.state.Close()
 		return nil, err
 	}
 	if err := c.install(k); err != nil {
 		c.closeCancel()
-		c.state.Set(failState(err), err)
+		c.state.Fail(err)
 		c.state.Close()
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func dial(ctx context.Context, o *Options, l *login, addr, share, root string) (
 		err = &gofs.PathError{Op: "open", Path: root, Err: errNotDir}
 	}
 	if err != nil {
-		c.state.Set(failState(err), err)
+		c.state.Fail(err)
 		_ = f.Close()
 		return nil, err
 	}

@@ -342,17 +342,6 @@ func (c *Client) observeCut(ctx context.Context, err error) {
 	r.Set(fs.StateUnreachable, err)
 }
 
-// FailState returns the state that a failed open with err leaves the file
-// system in. An error that fits no class, and one that only shows the server
-// answered, still means the open failed, so both give
-// [fs.StateUnreachable].
-func FailState(err error) fs.State {
-	if s, ok := statex.StateOf(err); ok && s != fs.StateConnected {
-		return s
-	}
-	return fs.StateUnreachable
-}
-
 // Ping sends one request with method to u, discards the body and returns
 // the outcome. It goes through [Client.Do], so credentials, redirects and
 // trust apply. The whole call, retries included, is bounded by timeout (when

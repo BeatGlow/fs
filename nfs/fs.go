@@ -161,22 +161,12 @@ func dialOptions(ctx context.Context, addr, export string, opts *Options) (*FS, 
 	f, err := dialResolved(ctx, hostport, export, o)
 	if err != nil {
 		// The sequence ends with StateClosed although no FS is returned.
-		o.state.Set(failState(err), err)
+		o.state.Fail(err)
 		o.state.Close()
 		return nil, err
 	}
 	o.state.Set(fs.StateConnected, nil)
 	return f, nil
-}
-
-// failState is the state a failed dial reports. An error that only shows the
-// server answered (a missing export) or fits no class means the file system
-// could not be opened, so it is unreachable too.
-func failState(err error) fs.State {
-	if s, ok := statex.StateOf(err); ok && s != fs.StateConnected {
-		return s
-	}
-	return fs.StateUnreachable
 }
 
 // connHook returns the [proto.Config.OnConn] function that maps the events
@@ -194,7 +184,7 @@ func connHook(r *statex.Reporter) func(proto.ConnEvent, error) {
 		case proto.ConnRestored:
 			r.Set(fs.StateConnected, nil)
 		case proto.ConnGaveUp:
-			r.Set(failState(err), err)
+			r.Fail(err)
 		}
 	}
 }

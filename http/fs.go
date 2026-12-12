@@ -113,7 +113,7 @@ func dial(ctx context.Context, baseURL string, o Options) (*FS, error) {
 	set.state.Set(fs.StateConnecting, nil)
 	f, err := dialRoot(ctx, u, set)
 	if err != nil {
-		set.state.Set(httpx.FailState(err), err)
+		set.state.Fail(err)
 		set.state.Close()
 		return nil, err
 	}

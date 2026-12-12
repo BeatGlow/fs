@@ -189,7 +189,7 @@ func dial(ctx context.Context, u *url.URL, opts Options) (*FS, error) {
 // failOpen reports the state that the failed open with err leaves behind,
 // then closes the half-built core, which reports closed.
 func (c *core) failOpen(err error) {
-	c.state.Set(httpx.FailState(err), err)
+	c.state.Fail(err)
 	c.shutdown()
 }
 

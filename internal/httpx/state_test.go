@@ -3,7 +3,6 @@ package httpx
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -221,23 +220,5 @@ func TestRangeReaderStateCut(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-func TestFailState(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		err  error
-		want fs.State
-	}{
-		{fs.ErrAuth, fs.StateAuthRequired},
-		{fs.ErrUntrusted, fs.StateTrustRequired},
-		{io.ErrUnexpectedEOF, fs.StateUnreachable},
-		{fs.ErrNotExist, fs.StateUnreachable},
-	}
-	for _, tt := range tests {
-		if got := FailState(tt.err); got != tt.want {
-			t.Errorf("FailState(%v) = %v, want %v", tt.err, got, tt.want)
-		}
 	}
 }

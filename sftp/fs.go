@@ -92,17 +92,6 @@ var (
 	_ fs.Pinger       = (*FS)(nil)
 )
 
-// failState returns the state that a failed dial or redial with err leaves
-// the FS in. An error that fits no class, and one that only shows the server
-// answered (a missing root, say), still means the FS is not usable, so both
-// give [fs.StateUnreachable].
-func failState(err error) fs.State {
-	if s, ok := statex.StateOf(err); ok && s != fs.StateConnected {
-		return s
-	}
-	return fs.StateUnreachable
-}
-
 // onConn returns the session hook that turns redial events into state
 // changes on r.
 func onConn(r *statex.Reporter) func(session.ConnEvent, error) {
@@ -116,7 +105,7 @@ func onConn(r *statex.Reporter) func(session.ConnEvent, error) {
 		case session.ConnReconnected:
 			r.Set(fs.StateConnected, nil)
 		case session.ConnGaveUp:
-			r.Set(failState(err), err)
+			r.Fail(err)
 		}
 	}
 }
@@ -129,7 +118,7 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, rootPath str
 	r.Set(fs.StateConnecting, nil)
 	f, err := dialFS(ctx, opts, addr, dialAddr, rootPath)
 	if err != nil {
-		r.Set(failState(err), err)
+		r.Fail(err)
 		r.Close()
 		return nil, err
 	}

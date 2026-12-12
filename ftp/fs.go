@@ -273,17 +273,6 @@ var (
 	_ fs.Pinger       = (*FS)(nil)
 )
 
-// failState returns the state that a failed dial or redial with err leaves
-// the FS in. An error that fits no class, and one that only shows the server
-// answered, still means the FS is not usable, so both give
-// [fs.StateUnreachable].
-func failState(err error) fs.State {
-	if s, ok := statex.StateOf(err); ok && s != fs.StateConnected {
-		return s
-	}
-	return fs.StateUnreachable
-}
-
 // dialOptions is [Dial] with the options collected. It reports the state to
 // opts.state: connecting, then connected, or the state the failure implies
 // followed by closed.
@@ -292,7 +281,7 @@ func dialOptions(ctx context.Context, opts Options, addr, dialAddr, host, rootPa
 	r.Set(fs.StateConnecting, nil)
 	f, err := dialFS(ctx, opts, addr, dialAddr, host, rootPath, rootCAs)
 	if err != nil {
-		r.Set(failState(err), err)
+		r.Fail(err)
 		r.Close()
 		return nil, err
 	}
@@ -814,7 +803,7 @@ func (c *core) call(ctx context.Context, fn func(ctx context.Context, cn *conn) 
 		}
 		if !c.retry(ctx, err, attempt, start) {
 			if (reconnecting || errors.Is(err, ctrl.ErrBroken)) && ctx.Err() == nil && !c.closed.Load() {
-				c.state.Set(failState(err), err)
+				c.state.Fail(err)
 			}
 			return err
 		}
