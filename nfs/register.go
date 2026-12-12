@@ -10,6 +10,7 @@ import (
 
 	"github.com/BeatGlow/fs"
 	"github.com/BeatGlow/fs/internal/logx"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/internal/urlopt"
 )
 
@@ -43,6 +44,7 @@ func openConfig(ctx context.Context, u *url.URL, cfg *fs.OpenConfig, dial backen
 	o := Options{dialBackend: dial}
 	addr := net.JoinHostPort(host, port)
 	if cfg != nil {
+		o.state = statex.FromConfig(cfg)
 		o.log = logx.New(cfg.Logger).With(logx.KeyKind, "nfs", logx.KeyHost, addr)
 		// fs.WithAddress changes only where to connect; the URL host stays
 		// the name in logs.

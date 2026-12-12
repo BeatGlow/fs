@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 
 	"github.com/BeatGlow/fs"
+	"github.com/BeatGlow/fs/internal/statex"
 	"github.com/BeatGlow/fs/nfs/internal/proto"
 	v3 "github.com/BeatGlow/fs/nfs/internal/v3"
 	v4 "github.com/BeatGlow/fs/nfs/internal/v4"
@@ -76,6 +77,10 @@ type core struct {
 	slots  chan struct{} // MaxOpenFiles semaphore
 
 	dirLimits dirLimits
+
+	// state is the connection state reporter; nil when no state function
+	// was given.
+	state *statex.Reporter
 }
 
 // dirLimits bounds one directory listing; see maxDirEntries.
@@ -103,6 +108,7 @@ var (
 	_ gofs.ReadDirFS  = (*FS)(nil)
 	_ gofs.StatFS     = (*FS)(nil)
 	_ gofs.SubFS      = (*FS)(nil)
+	_ fs.Pinger       = (*FS)(nil)
 )
 
 // Dial connects to the NFS server named by rawURL and mounts its export. The
@@ -151,6 +157,50 @@ func dialOptions(ctx context.Context, addr, export string, opts *Options) (*FS, 
 	if err != nil {
 		return nil, err
 	}
+	o.state.Set(fs.StateConnecting, nil)
+	f, err := dialResolved(ctx, hostport, export, o)
+	if err != nil {
+		// The sequence ends with StateClosed although no FS is returned.
+		o.state.Set(failState(err), err)
+		o.state.Close()
+		return nil, err
+	}
+	o.state.Set(fs.StateConnected, nil)
+	return f, nil
+}
+
+// failState is the state a failed dial reports. An error that only shows the
+// server answered (a missing export) or fits no class means the file system
+// could not be opened, so it is unreachable too.
+func failState(err error) fs.State {
+	if s, ok := statex.StateOf(err); ok && s != fs.StateConnected {
+		return s
+	}
+	return fs.StateUnreachable
+}
+
+// connHook returns the [proto.Config.OnConn] function that maps the events
+// of a backend's transport to states, or nil when r is nil. A reconnect
+// that fails with ErrStateLost-style state loss is a file error, not a
+// connection state, so it never comes through here.
+func connHook(r *statex.Reporter) func(proto.ConnEvent, error) {
+	if r == nil {
+		return nil
+	}
+	return func(ev proto.ConnEvent, err error) {
+		switch ev {
+		case proto.ConnReconnecting:
+			r.Set(fs.StateReconnecting, err)
+		case proto.ConnRestored:
+			r.Set(fs.StateConnected, nil)
+		case proto.ConnGaveUp:
+			r.Set(failState(err), err)
+		}
+	}
+}
+
+// dialResolved tries the versions in order with resolved options.
+func dialResolved(ctx context.Context, hostport, export string, o Options) (*FS, error) {
 	export = path.Clean("/" + export)
 	dial := o.dialBackend
 	if dial == nil {
@@ -201,7 +251,7 @@ func newFS(b proto.Backend, o Options, export string) (*FS, error) {
 		return nil, fmt.Errorf("nfs: root: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &core{b: b, opts: o, rootFSID: root.Attr.FSID, export: export, pseudoRoot: export == "/" && b.Version() != "3", ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles),
+	c := &core{b: b, opts: o, state: o.state, rootFSID: root.Attr.FSID, export: export, pseudoRoot: export == "/" && b.Version() != "3", ctx: ctx, cancel: cancel, slots: make(chan struct{}, o.MaxOpenFiles),
 		dirLimits: dirLimits{entries: maxDirEntries, pages: maxDirPages}}
 	return &FS{c: c, root: root}, nil
 }
@@ -223,7 +273,35 @@ func (f *FS) Close() error {
 		f.c.closed.Store(true)
 		f.c.cancel()
 		_ = f.c.b.Close(context.Background())
+		f.c.state.Close()
 	})
+	return nil
+}
+
+// Ping makes one NULL call (procedure 0 of NFSv3 or NFSv4) on the current
+// connection and returns its error. It takes the path of any other call, so
+// a broken connection is replaced first. The whole Ping, a reconnect
+// included, waits at most [Options.CallTimeout] (?timeout=, default 30s) or
+// until ctx ends, whichever is sooner; a nil ctx means no cancellation
+// beyond that. On a closed file system the error matches [io/fs.ErrClosed]. The outcome is reported to the function given to
+// [github.com/BeatGlow/fs.WithStateFunc]; an unchanged state is not reported
+// again.
+func (f *FS) Ping(ctx context.Context) error {
+	ctx, done, err := f.c.begin(ctx, "ping", ".")
+	if err != nil {
+		return err
+	}
+	defer done()
+	callCtx, cancel := context.WithTimeout(ctx, f.c.opts.CallTimeout)
+	defer cancel()
+	// Observe gets ctx, not callCtx: running out of CallTimeout means the
+	// server did not answer, which is a state change.
+	if err := f.c.b.Ping(callCtx); err != nil {
+		err = f.c.pathError("ping", ".", err)
+		f.c.state.Observe(ctx, err)
+		return err
+	}
+	f.c.state.Observe(ctx, nil)
 	return nil
 }
 

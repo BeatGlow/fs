@@ -94,6 +94,10 @@ type Backend interface {
 	// MaxRead is the largest read the backend issues, already capped by
 	// the configured limit.
 	MaxRead() uint32
+	// Ping makes one NULL call (procedure 0) on the current connection. It
+	// takes the path of any other call, so a broken connection is replaced
+	// first, and it is bounded by the call timeout and ctx.
+	Ping(ctx context.Context) error
 	// Close releases server state and closes the connections.
 	Close(ctx context.Context) error
 }
@@ -137,7 +141,31 @@ type Config struct {
 
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 	Logger logx.Logger
+
+	// OnConn, when set, hears about the connection being replaced; see
+	// [ConnEvent]. It must not block. A backend calls it from the goroutine
+	// of the call that replaces the connection.
+	OnConn func(ev ConnEvent, err error)
 }
+
+// ConnEvent is a change in the transport that a backend reports through
+// [Config.OnConn].
+type ConnEvent uint8
+
+// Connection events.
+const (
+	// ConnReconnecting means the connection broke and a new one is being
+	// dialed. err is why the old one failed, if known.
+	ConnReconnecting ConnEvent = iota
+
+	// ConnRestored means the new connection answered a NULL call.
+	ConnRestored
+
+	// ConnGaveUp means redialing failed and the retry budget ran out. err
+	// is the last dial or NULL error. A redial that ends because the
+	// caller's context ended or the backend closed reports nothing.
+	ConnGaveUp
+)
 
 // Common status values shared by NFSv3 and NFSv4. They are the numbers of
 // the Unix errno family that both protocols reuse.

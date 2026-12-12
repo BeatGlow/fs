@@ -188,6 +188,19 @@ func (c *Client) inFlight() int {
 	return sunrpc.DefaultMaxInFlight
 }
 
+// Ping implements [proto.Backend]. It calls NFSPROC3_NULL through the same
+// path as every other call: under the call timeout, replacing a broken
+// connection first.
+func (c *Client) Ping(ctx context.Context) error {
+	err := c.do(ctx, func(ctx context.Context, rpc *sunrpc.Client) error {
+		return nfs3.Null(ctx, rpc)
+	})
+	if err != nil {
+		return c.opError("NULL", "", err)
+	}
+	return nil
+}
+
 // Root implements [proto.Backend].
 func (c *Client) Root(context.Context) (proto.Entry, error) { return c.root, nil }
 

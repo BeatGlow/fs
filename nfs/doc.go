@@ -138,6 +138,20 @@
 // answers the same way. Retry with [WithPrivilegedPort] to find out. A
 // permission error from inside an export never wraps ErrInsecurePort.
 //
+// # Connection state
+//
+// With [github.com/BeatGlow/fs.WithStateFunc] the file system reports its
+// connection: connecting and connected at [Dial], reconnecting while the
+// transport redials after a lost connection, connected again when the
+// server answers, unreachable when the retry budget ([Options.RetryTimeout])
+// runs out, and closed after [FS.Close]. A redial that ends because the
+// caller's context ended reports nothing more. A failed [Dial] reports
+// unreachable and closed. NFS has no login prompt or host key, so auth-required
+// and trust-required are not used: the RPC layer does not map AUTH_ERROR to
+// [github.com/BeatGlow/fs.ErrAuth]. Lost server state (a revoked open or an
+// expired client ID) is a file error, not a connection state. [FS.Ping]
+// sends the NULL procedure and updates the state.
+//
 // # Layering
 //
 // Package nfs holds paths, symlink resolution, limits and the [io/fs]
